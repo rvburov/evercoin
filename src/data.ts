@@ -300,18 +300,28 @@ export function accountBalance(item: FinanceItem, entries: Entry[]): number {
     )
   );
 }
-export function totalBalance(state: FinanceState): number {
+// Остаток на счетах, включенных в расчет; с датой — на конец этого дня.
+export function totalBalance(state: FinanceState, date?: string): number {
+  const entries = date
+    ? state.entries.filter((entry) => entry.date <= date)
+    : state.entries;
   return state.items
     .filter(
       (item) => item.kind === "account" && item.included && !item.archived,
     )
-    .reduce((total, item) => total + accountBalance(item, state.entries), 0);
+    .reduce((total, item) => total + accountBalance(item, entries), 0);
 }
 export function entriesForPeriod(entries: Entry[], period: string): Entry[] {
   return entries.filter((entry) => entry.date.startsWith(period));
 }
-export function totals(state: FinanceState, period: string) {
-  const entries = entriesForPeriod(state.entries, period);
+export function entriesBetween(
+  entries: Entry[],
+  [start, end]: [string, string],
+): Entry[] {
+  return entries.filter((entry) => entry.date >= start && entry.date <= end);
+}
+// Доходы и расходы по операциям периода.
+export function totals(state: FinanceState, entries: Entry[]) {
   const byId = new Map(state.items.map((item) => [item.id, item]));
   const income = entries
     .filter((entry) => byId.get(entry.sourceId)?.kind === "income")
@@ -319,14 +329,7 @@ export function totals(state: FinanceState, period: string) {
   const expense = entries
     .filter((entry) => byId.get(entry.targetId)?.kind === "expense")
     .reduce((total, entry) => total + entry.amount, 0);
-  const planned = state.items
-    .filter((item) => item.kind === "expense" && !item.archived)
-    .reduce(
-      (total, item) =>
-        total + Math.max(0, item.budget - itemTotal(item.id, entries)),
-      0,
-    );
-  return { income, expense, planned };
+  return { income, expense };
 }
 export function defaultDraft(): OperationDraft {
   return {
@@ -531,7 +534,7 @@ export function createInitialState(): FinanceState {
       const amount =
         index === activeCategories.length - 1
           ? expense * 100 - assigned
-          : Math.round((expense * 100 * value) / 173990);
+          : Math.round((expense * value) / 173990) * 100;
       assigned += amount;
       entries.push({
         id: id + "-" + month,
@@ -568,7 +571,7 @@ export function createInitialState(): FinanceState {
     profileName: "romanburov89@gmail.com",
   };
 }
-const storageKey = "evercoin-screenshot-mockup-v3";
+const storageKey = "evercoin-screenshot-mockup-v4";
 export function loadState(): FinanceState {
   try {
     const value: unknown = JSON.parse(

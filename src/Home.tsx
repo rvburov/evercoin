@@ -7,7 +7,7 @@ import { Pencil, Plus, X } from "lucide-react";
 import {
   accountBalance,
   compactMoney,
-  entriesForPeriod,
+  entriesBetween,
   itemTotal,
   money,
   totalBalance,
@@ -19,11 +19,15 @@ import {
   type ReportKind,
 } from "./data";
 import { Icon } from "./ui";
+import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
+import { prorate, spanRange, type Span } from "./period";
 import { useFinanceDrag } from "./useFinanceDrag";
 
 interface HomeProps {
   state: FinanceState;
-  period: string;
+  // Период общий с лентой: плашка сверху и суммы плиток.
+  span: Span;
+  onSpan: (span: Span) => void;
   editing: boolean;
   onFeed: (filter?: string) => void;
   onStats: (report: ReportKind) => void;
@@ -36,7 +40,8 @@ interface HomeProps {
 }
 export default function Home({
   state,
-  period,
+  span,
+  onSpan,
   editing,
   onFeed,
   onStats,
@@ -49,12 +54,17 @@ export default function Home({
 }: HomeProps) {
   const [incomePage, setIncomePage] = useState(0);
   const [accountPage, setAccountPage] = useState(0);
+  const [sheet, setSheet] = useState<SheetKind>("none");
   const incomeRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const startTouch = useRef<{ x: number; y: number } | null>(null);
   const { drag, beginDrag, allowClick } = useFinanceDrag(onDraft, notify);
-  const monthlyEntries = entriesForPeriod(state.entries, period);
-  const summary = totals(state, period);
+  // Доходы и расходы — за период, счета — остаток на его конец,
+  // месячный план пересчитан на длину периода.
+  const range = spanRange(span);
+  const periodEntries = entriesBetween(state.entries, range);
+  const balanceEntries = state.entries.filter((entry) => entry.date <= range[1]);
+  const summary = totals(state, periodEntries);
   const incomes = state.items.filter(
     (item) => item.kind === "income" && !item.archived,
   );
@@ -93,17 +103,18 @@ export default function Home({
   function tile(item: FinanceItem) {
     const amount =
       item.kind === "account"
-        ? accountBalance(item, state.entries)
+        ? accountBalance(item, balanceEntries)
         : item.kind === "income"
-          ? monthlyEntries
+          ? periodEntries
               .filter((entry) => entry.sourceId === item.id)
               .reduce((total, entry) => total + entry.amount, 0)
-          : itemTotal(item.id, monthlyEntries);
+          : itemTotal(item.id, periodEntries);
+    const budget = prorate(item.budget, range);
     const isOver =
       state.preferences.colorOverspend &&
       item.kind === "expense" &&
-      item.budget > 0 &&
-      amount > item.budget;
+      budget > 0 &&
+      amount > budget;
     const circleClass =
       item.kind !== "expense"
         ? item.kind
@@ -112,9 +123,7 @@ export default function Home({
           : isOver
             ? "expense over"
             : "expense under";
-    const fill = item.budget
-      ? Math.min(100, (amount / item.budget) * 100)
-      : 100;
+    const fill = budget ? Math.min(100, (amount / budget) * 100) : 100;
     return (
       <div className="finance-tile" key={item.id}>
         <button
@@ -162,9 +171,7 @@ export default function Home({
           </span>
           {item.kind !== "account" && state.preferences.showBudget && (
             <span className="tile-budget">
-              {item.budget > 0
-                ? money(item.budget).replace(" ₽", "")
-                : " "}
+              {budget > 0 ? money(budget).replace(" ₽", "") : " "}
             </span>
           )}
         </button>
@@ -210,26 +217,15 @@ export default function Home({
       className={`home-screen ${editing ? "home-editing" : ""} ${drag ? "dragging-mode" : ""}`}
     >
       {!editing && (
-        <header className="overview-header">
-          <button onClick={() => onStats("balance")}>
-            <span>Баланс</span>
-            <strong data-testid="total-balance">
-              {compactMoney(totalBalance(state))}
-            </strong>
-          </button>
-          <button onClick={() => onStats("expense")}>
-            <span>Расходы</span>
-            <strong>{compactMoney(summary.expense)}</strong>
-          </button>
-          <button onClick={() => onStats("income")}>
-            <span>Доходы</span>
-            <strong>{compactMoney(summary.income)}</strong>
-          </button>
-          <button onClick={() => onStats("expense")}>
-            <span>План</span>
-            <strong>{compactMoney(summary.planned)}</strong>
-          </button>
-        </header>
+        <PeriodPlate
+          span={span}
+          onSpan={onSpan}
+          balance={totalBalance(state, range[1])}
+          income={summary.income}
+          expense={summary.expense}
+          onStep={() => setSheet("step")}
+          onSum={(kind) => onStats(kind === "total" ? "both" : kind)}
+        />
       )}
       <section
         className="income-band"
@@ -336,6 +332,14 @@ export default function Home({
             Готово
           </button>
         </footer>
+      )}
+      {sheet !== "none" && (
+        <PeriodSheet
+          kind={sheet}
+          span={span}
+          onSpan={onSpan}
+          onKind={setSheet}
+        />
       )}
       {drag && (
         <>

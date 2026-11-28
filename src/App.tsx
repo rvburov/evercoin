@@ -24,6 +24,7 @@ import {
   type ReportKind,
 } from "./data";
 import { ActionSheet, ScreenHeader } from "./ui";
+import { initialSpan, reveal, spanMonth, type Span } from "./period";
 
 type Screen =
   | "home"
@@ -36,7 +37,9 @@ type Screen =
 export default function App() {
   const [state, setState] = useState<FinanceState>(loadState);
   const [screen, setScreen] = useState<Screen>("home");
-  const [period, setPeriod] = useState("2026-11");
+  // Период плашки общий для главной, ленты и статистики.
+  const [span, setSpan] = useState<Span>(initialSpan);
+  const period = spanMonth(span);
   const [filterId, setFilterId] = useState<string | null>(null);
   const [report, setReport] = useState<ReportKind | undefined>();
   const [editing, setEditing] = useState(false);
@@ -138,7 +141,7 @@ export default function App() {
         )
       : [entry, ...state.entries];
     updateState({ ...state, entries });
-    setPeriod(entry.date.slice(0, 7));
+    setSpan(reveal(span, entry.date));
     setOperation(null);
     setEditingEntryId(null);
     notify(editingEntryId ? "Операция изменена" : "Операция записана");
@@ -233,7 +236,8 @@ export default function App() {
       {screen === "home" && (
         <Home
           state={state}
-          period={period}
+          span={span}
+          onSpan={setSpan}
           editing={editing}
           onFeed={openFeed}
           onStats={openStats}
@@ -256,14 +260,14 @@ export default function App() {
           }
           view={screen === "stats" ? "stats" : "feed"}
           state={state}
-          period={period}
+          span={span}
           filterId={filterId}
           initialReport={report}
           onFilter={(id) => {
             setFilterId(id);
             setReport(undefined);
           }}
-          onPeriod={setPeriod}
+          onSpan={setSpan}
           onBack={() => navigate("home")}
           onSelectEntry={(entry) =>
             openOperation(
@@ -372,10 +376,10 @@ export default function App() {
       )}
       {calendar && (
         <Calendar
-          selectedDate={`${period}-25`}
+          selectedDate={span.custom ? span.custom[0] : span.anchor}
           onClose={() => setCalendar(false)}
           onSelect={(date) => {
-            setPeriod(date.slice(0, 7));
+            setSpan({ ...span, anchor: date, custom: null });
             setCalendar(false);
           }}
         />
@@ -405,7 +409,7 @@ export default function App() {
             className="sheet-option danger"
             onClick={() => {
               updateState(createInitialState());
-              setPeriod("2026-11");
+              setSpan(initialSpan);
               setResetConfirm(false);
               notify("Исходные данные восстановлены");
             }}

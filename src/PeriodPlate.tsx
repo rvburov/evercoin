@@ -1,0 +1,403 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { compactMoney, isValidDate, monthLabel, today } from "./data";
+import {
+  arrowLabels,
+  capital,
+  fromRange,
+  rangeLabel,
+  shiftMonth,
+  shiftSpan,
+  spanRange,
+  spanTitle,
+  steps,
+  withStep,
+  type Span,
+} from "./period";
+import "./period.css";
+
+export type SumKind = "balance" | "income" | "expense" | "total";
+export type SheetKind = "none" | "step" | "period";
+
+// Суммы плашки до рубля, копейки видны в операциях. Один знак минуса:
+// «−1 223к ₽», «−370 ₽», «+25 000 ₽».
+const rubles = (kopeks: number) => compactMoney(Math.round(kopeks / 100) * 100);
+const signed = (value: number) =>
+  (value < 0 ? "−" : value > 0 ? "+" : "") + rubles(Math.abs(value));
+
+// Зеленая плашка главной и ленты: стрелки листают шаг, нажатие на период
+// открывает «Листать по». Ниже четыре суммы: Баланс | Доход | Расход | Итог.
+export function PeriodPlate({
+  span,
+  onSpan,
+  balance,
+  income,
+  expense,
+  onStep,
+  onSum,
+}: {
+  span: Span;
+  onSpan: (span: Span) => void;
+  balance: number;
+  income: number;
+  expense: number;
+  onStep: () => void;
+  onSum?: (kind: SumKind) => void;
+}) {
+  const [back, next] = arrowLabels(span);
+  const sums: Array<[SumKind, string, string]> = [
+    ["balance", "Баланс", rubles(balance).replace("-", "−")],
+    ["income", "Доход", signed(income)],
+    ["expense", "Расход", signed(-expense)],
+    ["total", "Итог", signed(income - expense)],
+  ];
+  return (
+    <div className="period-plate">
+      <div className="period-plate-row">
+        <button aria-label={back} onClick={() => onSpan(shiftSpan(span, -1))}>
+          <ChevronLeft size={22} />
+        </button>
+        <button
+          className="period-plate-title"
+          aria-haspopup="dialog"
+          onClick={onStep}
+        >
+          {spanTitle(span)}
+        </button>
+        <button aria-label={next} onClick={() => onSpan(shiftSpan(span, 1))}>
+          <ChevronRight size={22} />
+        </button>
+      </div>
+      <div className="period-plate-sums">
+        {sums.map(([kind, label, value]) =>
+          onSum ? (
+            <button key={kind} onClick={() => onSum(kind)}>
+              <small>{label}</small>
+              <b>{value}</b>
+            </button>
+          ) : (
+            <div key={kind}>
+              <small>{label}</small>
+              <b>{value}</b>
+            </div>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Окна «Листать по» и «Период» без крестика: закрываются выбором,
+// свайпом вниз за верхнюю часть или нажатием вне окна.
+export function PeriodSheet({
+  kind,
+  span,
+  onSpan,
+  onKind,
+}: {
+  kind: Exclude<SheetKind, "none">;
+  span: Span;
+  onSpan: (span: Span) => void;
+  onKind: (kind: SheetKind) => void;
+}) {
+  const drag = useRef<{ y: number; dy: number } | null>(null);
+  const [shift, setShift] = useState(0);
+  const onKindRef = useRef(onKind);
+  onKindRef.current = onKind;
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // Escape закрывает только окно, а не весь экран.
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onKindRef.current("none");
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
+  const style: CSSProperties | undefined = shift
+    ? { transform: `translateY(${shift}px)`, transition: "none" }
+    : undefined;
+  const swipe = {
+    onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+      if ((event.target as HTMLElement).closest("button, input, label")) return;
+      drag.current = { y: event.clientY, dy: 0 };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+      if (!drag.current) return;
+      drag.current.dy = Math.max(0, event.clientY - drag.current.y);
+      setShift(drag.current.dy);
+    },
+    onPointerUp() {
+      const distance = drag.current?.dy || 0;
+      drag.current = null;
+      setShift(0);
+      if (distance > 80) onKind("none");
+    },
+    onPointerCancel() {
+      drag.current = null;
+      setShift(0);
+    },
+  };
+  const title = kind === "period" ? "Период" : "Листать по";
+  // Серым под шагом — то, что появится в плашке.
+  const options: Array<{
+    id: string;
+    label: string;
+    hint: string;
+    on: boolean;
+    pick: () => void;
+  }> = [
+    ...steps.map(([step, label]) => ({
+      id: step,
+      label,
+      hint: spanTitle(withStep(span, step)),
+      on: !span.custom && span.step === step,
+      pick: () => {
+        onSpan(withStep(span, step));
+        onKind("none");
+      },
+    })),
+    {
+      id: "custom",
+      label: "Свой период",
+      hint: span.custom ? rangeLabel(span.custom) : "Даты в календаре",
+      on: !!span.custom,
+      pick: () => onKind("period"),
+    },
+  ];
+  return (
+    <div className="period-sheet-backdrop" onClick={() => onKind("none")}>
+      <div
+        className="period-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        style={style}
+        {...swipe}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="period-sheet-grip" />
+        <h2 className="period-sheet-title">{title}</h2>
+        {kind === "period" ? (
+          <RangePicker
+            span={span}
+            onApply={(start, end) => {
+              onSpan(fromRange(span, start, end));
+              onKind("none");
+            }}
+          />
+        ) : (
+          <div className="period-steps" role="radiogroup" aria-label={title}>
+            {options.map((option) => (
+              <button
+                key={option.id}
+                role="radio"
+                aria-checked={option.on}
+                className={option.on ? "is-on" : ""}
+                onClick={option.pick}
+              >
+                <span className="period-step-radio" />
+                <span>
+                  <strong>{option.label}</strong>
+                  <small>{option.hint}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const DATE_TEMPLATE = "дд.мм.гггг";
+const dots = (date: string) =>
+  `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`;
+function parseDots(text: string): string | null {
+  const match = text.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (!match) return null;
+  const value = `${match[3]}-${match[2]}-${match[1]}`;
+  return isValidDate(value) ? value : null;
+}
+// Цифры сами разбиваются точками: 10112026 → 10.11.2026.
+function maskDate(text: string): string {
+  const digits = text.replace(/\D/g, "").slice(0, 8);
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)]
+    .filter(Boolean)
+    .join(".");
+}
+
+// Календарь и поля дат. Первое нажатие — начало, второе — конец,
+// то же число дважды — один день.
+function RangePicker({
+  span,
+  onApply,
+}: {
+  span: Span;
+  onApply: (start: string, end: string) => void;
+}) {
+  const [initialStart, initialEnd] = spanRange(span);
+  const [pick, setPick] = useState<{ start: string; end: string | null }>({
+    start: initialStart,
+    end: initialEnd,
+  });
+  const [calMonth, setCalMonth] = useState(
+    initialStart <= today && today <= initialEnd
+      ? today.slice(0, 7)
+      : initialStart.slice(0, 7),
+  );
+  const [fromText, setFromText] = useState(dots(initialStart));
+  const [toText, setToText] = useState(dots(initialEnd));
+  function setRange(start: string, end: string | null) {
+    setPick({ start, end });
+    setFromText(start ? dots(start) : "");
+    setToText(end ? dots(end) : "");
+  }
+  function tapDay(value: string) {
+    if (!pick.start || pick.end) setRange(value, null);
+    else if (value < pick.start) setRange(value, pick.start);
+    else setRange(pick.start, value);
+  }
+  function typeFrom(text: string) {
+    const masked = maskDate(text);
+    setFromText(masked);
+    const value = parseDots(masked);
+    if (!value) return;
+    setPick((previous) => ({
+      start: value,
+      end: previous.end && previous.end >= value ? previous.end : null,
+    }));
+    setCalMonth(value.slice(0, 7));
+  }
+  function typeTo(text: string) {
+    const masked = maskDate(text);
+    setToText(masked);
+    const value = parseDots(masked);
+    if (value && pick.start && value >= pick.start)
+      setPick((previous) => ({ ...previous, end: value }));
+  }
+  // Поле даты: точки шаблона видны сразу, цифры встают на место букв.
+  function dateField(
+    id: string,
+    label: string,
+    text: string,
+    onText: (value: string) => void,
+    next: boolean,
+  ) {
+    return (
+      <label className={`period-date ${next ? "is-next" : ""}`}>
+        <span className="period-date-box">
+          <span className="period-date-size" aria-hidden="true">
+            00.00.0000
+          </span>
+          <span className="period-date-ghost" aria-hidden="true">
+            <span>{text}</span>
+            {DATE_TEMPLATE.slice(text.length)}
+          </span>
+          <input
+            id={id}
+            aria-label={label}
+            inputMode="numeric"
+            autoComplete="off"
+            value={text}
+            onChange={(event) => onText(event.target.value)}
+          />
+        </span>
+      </label>
+    );
+  }
+  const [year, month] = calMonth.split("-").map(Number);
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const offset = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const last = pick.end || pick.start;
+  const cells: ReactNode[] = [];
+  for (let index = 0; index < offset; index++)
+    cells.push(<span key={"empty" + index} className="period-cal-day" />);
+  for (let day = 1; day <= days; day++) {
+    const column = (offset + day - 1) % 7;
+    const value = `${calMonth}-${String(day).padStart(2, "0")}`;
+    const inside = !!pick.start && value >= pick.start && value <= last;
+    cells.push(
+      <button
+        key={day}
+        type="button"
+        aria-label={dots(value)}
+        aria-pressed={inside}
+        onClick={() => tapDay(value)}
+        className={[
+          "period-cal-day",
+          inside ? "in" : "",
+          value === pick.start ? "start" : "",
+          value === last ? "end" : "",
+          column === 0 ? "row-start" : "",
+          column === 6 ? "row-end" : "",
+          value === today ? "today" : "",
+          inside && day === days && value < last ? "cont-right" : "",
+          inside && day === 1 && value > pick.start ? "cont-left" : "",
+        ].join(" ")}
+      >
+        <b>{day}</b>
+      </button>,
+    );
+  }
+  return (
+    <>
+      <div className="period-cal-nav">
+        <button
+          aria-label="Предыдущий месяц"
+          onClick={() => setCalMonth(shiftMonth(calMonth, -1))}
+        >
+          <ChevronLeft size={22} />
+        </button>
+        <strong>{capital(monthLabel(calMonth))}</strong>
+        <button
+          aria-label="Следующий месяц"
+          onClick={() => setCalMonth(shiftMonth(calMonth, 1))}
+        >
+          <ChevronRight size={22} />
+        </button>
+      </div>
+      <div className="period-cal-grid">
+        {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((label) => (
+          <span key={label} className="period-cal-weekday">
+            {label}
+          </span>
+        ))}
+        {cells}
+      </div>
+      <div className="period-dates">
+        {dateField("period-from", "Начало периода", fromText, typeFrom, false)}
+        <span aria-hidden="true">–</span>
+        {dateField(
+          "period-to",
+          "Конец периода",
+          toText,
+          typeTo,
+          !!pick.start && !pick.end,
+        )}
+      </div>
+      <button
+        className="period-sheet-primary"
+        disabled={!pick.end}
+        onClick={() => pick.end && onApply(pick.start, pick.end)}
+      >
+        {pick.end
+          ? "Показать " + rangeLabel([pick.start, pick.end])
+          : "Выберите конец периода"}
+      </button>
+    </>
+  );
+}

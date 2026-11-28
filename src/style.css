@@ -230,7 +230,6 @@ svg {
    длинное название обрезается многоточием. Доходы и счета листаются вбок,
    расходы прокручиваются вниз под нижним меню. */
 .home-screen {
-  --head-h: 46px;
   --name-lh: 13px;
   --value-lh: 14px;
   --budget-lh: 12px;
@@ -255,48 +254,10 @@ svg {
   --value-lh: 16px;
   --budget-lh: 14px;
 }
-/* Четыре поля разделены цветом, без линий: сводка на зеленой плашке,
-   доходы на голубом, счета на кремовом, расходы на белом. Подписи и суммы
-   сводки в том же виде, что у плиток ниже. */
-.overview-header {
-  height: var(--head-h);
+/* Четыре поля разделены цветом, без линий: сверху зеленая плашка периода
+   (как в ленте), доходы на голубом, счета на кремовом, расходы на белом. */
+.home-screen > .period-plate {
   flex: none;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: var(--accent);
-}
-.overview-header > button {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  padding: 0 3px;
-}
-.overview-header > button > span,
-.overview-header strong {
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.overview-header > button > span {
-  font-size: var(--fs-2xs);
-  line-height: var(--name-lh);
-  color: color-mix(in srgb, var(--accent-fg) 80%, var(--accent));
-}
-.overview-header strong {
-  font-size: var(--fs-xs);
-  line-height: var(--value-lh);
-  font-weight: 500;
-  color: var(--accent-fg);
-}
-.large-fonts .overview-header > button > span {
-  font-size: var(--fs-xs);
-}
-.large-fonts .overview-header strong {
-  font-size: var(--fs-sm);
 }
 .income-band,
 .account-band {

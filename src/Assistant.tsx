@@ -150,7 +150,7 @@ export default function Assistant({
   const messageCounter = useRef(0);
   const threadEndRef = useRef<HTMLDivElement>(null);
   const entries = entriesForPeriod(state.entries, period);
-  const summary = totals(state, period);
+  const summary = totals(state, entries);
   const activeItems = state.items.filter((item) => !item.archived);
   const account =
     activeItems.find((item) => item.id === "sber" && item.kind === "account") ||
