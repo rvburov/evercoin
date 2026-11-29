@@ -579,6 +579,12 @@ svg {
   line-height: 1.4;
   text-align: center;
   box-shadow: var(--shadow);
+  /* Сообщение не перехватывает нажатия на кнопки под ним. */
+  pointer-events: none;
+}
+/* На карточке и в операции сообщение выше кнопок Отмена | Добавить. */
+.app-shell:has(.item-editor-actions, .op-actions) .toast {
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
 }
 .sr-only {
   position: absolute;

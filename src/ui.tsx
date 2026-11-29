@@ -1,6 +1,14 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, X } from "lucide-react";
 import { iconMap } from "./data";
+import "./period.css";
 
 export function Icon({ name, size = 24 }: { name: string; size?: number }) {
   const Component = iconMap[name] || iconMap.money;
@@ -101,5 +109,90 @@ export function CloseButton({ onClick }: { onClick: () => void }) {
     <button className="icon-button" aria-label="Закрыть" onClick={onClick}>
       <X />
     </button>
+  );
+}
+
+// Окно снизу, как окна периода: без крестика, закрывается выбором,
+// свайпом вниз, нажатием вне окна или Escape.
+export function BottomSheet({
+  title,
+  className = "",
+  onClose,
+  children,
+}: {
+  title: string;
+  className?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; dy: number } | null>(null);
+  const [shift, setShift] = useState(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    if (!sheetRef.current?.contains(document.activeElement))
+      sheetRef.current?.focus({ preventScroll: true });
+    // Escape закрывает только окно, а не весь экран под ним.
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onCloseRef.current();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKey, true);
+      previousFocus?.focus({ preventScroll: true });
+    };
+  }, []);
+  const style: CSSProperties | undefined = shift
+    ? { transform: `translateY(${shift}px)`, transition: "none" }
+    : undefined;
+  return (
+    <div className="period-sheet-backdrop" onClick={onClose}>
+      <div
+        ref={sheetRef}
+        className={`period-sheet ${className}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        style={style}
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
+          if (
+            (event.target as HTMLElement).closest(
+              "button, input, label, textarea, [data-scroll]",
+            )
+          )
+            return;
+          drag.current = { y: event.clientY, dy: 0 };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (!drag.current) return;
+          drag.current.dy = Math.max(0, event.clientY - drag.current.y);
+          setShift(drag.current.dy);
+        }}
+        onPointerUp={() => {
+          const distance = drag.current?.dy || 0;
+          drag.current = null;
+          setShift(0);
+          if (distance > 80) onClose();
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+          setShift(0);
+        }}
+      >
+        <div className="period-sheet-grip" />
+        <h2 className="period-sheet-title">{title}</h2>
+        {children}
+      </div>
+    </div>
   );
 }

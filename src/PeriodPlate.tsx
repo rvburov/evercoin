@@ -7,11 +7,15 @@ import {
   type ReactNode,
 } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { compactMoney, isValidDate, monthLabel, today } from "./data";
+import { compactMoney, monthLabel, today } from "./data";
 import {
+  DATE_TEMPLATE,
   arrowLabels,
   capital,
+  dots,
   fromRange,
+  maskDate,
+  parseDots,
   rangeLabel,
   shiftMonth,
   shiftSpan,
@@ -225,23 +229,6 @@ export function PeriodSheet({
       </div>
     </div>
   );
-}
-
-const DATE_TEMPLATE = "дд.мм.гггг";
-const dots = (date: string) =>
-  `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`;
-function parseDots(text: string): string | null {
-  const match = text.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-  if (!match) return null;
-  const value = `${match[3]}-${match[2]}-${match[1]}`;
-  return isValidDate(value) ? value : null;
-}
-// Цифры сами разбиваются точками: 10112026 → 10.11.2026.
-function maskDate(text: string): string {
-  const digits = text.replace(/\D/g, "").slice(0, 8);
-  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)]
-    .filter(Boolean)
-    .join(".");
 }
 
 // Календарь и поля дат. Первое нажатие — начало, второе — конец,

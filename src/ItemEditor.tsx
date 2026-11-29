@@ -1,121 +1,138 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
-import { iconChoices, iconMap, type FinanceItem } from "./data";
+import { useState, type CSSProperties, type FormEvent } from "react";
+import { Check, Pencil } from "lucide-react";
+import {
+  CATEGORY_COLORS,
+  colorCss,
+  iconMap,
+  type FinanceItem,
+  type ItemKind,
+} from "./data";
+import { BottomSheet } from "./ui";
 import "./item-editor.css";
 
-const preferredIcons = [
-  "plane",
-  "at",
-  "bandage",
-  "bank",
-  "presentation",
-  "cocktail",
-  "spray",
-  "beer",
-  "bike",
-  "money",
-  "book",
-  "notebook",
-  "chart",
-  "camera",
-  "car",
-  "card",
-  "work",
-  "wallet",
-  "building",
-  "coffee",
-  "game",
-  "calculator",
-  "scale",
-  "dice",
-  "monitor",
-  "drama",
-  "dumbbell",
-  "cafe",
-  "radio",
-  "film",
-  "flower",
-  "food",
+// Карточка дохода, счета или расхода: цветной экран в цвете вида,
+// значок в белом кольце, поля-карточки и внизу Отмена | Добавить.
+const KIND_NAME: Record<ItemKind, string> = {
+  income: "доход",
+  account: "счет",
+  expense: "расход",
+};
+const NEW_TITLE: Record<ItemKind, string> = {
+  income: "Новый доход",
+  account: "Новый счет",
+  expense: "Новый расход",
+};
+const AMOUNT_LABEL: Record<ItemKind, string> = {
+  income: "План в месяц",
+  account: "Баланс",
+  expense: "План в месяц",
+};
+const COLOR_NAMES: Record<string, string> = {
+  s1: "Синий",
+  s2: "Оранжевый",
+  s3: "Изумрудный",
+  s4: "Желтый",
+  sky: "Голубой",
+  s6: "Зеленый",
+  s7: "Фиолетовый",
+  s8: "Красный",
+  brown: "Коричневый",
+  graphite: "Графитовый",
+};
+// Группы окна выбора иконки. Иконки вне групп попадают в «Разное».
+const ICON_GROUPS: Array<[string, string[]]> = [
+  ["Деньги и работа", ["money", "wallet", "card", "bank", "coins", "dollar", "piggy", "percent", "calculator", "chart", "presentation", "work", "gem", "scale", "target"]],
+  ["Еда и покупки", ["cart", "food", "cafe", "coffee", "croissant", "cookie", "pizza", "cocktail", "beer", "fridge", "gift", "shirt"]],
+  ["Дом", ["home", "building", "sofa", "bed", "bath", "lamp", "electricity", "wrench", "hammer", "spray", "scissors", "key", "umbrella"]],
+  ["Транспорт и поездки", ["car", "fuel", "transit", "bike", "truck", "plane", "boat", "luggage", "compass", "globe", "tent", "mountain"]],
+  ["Здоровье и спорт", ["health", "hospital", "bandage", "heart", "dumbbell", "baby"]],
+  ["Досуг и учеба", ["film", "music", "headphones", "game", "dice", "drama", "ticket", "camera", "palette", "book", "notebook", "study", "trees", "flower"]],
 ];
-const orderedIcons = [
-  ...preferredIcons.filter((key) => iconMap[key]),
-  ...iconChoices.filter((key) => !preferredIcons.includes(key)),
-];
-
-interface ItemEditorProps {
-  item: FinanceItem;
-  balance: number;
-  onSave: (item: FinanceItem, desiredBalance?: number) => void;
-  onDelete: () => void;
-  onCancel: () => void;
+function iconGroups(kind: ItemKind): Array<[string, string[]]> {
+  const used = new Set(ICON_GROUPS.flatMap(([, keys]) => keys));
+  const groups = ICON_GROUPS.map(([title, keys]): [string, string[]] => [
+    title,
+    keys.filter((key) => iconMap[key]),
+  ]);
+  groups.push([
+    "Разное",
+    Object.keys(iconMap).filter((key) => !used.has(key)),
+  ]);
+  // У расходов деньги в конце: сверху то, на что чаще тратят.
+  return kind === "expense" ? [...groups.slice(1), groups[0]] : groups;
 }
 
-function parseAmount(value: string, allowNegative: boolean): number | null {
-  const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
-  if (!normalized) return 0;
-  const pattern = allowNegative ? /^-?\d+(\.\d{1,2})?$/ : /^\d+(\.\d{1,2})?$/;
-  if (!pattern.test(normalized)) return null;
+const groupDigits = (value: string) =>
+  value.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+// Сумма в поле: группы по три цифры, копейки после запятой,
+// минус только у баланса счета (кредитки и долги).
+function formatAmount(text: string, allowNegative: boolean): string {
+  const negative = allowNegative && /^\s*[-−]/.test(text);
+  const [whole, ...rest] = text.replace(/[^\d,.]/g, "").replace(".", ",").split(",");
+  const digits = whole.replace(/^0+(?=\d)/, "").slice(0, 11);
+  const cents = rest.length ? "," + rest.join("").slice(0, 2) : "";
+  return (negative ? "−" : "") + groupDigits(digits) + (digits || !cents ? "" : "0") + cents;
+}
+function parseAmount(text: string): number | null {
+  const normalized = text.replace(/\s/g, "").replace("−", "-").replace(",", ".");
+  if (!normalized || normalized === "-") return 0;
+  if (!/^-?\d+(\.\d{0,2})?$/.test(normalized)) return null;
   const amount = Math.round(Number(normalized) * 100);
   return Number.isSafeInteger(amount) && Math.abs(amount) <= 99999999999
     ? amount
     : null;
 }
+const amountText = (kopeks: number, allowNegative: boolean) =>
+  kopeks
+    ? formatAmount(
+        (kopeks < 0 ? "-" : "") +
+          (Math.abs(kopeks) / 100).toFixed(kopeks % 100 ? 2 : 0).replace(".", ","),
+        allowNegative,
+      )
+    : "";
+
+interface ItemEditorProps {
+  item: FinanceItem;
+  balance: number;
+  isNew: boolean;
+  onSave: (item: FinanceItem, desiredBalance?: number) => void;
+  onDelete: () => void;
+  onCancel: () => void;
+}
 
 export default function ItemEditor({
   item,
   balance,
+  isNew,
   onSave,
   onDelete,
   onCancel,
 }: ItemEditorProps) {
+  const isAccount = item.kind === "account";
   const [name, setName] = useState(item.name);
   const [icon, setIcon] = useState(item.icon);
+  const [color, setColor] = useState(item.color || "s1");
   const [amount, setAmount] = useState(
-    ((item.kind === "account" ? balance : item.budget) / 100).toString(),
+    amountText(isAccount ? balance : item.budget, isAccount),
   );
   const [included, setIncluded] = useState(item.included);
-  const [goal, setGoal] = useState(item.goal);
-  const [iconPicker, setIconPicker] = useState(false);
-  const [iconPage, setIconPage] = useState(0);
-  const [currencyOpen, setCurrencyOpen] = useState(false);
+  const [picker, setPicker] = useState(false);
   const [error, setError] = useState("");
-  const swipeStart = useRef(0);
-  const selectedIcon = iconMap[icon] || iconMap.money;
-  const SelectedIcon = selectedIcon;
-  const pageCount = Math.ceil(orderedIcons.length / 32);
-  const pageIcons = orderedIcons.slice(iconPage * 32, (iconPage + 1) * 32);
-  const isAccount = item.kind === "account";
-  const isIncome = item.kind === "income";
-  const heading = isAccount
-    ? "Измените параметры счета"
-    : isIncome
-      ? "Откуда вы получаете деньги?"
-      : "На что вы тратите деньги?";
+  const SelectedIcon = iconMap[icon] || iconMap.money;
+  const kind = item.kind;
+  const vars = {
+    "--ic": isAccount ? "var(--account)" : colorCss(color),
+  } as CSSProperties;
 
-  useEffect(() => {
-    function handleKey(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (iconPicker) setIconPicker(false);
-      else if (currencyOpen) setCurrencyOpen(false);
-      else onCancel();
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [iconPicker, currencyOpen, onCancel]);
-
-  function save(event: React.FormEvent<HTMLFormElement>) {
+  function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) {
       setError("Введите название");
       return;
     }
-    const parsedAmount = parseAmount(amount, isAccount);
-    if (parsedAmount === null) {
-      setError(
-        isAccount
-          ? "Введите корректный баланс с точностью до копеек"
-          : "Введите сумму от 0 до 999 999 999,99 ₽",
-      );
+    const parsed = parseAmount(amount);
+    if (parsed === null || (!isAccount && parsed < 0)) {
+      setError("Введите сумму до 999 999 999,99 ₽");
       return;
     }
     onSave(
@@ -123,76 +140,37 @@ export default function ItemEditor({
         ...item,
         name: name.trim(),
         icon,
+        color: isAccount ? item.color : color,
         included,
-        goal,
-        budget: isAccount ? item.budget : parsedAmount,
+        budget: isAccount ? item.budget : parsed,
       },
-      isAccount ? parsedAmount : undefined,
+      isAccount ? parsed : undefined,
     );
   }
 
   return (
-    <div className={`item-editor kind-${item.kind}`}>
+    <div className={`item-editor kind-${kind}`} style={vars}>
       <form className="item-editor-form" onSubmit={save} noValidate>
-        <header className="editor-toolbar">
-          <button
-            type="button"
-            className="editor-control"
-            aria-label="Отменить редактирование"
-            onClick={onCancel}
-          >
-            <X />
-          </button>
-          <button
-            type="submit"
-            className="editor-control"
-            aria-label="Сохранить изменения"
-          >
-            <Check />
-          </button>
-        </header>
-        <section className="editor-intro">
-          <h1>{heading}</h1>
-          <button
-            type="button"
-            className="editor-icon"
-            aria-label="Выбрать иконку"
-            onClick={() => setIconPicker(true)}
-          >
-            {icon ? <SelectedIcon strokeWidth={1.1} /> : <span>Иконка</span>}
-          </button>
-        </section>
-        {!isAccount && !isIncome && (
-          <div
-            className="editor-tabs"
-            role="tablist"
-            aria-label="Тип категории"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!goal}
-              className={!goal ? "selected" : ""}
-              onClick={() => setGoal(false)}
-            >
-              Категория расхода
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={goal}
-              className={goal ? "selected" : ""}
-              onClick={() => setGoal(true)}
-            >
-              Цель
-            </button>
-          </div>
-        )}
-        <div className="editor-fields">
-          <label className="editor-line editor-name-line">
-            <span className="editor-visually-hidden">Название</span>
+        <h1 className="item-editor-title">
+          {isNew ? NEW_TITLE[kind] : `Изменить ${KIND_NAME[kind]}`}
+        </h1>
+        <button
+          type="button"
+          className="item-editor-icon"
+          aria-label="Выбрать иконку"
+          onClick={() => setPicker(true)}
+        >
+          <span>
+            <SelectedIcon aria-hidden="true" />
+          </span>
+          <i aria-hidden="true">
+            <Pencil />
+          </i>
+        </button>
+        <div className="item-editor-fields">
+          <label className="item-editor-card">
+            <small>Название</small>
             <input
-              aria-label="Название"
               value={name}
               maxLength={60}
               placeholder="Введите название"
@@ -202,178 +180,125 @@ export default function ItemEditor({
                 setError("");
               }}
             />
-            {!isAccount && (
-              <button
-                type="button"
-                className="editor-currency"
-                aria-label="Выбрать валюту"
-                onClick={() => setCurrencyOpen(true)}
-              >
-                ₽
-              </button>
-            )}
           </label>
-          <label className="editor-line editor-amount-line">
-            <span className="editor-visually-hidden">
-              {isAccount
-                ? "Баланс счета"
-                : goal
-                  ? "Сумма цели"
-                  : "Планируемая сумма"}
+          <label className="item-editor-card">
+            <small>{AMOUNT_LABEL[kind]}</small>
+            <span className="item-editor-amount">
+              <input
+                inputMode={isAccount ? "text" : "decimal"}
+                value={amount}
+                placeholder="0"
+                autoComplete="off"
+                onChange={(event) => {
+                  setAmount(formatAmount(event.target.value, isAccount));
+                  setError("");
+                }}
+              />
+              <em>₽</em>
             </span>
-            <input
-              aria-label={
-                isAccount
-                  ? "Баланс счета"
-                  : goal
-                    ? "Сумма цели"
-                    : "Планируемая сумма"
-              }
-              inputMode={isAccount ? "text" : "decimal"}
-              value={amount === "0" && !isAccount ? "" : amount}
-              placeholder={
-                isAccount
-                  ? "Баланс"
-                  : goal
-                    ? "Планирую накопить"
-                    : isIncome
-                      ? "Планирую получать"
-                      : "Планирую тратить"
-              }
-              onChange={(event) => {
-                setAmount(event.target.value);
-                setError("");
-              }}
-            />
-            {!isAccount && (
-              <span className="editor-period">
-                {goal ? "всего" : "в месяц"}
-              </span>
-            )}
           </label>
-          {isAccount && (
+          {isAccount ? (
             <button
               type="button"
-              className="editor-line editor-include"
+              className="item-editor-card item-editor-toggle"
               role="switch"
               aria-checked={included}
               onClick={() => setIncluded(!included)}
             >
-              <span>Учитывать в общем балансе</span>
+              <span>
+                <b>Учитывать в общем балансе</b>
+                <small>Выключите для займов и долгов</small>
+              </span>
               <span
-                className={`editor-switch ${included ? "is-on" : ""}`}
+                className={`item-editor-switch ${included ? "is-on" : ""}`}
                 aria-hidden="true"
               >
                 <i />
               </span>
             </button>
-          )}
-        </div>
-        {error && (
-          <p className="editor-error" role="alert">
-            {error}
-          </p>
-        )}
-        {item.name && (
-          <button className="editor-delete" type="button" onClick={onDelete}>
-            Удалить
-          </button>
-        )}
-      </form>
-      {iconPicker && (
-        <section
-          className="icon-picker"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Выберите иконку"
-        >
-          <div
-            className="icon-picker-panel"
-            onTouchStart={(event) => {
-              swipeStart.current = event.touches[0].clientX;
-            }}
-            onTouchEnd={(event) => {
-              const delta =
-                event.changedTouches[0].clientX - swipeStart.current;
-              if (Math.abs(delta) > 45)
-                setIconPage((current) =>
-                  Math.max(
-                    0,
-                    Math.min(pageCount - 1, current + (delta < 0 ? 1 : -1)),
-                  ),
-                );
-            }}
-          >
-            <div className="icon-picker-grid">
-              {pageIcons.map((key) => {
-                const ChoiceIcon = iconMap[key];
-                return (
+          ) : (
+            <div className="item-editor-card item-editor-colors">
+              <small id="item-color-label">Цвет</small>
+              <div
+                className="item-editor-swatches"
+                role="radiogroup"
+                aria-labelledby="item-color-label"
+              >
+                {CATEGORY_COLORS.map((choice) => (
                   <button
                     type="button"
-                    key={key}
-                    className={key === icon ? "is-selected" : ""}
-                    aria-label={`Иконка ${key}`}
-                    aria-pressed={key === icon}
-                    onClick={() => {
-                      setIcon(key);
-                      setIconPicker(false);
-                    }}
+                    key={choice}
+                    role="radio"
+                    aria-checked={choice === color}
+                    aria-label={COLOR_NAMES[choice] || choice}
+                    className={choice === color ? "is-on" : ""}
+                    style={{ "--sw": colorCss(choice) } as CSSProperties}
+                    onClick={() => setColor(choice)}
                   >
-                    <span>
-                      <ChoiceIcon strokeWidth={1} />
-                    </span>
+                    {choice === color && <Check aria-hidden="true" />}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-            <div className="icon-picker-dots" aria-label="Страницы иконок">
-              {Array.from({ length: pageCount }, (_, index) => (
-                <button
-                  type="button"
-                  key={index}
-                  className={index === iconPage ? "active" : ""}
-                  aria-label={`Страница иконок ${index + 1}`}
-                  aria-current={index === iconPage ? "page" : undefined}
-                  onClick={() => setIconPage(index)}
-                >
-                  <i />
-                </button>
-              ))}
-            </div>
+          )}
+        </div>
+        <footer className="item-editor-actions">
+          {error && (
+            <p className="item-editor-error" role="alert">
+              {error}
+            </p>
+          )}
+          {!isNew && (
             <button
               type="button"
-              className="icon-picker-cancel"
-              onClick={() => setIconPicker(false)}
+              className="item-editor-delete"
+              onClick={onDelete}
             >
-              Отмена
+              Удалить {KIND_NAME[kind]}
             </button>
-          </div>
-        </section>
-      )}
-      {currencyOpen && (
-        <div
-          className="editor-currency-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Валюта категории"
-          onClick={() => setCurrencyOpen(false)}
+          )}
+          <button type="button" className="item-editor-cancel" onClick={onCancel}>
+            Отмена
+          </button>
+          <button type="submit" className="item-editor-save">
+            {isNew ? "Добавить" : "Сохранить"}
+          </button>
+        </footer>
+      </form>
+      {picker && (
+        <BottomSheet
+          title="Выберите иконку"
+          className="icon-sheet"
+          onClose={() => setPicker(false)}
         >
-          <div
-            className="editor-currency-dialog"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2>Валюта категории</h2>
-            <button type="button" onClick={() => setCurrencyOpen(false)}>
-              Российский рубль{" "}
-              <span>
-                ₽ <Check size={18} />
-              </span>
-            </button>
-            <button type="button" onClick={() => setCurrencyOpen(false)}>
-              Отмена
-            </button>
+          <div className="icon-sheet-body" data-scroll>
+            {iconGroups(kind).map(([title, keys]) => (
+              <section key={title}>
+                <h3>{title}</h3>
+                <div className="icon-sheet-grid">
+                  {keys.map((key) => {
+                    const Choice = iconMap[key];
+                    return (
+                      <button
+                        type="button"
+                        key={key}
+                        aria-label={`Иконка ${key}`}
+                        aria-pressed={key === icon}
+                        className={key === icon ? "is-on" : ""}
+                        onClick={() => {
+                          setIcon(key);
+                          setPicker(false);
+                        }}
+                      >
+                        <Choice aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
-        </div>
+        </BottomSheet>
       )}
     </div>
   );

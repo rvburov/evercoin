@@ -217,6 +217,7 @@ export default function App() {
       key={editingEntryId || "new-operation"}
       state={state}
       initialDraft={operation}
+      entryId={editingEntryId}
       onSave={saveOperation}
       onClose={() => setOperation(null)}
     />
@@ -225,6 +226,7 @@ export default function App() {
       key={editor.id}
       item={editor}
       balance={accountBalance(editor, state.entries)}
+      isNew={!state.items.some((item) => item.id === editor.id)}
       onSave={saveItem}
       onDelete={() => deleteItem(editor)}
       onCancel={() => setEditor(null)}
@@ -317,16 +319,16 @@ export default function App() {
             <h2>Как записать операцию</h2>
             <p>
               Зажмите источник дохода и перенесите на счет. Чтобы записать
-              расход, перенесите счет на категорию. Введите сумму и подтвердите
-              галочкой.
+              расход, перенесите счет на расход. Наберите сумму и нажмите
+              «Добавить».
             </p>
             <button className="full-button" onClick={() => openOperation()}>
               Добавить операцию
             </button>
-            <h2>Как изменить счета и категории</h2>
+            <h2>Как изменить доходы, счета и расходы</h2>
             <p>
               В настройках выберите «Изменить главный экран» и нажмите
-              карандаш у категории или счета. Доходы и счета листаются
+              карандаш у дохода, счета или расхода. Доходы и счета листаются
               смахиванием влево и вправо, категории расходов прокручиваются
               вниз.
             </p>

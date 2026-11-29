@@ -1,4 +1,4 @@
-import { dateLabel, monthLabel, today } from "./data";
+import { dateLabel, isValidDate, monthLabel, today } from "./data";
 
 // Период плашки на главной и в ленте: шаг листания и опорная дата
 // либо свой отрезок из календаря. Один период на все экраны.
@@ -163,4 +163,22 @@ export function prorate(
     total += (monthly * (daysBetween(from, to) + 1)) / daysIn(month);
   }
   return Math.round(total / 100) * 100;
+}
+
+// Поле даты по шаблону дд.мм.гггг: окно «Период» и дата операции.
+export const DATE_TEMPLATE = "дд.мм.гггг";
+export const dots = (date: string) =>
+  `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`;
+export function parseDots(text: string): string | null {
+  const match = text.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (!match) return null;
+  const value = `${match[3]}-${match[2]}-${match[1]}`;
+  return isValidDate(value) ? value : null;
+}
+// Цифры сами разбиваются точками: 10112026 → 10.11.2026.
+export function maskDate(text: string): string {
+  const digits = text.replace(/\D/g, "").slice(0, 8);
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)]
+    .filter(Boolean)
+    .join(".");
 }

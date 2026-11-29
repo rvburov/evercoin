@@ -1,368 +1,305 @@
-/* Редактор счета, дохода и категории. Фон — по виду элемента. Текст, линии
-   и переключатели берутся из --editor-fg: на желтом фоне счета текст темный,
-   на синем и зеленом — белый. */
+/* Карточка дохода, счета и расхода: экран в цвете вида. */
 .item-editor {
-  --editor-bg: var(--account);
-  --editor-fg: var(--fg);
+  --kc: var(--accent);
+  --kfg: var(--accent-fg);
+  --kink: var(--accent-ink);
+  --card: color-mix(in srgb, var(--accent-fg) 14%, transparent);
+  --soft: color-mix(in srgb, var(--kfg) 72%, transparent);
   min-height: 100dvh;
-  background: var(--editor-bg);
-  color: var(--editor-fg);
-  font-family: var(--font-body);
-  font-weight: 400;
-}
-.item-editor.kind-expense {
-  --editor-bg: var(--accent);
-  --editor-fg: #fff;
+  background: var(--kc);
+  color: var(--kfg);
 }
 .item-editor.kind-income {
-  --editor-bg: var(--income);
-  --editor-fg: #fff;
+  --kc: var(--income);
+  --kink: var(--income-ink);
+}
+.item-editor.kind-account {
+  --kc: var(--account);
+  --kfg: var(--fg);
+  --kink: var(--fg);
+  --card: color-mix(in srgb, var(--surface) 42%, transparent);
 }
 .item-editor-form {
   min-height: 100dvh;
-}
-.editor-toolbar {
-  height: calc(64px + env(safe-area-inset-top));
-  padding: calc(12px + env(safe-area-inset-top)) 12px 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-}
-.editor-control {
-  background: none;
-  border: 0;
-  color: inherit;
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-}
-.editor-control svg {
-  width: 29px;
-  height: 29px;
-  stroke-width: 1.5;
-}
-.editor-intro {
-  padding: min(12vh, 112px) 16px 30px;
-  text-align: center;
-}
-.editor-intro h1 {
-  font-family: var(--font-display);
-  font-size: clamp(var(--fs-xl), 5.2vw, var(--fs-2xl));
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  margin: 0 0 41px;
-  line-height: 1.3;
-}
-.editor-icon {
-  border: 1px solid color-mix(in srgb, var(--editor-fg) 30%, transparent);
-  background: transparent;
-  color: inherit;
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  display: inline-grid;
-  place-items: center;
-  padding: 0;
-  font: inherit;
-  font-size: var(--fs-xs);
-}
-.editor-icon svg {
-  width: 30px;
-  height: 30px;
-  stroke-width: 1.4;
-}
-.editor-tabs {
-  display: flex;
-  border-bottom: 1px solid color-mix(in srgb, var(--editor-fg) 38%, transparent);
-  margin-top: 12px;
-}
-.editor-tabs button {
-  min-height: 44px;
-  width: 50%;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: color-mix(in srgb, var(--editor-fg) 62%, transparent);
-  font: inherit;
-  font-size: var(--fs-md);
-  padding: 10px 5px;
-}
-.editor-tabs button.selected {
-  color: var(--editor-fg);
-  border-bottom-color: var(--editor-fg);
-  font-weight: 600;
-}
-.editor-fields {
-  border-top: 1px solid color-mix(in srgb, var(--editor-fg) 40%, transparent);
-}
-.kind-expense .editor-fields {
-  border-top: 0;
-}
-.editor-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 14px 0 20px;
-  border: 0;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--editor-fg) 40%, transparent);
-  margin: 0;
-  background: none;
-  width: 100%;
-  color: inherit;
-  font: inherit;
-}
-.editor-line input {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--fs-lg);
-  width: 100%;
-  min-width: 0;
-  padding: 11px 0;
-  outline-offset: 0;
-}
-.editor-line input::placeholder {
-  color: color-mix(in srgb, var(--editor-fg) 60%, transparent);
-  opacity: 1;
-}
-.editor-period {
-  color: color-mix(in srgb, var(--editor-fg) 72%, transparent);
-  font-size: var(--fs-md);
-  white-space: nowrap;
-}
-.editor-currency {
-  width: 36px;
-  height: 36px;
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--editor-fg) 30%, transparent);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--editor-fg);
-  font: inherit;
-  font-size: var(--fs-xl);
-  line-height: 1;
-  margin-right: -5px;
-}
-.editor-include {
-  justify-content: space-between;
-  text-align: left;
-  padding-block: 6px;
-  font-size: var(--fs-lg);
-}
-.editor-switch {
-  width: 49px;
-  height: 30px;
-  border-radius: 18px;
-  padding: 3px;
-  display: flex;
-  background: color-mix(in srgb, var(--editor-fg) 30%, transparent);
-  flex-shrink: 0;
-}
-.editor-switch i {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: block;
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-}
-.editor-switch.is-on {
-  justify-content: flex-end;
-  background: var(--editor-fg);
-}
-.editor-delete {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  display: block;
-  min-height: 44px;
-  width: 100%;
-  font: inherit;
-  font-size: var(--fs-lg);
-  margin-top: 20px;
-}
-.editor-error {
-  color: var(--editor-fg);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  padding: 12px 20px 0;
-  margin: 0;
-}
-.editor-visually-hidden {
-  position: absolute;
-  clip: rect(0, 0, 0, 0);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.item-editor button:focus-visible,
-.item-editor input:focus-visible {
-  outline: 2px solid var(--editor-fg);
-  outline-offset: 3px;
-}
-.icon-picker {
-  position: fixed;
-  z-index: 90;
-  inset: 0;
-  width: 100%;
-  max-width: 480px;
-  margin: 0 auto;
-  background: rgba(16, 21, 17, 0.2);
-  padding-top: calc(40px + env(safe-area-inset-top));
-}
-.icon-picker-panel {
-  height: 100%;
-  background: var(--editor-bg);
-  border-radius: 12px 12px 0 0;
-  padding: 10px 0 max(18px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
+  padding-top: calc(32px + env(safe-area-inset-top, 0px));
 }
-.icon-picker-grid {
-  flex: 1;
-  min-height: 0;
+.item-editor-title {
+  margin: 0 24px 24px;
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+}
+.item-editor-icon {
+  position: relative;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  margin: 0 auto 28px;
+  display: block;
+}
+/* Кольцо вокруг значка белое на всех трех фонах. */
+.item-editor-icon > span {
+  width: 100%;
+  height: 100%;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(8, minmax(0, 1fr));
+  place-items: center;
+  border-radius: 50%;
+  background: var(--ic);
+  color: var(--accent-fg);
+  box-shadow: 0 0 0 4px var(--accent-fg);
 }
-.icon-picker-grid button {
-  border: 0;
-  background: transparent;
-  color: var(--editor-fg);
-  min-height: 40px;
+.item-editor-icon > span svg {
+  width: 46px;
+  height: 46px;
+  stroke-width: 1.3;
+}
+.item-editor-icon > i {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 25%, transparent);
+}
+.item-editor-icon > i svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+.item-editor-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px;
+}
+.item-editor-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  text-align: left;
+  color: var(--kfg);
+}
+.item-editor-card > small {
+  font-size: var(--fs-xs);
+  color: var(--soft);
+}
+.item-editor-card input {
+  width: 100%;
   min-width: 0;
   padding: 0;
-  display: grid;
-  place-items: center;
-}
-.icon-picker-grid button > span {
-  width: 43px;
-  height: 43px;
-  background: color-mix(in srgb, var(--editor-fg) 14%, transparent);
-  border: 1px solid transparent;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-}
-.icon-picker-grid button.is-selected > span {
-  border-color: var(--editor-fg);
-}
-.icon-picker-grid svg {
-  width: 28px;
-  height: 28px;
-  stroke-width: 1.4;
-}
-.icon-picker-dots {
-  display: flex;
-  justify-content: center;
-  margin-top: 4px;
-}
-.icon-picker-dots button {
   border: 0;
+  outline: 0;
   background: transparent;
-  width: 22px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-}
-.icon-picker-dots i {
-  display: block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--editor-fg) 30%, transparent);
-}
-.icon-picker-dots .active i {
-  background: var(--editor-fg);
-}
-.icon-picker-cancel {
-  background: transparent;
-  border: 0;
-  color: var(--editor-fg);
-  min-height: 47px;
-  font: inherit;
   font-size: var(--fs-lg);
-  font-weight: 600;
-  margin-top: 5px;
+  font-weight: 500;
+  color: var(--kfg);
 }
-.editor-currency-overlay {
-  position: fixed;
-  z-index: 100;
-  inset: 0;
-  background: var(--overlay);
+.item-editor-card input::placeholder {
+  color: color-mix(in srgb, var(--kfg) 55%, transparent);
+  opacity: 1;
+}
+.item-editor-card:focus-within {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--kfg) 60%, transparent);
+}
+.item-editor-amount {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
 }
-.editor-currency-dialog {
-  background: var(--surface);
-  color: var(--fg-2);
-  padding: 20px;
-  width: min(100%, 480px);
-  border-radius: 14px 14px 0 0;
-}
-.editor-currency-dialog h2 {
+.item-editor-amount > input {
+  flex: 1;
   font-family: var(--font-display);
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  color: var(--fg);
-  text-align: center;
-  margin: 0 0 15px;
+  font-size: var(--fs-xl);
 }
-.editor-currency-dialog button {
-  color: var(--accent-ink);
-  display: flex;
+.item-editor-amount > em {
+  font-style: normal;
+  font-size: var(--fs-lg);
+  color: var(--soft);
+}
+.item-editor-toggle {
+  flex-direction: row;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--line);
-  min-height: 47px;
-  width: 100%;
-  font: inherit;
-  font-size: var(--fs-lg);
-  padding: 10px 0;
-}
-.editor-currency-dialog button span {
-  display: inline-flex;
-  align-items: center;
   gap: 12px;
 }
-.editor-currency-dialog button:last-child {
-  justify-content: center;
+.item-editor-toggle > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-@media (max-height: 700px) {
-  .editor-toolbar {
-    height: calc(52px + env(safe-area-inset-top));
-  }
-  .editor-intro {
-    padding-top: 8vh;
-    padding-bottom: 22px;
-  }
-  .editor-intro h1 {
-    margin-bottom: 27px;
-    font-size: var(--fs-xl);
-  }
-  .editor-icon {
-    width: 56px;
-    height: 56px;
-  }
-  .icon-picker {
-    padding-top: calc(24px + env(safe-area-inset-top));
-  }
-  .icon-picker-grid button > span {
-    width: 35px;
-    height: 35px;
-  }
-  .icon-picker-grid svg {
-    width: 25px;
-    height: 25px;
-  }
+.item-editor-toggle b {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.item-editor-toggle small {
+  font-size: var(--fs-xs);
+  color: var(--soft);
+}
+.item-editor-switch {
+  flex: none;
+  width: 46px;
+  height: 28px;
+  display: flex;
+  padding: 3px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--kfg) 25%, transparent);
+}
+.item-editor-switch > i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 28%, transparent);
+}
+.item-editor-switch.is-on {
+  justify-content: flex-end;
+  background: var(--fg);
+}
+.item-editor-colors {
+  gap: 10px;
+  padding-bottom: 14px;
+}
+/* Десять цветов в ряд; белая обводка видна на любом фоне. */
+.item-editor-swatches {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+.item-editor-swatches > button {
+  width: 100%;
+  max-width: 32px;
+  aspect-ratio: 1;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sw);
+  color: var(--accent-fg);
+  box-shadow: 0 0 0 1.5px var(--accent-fg);
+}
+.item-editor-swatches > button.is-on {
+  box-shadow:
+    0 0 0 1.5px var(--accent-fg),
+    inset 0 0 0 2px var(--sw),
+    inset 0 0 0 4px var(--surface);
+}
+.item-editor-swatches svg {
+  width: 55%;
+  height: 55%;
+  stroke-width: 2.4;
+}
+/* Две равные кнопки внизу; на низком экране остаются видны. */
+.item-editor-actions {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 24px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: var(--kc);
+}
+.item-editor-actions > button {
+  height: 52px;
+  border-radius: 14px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.item-editor-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  color: var(--bad-ink);
+}
+.item-editor-actions > .item-editor-delete {
+  grid-column: 1 / -1;
+  height: 44px;
+  background: transparent;
+  color: var(--kfg);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.item-editor-cancel {
+  background: var(--card);
+  color: var(--kfg);
+}
+.item-editor-save {
+  background: var(--surface);
+  color: var(--kink);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+/* Окно выбора иконки: в цвете карточки, иконки по группам. */
+.period-sheet.icon-sheet {
+  height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 0 0;
+  background: var(--kc);
+  color: var(--kfg);
+}
+.icon-sheet .period-sheet-grip {
+  flex: none;
+  background: color-mix(in srgb, var(--kfg) 45%, transparent);
+}
+.icon-sheet .period-sheet-title {
+  flex: none;
+  margin: 0 16px 2px;
+  text-align: center;
+  color: var(--kfg);
+}
+.icon-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.icon-sheet-body h3 {
+  margin: 14px 0 8px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--soft);
+}
+.icon-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px 8px;
+}
+.icon-sheet-grid > button {
+  width: 100%;
+  max-width: 48px;
+  aspect-ratio: 1;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--kfg);
+}
+/* Выбранная иконка того же цвета, что остальные: только белое кольцо. */
+.icon-sheet-grid > button.is-on {
+  box-shadow: 0 0 0 3px var(--accent-fg);
+}
+.icon-sheet-grid svg {
+  width: 54%;
+  height: 54%;
+  stroke-width: 1.5;
 }
