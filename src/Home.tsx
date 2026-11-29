@@ -224,7 +224,7 @@ export default function Home({
           income={summary.income}
           expense={summary.expense}
           onStep={() => setSheet("step")}
-          onSum={(kind) => onStats(kind === "total" ? "both" : kind)}
+          onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}
         />
       )}
       <section

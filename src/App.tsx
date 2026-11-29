@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
+import Stats from "./Stats";
 import Settings from "./Settings";
 import Profile from "./Profile";
 import Assistant from "./Assistant";
 import ItemEditor from "./ItemEditor";
-import Calendar from "./Calendar";
 import OperationComposer from "./OperationComposer";
 import {
   accountBalance,
@@ -46,7 +46,6 @@ export default function App() {
   const [editor, setEditor] = useState<FinanceItem | null>(null);
   const [operation, setOperation] = useState<OperationDraft | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
-  const [calendar, setCalendar] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<FinanceItem | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [toast, setToast] = useState("");
@@ -64,8 +63,7 @@ export default function App() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (calendar) setCalendar(false);
-      else if (pendingDelete) setPendingDelete(null);
+      if (pendingDelete) setPendingDelete(null);
       else if (resetConfirm) setResetConfirm(false);
       else if (operation) setOperation(null);
       else if (editor) setEditor(null);
@@ -76,7 +74,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [calendar, pendingDelete, resetConfirm, operation, editor]);
+  }, [pendingDelete, resetConfirm, operation, editor]);
 
   function updateState(next: FinanceState) {
     setState(next);
@@ -87,7 +85,7 @@ export default function App() {
     setScreen(next);
     window.scrollTo({ top: 0 });
   }
-  // Лента — операции по дням, Статистика — графики и отчеты.
+  // Лента — операции по дням, Статистика — категории, график и таблица.
   function openFeed(id?: string) {
     setFilterId(id || null);
     setReport(undefined);
@@ -249,33 +247,30 @@ export default function App() {
           notify={notify}
         />
       )}
-      {(screen === "feed" || screen === "stats") && (
+      {screen === "stats" && (
+        <Stats
+          key={report || "default"}
+          state={state}
+          span={span}
+          onSpan={setSpan}
+          initialKind={report || "expense"}
+        />
+      )}
+      {screen === "feed" && (
         <Feed
           /* Лента не пересоздается при смене фильтра: панель поиска
              остается открытой, шаг листания и свой период сохраняются. */
-          key={
-            screen === "stats"
-              ? `stats-${filterId || "all"}-${report || "default"}`
-              : "feed"
-          }
-          view={screen === "stats" ? "stats" : "feed"}
           state={state}
           span={span}
           filterId={filterId}
-          initialReport={report}
-          onFilter={(id) => {
-            setFilterId(id);
-            setReport(undefined);
-          }}
+          onFilter={setFilterId}
           onSpan={setSpan}
-          onBack={() => navigate("home")}
           onSelectEntry={(entry) =>
             openOperation(
               { ...entry, amount: String(entry.amount / 100) },
               entry.id,
             )
           }
-          onCalendar={() => setCalendar(true)}
         />
       )}
       {screen === "settings" && (
@@ -372,16 +367,6 @@ export default function App() {
           active={navTab}
           onSelect={selectTab}
           onAssistant={() => navigate("assistant")}
-        />
-      )}
-      {calendar && (
-        <Calendar
-          selectedDate={span.custom ? span.custom[0] : span.anchor}
-          onClose={() => setCalendar(false)}
-          onSelect={(date) => {
-            setSpan({ ...span, anchor: date, custom: null });
-            setCalendar(false);
-          }}
         />
       )}
       {pendingDelete && (

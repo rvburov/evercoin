@@ -88,7 +88,8 @@ import {
 } from "lucide-react";
 
 export type ItemKind = "income" | "account" | "expense";
-export type ReportKind = "both" | "expense" | "income" | "balance" | "capital";
+// Что показывает статистика: кольцо и список расходов или доходов.
+export type ReportKind = "expense" | "income";
 export interface FinanceItem {
   id: string;
   kind: ItemKind;
@@ -383,12 +384,14 @@ const expenseItems: Array<[string, string, string, number, number]> = [
   ["tax", "Налоги", "percent", 820, 0],
 ];
 // Палитра цветов категорий. Выбор цвета появится в настройках категории.
+// Голубой sky вместо розового s5: розовый при дальтонизме сливался
+// с изумрудным s3.
 export const CATEGORY_COLORS = [
   "s1",
   "s2",
   "s3",
   "s4",
-  "s5",
+  "sky",
   "s6",
   "s7",
   "s8",
@@ -398,14 +401,184 @@ export const CATEGORY_COLORS = [
 export function colorCss(color?: string): string {
   if (color === "brown") return "var(--warn-ink)";
   if (color === "graphite") return "var(--fg-2)";
+  if (color === "sky") return "var(--sky)";
   return `var(--${color && /^s[1-8]$/.test(color) ? color : "s1"})`;
 }
 // Цвет новой категории: доходы синие, счета желтые, расходы по кругу палитры.
 export function defaultColor(kind: ItemKind, index: number): string {
   if (kind === "income") return "s1";
   if (kind === "account") return "s4";
-  const order = ["s3", "s2", "s7", "s1", "s5", "s6", "s8", "s4", "brown", "graphite"];
+  const order = ["s3", "s2", "s7", "s1", "sky", "s6", "s8", "s4", "brown", "graphite"];
   return order[index % order.length];
+}
+// Цвета демокатегорий: у крупных разные, чтобы соседние доли кольца
+// не сливались; у источников дохода тоже, иначе кольцо доходов одноцветное.
+const demoColors: Record<string, string> = {
+  programs: "s7",
+  // Красный в кольце путается с перерасходом.
+  polina: "s4",
+  credit: "brown",
+  bonus: "s3",
+  freelance: "s4",
+  "loan-income": "s2",
+};
+// Сколько раз за месяц бывает трата и в какие числа, если они постоянные.
+const demoHabits: Record<string, { times: number; days?: number[] }> = {
+  food: { times: 9 },
+  cafe: { times: 12 },
+  connection: { times: 1, days: [3] },
+  home: { times: 1, days: [10] },
+  fuel: { times: 3, days: [4, 12, 19] },
+  service: { times: 1 },
+  transport: { times: 5 },
+  fun: { times: 3 },
+  travel: { times: 2 },
+  study: { times: 1 },
+  programs: { times: 3, days: [2, 9, 17] },
+  household: { times: 3 },
+  tech: { times: 1 },
+  clothes: { times: 2 },
+  health: { times: 2 },
+  cat: { times: 2 },
+  polina: { times: 3, days: [1, 8, 15] },
+  mom: { times: 1 },
+  dad: { times: 1 },
+  gifts: { times: 1 },
+  credit: { times: 1, days: [20] },
+  tax: { times: 1 },
+};
+// Январь–октябрь: месяц, расходы, доходы, из них премия и подработка, ₽.
+const demoMonths: Array<[string, number, number, number, number]> = [
+  ["2026-01", 168000, 120000, 0, 0],
+  ["2026-02", 152000, 120000, 0, 0],
+  ["2026-03", 171000, 132000, 12000, 0],
+  ["2026-04", 176000, 125000, 0, 0],
+  ["2026-05", 189000, 128000, 0, 8000],
+  ["2026-06", 194000, 140000, 15000, 0],
+  ["2026-07", 201000, 125000, 0, 6000],
+  ["2026-08", 185000, 130000, 10000, 0],
+  ["2026-09", 198000, 127000, 18000, 0],
+  ["2026-10", 210000, 125000, 20000, 0],
+];
+// Траты, которых в ноябре нет, и крупные покупки отдельных месяцев, ₽.
+const demoRegular: Record<string, number> = { connection: 1920, transport: 2400 };
+const demoExtras: Record<string, Record<string, number>> = {
+  "2026-04": { clothes: 7500 },
+  "2026-07": { travel: 38000 },
+  "2026-09": { clothes: 6200 },
+};
+// Случайность с постоянным зерном: демоданные всегда одинаковые.
+function seeded(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// Демоистория: траты разнесены по дням января–ноября 2026, чтобы
+// статистика по дням, неделям и месяцам выглядела как в жизни.
+// Ноябрь сходится с суммами главной: явные операции 22–25 ноября из ленты,
+// остаток — по 1–21 ноября.
+function demoHistory(explicit: Entry[]): Entry[] {
+  const rand = seeded(20261125);
+  const generated: Entry[] = [];
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const daysIn = (month: string) => {
+    const [year, index] = month.split("-").map(Number);
+    return new Date(Date.UTC(year, index, 0)).getUTCDate();
+  };
+  const push = (
+    sourceId: string,
+    targetId: string,
+    amount: number,
+    date: string,
+  ) =>
+    generated.push({
+      id: `demo-${generated.length + 1}`,
+      sourceId,
+      targetId,
+      amount,
+      date,
+      note: "",
+      tags: [],
+      repeat: null,
+    });
+  // Делит сумму на несколько трат в разрешенные дни; суммы кратны 10 ₽.
+  function spread(total: number, id: string, month: string, allowed: number[]) {
+    const habit = demoHabits[id] || { times: 1 };
+    const fixed = habit.days?.filter((day) => allowed.includes(day)) || [];
+    const pool = allowed.filter((day) => !fixed.includes(day));
+    const count = Math.max(1, Math.min(habit.times, allowed.length));
+    const days = [...fixed];
+    while (days.length < count && pool.length)
+      days.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+    const weights = days.map(() => 0.45 + rand() * 1.1);
+    const sum = weights.reduce((value, weight) => value + weight, 0);
+    let left = total;
+    days.forEach((day, index) => {
+      const part =
+        index === days.length - 1
+          ? left
+          : Math.floor((total * weights[index]) / sum / 1000) * 1000;
+      left -= part;
+      if (part > 0) push("sber", id, part, `${month}-${pad(day)}`);
+    });
+  }
+  // Ноябрьские суммы категорий; порядок — как у операций ленты, затем
+  // остальные категории главной.
+  const expenseIds = new Set(expenseItems.map(([id]) => id));
+  const november = new Map<string, number>();
+  for (const entry of explicit)
+    if (expenseIds.has(entry.targetId)) november.set(entry.targetId, 0);
+  for (const [id, , , amount] of expenseItems)
+    if (amount > 0) november.set(id, amount * 100);
+  const novemberDays = Array.from({ length: 21 }, (_, index) => index + 1).filter(
+    (day) => day !== 6 && day !== 16,
+  );
+  for (const [id, amount] of november) {
+    const done = itemTotal(id, explicit);
+    if (amount - done > 0) spread(amount - done, id, "2026-11", novemberDays);
+  }
+  // Январь–октябрь: доли категорий как в ноябре, с разбросом.
+  for (const [month, expense, income, bonus, freelance] of demoMonths) {
+    const raw = new Map<string, number>();
+    for (const [id, amount] of november)
+      raw.set(id, amount * (0.7 + rand() * 0.6));
+    for (const [id, amount] of Object.entries({
+      ...demoRegular,
+      ...demoExtras[month],
+    }))
+      raw.set(id, (raw.get(id) || 0) + amount * 100);
+    const rawSum = [...raw.values()].reduce((value, amount) => value + amount, 0);
+    const quiet = new Set([
+      2 + Math.floor(rand() * 9),
+      12 + Math.floor(rand() * 8),
+      21 + Math.floor(rand() * 7),
+    ]);
+    const allowed = Array.from({ length: daysIn(month) }, (_, index) => index + 1).filter(
+      (day) => !quiet.has(day),
+    );
+    let assigned = 0;
+    const ids = [...raw.keys()];
+    ids.forEach((id, index) => {
+      const amount =
+        index === ids.length - 1
+          ? expense * 100 - assigned
+          : Math.floor(((raw.get(id) || 0) * expense * 100) / rawSum / 1000) * 1000;
+      assigned += amount;
+      spread(amount, id, month, allowed);
+    });
+    const salary = income - bonus - freelance;
+    const first = Math.round((salary * 0.6) / 100) * 100;
+    push("salary", "sber", first * 100, `${month}-05`);
+    push("salary", "sber", (salary - first) * 100, `${month}-20`);
+    if (bonus) push("bonus", "sber", bonus * 100, `${month}-25`);
+    if (freelance) push("freelance", "sber", freelance * 100, `${month}-14`);
+  }
+  return generated;
 }
 export function createInitialState(): FinanceState {
   const items: FinanceItem[] = [
@@ -418,7 +591,7 @@ export function createInitialState(): FinanceState {
       opening: 0,
       included: true,
       goal: false,
-      color: defaultColor("income", 0),
+      color: demoColors[id] || defaultColor("income", 0),
     })),
     ...accountItems.map(([id, name, icon, balance]) => ({
       id,
@@ -440,7 +613,7 @@ export function createInitialState(): FinanceState {
       opening: 0,
       included: true,
       goal: false,
-      color: defaultColor("expense", index),
+      color: demoColors[id] || defaultColor("expense", index),
     })),
   ];
   const expenseEntry = (
@@ -473,14 +646,6 @@ export function createInitialState(): FinanceState {
     expenseEntry("e10", "credit", 500, "2026-11-22"),
     expenseEntry("e11", "food", 2280, "2026-11-22"),
   ];
-  for (const [id, , , amount] of expenseItems) {
-    const remainder = amount * 100 - itemTotal(id, entries);
-    if (remainder > 0)
-      entries.push({
-        ...expenseEntry(`seed-${id}`, id, remainder / 100, "2026-11-10"),
-        note: "Операции за месяц",
-      });
-  }
   entries.push({
     id: "income1",
     sourceId: "salary",
@@ -501,53 +666,8 @@ export function createInitialState(): FinanceState {
     tags: [],
     repeat: null,
   });
-  // Демонстрационная история дает графикам четыре реальных месячных среза.
-  for (const [month, income, expense, bonus] of [
-    ["2026-08", 130000, 185000, 10000],
-    ["2026-09", 127000, 198000, 18000],
-    ["2026-10", 125000, 210000, 20000],
-  ] as const) {
-    const historicalDate = month + "-15";
-    entries.push({
-      id: "salary-" + month,
-      sourceId: "salary",
-      targetId: "sber",
-      amount: (income - bonus) * 100,
-      date: historicalDate,
-      note: "Демонстрационная история",
-      tags: [],
-      repeat: null,
-    });
-    entries.push({
-      id: "bonus-" + month,
-      sourceId: "bonus",
-      targetId: "sber",
-      amount: bonus * 100,
-      date: historicalDate,
-      note: "Демонстрационная история",
-      tags: [],
-      repeat: null,
-    });
-    let assigned = 0;
-    const activeCategories = expenseItems.filter((item) => item[3] > 0);
-    activeCategories.forEach(([id, , , value], index) => {
-      const amount =
-        index === activeCategories.length - 1
-          ? expense * 100 - assigned
-          : Math.round((expense * value) / 173990) * 100;
-      assigned += amount;
-      entries.push({
-        id: id + "-" + month,
-        sourceId: "sber",
-        targetId: id,
-        amount,
-        date: historicalDate,
-        note: "Демонстрационная история",
-        tags: [],
-        repeat: null,
-      });
-    });
-  }
+  entries.push(...demoHistory(entries));
+  entries.sort((left, right) => left.date.localeCompare(right.date));
   const sber = items.find((item) => item.id === "sber")!;
   sber.opening -= accountBalance({ ...sber, opening: 0 }, entries);
   return {
@@ -571,7 +691,7 @@ export function createInitialState(): FinanceState {
     profileName: "romanburov89@gmail.com",
   };
 }
-const storageKey = "evercoin-screenshot-mockup-v4";
+const storageKey = "evercoin-screenshot-mockup-v5";
 export function loadState(): FinanceState {
   try {
     const value: unknown = JSON.parse(

@@ -31,6 +31,8 @@
   font-family: var(--font-display);
   font-size: var(--fs-lg);
   font-weight: 600;
+  line-height: 36px;
+  text-align: center;
 }
 /* Четыре суммы как строка конца дня в ленте: Баланс | Доход | Расход | Итог.
    На главной это кнопки — они открывают статистику. */

@@ -48,7 +48,7 @@ export function PeriodPlate({
   balance: number;
   income: number;
   expense: number;
-  onStep: () => void;
+  onStep?: () => void;
   onSum?: (kind: SumKind) => void;
 }) {
   const [back, next] = arrowLabels(span);
@@ -64,13 +64,17 @@ export function PeriodPlate({
         <button aria-label={back} onClick={() => onSpan(shiftSpan(span, -1))}>
           <ChevronLeft size={22} />
         </button>
-        <button
-          className="period-plate-title"
-          aria-haspopup="dialog"
-          onClick={onStep}
-        >
-          {spanTitle(span)}
-        </button>
+        {onStep ? (
+          <button
+            className="period-plate-title"
+            aria-haspopup="dialog"
+            onClick={onStep}
+          >
+            {spanTitle(span)}
+          </button>
+        ) : (
+          <strong className="period-plate-title">{spanTitle(span)}</strong>
+        )}
         <button aria-label={next} onClick={() => onSpan(shiftSpan(span, 1))}>
           <ChevronRight size={22} />
         </button>

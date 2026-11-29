@@ -1,0 +1,362 @@
+/* Статистика: плашка периода как на главной и в ленте, шаг Неделя | Месяц |
+   Год, категории кольцом и списком, таблица по частям периода с итогом.
+   Кнопки — с двумя классами в селекторе, чтобы сброс .feed-screen button
+   не перебивал стили. */
+.stats-screen {
+  padding-bottom: calc(var(--nav-space) + 16px);
+}
+.stats-steps {
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.stats-seg {
+  height: 36px;
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.stats-screen .stats-seg > button {
+  flex: 1;
+  min-width: 0;
+  border-radius: 8px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.stats-screen .stats-seg > button.is-on {
+  background: var(--surface);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 16%, transparent);
+}
+/* Заголовок на сером поле: текст по высоте посередине. */
+.stats-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg);
+}
+.stats-h > small {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--fg-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Кольцо: в центре общая сумма расходов или доходов, под ним переключатель. */
+.stats-ring {
+  padding: 14px 16px;
+  background: var(--surface);
+}
+/* Стрелки по бокам кольца листают период; свайп по ряду тоже.
+   pan-y: вертикальная прокрутка остается браузеру, горизонталь — свайпу. */
+.stats-ring-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  touch-action: pan-y;
+}
+.stats-screen .stats-ring-arrow {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--fg-2);
+}
+.stats-ring-chart {
+  position: relative;
+  flex: none;
+  width: 200px;
+  height: 200px;
+}
+.stats-donut {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.stats-donut-empty {
+  stroke: var(--surface-2);
+}
+.stats-ring-center {
+  position: absolute;
+  inset: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+}
+.stats-ring-center > small {
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+  color: var(--fg-2);
+}
+.stats-ring-center > b {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--fg);
+  white-space: nowrap;
+}
+/* Миллион и больше не помещается крупным шрифтом. */
+.stats-ring-center > b.is-long {
+  font-size: var(--fs-lg);
+}
+
+/* Список категорий: круг значка в цвете своей доли кольца. */
+.stats-list {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.stats-cat {
+  --c: 40px;
+  position: relative;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+}
+.stats-cat + .stats-cat::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 68px;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.stats-cat .circle-icon {
+  margin: 0;
+}
+.stats-cat-names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stats-cat-names > strong,
+.stats-cat-names > small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stats-cat-names > strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.stats-cat-names > small,
+.stats-cat-values > small {
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.stats-cat-values {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.stats-cat-values > strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.stats-cat-values > small {
+  white-space: nowrap;
+}
+.stats-empty {
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
+}
+.stats-screen .stats-more {
+  width: 100%;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--accent-ink);
+}
+
+/* График: пара столбиков на часть периода, доход слева, расход справа.
+   Цвета как у сумм в таблице. Текущая часть на сером фоне. */
+.stats-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stats-legend > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.stats-legend > i + i {
+  margin-left: 8px;
+}
+.stats-chart {
+  height: 172px;
+  display: flex;
+  padding: 12px;
+  background: var(--surface);
+}
+.stats-bar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 6px;
+  border-radius: 10px;
+}
+.stats-bar.is-now {
+  background: var(--surface-2);
+}
+.stats-bar-pair {
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.stats-bar-pair > i {
+  width: min(12px, 32%);
+  border-radius: 4px 4px 0 0;
+}
+/* Доход синий, как круги доходов на главной: пара с красным
+   различима и при дальтонизме, в отличие от зеленого с красным. */
+.stats-bar-in {
+  background: var(--income);
+}
+.stats-bar-out {
+  background: var(--expense);
+}
+.stats-bar > small {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--fs-2xs);
+  line-height: 1.2;
+  color: var(--fg-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stats-bar.is-now > small {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* Таблица: части периода по порядку, текущая подсвечена, внизу итог.
+   Названия столбцов стоят на сером поле над таблицей. */
+.stats-table {
+  background: var(--surface);
+}
+.stats-tr {
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 64px 64px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 16px;
+  text-align: right;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.stats-tr + .stats-tr {
+  border-top: 1px solid var(--line);
+}
+.stats-tr > span {
+  white-space: nowrap;
+}
+.stats-tr > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  font-weight: 500;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+.stats-tr.stats-head {
+  min-height: 0;
+  margin: 0;
+  padding: 12px 16px;
+  line-height: 1.35;
+  color: var(--fg);
+}
+.stats-tr.stats-head > span:first-child {
+  font-weight: 600;
+}
+.stats-part {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.stats-part > strong,
+.stats-part > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stats-part > strong {
+  font-weight: 500;
+  line-height: 1.3;
+}
+.stats-part > small {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.stats-screen .stats-in {
+  color: var(--income-ink);
+}
+.stats-tr.is-now {
+  background: var(--accent-soft);
+}
+.stats-none {
+  font-weight: 400;
+  color: var(--fg-3);
+}
+/* Итог белый, как строки; отличается жирной подписью и линией сверху.
+   Длинная подпись на узком экране переносится, а не обрезается. */
+.stats-tr.stats-total {
+  min-height: 52px;
+  border-top: 1px solid var(--line-strong);
+}
+.stats-tr.stats-total > span:first-child {
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+}
