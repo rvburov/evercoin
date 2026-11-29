@@ -21,6 +21,11 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 в `mockup/archive/`. Состояния, до которых администратор сам не дойдет,
 открываются ссылкой `?demo=member|pending|closed|nokey|limit`.
 
+Целевое устройство приложения — `docs/ARCHITECTURE.md`: веб и Electron
+на TypeScript, iOS на Swift, Android на Kotlin, сервер на Node.js
+и PostgreSQL. Все планы — в `docs/ROADMAP.md`: новые пункты добавляем туда,
+выполненные отмечаем.
+
 ## Стек и файлы
 
 - React, TypeScript в строгом режиме, Vite, функциональные компоненты и хуки.

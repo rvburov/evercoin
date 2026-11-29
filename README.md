@@ -9,6 +9,14 @@ Geologica) — из дизайн-системы AI Capper, токены в на�
 Шрифты загружаются с Google Fonts, без интернета макет показывается
 системным шрифтом.
 
+## Документы
+
+- `docs/ARCHITECTURE.md` — устройство приложения: веб и Electron на
+  TypeScript, iOS на Swift, Android на Kotlin, сервер на Node.js и PostgreSQL.
+- `docs/ROADMAP.md` — план работ и решения, которые нужно принять.
+- `mockup/evercoin-mockup.png` — согласованный вид всех экранов,
+  `mockup/archive/` — прежние листы.
+
 ## Запуск
 
 Требуется Node.js 22.12+ или 24 LTS.
