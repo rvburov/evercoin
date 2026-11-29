@@ -9,10 +9,10 @@ import {
   today,
   type FinanceItem,
   type FinanceState,
-  type RepeatRule,
 } from "./data";
 import {
   DATE_TEMPLATE,
+  calCells,
   capital,
   dots,
   maskDate,
@@ -20,6 +20,7 @@ import {
   shiftMonth,
 } from "./period";
 import { BottomSheet } from "./ui";
+import { otherDay } from "./PeriodPlate";
 
 // Окна, которые открываются с экрана операции: счет или расход, дата,
 // заметка, повтор и метки.
@@ -31,7 +32,6 @@ export const dayMonth = (date: string) =>
     month: "long",
     timeZone: "UTC",
   }).format(new Date(date + "T00:00:00Z"));
-const fullDate = (date: string) => `${dayMonth(date)} ${date.slice(0, 4)}`;
 export function plural(count: number, forms: [string, string, string]) {
   const tens = count % 100;
   const ones = count % 10;
@@ -185,6 +185,8 @@ export function DateSheet({
   title,
   value,
   min,
+  caption,
+  hint,
   onPick,
   onClear,
   onClose,
@@ -192,18 +194,17 @@ export function DateSheet({
   title: string;
   value: string;
   min?: string;
+  // Подпись над календарем и подсказка под полем даты.
+  caption?: string;
+  hint?: string;
   onPick: (date: string) => void;
   onClear?: () => void;
   onClose: () => void;
 }) {
   const [month, setMonth] = useState((value || min || today).slice(0, 7));
   const [text, setText] = useState(value ? dots(value) : "");
-  const [year, monthNumber] = month.split("-").map(Number);
-  const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-  const offset = (new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay() + 6) % 7;
-  const cells: ReactNode[] = [];
-  for (let index = 0; index < offset; index++)
-    cells.push(<span key={"empty" + index} className="period-cal-day" />);
+  const { days, lead, trail } = calCells(month);
+  const cells: ReactNode[] = lead.map(otherDay);
   for (let day = 1; day <= days; day++) {
     const date = `${month}-${String(day).padStart(2, "0")}`;
     const on = date === value;
@@ -226,6 +227,7 @@ export function DateSheet({
       </button>,
     );
   }
+  cells.push(...trail.map(otherDay));
   function type(next: string) {
     const masked = maskDate(next);
     setText(masked);
@@ -234,6 +236,7 @@ export function DateSheet({
   }
   return (
     <BottomSheet title={title} className="op-sheet op-date" onClose={onClose}>
+      {caption && <p className="op-date-lead">{caption}</p>}
       <div className="period-cal-nav">
         <button
           type="button"
@@ -279,6 +282,7 @@ export function DateSheet({
           </span>
         </label>
       </div>
+      {hint && <p className="op-date-hint">{hint}</p>}
       {onClear && (
         <button type="button" className="op-text-button" onClick={onClear}>
           Без окончания
@@ -336,197 +340,6 @@ export function NoteSheet({
           Готово
         </button>
       </div>
-    </BottomSheet>
-  );
-}
-
-type RepeatUnit = RepeatRule["unit"];
-type RepeatMode = "none" | RepeatUnit | "custom";
-const UNITS: RepeatUnit[] = ["day", "week", "month", "year"];
-const UNIT_FORMS: Record<RepeatUnit, [string, string, string]> = {
-  day: ["день", "дня", "дней"],
-  week: ["неделя", "недели", "недель"],
-  month: ["месяц", "месяца", "месяцев"],
-  year: ["год", "года", "лет"],
-};
-const EVERY_ONE: Record<RepeatUnit, string> = {
-  day: "Каждый день",
-  week: "Каждую неделю",
-  month: "Каждый месяц",
-  year: "Каждый год",
-};
-const WEEKDAYS_ON = [
-  "по воскресеньям",
-  "по понедельникам",
-  "по вторникам",
-  "по средам",
-  "по четвергам",
-  "по пятницам",
-  "по субботам",
-];
-
-export function repeatLabel(rule: RepeatRule | null): string {
-  if (!rule) return "";
-  if (rule.every === 1) return EVERY_ONE[rule.unit];
-  return `Каждые ${rule.every} ${plural(rule.every, UNIT_FORMS[rule.unit])}`;
-}
-function addRepeat(date: string, unit: RepeatUnit, every: number) {
-  const value = new Date(date + "T00:00:00Z");
-  if (unit === "day") value.setUTCDate(value.getUTCDate() + every);
-  if (unit === "week") value.setUTCDate(value.getUTCDate() + every * 7);
-  if (unit === "month") value.setUTCMonth(value.getUTCMonth() + every);
-  if (unit === "year") value.setUTCFullYear(value.getUTCFullYear() + every);
-  return value.toISOString().slice(0, 10);
-}
-
-// Повтор: готовые варианты от даты операции и свой интервал.
-export function RepeatSheet({
-  date,
-  value,
-  onSave,
-  onClose,
-}: {
-  date: string;
-  value: RepeatRule | null;
-  onSave: (rule: RepeatRule | null) => void;
-  onClose: () => void;
-}) {
-  const [mode, setMode] = useState<RepeatMode>(
-    !value ? "none" : value.every === 1 ? value.unit : "custom",
-  );
-  const [every, setEvery] = useState(value && value.every > 1 ? value.every : 2);
-  const [unit, setUnit] = useState<RepeatUnit>(
-    value && value.every > 1 ? value.unit : "week",
-  );
-  const [until, setUntil] = useState(value?.until || "");
-  const [untilOpen, setUntilOpen] = useState(false);
-  const rule: RepeatRule | null =
-    mode === "none"
-      ? null
-      : mode === "custom"
-        ? { every, unit, until }
-        : { every: 1, unit: mode, until };
-  const day = Number(date.slice(8, 10));
-  const weekday = new Date(date + "T00:00:00Z").getUTCDay();
-  const options: Array<[RepeatMode, string, string]> = [
-    ["none", "Не повторять", ""],
-    ["day", "Каждый день", ""],
-    ["week", "Каждую неделю", WEEKDAYS_ON[weekday]],
-    ["month", "Каждый месяц", `${day}-го числа`],
-    ["year", "Каждый год", dayMonth(date)],
-    [
-      "custom",
-      "Свой интервал",
-      mode === "custom" ? repeatLabel(rule).toLowerCase() : "например, раз в 2 недели",
-    ],
-  ];
-  const tooEarly = !!rule && !!until && until <= date;
-  let summary = "Операция будет записана один раз.";
-  if (rule && tooEarly) summary = "Дата окончания должна быть позже даты операции.";
-  else if (rule) {
-    const next = addRepeat(date, rule.unit, rule.every);
-    summary = `Следующая — ${fullDate(next)}`;
-    if (until) {
-      let count = 0;
-      for (
-        let current = next;
-        current <= until && count < 1000;
-        current = addRepeat(current, rule.unit, rule.every)
-      )
-        count += 1;
-      summary += `, всего ${count} ${plural(count, ["повтор", "повтора", "повторов"])}`;
-    }
-    summary += ".";
-  }
-  if (untilOpen)
-    return (
-      <DateSheet
-        title="Повторять до"
-        value={until}
-        min={addRepeat(date, "day", 1)}
-        onPick={(picked) => {
-          setUntil(picked);
-          setUntilOpen(false);
-        }}
-        onClear={() => {
-          setUntil("");
-          setUntilOpen(false);
-        }}
-        onClose={() => setUntilOpen(false)}
-      />
-    );
-  return (
-    <BottomSheet title="Повтор" className="op-sheet op-repeat" onClose={onClose}>
-      <div className="period-steps" role="radiogroup" aria-label="Повтор">
-        {options.map(([option, label, hint]) => (
-          <button
-            type="button"
-            key={option}
-            role="radio"
-            aria-checked={mode === option}
-            className={mode === option ? "is-on" : ""}
-            onClick={() => setMode(option)}
-          >
-            <span className="period-step-radio" />
-            <strong>{label}</strong>
-            {hint && <small>{hint}</small>}
-          </button>
-        ))}
-      </div>
-      {mode === "custom" && (
-        <div className="op-every">
-          <span>Каждые</span>
-          <span className="op-stepper">
-            <button
-              type="button"
-              aria-label="Меньше"
-              disabled={every <= 2}
-              onClick={() => setEvery(Math.max(2, every - 1))}
-            >
-              −
-            </button>
-            <output aria-live="polite">{every}</output>
-            <button
-              type="button"
-              aria-label="Больше"
-              disabled={every >= 99}
-              onClick={() => setEvery(Math.min(99, every + 1))}
-            >
-              +
-            </button>
-          </span>
-          <div className="op-seg op-units" role="radiogroup" aria-label="Единица">
-            {UNITS.map((choice) => (
-              <button
-                type="button"
-                key={choice}
-                role="radio"
-                aria-checked={unit === choice}
-                className={unit === choice ? "is-on" : ""}
-                onClick={() => setUnit(choice)}
-              >
-                {plural(every, UNIT_FORMS[choice])}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {rule && (
-        <button type="button" className="op-until" onClick={() => setUntilOpen(true)}>
-          <span>Повторять до</span>
-          <b>{until ? fullDate(until) : "Без окончания"}</b>
-          <ChevronRight aria-hidden="true" />
-        </button>
-      )}
-      <p className={`op-hint ${tooEarly ? "is-error" : ""}`}>{summary}</p>
-      <button
-        type="button"
-        className="period-sheet-primary"
-        disabled={tooEarly}
-        onClick={() => onSave(rule)}
-      >
-        Готово
-      </button>
     </BottomSheet>
   );
 }

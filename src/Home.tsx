@@ -169,7 +169,7 @@ export default function Home({
           >
             {compactMoney(amount)}
           </span>
-          {item.kind !== "account" && state.preferences.showBudget && (
+          {item.kind !== "account" && (
             <span className="tile-budget">
               {budget > 0 ? money(budget).replace(" ₽", "") : " "}
             </span>
@@ -235,44 +235,38 @@ export default function Home({
         }}
         onPointerUp={(event) => swipeEnd(event, "income")}
       >
-        {state.preferences.incomeVisible ? (
-          <>
-            <div
-              className="income-pages"
-              ref={incomeRef}
-              onScroll={(event) =>
-                setIncomePage(
-                  Math.round(
-                    event.currentTarget.scrollLeft /
-                      event.currentTarget.clientWidth,
-                  ),
-                )
-              }
-            >
-              {Array.from({ length: incomePages }, (_, page) => (
-                <div className="income-page item-grid" key={page}>
-                  {incomes.slice(page * 4, page * 4 + 4).map(tile)}
-                  {page === incomePages - 1 && addTile("income")}
-                </div>
-              ))}
+        <div
+          className="income-pages"
+          ref={incomeRef}
+          onScroll={(event) =>
+            setIncomePage(
+              Math.round(
+                event.currentTarget.scrollLeft /
+                  event.currentTarget.clientWidth,
+              ),
+            )
+          }
+        >
+          {Array.from({ length: incomePages }, (_, page) => (
+            <div className="income-page item-grid" key={page}>
+              {incomes.slice(page * 4, page * 4 + 4).map(tile)}
+              {page === incomePages - 1 && addTile("income")}
             </div>
-            {(editing || incomes.length > 4) && (
-              <div className="income-page-control">
-                {Array.from({ length: incomePages }, (_, page) => (
-                  <button
-                    key={page}
-                    aria-label={`Доходы, страница ${page + 1}`}
-                    aria-current={incomePage === page}
-                    onClick={() => selectPage("income", page)}
-                  >
-                    <i />
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="item-grid">{addTile("income")}</div>
+          ))}
+        </div>
+        {(editing || incomes.length > 4) && (
+          <div className="income-page-control">
+            {Array.from({ length: incomePages }, (_, page) => (
+              <button
+                key={page}
+                aria-label={`Доходы, страница ${page + 1}`}
+                aria-current={incomePage === page}
+                onClick={() => selectPage("income", page)}
+              >
+                <i />
+              </button>
+            ))}
+          </div>
         )}
       </section>
       <section

@@ -9,6 +9,36 @@ export interface Span {
   custom: [string, string] | null;
 }
 export const initialSpan: Span = { step: "month", anchor: today, custom: null };
+// Период, с которым открываются главная, лента и статистика.
+export const spanFor = (step: "week" | "month" | "year"): Span => ({
+  step,
+  anchor: today,
+  custom: null,
+});
+
+// Клетки календаря: всегда 6 строк по 7 дней. До первого числа и после
+// последнего — дни соседних месяцев, серые и без нажатия, поэтому высота
+// окна не прыгает при листании.
+export interface CalCell {
+  day: number;
+  key: string;
+}
+export function calCells(month: string) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const offset =
+    (new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay() + 6) % 7;
+  const previousDays = new Date(Date.UTC(year, monthNumber - 1, 0)).getUTCDate();
+  const lead: CalCell[] = Array.from({ length: offset }, (_, index) => ({
+    day: previousDays - offset + 1 + index,
+    key: "lead" + index,
+  }));
+  const trail: CalCell[] = Array.from(
+    { length: 42 - offset - days },
+    (_, index) => ({ day: index + 1, key: "trail" + index }),
+  );
+  return { days, offset, lead, trail };
+}
 export const steps: Array<[Step, string]> = [
   ["day", "День"],
   ["week", "Неделя"],

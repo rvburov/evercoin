@@ -11,6 +11,7 @@ import { compactMoney, monthLabel, today } from "./data";
 import {
   DATE_TEMPLATE,
   arrowLabels,
+  calCells,
   capital,
   dots,
   fromRange,
@@ -23,9 +24,17 @@ import {
   spanTitle,
   steps,
   withStep,
+  type CalCell,
   type Span,
 } from "./period";
 import "./period.css";
+
+// День соседнего месяца в календаре: серый и без нажатия.
+export const otherDay = (cell: CalCell) => (
+  <span key={cell.key} className="period-cal-day is-other" aria-hidden="true">
+    <b>{cell.day}</b>
+  </span>
+);
 
 export type SumKind = "balance" | "income" | "expense" | "total";
 export type SheetKind = "none" | "step" | "period";
@@ -310,13 +319,9 @@ function RangePicker({
       </label>
     );
   }
-  const [year, month] = calMonth.split("-").map(Number);
-  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const offset = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const { days, offset, lead, trail } = calCells(calMonth);
   const last = pick.end || pick.start;
-  const cells: ReactNode[] = [];
-  for (let index = 0; index < offset; index++)
-    cells.push(<span key={"empty" + index} className="period-cal-day" />);
+  const cells: ReactNode[] = lead.map(otherDay);
   for (let day = 1; day <= days; day++) {
     const column = (offset + day - 1) % 7;
     const value = `${calMonth}-${String(day).padStart(2, "0")}`;
@@ -344,6 +349,7 @@ function RangePicker({
       </button>,
     );
   }
+  cells.push(...trail.map(otherDay));
   return (
     <>
       <div className="period-cal-nav">

@@ -1,3 +1,4 @@
+/* Настройки, профиль, доступ, вход, помощник и шаблоны. */
 .settings-screen {
   min-height: 100dvh;
   background: var(--bg);
@@ -8,86 +9,6 @@
   top: 0;
   z-index: 2;
   background: var(--surface);
-}
-.settings-scroll {
-  padding-top: 12px;
-  padding-bottom: max(24px, env(safe-area-inset-bottom));
-}
-.settings-group {
-  background: var(--surface);
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.settings-group + .settings-group {
-  margin-top: 24px;
-}
-.settings-row {
-  display: flex;
-  width: 100%;
-  min-height: 43px;
-  padding: 0 13px;
-  gap: 14px;
-  color: inherit;
-  background: transparent;
-  align-items: center;
-  text-align: left;
-  border: 0;
-}
-.settings-row-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 7px;
-  color: white;
-  flex-shrink: 0;
-}
-.settings-row-icon svg {
-  width: 19px;
-  height: 19px;
-  stroke-width: 1.6;
-}
-.settings-row-content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: 1;
-  min-width: 0;
-  min-height: 43px;
-  border-bottom: 1px solid var(--line);
-  gap: 10px;
-  font-size: var(--fs-md);
-  font-weight: 400;
-}
-.settings-row:last-child .settings-row-content {
-  border-bottom: 0;
-}
-.settings-row-content > svg {
-  width: 17px;
-  height: 17px;
-  flex-shrink: 0;
-}
-.settings-row-value {
-  min-width: 0;
-  color: var(--fg-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.settings-row-content > span:first-child {
-  flex-shrink: 0;
-}
-.settings-section-title {
-  margin: 0;
-  min-height: 58px;
-  padding: 28px 13px 9px;
-  font-size: var(--fs-xs);
-  line-height: 1.25;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--fg-3);
 }
 .settings-toggle {
   display: inline-flex;
@@ -126,75 +47,1493 @@
   background: transparent;
   border: 0;
 }
-.settings-dialog-backdrop {
-  position: fixed;
-  z-index: 130;
-  inset: 0;
-  background: var(--overlay);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+
+/* Карточки как в окне операции: белые, тонкая рамка, скругление 16 px.
+   Иконки — круги, мягко-зеленые. */
+.st-scroll {
+  padding: 12px 12px 24px;
 }
-.settings-dialog {
-  position: relative;
-  width: min(100%, 480px);
-  padding: 20px;
+.has-nav .st-scroll {
+  padding-bottom: calc(var(--nav-space) + 16px);
+}
+.st-cap {
+  margin: 0;
+  padding: 18px 8px 8px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.st-group {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
   background: var(--surface);
-  border-radius: 14px 14px 0 0;
-  color: var(--fg-2);
 }
-.settings-dialog h2 {
+.st-group + .st-group {
+  margin-top: 12px;
+}
+.st-group.is-off .st-row {
+  opacity: 0.45;
+}
+.st-row,
+.st-rec,
+.st-profile {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.st-row {
+  min-height: 56px;
+  padding: 10px 14px;
+}
+/* Линия между строками начинается после круга иконки. */
+.st-row + .st-row::before,
+.st-profile + .st-row::before,
+.st-rec + .st-rec::before,
+.st-member + .st-member::before,
+.st-member + .st-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 60px;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.st-row.is-danger::before,
+.st-row.is-center::before {
+  left: 0;
+}
+.st-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.st-icon svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.6;
+}
+.st-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.st-label {
+  font-size: var(--fs-md);
+  line-height: 1.3;
+  color: var(--fg);
+}
+.st-text small {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--fg-3);
+}
+.st-value {
+  flex: none;
+  max-width: 48%;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg-3);
+}
+.st-chev {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: -6px;
+  color: var(--fg-3);
+}
+.st-row.is-danger,
+.st-row.is-center {
+  justify-content: center;
+  min-height: 52px;
+}
+.st-row.is-danger .st-text,
+.st-row.is-center .st-text {
+  flex: none;
+}
+.st-row.is-center .st-label {
+  font-weight: 500;
+}
+.st-row.is-accent .st-label {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.st-row.is-danger .st-label {
+  font-weight: 500;
+  color: var(--bad-ink);
+}
+
+/* Профиль: круг с буквой из аккаунта Google и почта. */
+.st-profile {
+  padding: 14px;
+}
+.st-profile .st-ava {
+  width: 48px;
+  height: 48px;
+  font-size: var(--fs-xl);
+}
+.st-profile-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-profile-text strong {
   font-family: var(--font-display);
   font-size: var(--fs-lg);
-  margin: 0 30px 20px 0;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.st-profile-text small {
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg-3);
+}
+
+/* Повторные операции: итог месяца и строки как в ленте. */
+.st-sum {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.st-sum > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+}
+.st-sum > div + div {
+  border-left: 1px solid var(--line);
+}
+.st-sum small {
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.st-sum b {
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.st .is-plus,
+.st-del .is-plus {
+  color: var(--good-ink);
+}
+.st .is-minus,
+.st-del .is-minus {
+  color: var(--bad-ink);
+}
+.st-rec {
+  min-height: 62px;
+  padding: 10px 12px 10px 14px;
+}
+.st-rec-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+.st-rec-icon.is-income {
+  background: var(--income);
+  color: var(--accent-fg);
+}
+.st-rec-icon.is-account {
+  background: var(--account);
+  color: var(--accent-fg);
+}
+.st-rec-icon svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.4;
+}
+.st-rec-names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-rec-names > strong,
+.st-rec-names > small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.st-rec-names > strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.st-rec-names > small,
+.st-rec-values > small {
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.st-rec-values {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+.st-rec-values > b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.st-hint {
+  margin: 14px 8px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: center;
+  color: var(--fg-3);
+}
+
+/* Пароль: крупный замок сверху, ввод — цифры как в окне операции. */
+.st-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 22px 16px 20px;
+  text-align: center;
+}
+.st-hero-icon {
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.st-hero-icon.is-off {
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+.st-hero-icon svg {
+  width: 30px;
+  height: 30px;
+  stroke-width: 1.6;
+}
+.st-hero strong,
+.st-pin-body strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fg);
+}
+.st-hero small,
+.st-pin-body small {
+  max-width: 300px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.st-primary {
+  width: 100%;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.settings-screen.st-pin {
+  height: 100dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.st-pin-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+}
+.st-dots {
+  display: flex;
+  gap: 18px;
+  margin-top: 18px;
+}
+.st-dots > i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--line-strong);
+}
+.st-dots > i.is-on {
+  background: var(--accent);
+  box-shadow: none;
+}
+.st-pin .st-keys {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Окна выбора. */
+.period-sheet.st-sheet .period-steps > button {
+  min-height: 60px;
+}
+.st-cur {
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.st-sheet-note {
+  margin: 12px 2px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+/* Окно операции при правке: корзина справа от заголовка. */
+.op-bar {
+  position: relative;
+}
+.op-trash {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  color: var(--fg-3);
+}
+.op-trash svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.6;
+}
+.st-del-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.st-del-card > b {
+  flex: none;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.st-del-text {
+  margin: 12px 2px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.op-sheet-actions > .st-danger {
+  background: var(--bad);
+  color: var(--accent-fg);
+}
+
+/* Знак Google — цвета по правилам кнопки входа Google. */
+:root {
+  --google-red: #ea4335;
+  --google-blue: #4285f4;
+  --google-yellow: #fbbc05;
+  --google-green: #34a853;
+}
+.g-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.g-r {
+  fill: var(--google-red);
+}
+.g-b {
+  fill: var(--google-blue);
+}
+.g-y {
+  fill: var(--google-yellow);
+}
+.g-g {
+  fill: var(--google-green);
+}
+
+/* Круг с первой буквой имени, как у аккаунта Google без фото. */
+.st-ava {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1;
+}
+.st-ava.is-s1 {
+  background: var(--s1);
+}
+.st-ava.is-s7 {
+  background: var(--s7);
+}
+.st-ava.is-invited {
+  background: var(--surface);
+  color: var(--fg-3);
+  border: 1.5px dashed var(--line-strong);
+}
+.st-ava svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+}
+.st-ava.is-large {
+  width: 76px;
+  height: 76px;
+  font-size: var(--fs-2xl);
+}
+
+/* Значок справа в строке: число заявок и кнопка «Установить». */
+.st-badge,
+.st-pill {
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.st-badge {
+  padding: 3px 9px;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+.st-pill {
+  padding: 7px 14px;
+  font-size: var(--fs-sm);
+  line-height: 1.2;
+}
+.st-group.st-gap {
+  margin-top: 24px;
+}
+
+/* Профиль: аккаунт Google крупно. */
+.st-me {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 22px 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  text-align: center;
+}
+.st-me .st-ava {
+  margin-bottom: 8px;
+}
+.st-me > strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fg);
+}
+.st-me > small {
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.st-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.st-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.st-chip.is-accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.st-chip .g-mark {
+  width: 13px;
+  height: 13px;
+}
+
+/* Доступ: заявки с двумя кнопками, участники строками. */
+.st-req {
+  padding: 12px 14px 14px;
+}
+.st-req + .st-req {
+  border-top: 1px solid var(--line);
+}
+.st-person {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.st-member {
+  position: relative;
+  min-height: 62px;
+  padding: 10px 12px 10px 14px;
+}
+.st-person-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-person-text > strong,
+.st-person-text > small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.st-person-text > strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.st-person-text > strong .st-chip {
+  margin-left: 8px;
+  padding: 1px 8px;
+  vertical-align: 1px;
+}
+.st-person-text > small {
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.st-person-when {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.st-req-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.st-req-actions > button {
+  height: 44px;
+  border-radius: 12px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.st-field {
+  display: block;
+}
+.st-field input {
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--fg);
+}
+.st-field input:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.rp-cap.st-field-cap {
+  margin-top: 16px;
+}
+.op-sheet-actions > button:disabled {
+  background: var(--surface-3);
+  color: var(--fg-3);
+}
+
+/* Время: два колеса — часы и минуты. Выбранное — на зеленой полосе. */
+.st-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 6px;
+}
+.st-wheel-cap {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  text-align: center;
+  color: var(--fg-2);
+}
+.st-wheel-box {
+  position: relative;
+  border-radius: 16px;
+  background: var(--surface-2);
+}
+.st-wheel-box::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 50%;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: 12px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.st-wheel {
+  position: relative;
+  height: 220px;
+  padding: 88px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--fg) 34%,
+    var(--fg) 66%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--fg) 34%,
+    var(--fg) 66%,
+    transparent
+  );
+}
+.st-wheel::-webkit-scrollbar {
+  display: none;
+}
+.st-wheel:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 16px;
+}
+.st-wheel > div {
+  height: 44px;
+  display: grid;
+  place-items: center;
+  scroll-snap-align: center;
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  color: var(--fg-2);
+  cursor: pointer;
+  user-select: none;
+}
+.st-wheel > div.is-on {
+  font-weight: 600;
+  color: var(--accent-fg);
+}
+.st-time-colon {
+  height: 220px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+
+/* Начало учета: календарь «Даты операции» с подписью сверху. */
+.op-date-lead {
+  margin: 0 0 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.op-date-hint {
+  margin: 12px 2px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--fg-3);
+}
+
+/* Установка: значок приложения, плюсы и шаги для iPhone. */
+.st-appicon {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.st-appicon svg {
+  width: 28px;
+  height: 28px;
+  stroke-width: 1.7;
+}
+.st-appicon.is-inverse {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--accent);
+}
+.st-app {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.st-app > span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-app strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.st-app small {
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  color: var(--fg-2);
+}
+.st-pros {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.st-pros li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.st-pros svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  stroke-width: 2.2;
+  color: var(--accent-ink);
+}
+.st-steps {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0 0 0 22px;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--fg);
+}
+.st-steps li::marker {
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.st-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.st-key svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.9;
+  color: var(--info-ink);
+}
+.st-with-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.st-with-icon svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+}
+
+/* Вход: как экраны входа AI Capper на телефоне — шапка, карточка шага,
+   внизу подпись. Шапка зеленая, как плашка периода на главной. */
+.au {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px 16px 24px;
+  background: var(--bg);
+}
+.au-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 18px 20px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.au-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.au-brand > span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.au-brand strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.au-brand small {
+  font-size: var(--fs-sm);
+  color: color-mix(in srgb, var(--accent-fg) 78%, transparent);
+}
+.au-hero p {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--accent-fg) 90%, transparent);
+}
+.au-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 18px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+}
+.au-card:has(.au-state) {
+  text-align: center;
+}
+.au-eyebrow {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.au-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fg);
+}
+.au-sub {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.au-google {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 52px;
+  margin-top: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--fg);
 }
-.settings-dialog p {
-  font-size: var(--fs-md);
-  line-height: 1.5;
-  margin: 0 0 20px;
+.au-alt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
 }
-.settings-dialog button {
-  width: 100%;
-  min-height: 45px;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: transparent;
-  color: var(--accent-ink);
-  font: inherit;
+.au-alt svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
-.settings-dialog label {
+.au-foot {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 4px;
+  margin-top: auto;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.au-acct {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  text-align: left;
+}
+.au-acct-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.au-acct-text small {
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.au-acct-text b {
+  overflow: hidden;
   font-size: var(--fs-sm);
-  margin-bottom: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.settings-dialog input {
-  width: 100%;
-  min-height: 42px;
-  padding: 7px;
-  border: 1px solid var(--line-strong);
+.au-link {
+  flex: none;
+  padding: 8px 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.au-state {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  margin-top: 8px;
+  border-radius: 50%;
+}
+.au-state svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 1.7;
+}
+.au-state.is-wait {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.au-state.is-closed {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+.au-text {
+  height: 44px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+/* ---------- Помощник: выбор строкой, сервисы ИИ, расход и лимиты ---------- */
+.st-ava.is-brown {
+  background: var(--warn-ink);
+}
+.st-opt .period-step-radio {
+  margin-left: auto;
+}
+/* Строки без значка: линия между ними от края. */
+.st-opt.is-bare::before {
+  left: 14px;
+}
+.st-opt .st-label {
+  font-weight: 500;
+}
+.st-opt .st-ava {
+  width: 34px;
+  height: 34px;
+}
+/* Своя строка без стрелки: сумма в одном столбце с остальными. */
+.st-chev-gap {
+  flex: none;
+  width: 12px;
+}
+/* Сервис ИИ — квадрат с буквой, чтобы не путать с кругами людей. */
+.st-ai {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--fg-2);
+  color: var(--accent-fg);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1;
+}
+.st-ai.is-openai {
+  background: var(--fg);
+}
+.st-ai.is-anthropic {
+  background: var(--s2);
+}
+.st-ai.is-deepseek {
+  background: var(--s1);
+}
+.st-ai.is-google {
+  background: var(--s7);
+}
+.st-ai.is-other {
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+.st-ai svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.7;
+}
+
+/* Итог расхода: сумма крупно, ниже токены и запросы. */
+.st-total {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.st-total:last-child {
+  border-bottom: 0;
+}
+.st-total small {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--fg-3);
+}
+.st-total b {
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--fg);
+  white-space: nowrap;
+}
+.st-total b span {
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  color: var(--fg-3);
+}
+.st-total > span {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.st-total .st-meter {
+  height: 6px;
+  margin: 8px 0 6px;
+  border-radius: 3px;
+}
+.st-total .st-meter > i {
+  border-radius: 3px;
+}
+
+/* Полоса лимита: зеленая, с 80 % желтая, исчерпан — красная. */
+.st-meter {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.st-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.st-meter.is-near > i {
+  background: var(--warn);
+}
+.st-meter.is-full > i {
+  background: var(--bad);
+}
+
+/* Участник в расходе: имя и сумма, ниже лимит и токены, внизу полоса. */
+.st-spend {
+  align-items: center;
+}
+.st-spend-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.st-spend-body > strong,
+.st-spend-body > small {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.st-spend-body > strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.st-spend-body > strong .st-chip {
+  margin-left: 8px;
+  padding: 1px 8px;
+  vertical-align: 1px;
+}
+.st-spend-body > b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.st-spend-body > b.is-none {
+  font-weight: 500;
+  color: var(--fg-3);
+}
+.st-spend-body > small {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--fg-3);
+}
+.st-spend-body > small {
+  grid-column: 1 / -1;
+}
+.st-spend-body > small.is-full {
+  margin-top: 5px;
+  font-weight: 600;
+  color: var(--bad-ink);
+}
+.st-spend-body > small svg {
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  stroke-width: 2;
+}
+.st-spend-body > .st-meter {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+
+/* Окно участника: лимит кнопками, расход строками. */
+.st-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.st-limits > button {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--fg);
+}
+.st-limits > button.is-on {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.st-limits.is-off > button {
+  opacity: 0.45;
+}
+.st-stats {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.st-stats > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-md);
+  line-height: 1.35;
+}
+.st-stats dt {
+  color: var(--fg-3);
+}
+.st-stats dd {
+  margin: 0;
+  font-weight: 500;
+  text-align: right;
+  color: var(--fg);
+}
+.st-stats dd.is-full {
+  font-weight: 600;
+  color: var(--bad-ink);
+}
+
+/* Подключить ИИ: ключ с кнопкой «Вставить» в одной рамке. */
+.st-key-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 5px 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
   background: var(--surface);
-  font: inherit;
 }
-.settings-dialog .settings-dialog-close {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 35px;
-  height: 35px;
-  min-height: 35px;
+.st-key-field:focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.st-field.st-key-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: 0;
+  outline: none;
+  background: none;
+  letter-spacing: 0.08em;
 }
-@media (max-width: 374px) {
-  .settings-row {
-    padding-inline: 12px;
-    gap: 12px;
-  }
-  .settings-row-content {
-    font-size: var(--fs-md);
-  }
+.st-key-field input::placeholder {
+  letter-spacing: 0;
+}
+.st-paste {
+  flex: none;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.st-paste svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+.st-field-hint {
+  margin: 8px 8px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+.st-primary.st-submit {
+  margin-top: 20px;
+}
+.st-primary:disabled {
+  background: var(--surface-3);
+  color: var(--fg-3);
+}
+
+/* Шаблоны: карточки с примером значков, окно — все доходы, счета
+   и расходы плашками. */
+.st-lead {
+  margin: 2px 8px 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.st-tpls {
+  display: grid;
+  gap: 10px;
+}
+.st-tpl {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  text-align: left;
+}
+.st-tpl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-tpl-head strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fg);
+}
+.st-tpl-head .st-chev {
+  margin-left: auto;
+}
+.st-tpl > small {
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  color: var(--fg-2);
+}
+.st-tpl-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.st-tpl-icons > i,
+.st-tpl-item > i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+.st-tpl-icons > i {
+  width: 30px;
+  height: 30px;
+}
+.st-tpl-icons svg,
+.st-tpl-item svg {
+  stroke-width: 1.6;
+}
+.st-tpl-icons > i svg {
+  width: 17px;
+  height: 17px;
+}
+.st-tpl-item > i svg {
+  width: 15px;
+  height: 15px;
+}
+.st-tpl-icons > i.is-income,
+.st-tpl-item > i.is-income {
+  background: var(--income);
+  color: var(--accent-fg);
+}
+.st-tpl-icons > i.is-account,
+.st-tpl-item > i.is-account {
+  background: var(--account);
+  color: var(--accent-fg);
+}
+.st-tpl-icons > b {
+  margin-left: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.st-tpl-counts {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--fg-3);
+}
+.period-sheet.st-tpl-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.st-tpl-sheet > * {
+  flex: none;
+}
+.st-tpl-sheet > .st-tpl-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rp-cap.st-tpl-cap {
+  margin: 12px 0 6px;
+  font-weight: 600;
+}
+.st-tpl-body > section:first-child > .st-tpl-cap {
+  margin-top: 6px;
+}
+.st-tpl-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.st-tpl-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 4px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.st-tpl-item > i {
+  width: 24px;
+  height: 24px;
 }

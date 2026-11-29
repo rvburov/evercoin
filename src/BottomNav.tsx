@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChartPie, LayoutGrid, Mic, ScrollText, Settings } from "lucide-react";
+import { ChartPie, LayoutGrid, Mic, Plus, ScrollText, Settings, Square } from "lucide-react";
 
-export type NavTab = "home" | "feed" | "stats" | "settings";
+export type NavTab = "home" | "feed" | "stats" | "settings" | "assistant";
 
 // Геометрия островка как в клиенте Private Gateway: скругленная полоса
 // с выступом-куполом под круглую кнопку помощника по центру.
@@ -45,14 +45,21 @@ function islandPath(width: number): string {
 
 interface BottomNavProps {
   active: NavTab;
+  // Идет запись голоса: кнопка красная, второе нажатие отправляет.
+  recording?: boolean;
+  // В центре помощник или «Добавить» — выбирается в настройках помощника.
+  center?: "assistant" | "add";
   onSelect: (tab: NavTab) => void;
   onAssistant: () => void;
 }
 export default function BottomNav({
   active,
+  recording = false,
+  center = "assistant",
   onSelect,
   onAssistant,
 }: BottomNavProps) {
+  const add = center === "add";
   const navRef = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(360);
   useLayoutEffect(() => {
@@ -88,18 +95,28 @@ export default function BottomNav({
       <div className="bottom-nav-items">
         {item("home", "Главная", <LayoutGrid />)}
         {item("feed", "Лента", <ScrollText />)}
-        <span className="bottom-nav-center-label" aria-hidden="true">
-          Помощник
+        <span
+          className={`bottom-nav-center-label ${recording ? "is-rec" : ""}`}
+          aria-hidden="true"
+        >
+          {add ? "Добавить" : recording ? "Отправить" : "Помощник"}
         </span>
         {item("stats", "Статистика", <ChartPie />)}
         {item("settings", "Настройки", <Settings />)}
       </div>
       <button
-        className="bottom-nav-assistant"
-        aria-label="Помощник"
+        className={`bottom-nav-assistant ${recording ? "is-rec" : ""}`}
+        aria-label={
+          add
+            ? "Добавить операцию"
+            : recording
+              ? "Остановить запись и отправить"
+              : "Помощник: начать запись"
+        }
+        aria-pressed={add ? undefined : recording}
         onClick={onAssistant}
       >
-        <Mic />
+        {add ? <Plus /> : recording ? <Square /> : <Mic />}
       </button>
     </nav>
   );

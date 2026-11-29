@@ -107,6 +107,10 @@ export interface RepeatRule {
   every: number;
   unit: "day" | "week" | "month" | "year";
   until: string;
+  // Неделя: дни, 1 — понедельник … 7 — воскресенье.
+  days?: number[];
+  // Месяц и год: дата, от которой считаются повторы.
+  anchor?: string;
 }
 export interface Entry {
   id: string;
@@ -129,26 +133,65 @@ export interface OperationDraft {
   repeat: RepeatRule | null;
   origin?: "assistant";
 }
+export type AlertKey =
+  | "all"
+  | "repeat"
+  | "over"
+  | "day"
+  | "week"
+  | "month"
+  | "remind";
 export interface Preferences {
-  incomeVisible: boolean;
-  showBudget: boolean;
+  // Кнопка в центре меню: помощник или «Добавить» без ИИ.
+  center: "assistant" | "add";
+  // Сервис ИИ, на котором сейчас работает помощник.
+  aiProvider: string;
+  currency: "RUB" | "USD" | "GBP" | "CNY";
+  language: "ru" | "en";
+  // С этим периодом открываются главная, лента и статистика.
+  period: "week" | "month" | "year";
+  startDate: string;
+  // Время повторных операций, «09:00».
+  repeatTime: string;
   colorOverspend: boolean;
-  notifications: boolean;
+  sounds: boolean;
+  alerts: Record<AlertKey, boolean>;
   password: boolean;
   gracePeriod: boolean;
-  sounds: boolean;
-  dailyReports: boolean;
-  largeFonts: boolean;
-  news: boolean;
-  period: "month" | "week" | "year";
-  startDate: string;
+  biometric: boolean;
+}
+// Переписка с помощником хранится вместе с данными. Разделители дней
+// строятся по дате сообщения.
+export type ChatFact = [string, string, ("plus" | "minus")?];
+export interface ChatMessage {
+  id: string;
+  who: "me" | "bot";
+  date: string;
+  time: string;
+  text?: string;
+  // Длительность записи, если сообщение надиктовано: «0:04».
+  voice?: string;
+  title?: string;
+  facts?: ChatFact[];
+  // Записанная операция: «Изменить» открывает ее.
+  entryId?: string;
+  // Помощник спросил, чего не хватает: следующий ответ дополняет черновик.
+  ask?: ChatDraft;
+}
+export interface ChatDraft {
+  kind: "expense" | "income" | "transfer";
+  // 0 — суммы еще нет.
+  amount: number;
+  sourceId: string;
+  targetId: string;
+  date: string;
 }
 export interface FinanceState {
-  version: 2;
+  version: 3;
   items: FinanceItem[];
   entries: Entry[];
   preferences: Preferences;
-  profileName: string;
+  chat: ChatMessage[];
 }
 export const today = "2026-11-25";
 export const iconMap: Record<string, LucideIcon> = {
@@ -670,28 +713,185 @@ export function createInitialState(): FinanceState {
   entries.sort((left, right) => left.date.localeCompare(right.date));
   const sber = items.find((item) => item.id === "sber")!;
   sber.opening -= accountBalance({ ...sber, opening: 0 }, entries);
+  // Демо: повторные операции — зарплата, ЖКХ, кредит, Полина, программы
+  // и раз в год обслуживание машины. Повторы считаются от этих операций.
+  const repeat = (entry: Entry | undefined, rule: Omit<RepeatRule, "until">) => {
+    if (entry) entry.repeat = { ...rule, until: "" };
+  };
+  const on = (targetId: string, date: string) =>
+    entries.find((entry) => entry.targetId === targetId && entry.date === date);
+  const monthly = (anchor: string) => ({ every: 1, unit: "month" as const, anchor });
+  repeat(
+    entries.find((entry) => entry.id === "income1"),
+    monthly("2026-11-05"),
+  );
+  repeat(on("home", "2026-11-10"), monthly("2026-11-10"));
+  repeat(on("credit", "2026-11-20"), monthly("2026-11-20"));
+  repeat(
+    entries.find((entry) => entry.id === "e9"),
+    { every: 1, unit: "week", days: [7] },
+  );
+  repeat(
+    entries.find((entry) => entry.id === "e1"),
+    monthly(today),
+  );
+  const service = entries.filter((entry) => entry.targetId === "service").pop();
+  if (service) repeat(service, { every: 1, unit: "year", anchor: service.date });
   return {
-    version: 2,
+    version: 3,
     items,
     entries,
-    preferences: {
-      incomeVisible: true,
-      showBudget: true,
-      colorOverspend: true,
-      notifications: false,
-      password: false,
-      gracePeriod: false,
-      sounds: false,
-      dailyReports: false,
-      largeFonts: false,
-      news: false,
-      period: "month",
-      startDate: "2024-01-01",
-    },
-    profileName: "romanburov89@gmail.com",
+    preferences: defaultPreferences(),
+    chat: demoChat(entries),
   };
 }
-const storageKey = "evercoin-screenshot-mockup-v5";
+
+// Шаблон главной: доходы, счета и расходы с операциями или остатком
+// остаются, пустые заменяются шаблоном. Совпадающие по названию
+// не дублируются.
+export function applyTemplate(
+  state: FinanceState,
+  template: Record<ItemKind, Array<[string, string]>>,
+): FinanceState {
+  const used = new Set(
+    state.entries.flatMap((entry) => [entry.sourceId, entry.targetId]),
+  );
+  const keep = state.items.filter(
+    (item) => item.archived || used.has(item.id) || item.opening !== 0,
+  );
+  const names = new Set(
+    keep
+      .filter((item) => !item.archived)
+      .map((item) => `${item.kind}:${item.name.toLowerCase()}`),
+  );
+  const added: FinanceItem[] = [];
+  for (const kind of ["income", "account", "expense"] as const)
+    for (const [name, icon] of template[kind]) {
+      if (names.has(`${kind}:${name.toLowerCase()}`)) continue;
+      const index = [...keep, ...added].filter((item) => item.kind === kind).length;
+      added.push({
+        id: newId(),
+        kind,
+        name,
+        icon: iconMap[icon] ? icon : "star",
+        budget: 0,
+        opening: 0,
+        included: true,
+        goal: false,
+        color: defaultColor(kind, index),
+      });
+    }
+  return { ...state, items: [...keep, ...added] };
+}
+
+export function defaultPreferences(): Preferences {
+  return {
+    center: "assistant",
+    aiProvider: "openai",
+    currency: "RUB",
+    language: "ru",
+    period: "month",
+    startDate: "2025-01-01",
+    repeatTime: "09:00",
+    colorOverspend: true,
+    sounds: false,
+    alerts: {
+      all: true,
+      repeat: true,
+      over: true,
+      day: false,
+      week: true,
+      month: true,
+      remind: false,
+    },
+    password: false,
+    gracePeriod: true,
+    biometric: true,
+  };
+}
+
+// Демо: переписка за вчера и сегодня. Записи помощника — настоящие
+// операции из демоданных, «Изменить» открывает их.
+function demoChat(entries: Entry[]): ChatMessage[] {
+  const yesterday = "2026-11-24";
+  const cafe = entries
+    .filter(
+      (entry) =>
+        entry.targetId === "cafe" &&
+        entry.date >= "2026-11-01" &&
+        entry.date <= yesterday,
+    )
+    .reduce((total, entry) => total + entry.amount, 0);
+  const plan = 1200000;
+  return [
+    {
+      id: "h1",
+      who: "me",
+      date: yesterday,
+      time: "19:40",
+      voice: "0:04",
+      text: "Заправка 2940 со Сбера",
+    },
+    {
+      id: "h2",
+      who: "bot",
+      date: yesterday,
+      time: "19:40",
+      title: "Записал расход",
+      facts: [
+        ["Сумма", "−" + money(294000), "minus"],
+        ["Расход", "Топливо"],
+        ["Со счета", "Сбер кредитка"],
+        ["Дата", "24 ноября"],
+      ],
+      entryId: "e5",
+    },
+    {
+      id: "h3",
+      who: "me",
+      date: yesterday,
+      time: "21:12",
+      text: "Сколько ушло на кафе в ноябре?",
+    },
+    {
+      id: "h4",
+      who: "bot",
+      date: yesterday,
+      time: "21:12",
+      title: "Кафе и рестораны, ноябрь",
+      facts: [
+        ["Потрачено", money(cafe)],
+        ["План", money(plan)],
+        cafe > plan
+          ? ["Больше плана", money(cafe - plan), "minus"]
+          : ["Осталось", money(plan - cafe), "plus"],
+      ],
+    },
+    {
+      id: "h5",
+      who: "me",
+      date: today,
+      time: "09:15",
+      voice: "0:03",
+      text: "Премия 25 000 на Сбер",
+    },
+    {
+      id: "h6",
+      who: "bot",
+      date: today,
+      time: "09:15",
+      title: "Записал доход",
+      facts: [
+        ["Сумма", "+" + money(2500000), "plus"],
+        ["Доход", "Премия"],
+        ["На счет", "Сбер кредитка"],
+        ["Дата", dateLabel(today)],
+      ],
+      entryId: "income2",
+    },
+  ];
+}
+const storageKey = "evercoin-screenshot-mockup-v6";
 export function loadState(): FinanceState {
   try {
     const value: unknown = JSON.parse(
@@ -699,11 +899,14 @@ export function loadState(): FinanceState {
     );
     const state = value as FinanceState | null;
     if (
-      state?.version !== 2 ||
+      state?.version !== 3 ||
       !Array.isArray(state.items) ||
       !Array.isArray(state.entries) ||
+      !Array.isArray(state.chat) ||
       !state.preferences ||
-      typeof state.profileName !== "string"
+      !["assistant", "add"].includes(state.preferences.center) ||
+      typeof state.preferences.alerts !== "object" ||
+      typeof state.preferences.repeatTime !== "string"
     )
       return createInitialState();
     const ids = new Set(state.items.map((item) => item.id));
@@ -730,7 +933,11 @@ export function loadState(): FinanceState {
           typeof entry.date === "string" &&
           isValidDate(entry.date) &&
           typeof entry.note === "string" &&
-          Array.isArray(entry.tags),
+          Array.isArray(entry.tags) &&
+          (entry.repeat === null ||
+            (["day", "week", "month", "year"].includes(entry.repeat.unit) &&
+              Number.isSafeInteger(entry.repeat.every) &&
+              entry.repeat.every >= 1)),
       )
     )
       return createInitialState();

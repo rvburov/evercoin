@@ -454,14 +454,6 @@ export default function Feed({
       {!visibleEntries.length && (
         <p className="feed-empty">За этот период операций нет</p>
       )}
-      {state.preferences.news && (
-        <section className="feed-news">
-          <h3>Новости Evercoin</h3>
-          <p>
-            Все операции под рукой. Записывайте расходы сразу после покупки.
-          </p>
-        </section>
-      )}
       {sheet !== "none" && (
         <PeriodSheet
           kind={sheet}

@@ -65,11 +65,6 @@
   line-height: 17px;
   font-weight: 600;
 }
-/* Крупный шрифт увеличивает подписи; суммы и так 13 px и на 360 px
-   больше не помещаются. */
-.large-fonts .period-plate-sums small {
-  font-size: var(--fs-xs);
-}
 
 /* ---------- Окна «Период» и «Листать по» ----------
    Без крестика: закрываются выбором, свайпом вниз или нажатием вне окна. */
@@ -125,6 +120,11 @@
   justify-content: space-between;
   height: 44px;
 }
+/* Строка месяца посередине между заголовком окна и днями недели. */
+.period-sheet-title + .period-cal-nav {
+  margin-top: -8px;
+  margin-bottom: 3px;
+}
 .period-sheet .period-cal-nav > button {
   width: 40px;
   height: 40px;
@@ -164,6 +164,11 @@
   place-items: center;
   border-radius: 50%;
   font-weight: 500;
+}
+/* Дни соседних месяцев — бледные, без нажатия. */
+.period-sheet .period-cal-day.is-other b {
+  font-weight: 400;
+  color: color-mix(in srgb, var(--fg-3) 50%, var(--surface));
 }
 .period-sheet .period-cal-day.in {
   background: var(--accent-soft);

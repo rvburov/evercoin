@@ -7,6 +7,7 @@ import {
   Hash,
   MessageCircle,
   Repeat2,
+  Trash2,
 } from "lucide-react";
 import {
   accountBalance,
@@ -16,19 +17,19 @@ import {
   type FinanceState,
   type OperationDraft,
 } from "./data";
-import { shiftDays } from "./period";
+import { dots, shiftDays } from "./period";
 import {
   DateSheet,
   ItemCircle,
   NoteSheet,
   PartySheet,
-  RepeatSheet,
   TagSheet,
   dayMonth,
   monthTotal,
-  repeatLabel,
   rub,
 } from "./OperationSheets";
+import { RepeatSheet, repeatLabel, repeatSummary } from "./RepeatSheet";
+import { BottomSheet, Icon } from "./ui";
 import "./operation.css";
 
 // Окно операции: откуда → куда со стрелкой между кругами, метки строкой
@@ -39,10 +40,25 @@ interface Props {
   state: FinanceState;
   initialDraft: OperationDraft;
   entryId: string | null;
+  // Кнопка «Добавить» в меню: вид операции выбран, а расхода или источника
+  // дохода еще нет — окно выбора открыто сразу.
+  intent?: Intent;
+  initialPanel?: Panel;
   onSave: (draft: OperationDraft) => void;
+  // Корзина при правке: удалить операцию или только ее повтор.
+  onDelete: (repeatOnly: boolean) => void;
   onClose: () => void;
 }
-type Panel = "source" | "target" | "date" | "note" | "repeat" | "tags" | null;
+export type Intent = "expense" | "income" | "transfer";
+export type Panel =
+  | "source"
+  | "target"
+  | "date"
+  | "note"
+  | "repeat"
+  | "tags"
+  | "delete"
+  | null;
 
 const IN_MONTH = [
   "январе",
@@ -94,24 +110,42 @@ function useHiddenCount(tags: string[]) {
   return { listRef, hidden };
 }
 
+// Пустая сторона операции для окна выбора: источник дохода или расход.
+function blankParty(role: "source" | "target", intent?: Intent): FinanceItem {
+  return {
+    id: "",
+    kind:
+      role === "source" ? "income" : intent === "transfer" ? "account" : "expense",
+    name: "",
+    icon: "",
+    opening: 0,
+    budget: 0,
+    included: false,
+    goal: false,
+  };
+}
+
 export default function OperationComposer({
   state,
   initialDraft,
   entryId,
+  intent,
+  initialPanel,
   onSave,
+  onDelete,
   onClose,
 }: Props) {
   const [draft, setDraft] = useState<OperationDraft>(initialDraft);
-  const [panel, setPanel] = useState<Panel>(null);
+  const [panel, setPanel] = useState<Panel>(initialPanel || null);
   const [error, setError] = useState("");
   const source = state.items.find((item) => item.id === draft.sourceId);
   const target = state.items.find((item) => item.id === draft.targetId);
   const yesterday = shiftDays(today, -1);
   const month = draft.date.slice(0, 7);
   const kind =
-    source?.kind === "income"
+    source?.kind === "income" || (!source && intent === "income")
       ? "доход"
-      : target?.kind === "account"
+      : target?.kind === "account" || (!target && intent === "transfer")
         ? "перевод"
         : "расход";
   const title = entryId
@@ -220,7 +254,12 @@ export default function OperationComposer({
       "other",
       <>
         <CalendarDays aria-hidden="true" />
-        {dateChoice === "other" ? dayMonth(draft.date) : "Дата"}
+        {dateChoice !== "other"
+          ? "Дата"
+          : draft.date.slice(0, 4) === today.slice(0, 4)
+            ? dayMonth(draft.date)
+            : // Другой год — цифрами, иначе не помещается.
+              dots(draft.date)}
       </>,
     ],
   ];
@@ -230,6 +269,16 @@ export default function OperationComposer({
     <div className="operation-screen">
       <header className="op-bar">
         <h1>{title}</h1>
+        {entryId && (
+          <button
+            type="button"
+            className="op-trash"
+            aria-label={draft.repeat ? "Удалить повтор" : "Удалить операцию"}
+            onClick={() => setPanel("delete")}
+          >
+            <Trash2 aria-hidden="true" />
+          </button>
+        )}
       </header>
       <div className="op-parties">
         <div className="op-pair">
@@ -369,12 +418,15 @@ export default function OperationComposer({
           {entryId ? "Сохранить" : "Добавить"}
         </button>
       </footer>
-      {(panel === "source" || panel === "target") && source && target && (
+      {(panel === "source" || panel === "target") && (source || target) && (
         <PartySheet
           state={state}
           role={panel}
-          current={panel === "source" ? source : target}
-          other={panel === "source" ? target : source}
+          current={(panel === "source" ? source : target) || blankParty(panel, intent)}
+          other={
+            (panel === "source" ? target : source) ||
+            blankParty(panel === "source" ? "target" : "source", intent)
+          }
           month={month}
           skipId={entryId}
           onPick={(item) => pickParty(panel, item)}
@@ -406,6 +458,7 @@ export default function OperationComposer({
         <RepeatSheet
           date={draft.date}
           value={draft.repeat}
+          time={state.preferences.repeatTime}
           onSave={(repeat) => {
             update({ repeat });
             setPanel(null);
@@ -423,6 +476,71 @@ export default function OperationComposer({
           }}
         />
       )}
+      {panel === "delete" && source && target && (
+        <DeleteSheet
+          main={source.kind === "income" ? source : target}
+          amount={kopeks}
+          sign={source.kind === "income" ? "+" : target.kind === "expense" ? "−" : ""}
+          when={draft.repeat ? repeatSummary(draft.repeat) : dayMonth(draft.date)}
+          repeat={Boolean(draft.repeat)}
+          onClose={() => setPanel(null)}
+          onDelete={() => onDelete(Boolean(draft.repeat))}
+        />
+      )}
     </div>
+  );
+}
+
+// Подтверждение удаления: что удаляется и что будет с прошлыми операциями.
+function DeleteSheet({
+  main,
+  amount,
+  sign,
+  when,
+  repeat,
+  onClose,
+  onDelete,
+}: {
+  main: FinanceItem;
+  amount: number;
+  sign: string;
+  when: string;
+  repeat: boolean;
+  onClose: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <BottomSheet
+      title={repeat ? "Удалить повтор?" : "Удалить операцию?"}
+      className="op-sheet op-del"
+      onClose={onClose}
+    >
+      <div className="op-del-card">
+        <span className={`op-del-icon is-${main.kind}`} aria-hidden="true">
+          <Icon name={main.icon} size={20} />
+        </span>
+        <span className="op-del-names">
+          <strong>{main.name}</strong>
+          <small>{when}</small>
+        </span>
+        <b className={sign === "+" ? "is-plus" : sign ? "is-minus" : ""}>
+          {sign}
+          {rub(amount)}
+        </b>
+      </div>
+      <p className="op-del-text">
+        {repeat
+          ? "Операции, которые уже были, останутся в ленте. Новых по этому повтору больше не будет."
+          : "Операция пропадет из ленты, итоги пересчитаются."}
+      </p>
+      <div className="op-sheet-actions">
+        <button type="button" className="op-cancel" onClick={onClose}>
+          Отмена
+        </button>
+        <button type="button" className="op-danger" onClick={onDelete}>
+          Удалить
+        </button>
+      </div>
+    </BottomSheet>
   );
 }

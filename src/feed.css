@@ -149,21 +149,6 @@
   font-size: var(--fs-md);
   color: var(--fg-3);
 }
-.feed-news {
-  margin: 35px 12px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  padding: 15px;
-  font-size: var(--fs-sm);
-}
-.feed-news h3 {
-  font-size: var(--fs-sm);
-  font-weight: 400;
-  margin-bottom: 12px;
-}
-.feed-news p {
-  line-height: 1.7;
-}
 /* ---------- Лента ----------
    Сверху плашка периода (PeriodPlate.tsx), под ней поиск и календарь.
    День: дата, операции и строка из четырех ячеек. */

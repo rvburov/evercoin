@@ -1,0 +1,183 @@
+/* Окно «Повтор»: вкладки, карточка настройки, дни недели и «Дата повтора». */
+.rp-tabs > button {
+  font-size: var(--fs-sm);
+}
+.rp-panel {
+  margin-top: 12px;
+  padding: 0 14px;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 7px 0;
+}
+.rp-row + .rp-row {
+  border-top: 1px solid var(--line);
+}
+.rp-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 0 14px;
+}
+.rp-label {
+  flex: none;
+  font-size: var(--fs-md);
+  color: var(--fg-2);
+}
+
+/* «Периодичность» слева, [−] N [+] справа. */
+.rp-step > span:first-child {
+  flex: 1;
+  font-size: var(--fs-md);
+  color: var(--fg-2);
+}
+
+.rp-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  justify-items: center;
+}
+.period-sheet .rp-days > button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.period-sheet .rp-days > button.is-on {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-fg);
+}
+
+.rp-note {
+  display: grid;
+  gap: 4px;
+  padding: 14px 0;
+}
+.rp-note b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+.rp-note span {
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+
+/* Строка «Дата» как «Повторять до». */
+.period-sheet .rp-line {
+  width: 100%;
+  gap: 8px;
+  text-align: left;
+}
+.rp-line > span {
+  flex: 1;
+  font-size: var(--fs-md);
+  color: var(--fg-2);
+}
+.rp-line > b {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.rp-line > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-3);
+}
+
+/* «Дата повтора»: месяцы по 4 в ряд и числа по 7, как в календаре. */
+.rp-cap {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.rp-months + .rp-cap {
+  margin-top: 16px;
+}
+.rp-year-nav + .rp-cap {
+  margin-top: 4px;
+}
+.rp-months {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.period-sheet .rp-months > button {
+  height: 36px;
+  border-radius: 18px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.period-sheet .rp-months > button.is-on {
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.rp-mdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px 0;
+  justify-items: center;
+}
+.period-sheet .rp-mdays > button {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg);
+}
+.period-sheet .rp-mdays > button.is-on {
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+/* Низкий экран: окна помещаются без прокрутки. */
+@media (max-height: 700px) {
+  .period-sheet .rp-days > button {
+    width: 34px;
+    height: 34px;
+  }
+  .rp-row {
+    min-height: 50px;
+    padding-block: 5px;
+  }
+  .rp-col {
+    padding-block: 8px 10px;
+  }
+  .rp-panel {
+    margin-top: 10px;
+  }
+  .period-sheet.rp .period-sheet-primary {
+    margin-top: 10px;
+  }
+  .period-sheet.rp-win .rp-mdays > button {
+    width: 36px;
+    height: 36px;
+  }
+  .period-sheet.rp-win .rp-months > button {
+    height: 32px;
+  }
+  .rp-win .rp-months + .rp-cap {
+    margin-top: 12px;
+  }
+}

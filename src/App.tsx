@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeftRight, Banknote, ChevronRight, ShoppingCart } from "lucide-react";
 import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
 import Stats from "./Stats";
-import Settings from "./Settings";
-import Profile from "./Profile";
+import Settings, { initialTeam, type Page, type Team } from "./Settings";
 import Assistant from "./Assistant";
 import ItemEditor from "./ItemEditor";
-import OperationComposer from "./OperationComposer";
+import OperationComposer, { type Intent } from "./OperationComposer";
 import {
   accountBalance,
+  applyTemplate,
   createInitialState,
   defaultColor,
   defaultDraft,
@@ -21,25 +22,57 @@ import {
   type FinanceState,
   type ItemKind,
   type OperationDraft,
+  type Preferences,
   type ReportKind,
 } from "./data";
-import { ActionSheet, ScreenHeader } from "./ui";
-import { initialSpan, reveal, spanMonth, type Span } from "./period";
+import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
+import { reveal, spanFor, type Span } from "./period";
 
-type Screen =
-  | "home"
-  | "feed"
-  | "stats"
-  | "settings"
-  | "profile"
-  | "assistant"
-  | "help";
+// Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
+// ?demo=member — настройки помощника глазами участника; pending и closed —
+// экраны «Заявка отправлена» и «Доступа нет»; nokey и limit — помощник
+// без ключа ИИ и после лимита.
+const demo = new URLSearchParams(location.search).get("demo") || "";
+
+// Кнопка «Добавить» в центре меню: сначала вид операции.
+const ADD_KINDS: { id: Intent; name: string; hint: string; icon: ReactNode }[] = [
+  { id: "expense", name: "Расход", hint: "Со счета на расход", icon: <ShoppingCart /> },
+  { id: "income", name: "Доход", hint: "Из дохода на счет", icon: <Banknote /> },
+  { id: "transfer", name: "Перевод", hint: "Между своими счетами", icon: <ArrowLeftRight /> },
+];
+
+type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help";
 export default function App() {
   const [state, setState] = useState<FinanceState>(loadState);
-  const [screen, setScreen] = useState<Screen>("home");
+  // Последнее состояние для ответа помощника, который приходит позже.
+  const stateRef = useRef(state);
+  const [screen, setScreen] = useState<Screen>(
+    demo === "nokey" || demo === "limit"
+      ? "assistant"
+      : demo === "member" || demo === "pending" || demo === "closed"
+        ? "settings"
+        : "home",
+  );
+  // Страница настроек: на вложенных страницах нижнего меню нет.
+  const [settingsPage, setSettingsPage] = useState<Page>(
+    demo === "member"
+      ? "assistant"
+      : demo === "pending" || demo === "closed"
+        ? demo
+        : "main",
+  );
+  const [team, setTeam] = useState<Team>(initialTeam);
+  // Помощник: кнопка в центре меню начинает запись, второе нажатие
+  // останавливает ее и отправляет.
+  const [recording, setRecording] = useState(false);
+  const [voiceSent, setVoiceSent] = useState(0);
+  const [blocked, setBlocked] = useState<"" | "nokey" | "limit">(
+    demo === "nokey" || demo === "limit" ? demo : "",
+  );
+  const [addSheet, setAddSheet] = useState(false);
+  const [intent, setIntent] = useState<Intent | undefined>();
   // Период плашки общий для главной, ленты и статистики.
-  const [span, setSpan] = useState<Span>(initialSpan);
-  const period = spanMonth(span);
+  const [span, setSpan] = useState<Span>(() => spanFor(state.preferences.period));
   const [filterId, setFilterId] = useState<string | null>(null);
   const [report, setReport] = useState<ReportKind | undefined>();
   const [editing, setEditing] = useState(false);
@@ -63,23 +96,35 @@ export default function App() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (pendingDelete) setPendingDelete(null);
+      if (addSheet) setAddSheet(false);
+      else if (pendingDelete) setPendingDelete(null);
       else if (resetConfirm) setResetConfirm(false);
       else if (operation) setOperation(null);
       else if (editor) setEditor(null);
       else {
         setScreen("home");
+        setSettingsPage("main");
+        setRecording(false);
         setEditing(false);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pendingDelete, resetConfirm, operation, editor]);
+  }, [addSheet, pendingDelete, resetConfirm, operation, editor]);
 
   function updateState(next: FinanceState) {
+    stateRef.current = next;
     setState(next);
     if (!saveState(next))
       notify("Изменения сохранены до закрытия этой вкладки");
+  }
+  function updateWith(change: (current: FinanceState) => FinanceState) {
+    updateState(change(stateRef.current));
+  }
+  function setPreferences(preferences: Preferences) {
+    if (preferences.period !== state.preferences.period)
+      setSpan(spanFor(preferences.period));
+    updateState({ ...state, preferences });
   }
   function navigate(next: Screen) {
     setScreen(next);
@@ -96,7 +141,28 @@ export default function App() {
     setReport(kind);
     navigate("stats");
   }
+  function pressAssistant() {
+    if (state.preferences.center === "add") {
+      setAddSheet(true);
+      return;
+    }
+    // Без ключа и после лимита запись не начинается: помощник сразу
+    // говорит, что делать.
+    if (blocked) {
+      navigate("assistant");
+      return;
+    }
+    if (screen !== "assistant") {
+      navigate("assistant");
+      setRecording(true);
+    } else if (recording) {
+      setRecording(false);
+      setVoiceSent((count) => count + 1);
+    } else setRecording(true);
+  }
   function selectTab(tab: NavTab) {
+    setRecording(false);
+    if (tab === "settings") setSettingsPage("main");
     if (tab === "feed") openFeed();
     else if (tab === "stats") openStats();
     else navigate(tab);
@@ -123,7 +189,53 @@ export default function App() {
     }
     setOperation(initial);
     setEditingEntryId(entryId);
+    setIntent(undefined);
     saveLock.current = false;
+  }
+  // Операция из ленты, переписки помощника или списка повторов.
+  function editEntry(id: string) {
+    const entry = state.entries.find((item) => item.id === id);
+    if (!entry) {
+      notify("Эта операция уже удалена");
+      return;
+    }
+    openOperation({ ...entry, amount: String(entry.amount / 100) }, entry.id);
+  }
+  // «Добавить»: вид выбран, расход или источник дохода — в окне выбора.
+  // Счет — тот, с которого записывали в последний раз.
+  function openNew(kind: Intent) {
+    const accounts = state.items.filter(
+      (item) => item.kind === "account" && !item.archived,
+    );
+    const last = [...state.entries]
+      .sort((left, right) => right.date.localeCompare(left.date))
+      .find((entry) => accounts.some((item) => item.id === entry.sourceId));
+    const account = last?.sourceId || accounts[0]?.id || "";
+    setAddSheet(false);
+    setOperation({
+      ...defaultDraft(),
+      sourceId: kind === "income" ? "" : account,
+      targetId: kind === "income" ? account : "",
+    });
+    setEditingEntryId(null);
+    setIntent(kind);
+    saveLock.current = false;
+  }
+  // Корзина в окне операции: удалить операцию или только ее повтор —
+  // прошлые операции остаются в ленте.
+  function deleteEntry(repeatOnly: boolean) {
+    if (!editingEntryId) return;
+    updateState({
+      ...state,
+      entries: repeatOnly
+        ? state.entries.map((entry) =>
+            entry.id === editingEntryId ? { ...entry, repeat: null } : entry,
+          )
+        : state.entries.filter((entry) => entry.id !== editingEntryId),
+    });
+    setOperation(null);
+    setEditingEntryId(null);
+    notify(repeatOnly ? "Повтор удален" : "Операция удалена");
   }
   function saveOperation(draft: OperationDraft) {
     if (saveLock.current) return;
@@ -218,7 +330,10 @@ export default function App() {
       state={state}
       initialDraft={operation}
       entryId={editingEntryId}
+      intent={intent}
+      initialPanel={intent ? (intent === "income" ? "source" : "target") : undefined}
       onSave={saveOperation}
+      onDelete={deleteEntry}
       onClose={() => setOperation(null)}
     />
   ) : editor ? (
@@ -267,49 +382,69 @@ export default function App() {
           filterId={filterId}
           onFilter={setFilterId}
           onSpan={setSpan}
-          onSelectEntry={(entry) =>
-            openOperation(
-              { ...entry, amount: String(entry.amount / 100) },
-              entry.id,
-            )
-          }
+          onSelectEntry={(entry) => editEntry(entry.id)}
         />
       )}
       {screen === "settings" && (
         <Settings
-          preferences={state.preferences}
-          profileName={state.profileName}
-          onChange={(preferences) => updateState({ ...state, preferences })}
+          state={state}
+          page={settingsPage}
+          team={team}
+          member={demo === "member"}
+          onPage={(page) => {
+            setSettingsPage(page);
+            window.scrollTo({ top: 0 });
+          }}
+          onPreferences={setPreferences}
+          onTeam={(next) => {
+            setTeam(next);
+            // Свой ключ подключен — помощник снова работает.
+            if (next.keySource === "own") setBlocked("");
+          }}
           onBack={() => navigate("home")}
-          onProfile={() => navigate("profile")}
+          onSignIn={() => {
+            setSettingsPage("main");
+            navigate("home");
+            notify("Вход выполнен");
+          }}
           onEditHome={() => {
             setEditing(true);
             navigate("home");
           }}
+          onTemplate={(template) => updateState(applyTemplate(state, template))}
           onHelp={() => navigate("help")}
           onExport={exportEntries}
           onReset={() => setResetConfirm(true)}
+          onEditRepeat={(entry) => editEntry(entry.id)}
           notify={notify}
-        />
-      )}
-      {screen === "profile" && (
-        <Profile
-          profileName={state.profileName}
-          onSave={(profileName) => {
-            updateState({ ...state, profileName });
-            navigate("settings");
-            notify("Демонстрационный профиль сохранен");
-          }}
-          onBack={() => navigate("settings")}
         />
       )}
       {screen === "assistant" && (
         <Assistant
           state={state}
-          period={period}
-          onReview={openOperation}
+          recording={recording}
+          voiceSent={voiceSent}
+          blocked={blocked}
+          onChange={updateWith}
+          onCancel={() => {
+            setRecording(false);
+            notify("Запись отменена");
+          }}
+          onEdit={editEntry}
+          onConnect={() => {
+            setSettingsPage("connect");
+            navigate("settings");
+          }}
+          onUseAdd={() => {
+            updateState({
+              ...state,
+              preferences: { ...state.preferences, center: "add" },
+            });
+            navigate("home");
+            notify("В центре меню — «Добавить»");
+          }}
+          onManual={() => setAddSheet(true)}
           notify={notify}
-          onBack={() => navigate("home")}
         />
       )}
       {screen === "help" && (
@@ -334,9 +469,20 @@ export default function App() {
             </p>
             <h2>Финансовый помощник</h2>
             <p>
-              Круглая кнопка «Помощник» в центре нижнего меню открывает
-              помощника. В макете доступны демопример голосовой записи и ответы
-              по вашим операциям.
+              Круглая кнопка «Помощник» в центре нижнего меню сразу начинает
+              запись, второе нажатие отправляет ее. Помощник записывает
+              операцию и отвечает, что записал; «Изменить» открывает ее.
+              Можно и написать текстом или спросить, например «Сколько ушло
+              на кафе?».
+            </p>
+            <p>
+              В макете ИИ не подключен: фразы разбираются простыми правилами,
+              ключи, участники и расход в настройках — демоданные. Если
+              браузер не распознает речь, отправляется пример фразы.
+            </p>
+            <p>
+              Вместо помощника в центре меню можно поставить кнопку
+              «Добавить» — «Настройки» → «Помощник».
             </p>
             <button
               className="full-button"
@@ -356,20 +502,48 @@ export default function App() {
       : screen === "home" ||
           screen === "feed" ||
           screen === "stats" ||
-          screen === "settings"
+          screen === "assistant" ||
+          (screen === "settings" && settingsPage === "main")
         ? screen
         : null;
   return (
-    <div
-      className={`app-shell ${state.preferences.largeFonts ? "large-fonts" : ""} ${navTab ? "has-nav" : ""}`}
-    >
+    <div className={`app-shell ${navTab ? "has-nav" : ""}`}>
       <div className="app-content">{activeScreen}</div>
       {navTab && (
         <BottomNav
           active={navTab}
+          recording={recording}
+          center={state.preferences.center}
           onSelect={selectTab}
-          onAssistant={() => navigate("assistant")}
+          onAssistant={pressAssistant}
         />
+      )}
+      {addSheet && (
+        <BottomSheet
+          title="Добавить"
+          className="st-sheet as-add"
+          onClose={() => setAddSheet(false)}
+        >
+          <div className="as-add-list">
+            {ADD_KINDS.map((kind) => (
+              <button type="button" key={kind.id} onClick={() => openNew(kind.id)}>
+                <span className={`as-add-icon is-${kind.id}`} aria-hidden="true">
+                  {kind.icon}
+                </span>
+                <span className="as-add-text">
+                  <strong>{kind.name}</strong>
+                  <small>{kind.hint}</small>
+                </span>
+                <ChevronRight className="as-add-chev" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+          <p className="st-sheet-note">
+            {state.preferences.center === "add"
+              ? "Помощник выключен. Включить — «Настройки» → «Помощник»."
+              : "Помощник сейчас недоступен — запишите операцию сами."}
+          </p>
+        </BottomSheet>
       )}
       {pendingDelete && (
         <ActionSheet
@@ -395,8 +569,10 @@ export default function App() {
           <button
             className="sheet-option danger"
             onClick={() => {
-              updateState(createInitialState());
-              setSpan(initialSpan);
+              const fresh = createInitialState();
+              updateState(fresh);
+              setSpan(spanFor(fresh.preferences.period));
+              setTeam(initialTeam());
               setResetConfirm(false);
               notify("Исходные данные восстановлены");
             }}

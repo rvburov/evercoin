@@ -252,11 +252,6 @@ svg {
     --c: 38px;
   }
 }
-.large-fonts .home-screen {
-  --name-lh: 15px;
-  --value-lh: 16px;
-  --budget-lh: 14px;
-}
 /* Четыре поля разделены цветом, без линий: сверху зеленая плашка периода
    (как в ленте), доходы на голубом, счета на кремовом, расходы на белом. */
 .home-screen > .period-plate {
@@ -419,15 +414,6 @@ svg {
   line-height: var(--budget-lh);
   color: var(--fg-3);
   white-space: nowrap;
-}
-.large-fonts .tile-name {
-  font-size: var(--fs-xs);
-}
-.large-fonts .tile-value {
-  font-size: var(--fs-sm);
-}
-.large-fonts .tile-budget {
-  font-size: var(--fs-2xs);
 }
 
 /* Крестик и карандаш в режиме правки стоят на краю круга,
@@ -785,8 +771,40 @@ svg {
   height: 26px;
   stroke-width: 1.9;
 }
-.has-nav .feed-screen,
-.has-nav .settings-scroll {
+/* Кнопка помощника во время записи: красная, вокруг кольца. */
+.bottom-nav-assistant.is-rec {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--accent-fg);
+  box-shadow:
+    0 0 0 7px color-mix(in srgb, var(--bad) 18%, transparent),
+    0 0 0 14px color-mix(in srgb, var(--bad) 8%, transparent);
+}
+.bottom-nav-assistant.is-rec:hover {
+  background: var(--bad-ink);
+}
+.bottom-nav-assistant.is-rec svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+  stroke-width: 1.5;
+}
+.bottom-nav-center-label.is-rec {
+  color: var(--bad-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bottom-nav-assistant.is-rec {
+    animation: as-pulse 1.6s ease-in-out infinite;
+  }
+}
+@keyframes as-pulse {
+  50% {
+    box-shadow:
+      0 0 0 10px color-mix(in srgb, var(--bad) 14%, transparent),
+      0 0 0 20px color-mix(in srgb, var(--bad) 5%, transparent);
+  }
+}
+.has-nav .feed-screen {
   padding-bottom: calc(var(--nav-space) + 16px);
 }
 .has-nav .toast {
@@ -810,15 +828,15 @@ svg {
 .help-screen h2:first-child {
   margin-top: 0;
 }
+.help-screen p + p {
+  margin-top: 8px;
+}
 .help-screen .full-button {
   border: 1px solid var(--line-strong);
   margin: 16px 0;
   color: var(--accent-ink);
   font-weight: 500;
   background: var(--surface);
-}
-.large-fonts .settings-row {
-  font-size: var(--fs-lg);
 }
 @media (prefers-reduced-motion: reduce) {
   *,

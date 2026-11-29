@@ -1,436 +1,2408 @@
-import { useState, type ReactNode } from "react";
+// Настройки: профиль и установка приложения, помощник и шаблоны,
+// повторные операции, основное, отчетный период, оформление и поддержка.
+// Вход через Google по приглашению администратора — страницы входа здесь же.
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowDownToLine,
-  ArrowRight,
   Bell,
   CalendarDays,
-  ChevronLeft,
+  CalendarRange,
+  Check,
   ChevronRight,
+  CircleAlert,
   CircleHelp,
+  ClipboardPaste,
   Clock3,
   Cloud,
   Coins,
+  Delete,
+  Download,
+  Fingerprint,
+  Globe,
+  Hourglass,
   KeyRound,
-  MessageCircle,
+  LayoutTemplate,
+  LockKeyhole,
+  LockKeyholeOpen,
+  Mail,
+  Mic,
+  MonitorSmartphone,
   Palette,
   Pencil,
-  PiggyBank,
-  Radio,
-  RefreshCw,
+  PencilLine,
+  Plug,
+  Plus,
+  Repeat2,
   RotateCcw,
   ScrollText,
+  Share,
+  SquarePlus,
   Timer,
-  Type,
-  UserRound,
+  TriangleAlert,
+  UserPlus,
+  Users,
   Volume2,
-  X,
+  ArrowDownToLine,
 } from "lucide-react";
-import type { Preferences } from "./data";
+import {
+  today,
+  type AlertKey,
+  type Entry,
+  type FinanceState,
+  type Preferences,
+} from "./data";
+import { BottomSheet, Icon, ScreenHeader } from "./ui";
+import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
+import { nextDates, repeatSummary } from "./RepeatSheet";
+import { monthRange, shiftDays, shiftMonth } from "./period";
 import "./settings.css";
 
-interface SettingsProps {
-  preferences: Preferences;
-  profileName: string;
-  onChange: (preferences: Preferences) => void;
-  onBack: () => void;
-  onProfile: () => void;
-  onEditHome: () => void;
-  onHelp: () => void;
-  onExport: () => void;
-  onReset: () => void;
-  notify: (message: string) => void;
+export type Page =
+  | "main"
+  | "recurring"
+  | "notify"
+  | "password"
+  | "pin"
+  | "profile"
+  | "access"
+  | "login"
+  | "pending"
+  | "closed"
+  | "assistant"
+  | "connect"
+  | "templates";
+type Sheet =
+  | ""
+  | "currency"
+  | "lang"
+  | "period"
+  | "start"
+  | "time"
+  | "install"
+  | "install-ios"
+  | "invite"
+  | "person"
+  | "template";
+
+// В каком месяце: «Доходы в декабре».
+const MONTHS_IN = [
+  "январе",
+  "феврале",
+  "марте",
+  "апреле",
+  "мае",
+  "июне",
+  "июле",
+  "августе",
+  "сентябре",
+  "октябре",
+  "ноябре",
+  "декабре",
+];
+
+// Дата в этом году — «10 декабря», в другом — цифрами, как на кнопке «Дата».
+function nextText(date: string) {
+  if (date.slice(0, 4) === today.slice(0, 4)) return dayMonth(date);
+  const [year, month, day] = date.split("-");
+  return `${day}.${month}.${year}`;
 }
 
-function Toggle({ checked }: { checked: boolean }) {
+const CURRENCIES = [
+  { id: "RUB", name: "Российский рубль", sign: "₽" },
+  { id: "USD", name: "Доллар США", sign: "$" },
+  { id: "GBP", name: "Фунт стерлингов", sign: "£" },
+  { id: "CNY", name: "Китайский юань", sign: "¥" },
+];
+const LANGUAGES = [
+  { id: "ru", name: "Русский", hint: "Russian" },
+  { id: "en", name: "English", hint: "Английский" },
+];
+const PERIODS = [
+  { id: "week", name: "Неделя", hint: "23 – 29 ноября" },
+  { id: "month", name: "Месяц", hint: "Ноябрь 2026" },
+  { id: "year", name: "Год", hint: "2026 год" },
+];
+const pad = (value: number) => String(value).padStart(2, "0");
+
+// Демо: аккаунт Google, заявки и участники. Вход только по приглашению,
+// как в AI Capper; Google подтверждает почту, код приглашения не нужен.
+type Tone = "accent" | "s1" | "s2" | "s7" | "brown";
+export interface Person {
+  id: string;
+  name: string;
+  email: string;
+  tone: Tone;
+  admin?: boolean;
+  invited?: string;
+  when?: string;
+  // Имя в родительном падеже: «помощник Дмитрия».
+  gen?: string;
+}
+const ME: Person = {
+  id: "me",
+  name: "Роман Буров",
+  email: "romanburov89@gmail.com",
+  tone: "accent",
+  admin: true,
+};
+const REQUESTS: Person[] = [
+  {
+    id: "ivan",
+    name: "Иван Петров",
+    email: "ivan.petrov@gmail.com",
+    tone: "s1",
+    when: "14:20",
+  },
+];
+const MEMBERS: Person[] = [
+  ME,
+  {
+    id: "maria",
+    name: "Мария Соколова",
+    email: "maria.sokolova@gmail.com",
+    tone: "s7",
+    gen: "Марии",
+  },
+  {
+    id: "dmitry",
+    name: "Дмитрий Орлов",
+    email: "dmitry.orlov@gmail.com",
+    tone: "brown",
+    gen: "Дмитрия",
+  },
+  {
+    id: "olga",
+    name: "",
+    email: "olga.k@gmail.com",
+    tone: "s2",
+    invited: "Приглашена, до 2 декабря",
+  },
+];
+
+function Avatar({ person, large }: { person: Person; large?: boolean }) {
   return (
     <span
-      className={`settings-toggle ${checked ? "is-on" : ""}`}
+      className={`st-ava is-${person.tone} ${large ? "is-large" : ""} ${person.invited ? "is-invited" : ""}`}
       aria-hidden="true"
     >
-      <i />
+      {person.invited ? <Mail /> : person.name.charAt(0)}
     </span>
   );
 }
 
-function SettingsRow({
+// Знак Google на кнопке входа — по правилам оформления кнопки Google.
+export function GoogleMark() {
+  return (
+    <svg className="g-mark" viewBox="0 0 48 48" aria-hidden="true">
+      <path
+        className="g-r"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        className="g-b"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        className="g-y"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        className="g-g"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
+}
+
+// Значок приложения — временный: зеленый квадрат с монетами.
+function AppIcon({ inverse }: { inverse?: boolean }) {
+  return (
+    <span className={`st-appicon ${inverse ? "is-inverse" : ""}`} aria-hidden="true">
+      <Coins />
+    </span>
+  );
+}
+
+function Row({
   icon,
-  color,
   label,
-  children,
+  sub,
+  value,
+  badge,
+  action,
+  chevron,
+  toggle,
+  danger,
+  center,
+  accent,
   onClick,
-  checked,
 }: {
-  icon: ReactNode;
-  color: string;
+  icon?: ReactNode;
   label: string;
-  children?: ReactNode;
+  sub?: string;
+  value?: string;
+  badge?: string;
+  action?: string;
+  chevron?: boolean;
+  toggle?: boolean;
+  danger?: boolean;
+  center?: boolean;
+  accent?: boolean;
   onClick?: () => void;
-  checked?: boolean;
 }) {
+  const isToggle = typeof toggle === "boolean";
   return (
     <button
-      className="settings-row"
+      type="button"
+      className={`st-row ${danger ? "is-danger" : ""} ${center ? "is-center" : ""} ${accent ? "is-accent" : ""}`}
+      role={isToggle ? "switch" : undefined}
+      aria-checked={isToggle ? toggle : undefined}
       onClick={onClick}
-      role={typeof checked === "boolean" ? "switch" : undefined}
-      aria-checked={checked}
     >
-      <span className="settings-row-icon" style={{ background: color }}>
-        {icon}
+      {icon && (
+        <span className="st-icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
+      <span className="st-text">
+        <span className="st-label">{label}</span>
+        {sub && <small>{sub}</small>}
       </span>
-      <span className="settings-row-content">
-        <span>{label}</span>
-        {children}
-      </span>
+      {value && <span className="st-value">{value}</span>}
+      {badge && <span className="st-badge">{badge}</span>}
+      {action && <span className="st-pill">{action}</span>}
+      {isToggle && (
+        <span
+          className={`settings-toggle ${toggle ? "is-on" : ""}`}
+          aria-hidden="true"
+        >
+          <i />
+        </span>
+      )}
+      {chevron && <ChevronRight className="st-chev" aria-hidden="true" />}
     </button>
   );
 }
 
-export default function Settings({
-  preferences,
-  profileName,
+function Caption({ children }: { children: ReactNode }) {
+  return <h2 className="st-cap">{children}</h2>;
+}
+
+function Choice({
+  title,
+  options,
+  value,
+  note,
+  onPick,
+  onClose,
+}: {
+  title: string;
+  options: { id: string; name: string; hint: string; sign?: string }[];
+  value: string;
+  note?: string;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <BottomSheet title={title} className="st-sheet" onClose={onClose}>
+      <div className="period-steps" role="radiogroup" aria-label={title}>
+        {options.map((option) => (
+          <button
+            type="button"
+            key={option.id}
+            role="radio"
+            aria-checked={option.id === value}
+            className={option.id === value ? "is-on" : ""}
+            onClick={() => onPick(option.id)}
+          >
+            <span className="period-step-radio" />
+            <span>
+              <strong>{option.name}</strong>
+              <small>{option.hint}</small>
+            </span>
+            {option.sign && <b className="st-cur">{option.sign}</b>}
+          </button>
+        ))}
+      </div>
+      {note && <p className="st-sheet-note">{note}</p>}
+    </BottomSheet>
+  );
+}
+
+// Колесо часов или минут: листается по кругу, выбранное — на зеленой
+// полосе посередине. Числа идут тремя копиями; когда колесо остановилось
+// не в средней копии, оно незаметно возвращается в нее.
+const WHEEL_ROW = 44;
+function Wheel({
+  label,
+  count,
+  value,
   onChange,
+}: {
+  label: string;
+  count: number;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const settle = useRef(0);
+  const [at, setAt] = useState(count + value);
+  useLayoutEffect(() => {
+    // Только при открытии окна: дальше колесо крутит человек.
+    if (ref.current) ref.current.scrollTop = (count + value) * WHEEL_ROW;
+  }, []);
+  const go = (next: number) =>
+    ref.current?.scrollTo({ top: next * WHEEL_ROW, behavior: "smooth" });
+  return (
+    <div className="st-wheel-col">
+      <p className="st-wheel-cap">{label}</p>
+      <div className="st-wheel-box">
+        <div
+          ref={ref}
+          className="st-wheel"
+          data-scroll
+          role="listbox"
+          aria-label={label}
+          tabIndex={0}
+          onScroll={(event) => {
+            const box = event.currentTarget;
+            const next = Math.round(box.scrollTop / WHEEL_ROW);
+            if (next !== at) {
+              setAt(next);
+              onChange(next % count);
+            }
+            window.clearTimeout(settle.current);
+            settle.current = window.setTimeout(() => {
+              if (next < count || next >= count * 2)
+                box.scrollTop = (count + (next % count)) * WHEEL_ROW;
+            }, 160);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              go(at + (event.key === "ArrowDown" ? 1 : -1));
+            }
+          }}
+        >
+          {Array.from({ length: count * 3 }, (_, index) => (
+            <div
+              key={index}
+              role="option"
+              aria-selected={index === at}
+              aria-hidden={index < count || index >= count * 2 ? true : undefined}
+              className={index === at ? "is-on" : ""}
+              onClick={() => go(index)}
+            >
+              {pad(index % count)}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Экраны входа: шапка как у AI Capper на телефоне, под ней карточка шага.
+function AuthShell({ children }: { children: ReactNode }) {
+  return (
+    <section className="au">
+      <header className="au-hero">
+        <div className="au-brand">
+          <AppIcon inverse />
+          <span>
+            <strong>Evercoin</strong>
+            <small>учет личных финансов</small>
+          </span>
+        </div>
+        <p>
+          Доходы, счета и расходы на одном экране. Операции можно записывать
+          голосом.
+        </p>
+      </header>
+      <main className="au-card">{children}</main>
+      <footer className="au-foot">
+        <span>© 2026 Evercoin · личный сервис</span>
+        <span>Соединение только по HTTPS</span>
+      </footer>
+    </section>
+  );
+}
+
+function AuthAccount({ onNotYou }: { onNotYou: () => void }) {
+  return (
+    <div className="au-acct">
+      <Avatar person={REQUESTS[0]} />
+      <span className="au-acct-text">
+        <small>Входите как</small>
+        <b>{REQUESTS[0].email}</b>
+      </span>
+      <button type="button" className="au-link" onClick={onNotYou}>
+        Не вы?
+      </button>
+    </div>
+  );
+}
+
+// ---------- Помощник: кнопка в центре меню, ИИ по ключу API, расход ----------
+
+// Кнопка в центре меню: помощник или «Добавить» — окно новой операции.
+export type Center = "assistant" | "add";
+
+// Сервисы ИИ — вместо логотипов буквы. «Другой» — любой сервис с API как
+// у OpenAI. Модели для примера: настоящий список приходит от сервиса после
+// проверки ключа.
+export type ProviderId = "openai" | "anthropic" | "deepseek" | "google" | "other";
+interface Provider {
+  id: ProviderId;
+  name: string;
+  company: string;
+  mark: string;
+  models: [string, string][];
+}
+const CHEAP = "Быстрая и дешевая — для записи хватает";
+const SMART = "Умнее, дороже";
+const PROVIDERS: Provider[] = [
+  {
+    id: "openai",
+    name: "ChatGPT",
+    company: "OpenAI",
+    mark: "O",
+    models: [
+      ["gpt-5-mini", CHEAP],
+      ["gpt-5", SMART],
+    ],
+  },
+  {
+    id: "anthropic",
+    name: "Claude",
+    company: "Anthropic",
+    mark: "A",
+    models: [
+      ["claude-haiku-5-5", CHEAP],
+      ["claude-sonnet-5-5", SMART],
+    ],
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    company: "DeepSeek",
+    mark: "D",
+    models: [
+      ["deepseek-chat", CHEAP],
+      ["deepseek-reasoner", "Думает дольше, дороже"],
+    ],
+  },
+  {
+    id: "google",
+    name: "Gemini",
+    company: "Google",
+    mark: "G",
+    models: [
+      ["gemini-2.5-flash", CHEAP],
+      ["gemini-2.5-pro", SMART],
+    ],
+  },
+  {
+    id: "other",
+    name: "Другой сервис",
+    company: "Любой с API как у OpenAI",
+    mark: "",
+    models: [],
+  },
+];
+const providerOf = (id: string) =>
+  PROVIDERS.find((entry) => entry.id === id) || PROVIDERS[0];
+
+function ProviderMark({ id }: { id: ProviderId }) {
+  const mark = providerOf(id).mark;
+  return (
+    <span className={`st-ai is-${id}`} aria-hidden="true">
+      {mark || <Plug />}
+    </span>
+  );
+}
+
+// Ключи администратора: от ключа видны только последние 4 знака.
+export interface Connection {
+  provider: ProviderId;
+  model: string;
+  tail: string;
+}
+const MY_KEYS: Connection[] = [
+  { provider: "openai", model: "gpt-5-mini", tail: "4F2a" },
+  { provider: "anthropic", model: "claude-haiku-5-5", tail: "9QxT" },
+];
+
+// Расход за ноябрь на ключах администратора, суммы в центах. Считаем
+// по токенам из ответа сервиса и его ценам. Лимит 0 — без лимита.
+export interface Spend {
+  id: string;
+  cost: number;
+  tokens: number;
+  requests: number;
+  limit: number;
+  open: boolean;
+  october?: [number, number];
+}
+const SPEND: Spend[] = [
+  {
+    id: "me",
+    cost: 92,
+    tokens: 305000,
+    requests: 212,
+    limit: 0,
+    open: true,
+    october: [118, 392000],
+  },
+  {
+    id: "maria",
+    cost: 71,
+    tokens: 236000,
+    requests: 168,
+    limit: 200,
+    open: true,
+    october: [112, 371000],
+  },
+  {
+    id: "dmitry",
+    cost: 100,
+    tokens: 331000,
+    requests: 240,
+    limit: 100,
+    open: true,
+    october: [64, 212000],
+  },
+  { id: "olga", cost: 0, tokens: 0, requests: 0, limit: 100, open: false },
+];
+// Заявки, участники, ключи ИИ и расход живут в App: не сбрасываются,
+// когда уходишь с настроек. В приложении это данные сервера.
+export interface Team {
+  requests: Person[];
+  members: Person[];
+  spend: Spend[];
+  keys: Connection[];
+  // Чьим ключом пользуется участник: администратора или своим.
+  keySource: "admin" | "own";
+}
+export const initialTeam = (): Team => ({
+  requests: REQUESTS,
+  members: MEMBERS,
+  spend: SPEND,
+  keys: MY_KEYS,
+  keySource: "admin",
+});
+
+const LIMITS = [100, 200, 500, 1000, 0];
+// Рубли — для подсказки; в приложении по курсу ЦБ на сегодня.
+const USD_RUB = 91;
+function usd(cents: number, short = false) {
+  const digits = short && cents % 100 === 0 ? 0 : 2;
+  const value = (cents / 100).toLocaleString("ru-RU", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${value} $`;
+}
+function tokensText(count: number) {
+  return count >= 1000
+    ? `${Math.round(count / 1000)} тыс. токенов`
+    : `${count} ${plural(count, ["токен", "токена", "токенов"])}`;
+}
+const callsText = (count: number) =>
+  `${count} ${plural(count, ["запрос", "запроса", "запросов"])}`;
+
+// Строка выбора: значок, название и пояснение, радио справа.
+function Option({
+  mark,
+  label,
+  sub,
+  on,
+  onClick,
+}: {
+  mark?: ReactNode;
+  label: string;
+  sub?: string;
+  on: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      className={`st-row st-opt ${on ? "is-on" : ""} ${mark ? "" : "is-bare"}`}
+      onClick={onClick}
+    >
+      {mark}
+      <span className="st-text">
+        <span className="st-label">{label}</span>
+        {sub && <small>{sub}</small>}
+      </span>
+      <span className="period-step-radio" aria-hidden="true" />
+    </button>
+  );
+}
+
+// Участник в расходе: сколько потратил и токенов, лимит полосой.
+// Полоса желтая с 80 %, красная и с подписью — когда лимит кончился.
+function SpendRow({
+  person,
+  spend,
+  onOpen,
+}: {
+  person: Person;
+  spend: Spend;
+  onOpen?: () => void;
+}) {
+  const full = spend.open && spend.limit > 0 && spend.cost >= spend.limit;
+  const share = spend.limit ? Math.min(1, spend.cost / spend.limit) : 0;
+  const status = !spend.open
+    ? person.invited
+      ? "Приглашена, ключи закрыты"
+      : "Ключи закрыты"
+    : `${tokensText(spend.tokens)} · ${spend.limit ? `лимит ${usd(spend.limit, true)}` : "без лимита"}`;
+  const body = (
+    <>
+      <Avatar person={person} />
+      <span className="st-spend-body">
+        <strong>
+          {person.name || person.email}
+          {!onOpen && <span className="st-chip">вы</span>}
+        </strong>
+        <b className={spend.open ? "" : "is-none"}>
+          {spend.open ? usd(spend.cost) : "—"}
+        </b>
+        <small>{status}</small>
+        {spend.open && spend.limit > 0 && (
+          <span
+            className={`st-meter ${full ? "is-full" : share >= 0.8 ? "is-near" : ""}`}
+            aria-hidden="true"
+          >
+            <i style={{ width: `${Math.round(share * 100)}%` }} />
+          </span>
+        )}
+        {full && (
+          <small className="is-full">
+            <CircleAlert aria-hidden="true" />
+            Лимит исчерпан
+          </small>
+        )}
+      </span>
+    </>
+  );
+  return onOpen ? (
+    <button type="button" className="st-person st-member st-spend" onClick={onOpen}>
+      {body}
+      <ChevronRight className="st-chev" aria-hidden="true" />
+    </button>
+  ) : (
+    <div className="st-person st-member st-spend">
+      {body}
+      <span className="st-chev-gap" aria-hidden="true" />
+    </div>
+  );
+}
+
+// Окно участника: открыть или закрыть ключи администратора, лимит в месяц
+// и расход за ноябрь.
+function PersonSheet({
+  person,
+  spend,
+  onSave,
+  onClose,
+}: {
+  person: Person;
+  spend: Spend;
+  onSave: (next: Spend) => void;
+  onClose: () => void;
+}) {
+  const [open, setOpen] = useState(spend.open);
+  const [limit, setLimit] = useState(spend.limit);
+  const full = open && limit > 0 && spend.cost >= limit;
+  const whose = person.gen ? `помощник ${person.gen}` : "помощник";
+  const note = !open
+    ? `Ключи закрыты: ${whose} будет работать только на своем ключе.`
+    : full
+      ? `Лимит исчерпан: ${whose} стоит до 1 декабря. Поднимите лимит — заработает сразу.`
+      : limit
+        ? `Когда лимит кончится, ${whose} остановится до 1 декабря.`
+        : "Без лимита: расход ничем не ограничен.";
+  return (
+    <BottomSheet
+      title={person.name || person.email}
+      className="st-sheet"
+      onClose={onClose}
+    >
+      <div className="st-group">
+        <Row
+          icon={<KeyRound />}
+          label="Ваши ключи ИИ"
+          sub={open ? "Помощник на ваших ключах" : "Закрыты"}
+          toggle={open}
+          onClick={() => setOpen(!open)}
+        />
+      </div>
+      <p className="rp-cap st-field-cap">Лимит в месяц</p>
+      <div
+        className={`st-limits ${open ? "" : "is-off"}`}
+        role="radiogroup"
+        aria-label="Лимит в месяц"
+      >
+        {LIMITS.map((value) => (
+          <button
+            type="button"
+            key={value}
+            role="radio"
+            aria-checked={value === limit}
+            className={value === limit ? "is-on" : ""}
+            disabled={!open}
+            onClick={() => setLimit(value)}
+          >
+            {value ? usd(value, true) : "Без лимита"}
+          </button>
+        ))}
+      </div>
+      <p className="rp-cap st-field-cap">Ноябрь</p>
+      <dl className="st-stats">
+        <div>
+          <dt>Потрачено</dt>
+          <dd className={full ? "is-full" : ""}>
+            {usd(spend.cost)}
+            {limit ? ` из ${usd(limit, true)}` : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>Токены</dt>
+          <dd>{tokensText(spend.tokens)}</dd>
+        </div>
+        <div>
+          <dt>Запросы</dt>
+          <dd>{spend.requests}</dd>
+        </div>
+        {spend.october && (
+          <div>
+            <dt>Октябрь</dt>
+            <dd>
+              {usd(spend.october[0])} · {tokensText(spend.october[1])}
+            </dd>
+          </div>
+        )}
+      </dl>
+      <p className="st-sheet-note">{note}</p>
+      <div className="op-sheet-actions">
+        <button type="button" className="op-cancel" onClick={onClose}>
+          Отмена
+        </button>
+        <button
+          type="button"
+          className="op-add"
+          onClick={() => onSave({ ...spend, open, limit })}
+        >
+          Сохранить
+        </button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+// ---------- Шаблоны: готовые доходы, счета и расходы для главной ----------
+
+// Новым участникам ставится «Базовый» — по несколько штук каждого вида.
+type TemplateItem = [string, string];
+export interface Template {
+  id: string;
+  name: string;
+  hint: string;
+  income: TemplateItem[];
+  account: TemplateItem[];
+  expense: TemplateItem[];
+}
+const TEMPLATES: Template[] = [
+  {
+    id: "base",
+    name: "Базовый",
+    hint: "Самое нужное, чтобы начать",
+    income: [
+      ["Зарплата", "money"],
+      ["Другие доходы", "coins"],
+    ],
+    account: [
+      ["Карта", "card"],
+      ["Наличные", "wallet"],
+    ],
+    expense: [
+      ["Продукты", "cart"],
+      ["Кафе", "cafe"],
+      ["Транспорт", "transit"],
+      ["Дом и ЖКХ", "home"],
+      ["Связь", "phone"],
+      ["Другое", "star"],
+    ],
+  },
+  {
+    id: "family",
+    name: "Семья",
+    hint: "Дети, дом, машина и общие покупки",
+    income: [
+      ["Зарплата", "money"],
+      ["Вторая зарплата", "work"],
+      ["Пособия", "baby"],
+    ],
+    account: [
+      ["Общая карта", "card"],
+      ["Своя карта", "card"],
+      ["Наличные", "wallet"],
+      ["Накопления", "piggy"],
+    ],
+    expense: [
+      ["Продукты", "cart"],
+      ["Дети", "baby"],
+      ["ЖКХ", "home"],
+      ["Машина", "car"],
+      ["Здоровье", "health"],
+      ["Одежда", "shirt"],
+      ["Кафе", "cafe"],
+      ["Подарки", "gift"],
+      ["Отдых", "plane"],
+      ["Связь", "phone"],
+      ["Кредит", "calculator"],
+      ["Другое", "star"],
+    ],
+  },
+  {
+    id: "student",
+    name: "Студент",
+    hint: "Стипендия, подработка и учеба",
+    income: [
+      ["Стипендия", "study"],
+      ["Подработка", "work"],
+      ["От родителей", "heart"],
+    ],
+    account: [
+      ["Карта", "card"],
+      ["Наличные", "wallet"],
+    ],
+    expense: [
+      ["Еда", "food"],
+      ["Транспорт", "transit"],
+      ["Учеба", "book"],
+      ["Связь", "phone"],
+      ["Развлечения", "game"],
+      ["Одежда", "shirt"],
+      ["Подписки", "monitor"],
+    ],
+  },
+  {
+    id: "business",
+    name: "Свое дело",
+    hint: "Заказы, налоги и рабочие траты",
+    income: [
+      ["Заказы", "work"],
+      ["Проценты", "percent"],
+      ["Другие доходы", "coins"],
+    ],
+    account: [
+      ["Карта", "card"],
+      ["Счет ИП", "bank"],
+      ["Наличные", "wallet"],
+      ["На налоги", "piggy"],
+    ],
+    expense: [
+      ["Налоги", "percent"],
+      ["Сервисы", "monitor"],
+      ["Техника", "speaker"],
+      ["Реклама", "presentation"],
+      ["Коворкинг", "building"],
+      ["Продукты", "cart"],
+      ["Транспорт", "transit"],
+      ["Кафе", "cafe"],
+      ["Здоровье", "health"],
+      ["Другое", "star"],
+    ],
+  },
+  {
+    id: "full",
+    name: "Подробный",
+    hint: "Все виды трат, как в демоданных",
+    income: [
+      ["Зарплата", "money"],
+      ["Премия", "money"],
+      ["Подработка", "work"],
+      ["Проценты", "percent"],
+    ],
+    account: [
+      ["Основная карта", "card"],
+      ["Кредитка", "card"],
+      ["Наличные", "wallet"],
+      ["Накопления", "piggy"],
+      ["Долги", "person"],
+    ],
+    expense: [
+      ["Продукты", "cart"],
+      ["Кафе и рестораны", "cafe"],
+      ["Связь", "radio"],
+      ["ЖКХ", "home"],
+      ["Топливо", "fuel"],
+      ["Обслуживание", "car"],
+      ["Транспорт", "transit"],
+      ["Развлечения", "film"],
+      ["Путешествия", "globe"],
+      ["Обучение", "study"],
+      ["Программы", "monitor"],
+      ["Дом. хозяйство", "hammer"],
+      ["Техника", "speaker"],
+      ["Одежда", "shirt"],
+      ["Здоровье", "health"],
+      ["Подарки", "gift"],
+    ],
+  },
+];
+const KINDS = ["income", "account", "expense"] as const;
+type TemplateKind = (typeof KINDS)[number];
+const KIND_TITLE: Record<TemplateKind, string> = {
+  income: "Доходы",
+  account: "Счета",
+  expense: "Расходы",
+};
+const KIND_FORMS: Record<TemplateKind, [string, string, string]> = {
+  income: ["доход", "дохода", "доходов"],
+  account: ["счет", "счета", "счетов"],
+  expense: ["расход", "расхода", "расходов"],
+};
+function countsText(template: Template) {
+  return KINDS.map(
+    (kind) =>
+      `${template[kind].length} ${plural(template[kind].length, KIND_FORMS[kind])}`,
+  ).join(" · ");
+}
+
+// Карточка шаблона: для примера два дохода, два счета и четыре расхода,
+// остальное — числом.
+function TemplateCard({
+  template,
+  onOpen,
+}: {
+  template: Template;
+  onOpen: () => void;
+}) {
+  const shown: [TemplateKind, string][] = [
+    ...template.income.slice(0, 2).map(([, icon]) => ["income", icon] as [TemplateKind, string]),
+    ...template.account.slice(0, 2).map(([, icon]) => ["account", icon] as [TemplateKind, string]),
+    ...template.expense.slice(0, 4).map(([, icon]) => ["expense", icon] as [TemplateKind, string]),
+  ];
+  const total =
+    template.income.length + template.account.length + template.expense.length;
+  return (
+    <button type="button" className="st-tpl" onClick={onOpen}>
+      <span className="st-tpl-head">
+        <strong>{template.name}</strong>
+        {template.id === "base" && (
+          <span className="st-chip is-accent">По умолчанию</span>
+        )}
+        <ChevronRight className="st-chev" aria-hidden="true" />
+      </span>
+      <small>{template.hint}</small>
+      <span className="st-tpl-icons" aria-hidden="true">
+        {shown.map(([kind, icon], index) => (
+          <i key={index} className={`is-${kind}`}>
+            <Icon name={icon} size={16} />
+          </i>
+        ))}
+        {total > shown.length && <b>+{total - shown.length}</b>}
+      </span>
+      <span className="st-tpl-counts">{countsText(template)}</span>
+    </button>
+  );
+}
+
+function TemplateSheet({
+  template,
+  onApply,
+  onClose,
+}: {
+  template: Template;
+  onApply: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <BottomSheet
+      title={`Шаблон «${template.name}»`}
+      className="st-sheet st-tpl-sheet"
+      onClose={onClose}
+    >
+      <p className="op-date-lead">{template.hint}</p>
+      <div className="st-tpl-body" data-scroll>
+      {KINDS.map((kind) => (
+        <section key={kind}>
+          <p className="rp-cap st-tpl-cap">
+            {KIND_TITLE[kind]} · {template[kind].length}
+          </p>
+          <div className="st-tpl-items">
+            {template[kind].map(([name, icon]) => (
+              <span key={name} className="st-tpl-item">
+                <i className={`is-${kind}`} aria-hidden="true">
+                  <Icon name={icon} size={14} />
+                </i>
+                {name}
+              </span>
+            ))}
+          </div>
+        </section>
+      ))}
+      </div>
+      <p className="st-sheet-note">
+        Операции и остатки не пропадут: доходы, счета и расходы
+        с операциями или остатком останутся. Пустые заменятся шаблоном.
+      </p>
+      <div className="op-sheet-actions">
+        <button type="button" className="op-cancel" onClick={onClose}>
+          Отмена
+        </button>
+        <button type="button" className="op-add" onClick={onApply}>
+          Применить
+        </button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+interface Props {
+  state: FinanceState;
+  page: Page;
+  team: Team;
+  // Демо: настройки глазами участника, а не администратора.
+  member: boolean;
+  onPage: (page: Page) => void;
+  onPreferences: (preferences: Preferences) => void;
+  onTeam: (team: Team) => void;
+  onBack: () => void;
+  onSignIn: () => void;
+  onEditHome: () => void;
+  onTemplate: (template: Template) => void;
+  onHelp: () => void;
+  onExport: () => void;
+  onReset: () => void;
+  onEditRepeat: (entry: Entry) => void;
+  notify: (message: string) => void;
+}
+
+export default function Settings({
+  state,
+  page,
+  team,
+  member,
+  onPage,
+  onPreferences,
+  onTeam,
   onBack,
-  onProfile,
+  onSignIn,
   onEditHome,
+  onTemplate,
   onHelp,
   onExport,
   onReset,
+  onEditRepeat,
   notify,
-}: SettingsProps) {
-  const [breakDialog, setBreakDialog] = useState(false);
-  const [breakDate, setBreakDate] = useState(preferences.startDate);
-  const [periodDialog, setPeriodDialog] = useState(false);
-  const [dateDialog, setDateDialog] = useState(false);
-  function toggle(key: keyof Preferences) {
-    onChange({ ...preferences, [key]: !preferences[key] });
+}: Props) {
+  const preferences = state.preferences;
+  const set = (values: Partial<Preferences>) =>
+    onPreferences({ ...preferences, ...values });
+  const setTeam = (values: Partial<Team>) => onTeam({ ...team, ...values });
+  const { requests, members, spend, keys, keySource } = team;
+  const [sheet, setSheet] = useState<Sheet>("");
+  const [inviteMail, setInviteMail] = useState("");
+  const [inviteAdmin, setInviteAdmin] = useState(false);
+  const [who, setWho] = useState("dmitry");
+  const [aiPick, setAiPick] = useState<ProviderId>("deepseek");
+  const [model, setModel] = useState(providerOf("deepseek").models[0]?.[0] || "");
+  const [aiKey, setAiKey] = useState("");
+  const [tpl, setTpl] = useState("base");
+  // Новый пароль: сколько цифр уже набрано.
+  const [pin, setPin] = useState("");
+  const center = preferences.center;
+  const active = providerOf(preferences.aiProvider).id;
+  const password = preferences.password;
+  const alerts = preferences.alerts;
+  const time = preferences.repeatTime;
+  const [hour, minute] = time.split(":").map(Number);
+  const setTime = (nextHour: number, nextMinute: number) =>
+    set({ repeatTime: `${pad(nextHour)}:${pad(nextMinute)}` });
+  const totalCost = spend.reduce((sum, entry) => sum + entry.cost, 0);
+  const item = (id: string) => state.items.find((entry) => entry.id === id);
+  const flip = (key: AlertKey) =>
+    set({ alerts: { ...alerts, [key]: !alerts[key] } });
+  const requestsText = requests.length
+    ? `${requests.length} ${plural(requests.length, ["заявка", "заявки", "заявок"])}`
+    : "";
+  function centerTo(next: Center) {
+    if (next === center) return;
+    set({ center: next });
+    notify(
+      next === "add" ? "В центре меню — «Добавить»" : "В центре меню — «Помощник»",
+    );
   }
-  const dateText = new Date(
-    preferences.startDate + "T12:00:00",
-  ).toLocaleDateString("ru-RU");
-  return (
-    <section className="settings-screen">
-      <header className="screen-topbar">
-        <button className="icon-button" aria-label="Назад" onClick={onBack}>
-          <ChevronLeft />
+
+  // Повторные операции: ближайшие сверху. Суммы — за следующий месяц.
+  const recurring = state.entries
+    .filter((entry) => entry.repeat)
+    .map((entry) => ({
+      entry,
+      next: nextDates(entry.date, entry.repeat!, 1, today)[0] || "",
+    }))
+    .filter((rec) => rec.next)
+    .sort((left, right) => left.next.localeCompare(right.next));
+  const nextMonth = shiftMonth(today.slice(0, 7), 1);
+  const [monthStart, monthEnd] = monthRange(nextMonth);
+  const ahead = { income: 0, expense: 0 };
+  for (const { entry } of recurring) {
+    const rule = entry.repeat!;
+    const until = rule.until && rule.until < monthEnd ? rule.until : monthEnd;
+    const count = nextDates(
+      entry.date,
+      { ...rule, until },
+      100,
+      shiftDays(monthStart, -1),
+    ).length;
+    if (item(entry.sourceId)?.kind === "income") ahead.income += count * entry.amount;
+    else if (item(entry.targetId)?.kind === "expense")
+      ahead.expense += count * entry.amount;
+  }
+  const inMonth = MONTHS_IN[Number(nextMonth.slice(5)) - 1];
+
+  if (page === "login")
+    return (
+      <AuthShell>
+        <p className="au-eyebrow">Закрытый доступ</p>
+        <h1 className="au-title">Вход в Evercoin</h1>
+        <p className="au-sub">
+          Через аккаунт Google — отдельный пароль придумывать не нужно.
+        </p>
+        <button
+          type="button"
+          className="au-google"
+          onClick={onSignIn}
+        >
+          <GoogleMark />
+          Войти через Google
         </button>
-        <h1>Настройки</h1>
-        <span />
-      </header>
-      <div className="settings-scroll">
-        {/* Пункты бывшего бокового меню: профиль и правка главного экрана. */}
-        <div className="settings-group">
-          <SettingsRow
-            icon={<UserRound />}
-            color="var(--s1)"
-            label="Профиль"
-            onClick={onProfile}
-          >
-            <span className="settings-row-value">
-              {profileName || "Демо"}
+        <p className="au-alt">
+          <LockKeyhole aria-hidden="true" />
+          Вход только по приглашению администратора
+        </p>
+      </AuthShell>
+    );
+
+  if (page === "pending")
+    return (
+      <AuthShell>
+        <AuthAccount onNotYou={() => onPage("login")} />
+        <span className="au-state is-wait" aria-hidden="true">
+          <Hourglass />
+        </span>
+        <h1 className="au-title">Заявка отправлена</h1>
+        <p className="au-sub">
+          Администратор увидит ее в разделе «Доступ» и откроет вход. После
+          этого нажмите «Проверить доступ».
+        </p>
+        <button
+          type="button"
+          className="st-primary"
+          onClick={() => notify("Доступ пока не открыт")}
+        >
+          Проверить доступ
+        </button>
+        <button
+          type="button"
+          className="au-text"
+          onClick={() => onPage("login")}
+        >
+          Войти другим аккаунтом
+        </button>
+      </AuthShell>
+    );
+
+  if (page === "closed")
+    return (
+      <AuthShell>
+        <AuthAccount onNotYou={() => onPage("login")} />
+        <span className="au-state is-closed" aria-hidden="true">
+          <LockKeyhole />
+        </span>
+        <h1 className="au-title">Доступа нет</h1>
+        <p className="au-sub">
+          Администратор отклонил заявку или закрыл доступ этому аккаунту. Если
+          это ошибка, напишите ему.
+        </p>
+        <button
+          type="button"
+          className="st-primary"
+          onClick={() => onPage("login")}
+        >
+          Войти другим аккаунтом
+        </button>
+      </AuthShell>
+    );
+
+  if (page === "profile")
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Профиль" onBack={() => onPage("main")} />
+        <div className="st-scroll">
+          <div className="st-me">
+            <Avatar person={ME} large />
+            <strong>{ME.name}</strong>
+            <small>{ME.email}</small>
+            <span className="st-chips">
+              <span className="st-chip">
+                <GoogleMark />
+                Аккаунт Google
+              </span>
+              <span className="st-chip is-accent">Администратор</span>
             </span>
-          </SettingsRow>
-          <SettingsRow
-            icon={<Pencil />}
-            color="var(--accent)"
-            label="Изменить главный экран"
-            onClick={onEditHome}
-          >
-            <ChevronRight />
-          </SettingsRow>
+          </div>
+          <Caption>Администратор</Caption>
+          <div className="st-group">
+            <Row
+              icon={<Users />}
+              label="Доступ"
+              sub={`${members.length} ${plural(members.length, ["участник", "участника", "участников"])}`}
+              badge={requestsText || undefined}
+              chevron
+              onClick={() => onPage("access")}
+            />
+          </div>
+          <div className="st-group st-gap">
+            <Row
+              label="Выйти из аккаунта"
+              center
+              onClick={() => onPage("login")}
+            />
+            <Row
+              label="Удалить аккаунт"
+              danger
+              onClick={() => notify("Попросим подтвердить: удалятся все операции")}
+            />
+          </div>
+          <p className="st-hint">
+            Имя и фото — из аккаунта Google. Операции хранятся на сервере и
+            видны только вам.
+          </p>
         </div>
-        <div className="settings-group">
-          <SettingsRow
-            icon={<Coins />}
-            color="var(--s3)"
-            label="Валюта по умолчанию"
-            onClick={() => notify("В макете используется рубль RUB")}
-          >
-            <span className="settings-row-value">RUB</span>
-          </SettingsRow>
-          <SettingsRow
-            icon={<MessageCircle />}
-            color="var(--s1)"
-            label="Язык"
-            onClick={() => notify("Язык макета — русский")}
-          >
-            <span className="settings-row-value">Русский</span>
-          </SettingsRow>
-          <SettingsRow
-            icon={<ArrowDownToLine />}
-            color="var(--s4)"
-            label="Экспорт"
-            onClick={onExport}
-          >
-            <ChevronRight />
-          </SettingsRow>
-          <SettingsRow
-            icon={<Bell />}
-            color="var(--s5)"
-            label="Уведомления"
-            checked={preferences.notifications}
-            onClick={() => toggle("notifications")}
-          >
-            <Toggle checked={preferences.notifications} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<KeyRound />}
-            color="var(--s8)"
-            label="Пароль"
-            checked={preferences.password}
-            onClick={() => toggle("password")}
-          >
-            <Toggle checked={preferences.password} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<Timer />}
-            color="var(--s7)"
-            label="3 мин. без пароля"
-            checked={preferences.gracePeriod}
-            onClick={() => toggle("gracePeriod")}
-          >
-            <Toggle checked={preferences.gracePeriod} />
-          </SettingsRow>
+      </section>
+    );
+
+  if (page === "access")
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Доступ" onBack={() => onPage("profile")} />
+        <div className="st-scroll">
+          {requests.length > 0 && (
+            <>
+              <Caption>Ждут доступа</Caption>
+              <div className="st-group">
+                {requests.map((person) => (
+                  <div className="st-req" key={person.id}>
+                    <div className="st-person">
+                      <Avatar person={person} />
+                      <span className="st-person-text">
+                        <strong>{person.name}</strong>
+                        <small>{person.email}</small>
+                      </span>
+                      <span className="st-person-when">
+                        Сегодня, {person.when}
+                      </span>
+                    </div>
+                    <div className="st-req-actions">
+                      <button
+                        type="button"
+                        className="op-cancel"
+                        onClick={() => {
+                          setTeam({
+                            requests: requests.filter((entry) => entry !== person),
+                          });
+                          notify(`Заявка отклонена: ${person.name}`);
+                        }}
+                      >
+                        Отклонить
+                      </button>
+                      <button
+                        type="button"
+                        className="op-add"
+                        onClick={() => {
+                          setTeam({
+                            requests: requests.filter((entry) => entry !== person),
+                            members: [...members, person],
+                            spend: [
+                              ...spend,
+                              {
+                                id: person.id,
+                                cost: 0,
+                                tokens: 0,
+                                requests: 0,
+                                limit: 100,
+                                open: false,
+                              },
+                            ],
+                          });
+                          notify(`${person.name} может войти`);
+                        }}
+                      >
+                        Разрешить
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          <Caption>Участники</Caption>
+          <div className="st-group">
+            {members.map((person) => (
+              <button
+                type="button"
+                key={person.id}
+                className="st-person st-member"
+                onClick={() =>
+                  person.id !== ME.id &&
+                  notify("Здесь можно закрыть доступ или сделать администратором")
+                }
+              >
+                <Avatar person={person} />
+                <span className="st-person-text">
+                  <strong>
+                    {person.name || person.email}
+                    {person.admin && <span className="st-chip is-accent">Администратор</span>}
+                  </strong>
+                  <small>{person.invited || person.email}</small>
+                </span>
+                {person.id !== ME.id && (
+                  <ChevronRight className="st-chev" aria-hidden="true" />
+                )}
+              </button>
+            ))}
+            <Row
+              icon={<UserPlus />}
+              label="Пригласить по почте"
+              accent
+              onClick={() => setSheet("invite")}
+            />
+          </div>
+          <p className="st-hint">
+            Вход только по приглашению: человек входит через Google с почтой,
+            которую вы добавили, или отправляет заявку. У каждого свой учет.
+          </p>
         </div>
-        <h2 className="settings-section-title">ОТЧЕТНЫЙ ПЕРИОД</h2>
-        <div className="settings-group">
-          <SettingsRow
-            icon={<CalendarDays />}
-            color="var(--warn)"
-            label="Период"
-            onClick={() => setPeriodDialog(true)}
+        {sheet === "invite" && (
+          <BottomSheet
+            title="Пригласить"
+            className="st-sheet"
+            onClose={() => setSheet("")}
           >
-            <span className="settings-row-value">
-              {preferences.period === "month"
-                ? "Месяц"
-                : preferences.period === "week"
-                  ? "Неделя"
-                  : "Год"}
+            <label className="st-field">
+              <span className="rp-cap">Почта Google</span>
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                placeholder="name@gmail.com"
+                value={inviteMail}
+                onChange={(event) => setInviteMail(event.target.value)}
+              />
+            </label>
+            <p className="rp-cap st-field-cap">Роль</p>
+            <div className="period-steps" role="radiogroup" aria-label="Роль">
+              {[
+                { admin: false, name: "Участник", hint: "Ведет свой учет" },
+                {
+                  admin: true,
+                  name: "Администратор",
+                  hint: "Еще открывает доступ другим",
+                },
+              ].map((option) => (
+                <button
+                  type="button"
+                  key={option.name}
+                  role="radio"
+                  aria-checked={option.admin === inviteAdmin}
+                  className={option.admin === inviteAdmin ? "is-on" : ""}
+                  onClick={() => setInviteAdmin(option.admin)}
+                >
+                  <span className="period-step-radio" />
+                  <span>
+                    <strong>{option.name}</strong>
+                    <small>{option.hint}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="st-sheet-note">
+              Человек войдет через Google с этой почтой. Приглашение действует
+              7 дней.
+            </p>
+            <div className="op-sheet-actions">
+              <button
+                type="button"
+                className="op-cancel"
+                onClick={() => setSheet("")}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="op-add"
+                disabled={!inviteMail.includes("@")}
+                onClick={() => {
+                  setSheet("");
+                  notify(`Приглашение для ${inviteMail} создано`);
+                }}
+              >
+                Пригласить
+              </button>
+            </div>
+          </BottomSheet>
+        )}
+      </section>
+    );
+
+  if (page === "assistant") {
+    const mine = spend.find((entry) => entry.id === (member ? "maria" : "me"))!;
+    const tokens = spend.reduce((sum, entry) => sum + entry.tokens, 0);
+    const calls = spend.reduce((sum, entry) => sum + entry.requests, 0);
+    const rubles = Math.round(((totalCost / 100) * USD_RUB) / 10) * 10;
+    const person = members.find((entry) => entry.id === who);
+    const personSpend = spend.find((entry) => entry.id === who);
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Помощник" onBack={() => onPage("main")} />
+        <div className="st-scroll">
+          <Caption>Кнопка в центре меню</Caption>
+          <div
+            className="st-group"
+            role="radiogroup"
+            aria-label="Кнопка в центре меню"
+          >
+            <Option
+              mark={
+                <span className="st-icon" aria-hidden="true">
+                  <Mic />
+                </span>
+              }
+              label="Помощник"
+              sub="Голос или текст — запишет ИИ"
+              on={center === "assistant"}
+              onClick={() => centerTo("assistant")}
+            />
+            <Option
+              mark={
+                <span className="st-icon" aria-hidden="true">
+                  <Plus />
+                </span>
+              }
+              label="Добавить"
+              sub="Сразу окно новой операции, без ИИ"
+              on={center === "add"}
+              onClick={() => centerTo("add")}
+            />
+          </div>
+          <Caption>ИИ для помощника</Caption>
+          <div
+            className={`st-group ${center === "add" ? "is-off" : ""}`}
+            role="radiogroup"
+            aria-label="ИИ для помощника"
+          >
+            {member ? (
+              <>
+                <Option
+                  mark={<Avatar person={ME} />}
+                  label="Ключ администратора"
+                  sub={`ChatGPT · открыл ${ME.name}`}
+                  on={keySource === "admin"}
+                  onClick={() => setTeam({ keySource: "admin" })}
+                />
+                <Option
+                  mark={
+                    <span className="st-icon" aria-hidden="true">
+                      <KeyRound />
+                    </span>
+                  }
+                  label="Свой ключ"
+                  sub="ChatGPT, Claude, DeepSeek и другие"
+                  on={keySource === "own"}
+                  onClick={() => onPage("connect")}
+                />
+              </>
+            ) : (
+              <>
+                {keys.map((key) => (
+                  <Option
+                    key={key.provider}
+                    mark={<ProviderMark id={key.provider} />}
+                    label={providerOf(key.provider).name}
+                    sub={`${key.model} · ключ …${key.tail}`}
+                    on={active === key.provider}
+                    onClick={() => set({ aiProvider: key.provider })}
+                  />
+                ))}
+                <Row
+                  icon={<Plus />}
+                  label="Подключить сервис"
+                  accent
+                  onClick={() => onPage("connect")}
+                />
+              </>
+            )}
+          </div>
+          {member ? (
+            <>
+              <Caption>Расход за ноябрь</Caption>
+              <div className="st-group">
+                <div className="st-total">
+                  <small>На ключах администратора</small>
+                  <b>
+                    {usd(mine.cost)} <span>из {usd(mine.limit, true)}</span>
+                  </b>
+                  <span className="st-meter" aria-hidden="true">
+                    <i
+                      style={{
+                        width: `${Math.round((mine.cost / mine.limit) * 100)}%`,
+                      }}
+                    />
+                  </span>
+                  <span>
+                    {tokensText(mine.tokens)} · {callsText(mine.requests)}
+                  </span>
+                </div>
+              </div>
+              <p className="st-hint">
+                Лимит задает администратор. Когда он кончится, помощник
+                остановится до 1 декабря — можно подключить свой ключ.
+              </p>
+            </>
+          ) : (
+            <>
+              <Caption>Расход на ваших ключах</Caption>
+              <div className="st-group">
+                <div className="st-total">
+                  <small>Ноябрь, все участники</small>
+                  <b>
+                    {usd(totalCost)} <span>≈ {rubles} ₽</span>
+                  </b>
+                  <span>
+                    {tokensText(tokens)} · {callsText(calls)}
+                  </span>
+                </div>
+                {spend.map((entry) => {
+                  const owner = members.find((item) => item.id === entry.id);
+                  if (!owner) return null;
+                  return (
+                    <SpendRow
+                      key={entry.id}
+                      person={owner}
+                      spend={entry}
+                      onOpen={
+                        entry.id === ME.id
+                          ? undefined
+                          : () => {
+                              setWho(entry.id);
+                              setSheet("person");
+                            }
+                      }
+                    />
+                  );
+                })}
+              </div>
+              <p className="st-hint">
+                Сумма — по ценам сервиса за токены, точный счет — в кабинете
+                сервиса. Новым участникам ключи закрыты, пока вы их не
+                откроете.
+              </p>
+            </>
+          )}
+        </div>
+        {sheet === "person" && person && personSpend && (
+          <PersonSheet
+            person={person}
+            spend={personSpend}
+            onClose={() => setSheet("")}
+            onSave={(next) => {
+              setTeam({
+                spend: spend.map((entry) => (entry.id === next.id ? next : entry)),
+              });
+              setSheet("");
+              notify(
+                next.open
+                  ? "Сохранено"
+                  : `Ключи закрыты: ${person.name || person.email}`,
+              );
+            }}
+          />
+        )}
+      </section>
+    );
+  }
+
+  if (page === "connect") {
+    const current = providerOf(aiPick);
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Подключить ИИ" onBack={() => onPage("assistant")} />
+        <div className="st-scroll">
+          <Caption>Сервис</Caption>
+          <div className="st-group" role="radiogroup" aria-label="Сервис">
+            {PROVIDERS.map((entry) => (
+              <Option
+                key={entry.id}
+                mark={<ProviderMark id={entry.id} />}
+                label={entry.name}
+                sub={entry.company === entry.name ? undefined : entry.company}
+                on={aiPick === entry.id}
+                onClick={() => {
+                  setAiPick(entry.id);
+                  setModel(entry.models[0]?.[0] || "");
+                }}
+              />
+            ))}
+          </div>
+          {aiPick === "other" && (
+            <>
+              <Caption>Адрес API</Caption>
+              <label className="st-field">
+                <input
+                  type="url"
+                  inputMode="url"
+                  aria-label="Адрес API"
+                  placeholder="https://…/v1"
+                />
+              </label>
+            </>
+          )}
+          <Caption>Ключ API</Caption>
+          <div className="st-field st-key-field">
+            <input
+              type="password"
+              autoComplete="off"
+              aria-label="Ключ API"
+              placeholder="Вставьте ключ"
+              value={aiKey}
+              onChange={(event) => setAiKey(event.target.value)}
+            />
+            <button
+              type="button"
+              className="st-paste"
+              onClick={() => setAiKey("sk-demo-demo-demo-3c9d")}
+            >
+              <ClipboardPaste aria-hidden="true" />
+              Вставить
+            </button>
+          </div>
+          <p className="st-field-hint">
+            {aiPick === "other"
+              ? "Адрес и ключ — в кабинете сервиса."
+              : `Где взять: кабинет ${current.name} → API keys.`}
+          </p>
+          <Caption>Модель</Caption>
+          {current.models.length ? (
+            <div className="st-group" role="radiogroup" aria-label="Модель">
+              {current.models.map(([id, hint]) => (
+                <Option
+                  key={id}
+                  label={id}
+                  sub={hint}
+                  on={model === id}
+                  onClick={() => setModel(id)}
+                />
+              ))}
+            </div>
+          ) : (
+            <label className="st-field">
+              <input aria-label="Модель" placeholder="Название модели у сервиса" />
+            </label>
+          )}
+          <button
+            type="button"
+            className="st-primary st-submit"
+            disabled={!aiKey.trim()}
+            onClick={() => {
+              const connection: Connection = {
+                provider: current.id,
+                model: model || "своя модель",
+                tail: aiKey.trim().slice(-4),
+              };
+              setTeam({
+                keys: [
+                  ...keys.filter((entry) => entry.provider !== current.id),
+                  connection,
+                ],
+                keySource: member ? "own" : keySource,
+              });
+              set({ aiProvider: current.id });
+              setAiKey("");
+              onPage("assistant");
+              notify(`${current.name}: ключ работает, сервис подключен`);
+            }}
+          >
+            Проверить и подключить
+          </button>
+          <p className="st-hint">
+            Проверим ключ коротким запросом. Ключ хранится на сервере
+            зашифрованным, целиком его больше не покажем — только последние
+            4 знака.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  if (page === "templates") {
+    const chosen = TEMPLATES.find((entry) => entry.id === tpl) || TEMPLATES[0];
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Шаблоны" onBack={() => onPage("main")} />
+        <div className="st-scroll">
+          <p className="st-lead">
+            Готовые наборы доходов, счетов и расходов для главной. Нажмите
+            на шаблон — покажем, что внутри.
+          </p>
+          <div className="st-tpls">
+            {TEMPLATES.map((entry) => (
+              <TemplateCard
+                key={entry.id}
+                template={entry}
+                onOpen={() => {
+                  setTpl(entry.id);
+                  setSheet("template");
+                }}
+              />
+            ))}
+          </div>
+          <p className="st-hint">
+            Новым участникам ставится «Базовый». Свои доходы, счета и расходы
+            добавляются на главной — «Изменить главный экран».
+          </p>
+        </div>
+        {sheet === "template" && (
+          <TemplateSheet
+            template={chosen}
+            onClose={() => setSheet("")}
+            onApply={() => {
+              setSheet("");
+              onTemplate(chosen);
+              notify(`Шаблон «${chosen.name}» на главной`);
+            }}
+          />
+        )}
+      </section>
+    );
+  }
+
+  if (page === "recurring")
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Повторные операции" onBack={() => onPage("main")} />
+        <div className="st-scroll">
+          {recurring.length > 0 && (
+            <div className="st-sum">
+              <div>
+                <small>Доходы в {inMonth}</small>
+                <b className="is-plus">+{rub(ahead.income)}</b>
+              </div>
+              <div>
+                <small>Расходы в {inMonth}</small>
+                <b className="is-minus">−{rub(ahead.expense)}</b>
+              </div>
+            </div>
+          )}
+          {recurring.length > 0 && <Caption>Ближайшие</Caption>}
+          {recurring.length > 0 && (
+            <div className="st-group">
+              {recurring.map(({ entry, next }) => {
+                const source = item(entry.sourceId);
+                const target = item(entry.targetId);
+                if (!source || !target) return null;
+                const income = source.kind === "income";
+                const transfer = target.kind === "account" && !income;
+                const main = income ? source : target;
+                return (
+                  <button
+                    type="button"
+                    key={entry.id}
+                    className="st-rec"
+                    onClick={() => onEditRepeat(entry)}
+                  >
+                    <span className={`st-rec-icon is-${main.kind}`} aria-hidden="true">
+                      <Icon name={main.icon} size={20} />
+                    </span>
+                    <span className="st-rec-names">
+                      <strong>{main.name}</strong>
+                      <small>{repeatSummary(entry.repeat!)}</small>
+                    </span>
+                    <span className="st-rec-values">
+                      <b className={income ? "is-plus" : transfer ? "" : "is-minus"}>
+                        {income ? "+" : transfer ? "" : "−"}
+                        {rub(entry.amount)}
+                      </b>
+                      <small>{nextText(next)}</small>
+                    </span>
+                    <ChevronRight className="st-chev" aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="st-hint">
+            {recurring.length
+              ? "Новый повтор задается кнопкой «Повтор» в окне операции."
+              : "Повторов пока нет. Повтор задается кнопкой «Повтор» в окне операции."}
+          </p>
+        </div>
+      </section>
+    );
+
+  if (page === "notify")
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Уведомления" onBack={() => onPage("main")} />
+        <div className="st-scroll">
+          <div className="st-group">
+            <Row
+              icon={<Bell />}
+              label="Присылать уведомления"
+              toggle={alerts.all}
+              onClick={() => flip("all")}
+            />
+          </div>
+          <Caption>Что и когда приходит</Caption>
+          <div className={`st-group ${alerts.all ? "" : "is-off"}`}>
+            <Row
+              icon={<Repeat2 />}
+              label="Повторные операции"
+              sub={`В ${time}, в день операции`}
+              toggle={alerts.repeat}
+              onClick={() => flip("repeat")}
+            />
+            <Row
+              icon={<TriangleAlert />}
+              label="Перерасход"
+              sub="Когда расход больше плана"
+              toggle={alerts.over}
+              onClick={() => flip("over")}
+            />
+            <Row
+              icon={<ScrollText />}
+              label="Итоги дня"
+              sub="Каждый день в 21:00"
+              toggle={alerts.day}
+              onClick={() => flip("day")}
+            />
+            <Row
+              icon={<CalendarDays />}
+              label="Итоги недели"
+              sub="В воскресенье в 21:00"
+              toggle={alerts.week}
+              onClick={() => flip("week")}
+            />
+            <Row
+              icon={<CalendarRange />}
+              label="Итоги месяца"
+              sub="В последний день месяца в 21:00"
+              toggle={alerts.month}
+              onClick={() => flip("month")}
+            />
+            <Row
+              icon={<PencilLine />}
+              label="Напоминание"
+              sub="В 21:00, если не было операций"
+              toggle={alerts.remind}
+              onClick={() => flip("remind")}
+            />
+          </div>
+          <Caption>Время</Caption>
+          <div className="st-group">
+            <Row
+              icon={<Clock3 />}
+              label="Итоги и напоминание"
+              value="21:00"
+              chevron
+              onClick={() => notify("Время выбирается так же, как время повторов")}
+            />
+          </div>
+        </div>
+      </section>
+    );
+
+  if (page === "password")
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Пароль" onBack={() => onPage("main")} />
+        <div className="st-scroll">
+          {password ? (
+            <>
+              <div className="st-hero">
+                <span className="st-hero-icon" aria-hidden="true">
+                  <LockKeyhole />
+                </span>
+                <strong>Пароль включен</strong>
+                <small>Приложение спрашивает пароль при входе.</small>
+              </div>
+              <div className="st-group">
+                <Row
+                  icon={<KeyRound />}
+                  label="Изменить пароль"
+                  chevron
+                  onClick={() => onPage("pin")}
+                />
+                <Row
+                  icon={<Timer />}
+                  label="3 минуты без пароля"
+                  sub="Если выйти ненадолго"
+                  toggle={preferences.gracePeriod}
+                  onClick={() => set({ gracePeriod: !preferences.gracePeriod })}
+                />
+                <Row
+                  icon={<Fingerprint />}
+                  label="Отпечаток или Face ID"
+                  sub="Вместо пароля"
+                  toggle={preferences.biometric}
+                  onClick={() => set({ biometric: !preferences.biometric })}
+                />
+              </div>
+              <div className="st-group">
+                <Row
+                  label="Выключить пароль"
+                  danger
+                  onClick={() => {
+                    set({ password: false });
+                    notify("Пароль выключен");
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="st-hero">
+                <span className="st-hero-icon is-off" aria-hidden="true">
+                  <LockKeyholeOpen />
+                </span>
+                <strong>Пароль не задан</strong>
+                <small>
+                  Пароль из 4 цифр закроет ваши финансы от чужих глаз.
+                  Приложение спросит его при входе.
+                </small>
+              </div>
+              <button
+                type="button"
+                className="st-primary"
+                onClick={() => onPage("pin")}
+              >
+                Задать пароль
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+    );
+
+  if (page === "pin")
+    return (
+      <section className="settings-screen st st-pin">
+        <ScreenHeader
+          title={password ? "Изменить пароль" : "Новый пароль"}
+          onBack={() => {
+            setPin("");
+            onPage("password");
+          }}
+        />
+        <div className="st-pin-body">
+          <span className="st-hero-icon" aria-hidden="true">
+            <LockKeyhole />
+          </span>
+          <strong>Придумайте пароль</strong>
+          <small>4 цифры, их спросят при входе</small>
+          <div
+            className="st-dots"
+            role="status"
+            aria-label={`Введено ${pin.length} ${plural(pin.length, ["цифра", "цифры", "цифр"])} из 4`}
+          >
+            {[0, 1, 2, 3].map((index) => (
+              <i key={index} className={index < pin.length ? "is-on" : ""} />
+            ))}
+          </div>
+        </div>
+        <div className="op-keys st-keys">
+          {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back"].map(
+            (key, index) =>
+              key ? (
+                <button
+                  type="button"
+                  key={key}
+                  aria-label={key === "back" ? "Стереть" : key}
+                  onClick={() => {
+                    if (key === "back") return setPin(pin.slice(0, -1));
+                    const next = pin + key;
+                    if (next.length < 4) return setPin(next);
+                    setPin("");
+                    set({ password: true });
+                    onPage("password");
+                    notify(password ? "Пароль изменен" : "Пароль задан");
+                  }}
+                >
+                  {key === "back" ? <Delete aria-hidden="true" /> : key}
+                </button>
+              ) : (
+                <span key={"gap" + index} />
+              ),
+          )}
+        </div>
+      </section>
+    );
+
+  return (
+    <section className="settings-screen st">
+      <ScreenHeader title="Настройки" onBack={onBack} />
+      <div className="st-scroll">
+        <div className="st-group">
+          <button
+            type="button"
+            className="st-profile"
+            onClick={() => onPage("profile")}
+          >
+            <Avatar person={ME} />
+            <span className="st-profile-text">
+              <strong>{ME.name}</strong>
+              <small>{ME.email}</small>
             </span>
-          </SettingsRow>
-          <SettingsRow
-            icon={<ArrowRight />}
-            color="var(--s2)"
-            label="Начало"
-            onClick={() => setDateDialog(true)}
-          >
-            <span className="settings-row-value">{dateText}</span>
-          </SettingsRow>
-        </div>
-        <h2 className="settings-section-title">ПЕРСОНАЛЬНЫЕ</h2>
-        <div className="settings-group">
-          <SettingsRow
-            icon={<PiggyBank />}
-            color="var(--s3)"
-            label="Показывать бюджет"
-            checked={preferences.showBudget}
-            onClick={() => toggle("showBudget")}
-          >
-            <Toggle checked={preferences.showBudget} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<Palette />}
-            color="var(--s5)"
-            label="Цветные перерасходы"
-            checked={preferences.colorOverspend}
-            onClick={() => toggle("colorOverspend")}
-          >
-            <Toggle checked={preferences.colorOverspend} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<Volume2 />}
-            color="var(--s7)"
-            label="Звуки"
-            checked={preferences.sounds}
-            onClick={() => toggle("sounds")}
-          >
-            <Toggle checked={preferences.sounds} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<ScrollText />}
-            color="var(--s2)"
-            label="Ежедневные отчеты"
-            checked={preferences.dailyReports}
-            onClick={() => toggle("dailyReports")}
-          >
-            <Toggle checked={preferences.dailyReports} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<Type />}
-            color="var(--accent)"
-            label="Увеличенные шрифты"
-            checked={preferences.largeFonts}
-            onClick={() => toggle("largeFonts")}
-          >
-            <Toggle checked={preferences.largeFonts} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<Radio />}
-            color="var(--s7)"
-            label="Источники доходов"
-            checked={preferences.incomeVisible}
-            onClick={() => toggle("incomeVisible")}
-          >
-            <Toggle checked={preferences.incomeVisible} />
-          </SettingsRow>
-          <SettingsRow
-            icon={<MessageCircle />}
-            color="var(--s1)"
-            label="Новости в Ленте"
-            checked={preferences.news}
-            onClick={() => toggle("news")}
-          >
-            <Toggle checked={preferences.news} />
-          </SettingsRow>
-        </div>
-        <h2 className="settings-section-title">ПОМОЩНИКИ</h2>
-        <div className="settings-group">
-          <SettingsRow
-            icon={<Clock3 />}
-            color="var(--s2)"
-            label="Долгий перерыв в учете"
-            onClick={() => setBreakDialog(true)}
-          >
-            <ChevronRight />
-          </SettingsRow>
-          <SettingsRow
-            icon={<RefreshCw />}
-            color="var(--s8)"
-            label="Пересчитать балансы"
+            <ChevronRight className="st-chev" aria-hidden="true" />
+          </button>
+          <Row
+            icon={<MonitorSmartphone />}
+            label="Приложение"
+            sub="Телефон или компьютер"
+            action="Установить"
             onClick={() =>
-              notify("Балансы пересчитаны по сохраненным операциям")
+              setSheet(
+                /iPhone|iPad|iPod/.test(navigator.userAgent) ? "install-ios" : "install",
+              )
             }
-          >
-            <ChevronRight />
-          </SettingsRow>
+          />
         </div>
-        <div className="settings-group">
-          <SettingsRow
+        <div className="st-group">
+          <Row
+            icon={<Mic />}
+            label="Помощник"
+            sub={
+              center === "add"
+                ? "Выключен, в меню «Добавить»"
+                : `${providerOf(active).name} · ${usd(totalCost)} за ноябрь`
+            }
+            chevron
+            onClick={() => onPage("assistant")}
+          />
+          <Row
+            icon={<Pencil />}
+            label="Изменить главный экран"
+            chevron
+            onClick={onEditHome}
+          />
+          <Row
+            icon={<LayoutTemplate />}
+            label="Шаблоны"
+            sub="Готовые доходы, счета и расходы"
+            chevron
+            onClick={() => onPage("templates")}
+          />
+        </div>
+        <Caption>Повторные операции</Caption>
+        <div className="st-group">
+          <Row
+            icon={<Repeat2 />}
+            label="Все повторы"
+            value={String(recurring.length)}
+            chevron
+            onClick={() => onPage("recurring")}
+          />
+          <Row
+            icon={<Clock3 />}
+            label="Время по умолчанию"
+            value={time}
+            chevron
+            onClick={() => setSheet("time")}
+          />
+        </div>
+        <Caption>Основное</Caption>
+        <div className="st-group">
+          <Row
+            icon={<Coins />}
+            label="Валюта по умолчанию"
+            value={preferences.currency}
+            chevron
+            onClick={() => setSheet("currency")}
+          />
+          <Row
+            icon={<Globe />}
+            label="Язык"
+            value={LANGUAGES.find((entry) => entry.id === preferences.language)!.name}
+            chevron
+            onClick={() => setSheet("lang")}
+          />
+          <Row
+            icon={<Bell />}
+            label="Уведомления"
+            value={alerts.all ? "Включены" : "Выключены"}
+            chevron
+            onClick={() => onPage("notify")}
+          />
+          <Row
+            icon={<KeyRound />}
+            label="Пароль"
+            value={password ? "Включен" : "Не задан"}
+            chevron
+            onClick={() => onPage("password")}
+          />
+          <Row
+            icon={<ArrowDownToLine />}
+            label="Экспорт"
+            chevron
+            onClick={onExport}
+          />
+        </div>
+        <Caption>Отчетный период</Caption>
+        <div className="st-group">
+          <Row
+            icon={<CalendarDays />}
+            label="Период"
+            value={PERIODS.find((entry) => entry.id === preferences.period)!.name}
+            chevron
+            onClick={() => setSheet("period")}
+          />
+          <Row
+            icon={<CalendarRange />}
+            label="Начало учета"
+            value={`${dayMonth(preferences.startDate)} ${preferences.startDate.slice(0, 4)}`}
+            chevron
+            onClick={() => setSheet("start")}
+          />
+        </div>
+        <Caption>Оформление</Caption>
+        <div className="st-group">
+          <Row
+            icon={<Palette />}
+            label="Цветные перерасходы"
+            sub="Красным, если больше плана"
+            toggle={preferences.colorOverspend}
+            onClick={() => set({ colorOverspend: !preferences.colorOverspend })}
+          />
+          <Row
+            icon={<Volume2 />}
+            label="Звуки"
+            sub="При записи операции"
+            toggle={preferences.sounds}
+            onClick={() => set({ sounds: !preferences.sounds })}
+          />
+        </div>
+        <Caption>Поддержка</Caption>
+        <div className="st-group">
+          <Row
             icon={<CircleHelp />}
-            color="var(--s2)"
             label="Помощь"
+            value="Как пользоваться"
+            chevron
             onClick={onHelp}
-          >
-            <ChevronRight />
-          </SettingsRow>
-          <SettingsRow
+          />
+          <Row
             icon={<Cloud />}
-            color="var(--s3)"
             label="Синхронизация"
+            value="Сегодня, 19:56"
             onClick={() => notify("Демоданные сохранены в этом браузере")}
-          >
-            <span className="settings-row-value">Сегодня, 19:56</span>
-          </SettingsRow>
+          />
         </div>
-        <button className="settings-reset" onClick={onReset}>
+        <button type="button" className="settings-reset" onClick={onReset}>
           <RotateCcw size={15} />
           Восстановить демоданные
         </button>
       </div>
-      {periodDialog && (
-        <div
-          className="settings-dialog-backdrop"
-          onClick={() => setPeriodDialog(false)}
+      {sheet === "currency" && (
+        <Choice
+          title="Валюта по умолчанию"
+          value={preferences.currency}
+          options={CURRENCIES.map((entry) => ({
+            id: entry.id,
+            name: entry.name,
+            hint: entry.id,
+            sign: entry.sign,
+          }))}
+          onPick={(id) => {
+            set({ currency: id as Preferences["currency"] });
+            setSheet("");
+            if (id !== "RUB") notify("В макете суммы пока в рублях");
+          }}
+          onClose={() => setSheet("")}
+        />
+      )}
+      {sheet === "lang" && (
+        <Choice
+          title="Язык"
+          value={preferences.language}
+          options={LANGUAGES}
+          onPick={(id) => {
+            set({ language: id as Preferences["language"] });
+            setSheet("");
+            if (id === "en") notify("Английский появится после согласования макета");
+          }}
+          onClose={() => setSheet("")}
+        />
+      )}
+      {sheet === "period" && (
+        <Choice
+          title="Отчетный период"
+          value={preferences.period}
+          options={PERIODS}
+          note="С этим периодом открываются главная, лента и статистика."
+          onPick={(id) => {
+            set({ period: id as Preferences["period"] });
+            setSheet("");
+          }}
+          onClose={() => setSheet("")}
+        />
+      )}
+      {sheet === "start" && (
+        <DateSheet
+          title="Начало учета"
+          value={preferences.startDate}
+          caption="С этой даты идут расчеты: балансы, лента и статистика."
+          hint="Нажмите на число — окно закроется. Дату можно ввести цифрами: дд.мм.гггг."
+          onPick={(date) => {
+            set({ startDate: date });
+            setSheet("");
+          }}
+          onClose={() => setSheet("")}
+        />
+      )}
+      {sheet === "time" && (
+        <BottomSheet
+          title="Время повторных операций"
+          className="st-sheet"
+          onClose={() => setSheet("")}
         >
-          <section
-            className="settings-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Отчетный период"
-            onClick={(event) => event.stopPropagation()}
+          <div className="st-time">
+            <Wheel
+              label="Часы"
+              count={24}
+              value={hour}
+              onChange={(value) => setTime(value, minute)}
+            />
+            <span className="st-time-colon" aria-hidden="true">
+              :
+            </span>
+            <Wheel
+              label="Минуты"
+              count={60}
+              value={minute}
+              onChange={(value) => setTime(hour, value)}
+            />
+          </div>
+          <p className="st-sheet-note">
+            Повторные операции появятся в ленте в {time}.
+          </p>
+          <button
+            type="button"
+            className="period-sheet-primary"
+            onClick={() => setSheet("")}
           >
-            <h2>Отчетный период</h2>
-            {(["week", "month", "year"] as const).map((value) => (
+            Готово
+          </button>
+        </BottomSheet>
+      )}
+      {(sheet === "install" || sheet === "install-ios") && (
+        <BottomSheet
+          title={sheet === "install" ? "Установить приложение" : "Установить на iPhone"}
+          className="st-sheet st-install"
+          onClose={() => setSheet("")}
+        >
+          <div className="st-app">
+            <AppIcon />
+            <span>
+              <strong>Evercoin</strong>
+              <small>Приложение с этого сайта, без магазина приложений</small>
+            </span>
+          </div>
+          {sheet === "install" ? (
+            <>
+              <ul className="st-pros">
+                {[
+                  "Открывается с иконки на весь экран, без адресной строки",
+                  "Уведомления приходят, даже когда приложение закрыто",
+                  "Обновляется само, данные хранятся на сервере",
+                ].map((text) => (
+                  <li key={text}>
+                    <Check aria-hidden="true" />
+                    {text}
+                  </li>
+                ))}
+              </ul>
+              <p className="st-sheet-note">
+                Нажмите «Установить» и подтвердите в окне браузера. Значок
+                появится на экране телефона, на компьютере — в «Пуске» или Dock.
+              </p>
+              <div className="op-sheet-actions">
+                <button
+                  type="button"
+                  className="op-cancel"
+                  onClick={() => setSheet("")}
+                >
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="op-add st-with-icon"
+                  onClick={() => {
+                    setSheet("");
+                    notify("Evercoin на главном экране");
+                  }}
+                >
+                  <Download aria-hidden="true" />
+                  Установить
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <ol className="st-steps">
+                <li>
+                  Откройте этот сайт в <b>Safari</b>.
+                </li>
+                <li>
+                  Нажмите{" "}
+                  <span className="st-key">
+                    <Share aria-hidden="true" />
+                    Поделиться
+                  </span>{" "}
+                  внизу экрана.
+                </li>
+                <li>
+                  Выберите{" "}
+                  <span className="st-key">
+                    <SquarePlus aria-hidden="true" />
+                    На экран «Домой»
+                  </span>
+                </li>
+                <li>
+                  Нажмите <span className="st-key">Добавить</span> справа
+                  вверху.
+                </li>
+              </ol>
+              <p className="st-sheet-note">
+                На iPhone уведомления приходят только в установленное
+                приложение, iOS 16.4 и новее.
+              </p>
               <button
-                key={value}
-                onClick={() => {
-                  onChange({ ...preferences, period: value });
-                  setPeriodDialog(false);
-                }}
+                type="button"
+                className="period-sheet-primary"
+                onClick={() => setSheet("")}
               >
-                {value === "week"
-                  ? "Неделя"
-                  : value === "month"
-                    ? "Месяц"
-                    : "Год"}
+                Понятно
               </button>
-            ))}
-            <button onClick={() => setPeriodDialog(false)}>Отмена</button>
-          </section>
-        </div>
-      )}
-      {dateDialog && (
-        <div
-          className="settings-dialog-backdrop"
-          onClick={() => setDateDialog(false)}
-        >
-          <section
-            className="settings-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Начало учета"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2>Начало учета</h2>
-            <label>
-              Дата
-              <input
-                type="date"
-                aria-label="Начало учета"
-                value={preferences.startDate}
-                onChange={(event) => {
-                  if (event.target.value)
-                    onChange({ ...preferences, startDate: event.target.value });
-                }}
-              />
-            </label>
-            <button onClick={() => setDateDialog(false)}>Готово</button>
-          </section>
-        </div>
-      )}
-      {breakDialog && (
-        <div
-          className="settings-dialog-backdrop"
-          onClick={() => setBreakDialog(false)}
-        >
-          <section
-            className="settings-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Долгий перерыв в учете"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              className="settings-dialog-close"
-              aria-label="Закрыть"
-              onClick={() => setBreakDialog(false)}
-            >
-              <X size={20} />
-            </button>
-            <h2>Долгий перерыв в учете</h2>
-            <p>
-              Укажите дату, с которой продолжаете учет. Балансы можно изменить в
-              параметрах каждого счета.
-            </p>
-            <label>
-              Продолжить с даты
-              <input
-                type="date"
-                value={breakDate}
-                onChange={(event) => setBreakDate(event.target.value)}
-              />
-            </label>
-            <button
-              onClick={() => {
-                if (!breakDate) return;
-                onChange({ ...preferences, startDate: breakDate });
-                setBreakDialog(false);
-                notify("Дата начала учета обновлена");
-              }}
-            >
-              Сохранить
-            </button>
-          </section>
-        </div>
+            </>
+          )}
+        </BottomSheet>
       )}
     </section>
   );

@@ -1,263 +1,405 @@
-.assistant-screen {
+/* Помощник — чат над нижним меню. Сообщения человека —
+   зеленые справа, ответы помощника — белые карточки слева
+   «ключ: значение». Внизу поле ввода, во время записи — полоса записи. */
+.as {
   min-height: 100dvh;
   background: var(--bg);
-  color: var(--fg-2);
-  font-weight: 400;
-}
-.assistant-screen .screen-topbar h1 {
-  font-size: var(--fs-lg);
-}
-.assistant-screen .assistant-demo-label {
-  font-size: var(--fs-xs);
-  padding: 4px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  margin-right: 10px;
-  line-height: 1.3;
-  white-space: nowrap;
-  color: var(--fg-3);
-}
-.assistant-screen .assistant-content {
-  padding: 22px 18px 155px;
-}
-.assistant-screen .assistant-introduction {
-  margin: 0 0 24px;
-  font-size: var(--fs-lg);
-  line-height: 1.55;
-  text-align: center;
   color: var(--fg);
 }
-.assistant-screen .assistant-demo-button {
+.as-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.as-chat {
   display: flex;
-  gap: 10px;
-  align-items: center;
-  width: 100%;
-  min-height: 52px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--fg-2);
-  border-radius: 4px;
-  font-size: var(--fs-md);
-}
-.assistant-screen .assistant-demo-button span {
-  flex: 1;
-  text-align: left;
-}
-.assistant-screen .assistant-demo-note {
-  font-size: var(--fs-xs);
-  line-height: 1.55;
-  color: var(--fg-3);
-  margin: 12px 0 22px;
-}
-.assistant-screen .assistant-suggestions {
-  display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
-  margin-bottom: 18px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 12px 12px calc(var(--nav-space) + 84px);
 }
-.assistant-screen .assistant-suggestions button {
-  min-height: 40px;
-  padding: 7px 10px;
-  font-size: var(--fs-sm);
-  background: transparent;
-  border: 1px solid var(--line-strong);
-  color: var(--fg-2);
-  border-radius: 4px;
-}
-.assistant-screen .assistant-messages {
-  display: grid;
-  gap: 16px;
-}
-.assistant-screen .assistant-message {
-  padding: 0 0 16px;
-  border-bottom: 1px solid var(--line);
-}
-.assistant-screen .assistant-message > span {
-  font-size: var(--fs-2xs);
-  color: var(--fg-3);
-}
-.assistant-screen .assistant-message p {
-  font-size: var(--fs-md);
-  line-height: 1.55;
-  margin: 5px 0 0;
-  overflow-wrap: anywhere;
-}
-.assistant-screen .assistant-message.user {
-  padding-left: 25px;
-}
-.assistant-screen .assistant-message.user p {
-  color: var(--fg);
-}
-.assistant-screen .assistant-proposal {
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  padding: 15px 12px 0;
-}
-.assistant-screen .assistant-proposal-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: var(--fs-md);
-}
-.assistant-screen .assistant-proposal-route {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 22px 0 10px;
-  font-size: var(--fs-md);
-}
-.assistant-screen .assistant-proposal > strong {
-  display: block;
-  text-align: center;
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: var(--fs-2xl);
-  color: var(--fg);
-  margin: 0 0 22px;
-}
-.assistant-screen .assistant-proposal-actions {
-  display: flex;
-  border-top: 1px solid var(--line);
-  margin: 0 -12px;
-}
-.assistant-screen .assistant-proposal-actions button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 48px;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  color: var(--fg-3);
+.as-day {
+  align-self: center;
+  margin: 8px 0 2px;
+  padding: 3px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
   font-size: var(--fs-xs);
-  padding: 8px;
-}
-.assistant-screen .assistant-proposal-actions button + button {
-  border-left: 1px solid var(--line);
-  color: var(--accent);
-  flex: 1.5;
-}
-.assistant-screen .assistant-listening {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 16px 0;
+  line-height: 1.35;
   color: var(--fg-3);
-  font-size: var(--fs-sm);
 }
-.assistant-screen .assistant-waveform {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 40px;
-}
-.assistant-screen .assistant-waveform i {
-  width: 3px;
-  border-radius: 3px;
+.as-me {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 9px 12px 6px;
+  border-radius: 18px 18px 6px 18px;
   background: var(--accent);
-  animation: assistant-wave 0.7s ease-in-out infinite alternate;
+  color: var(--accent-fg);
 }
-.assistant-screen .assistant-composer-container {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(100%, 480px);
-  background: var(--bg);
-  border-top: 1px solid var(--line);
-  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-  z-index: 15;
+.as-me p {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.4;
 }
-.assistant-screen .assistant-composer {
+.as-meta {
   display: flex;
   align-items: center;
-  gap: 2px;
-  border-bottom: 1px solid var(--line-strong);
-  background: transparent;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--accent-fg) 78%, transparent);
 }
-.assistant-screen .assistant-composer input {
-  min-width: 0;
-  flex: 1;
-  min-height: 46px;
-  border: 0;
-  background: transparent;
-  color: var(--fg);
-  padding: 8px 2px;
+.as-meta svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+.as-bot {
+  align-self: flex-start;
+  max-width: 86%;
+  padding: 10px 14px 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px 18px 18px 6px;
+  background: var(--surface);
+}
+.as-bot.has-facts {
+  width: 86%;
+  padding-top: 12px;
+}
+.as-bot-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
   font-size: var(--fs-md);
-  outline-offset: -2px;
+  font-weight: 600;
+  line-height: 1.3;
 }
-.assistant-screen .assistant-composer input::placeholder {
-  color: var(--fg-3);
-}
-.assistant-screen .assistant-composer button {
+.as-ok {
+  flex: none;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
-  min-width: 42px;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.as-ok svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.6;
+}
+.as-bot-text {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+.as-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 10px;
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
+.as-facts > div {
+  display: contents;
+}
+.as-facts dt {
   color: var(--fg-3);
 }
-.assistant-screen .assistant-composer button[type="submit"] {
-  color: var(--accent);
+.as-facts dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  color: var(--fg);
 }
-.assistant-screen .assistant-composer button:disabled {
+.as-facts dd.is-minus {
+  font-weight: 600;
+  color: var(--bad-ink);
+}
+.as-facts dd.is-plus {
+  font-weight: 600;
+  color: var(--good-ink);
+}
+.as-bot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.as-bot-foot.has-edit {
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.as-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.as-edit svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+.as-time {
+  font-size: var(--fs-2xs);
+  color: var(--fg-3);
+}
+.as-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
+}
+.as-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.as-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
   opacity: 0.35;
 }
-.assistant-screen .assistant-composer button.recording {
-  color: var(--bad);
-  animation: assistant-record 1s ease-in-out infinite alternate;
+.as-dots i:nth-child(2) {
+  opacity: 0.6;
 }
-.assistant-screen .assistant-composer-container > p {
-  font-size: var(--fs-2xs);
-  margin: 8px 0 0;
-  color: var(--fg-3);
-  text-align: center;
-}
-.assistant-screen .assistant-spin {
-  animation: assistant-spin 1s linear infinite;
-}
-@keyframes assistant-wave {
-  to {
-    transform: scaleY(0.4);
-  }
-}
-@keyframes assistant-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes assistant-record {
-  to {
-    opacity: 0.45;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .assistant-screen *,
-  .assistant-screen *::before,
-  .assistant-screen *::after {
-    animation: none !important;
-  }
-}
-@media (max-width: 360px) {
-  .assistant-screen .assistant-content {
-    padding-inline: 14px;
-  }
-  .assistant-screen .assistant-demo-button {
-    font-size: var(--fs-sm);
-  }
-  .assistant-screen .assistant-introduction {
-    font-size: var(--fs-lg);
-  }
+.as-dots i:nth-child(3) {
+  opacity: 0.9;
 }
 
-.assistant-screen .assistant-thread-end {
-  height: 1px;
-  scroll-margin-bottom: calc(120px + env(safe-area-inset-bottom));
+/* Поле и полоса записи над меню. Нижний край заходит под купол меню:
+   список не просвечивает между полем и меню. */
+.as-dock {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(var(--nav-space) - 24px);
+  width: min(100%, 480px);
+  padding: 14px 12px 30px;
+  transform: translateX(-50%);
+  background: linear-gradient(to bottom, transparent, var(--bg) 14px);
+}
+.as-field,
+.as-rec {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.as-field {
+  padding: 5px 5px 5px 18px;
+}
+.as-field:focus-within {
+  border-color: var(--accent);
+}
+.as-field input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--fg);
+}
+.as-field input::placeholder {
+  color: var(--fg-3);
+}
+.as-send {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--fg-3);
+}
+.as-send.is-on {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.as-send svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 2.2;
+}
+.as-rec {
+  padding: 5px 6px 5px 16px;
+}
+.as-rec-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bad);
+  box-shadow: 0 0 0 4px var(--bad-soft);
+}
+.as-rec-time {
+  flex: none;
+  min-width: 34px;
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.as-wave {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+}
+.as-wave i {
+  flex: none;
+  width: 3px;
+  min-height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.as-rec-cancel {
+  flex: none;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 20px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+
+/* ИИ недоступен: нет ключа или кончился лимит. Карточка помощника
+   с кнопками — что можно сделать. */
+.as-bot.as-alert {
+  width: 86%;
+  padding-top: 12px;
+}
+.as-ok.is-key {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.as-ok.is-limit {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+.as-ok.is-key svg,
+.as-ok.is-limit svg {
+  stroke-width: 2.2;
+}
+.as-alert .as-bot-text {
+  margin-top: 8px;
+  color: var(--fg-2);
+}
+.as-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.as-act {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+.as-act.is-main {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.as-field.is-off {
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.as-field.is-off input::placeholder {
+  color: var(--fg-3);
+}
+
+/* Кнопка «Добавить» вместо помощника: окно выбора вида операции. */
+.as-add-list {
+  display: grid;
+  gap: 8px;
+}
+.as-add-list > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-align: left;
+}
+.as-add-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+.as-add-icon.is-income {
+  background: var(--income);
+  color: var(--accent-fg);
+}
+.as-add-icon.is-transfer {
+  background: var(--account);
+  color: var(--accent-fg);
+}
+.as-add-icon svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.6;
+}
+.as-add-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.as-add-text strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.as-add-text small {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--fg-3);
+}
+.as-add-chev {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-3);
 }
