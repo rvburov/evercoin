@@ -25,6 +25,7 @@
     "fastify-type-provider-zod": "^7.0.0",
     "otpauth": "^9.6.0",
     "pg": "^8.23.1",
+    "pg-boss": "^12.40.0",
     "qrcode": "^1.5.4",
     "zod": "^4.6.7"
   },

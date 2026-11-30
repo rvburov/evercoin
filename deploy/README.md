@@ -7,7 +7,7 @@
 
 ```
 Интернет ─ 443 ─▶ edge (/opt/edge: порты, сертификаты) ─ caddy-ingress ─▶ web (Caddy сайта)
-web ─ /api/* ─ сеть app (10.206.0.0/24) ─▶ api ─ сеть db ─▶ postgres
+web ─ /api/* ─ сеть app (10.206.0.0/24) ─▶ api ─ сеть db ─▶ postgres ◀─ worker (повторы)
 api ─ сеть egress ─▶ интернет (только проверка паролей по базе утечек)
 ```
 
@@ -17,7 +17,8 @@ api ─ сеть egress ─▶ интернет (только проверка �
 | `api.Dockerfile` | Сборка `apps/api`: в образе только `dist`, миграции и нужные пакеты |
 | `Caddyfile` | Caddy сайта: статика, `/api/*` — серверу api, заголовки безопасности, CSP |
 | `compose.yml` | Пробный запуск в `~/dev` на `127.0.0.1:8090`, база во временной памяти |
-| `compose.prod.yml` | Сервер: `postgres`, `api`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
+| `compose.prod.yml` | Сервер: `postgres`, `api`, `worker`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
+| `smoke.mjs` | Сквозная проверка стенда в CI: вход с кодом из приложения, приглашение, учет, операция от worker |
 | `.env.example` | Образец `deploy/.env` на сервере |
 | `server-setup.sh` | Подготовка сервера, один раз через sudo |
 | `deploy.sh` | Выкладка: код, секреты API, сборка, копия базы, миграции, перезапуск, файл сайта для edge, здоровье, откат |
@@ -116,7 +117,8 @@ sudo -u deploy docker compose start api web
 
 | Что | Где смотреть |
 |---|---|
-| Контейнеры | `cd /opt/evercoin/deploy && sudo -u deploy docker compose ps` и `logs --tail=100 web api postgres` |
+| Контейнеры | `cd /opt/evercoin/deploy && sudo -u deploy docker compose ps` и `logs --tail=100 web api worker postgres` |
+| Повторы не создаются | `docker logs --tail=50 evercoin-worker-1` |
 | API и база | `curl -s https://evercoin.duckdns.org/api/health` — `"db":"fail"` значит нет связи с базой |
 | Файл сайта | `cat /opt/edge/sites/evercoin.caddy` |
 | Сертификат, общий вход | `cd /opt/edge && sudo -u deploy docker compose logs --tail=100 caddy` |

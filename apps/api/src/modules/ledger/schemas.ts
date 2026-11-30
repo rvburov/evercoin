@@ -1,0 +1,200 @@
+// Схемы запросов и ответов учета. Суммы — целые копейки (центы) в пределах
+// безопасного целого JavaScript, даты — «ГГГГ-ММ-ДД».
+import { z } from "zod";
+import { isDate } from "../../domain/dates.js";
+import { TIME_RE } from "../me/settings.js";
+
+const MAX = Number.MAX_SAFE_INTEGER;
+export const Uuid = z.uuid();
+export const Day = z.string().refine(isDate, "ожидается дата ГГГГ-ММ-ДД");
+export const Month = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "ожидается месяц ГГГГ-ММ")
+  .transform((value) => `${value}-01`);
+export const Amount = z.number().int().positive().max(MAX);
+const Balance = z.number().int().min(-MAX).max(MAX);
+const Name = z.string().max(60);
+const Icon = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const Color = z.string().regex(/^[a-z0-9-]{1,20}$/);
+const Currency = z.string().regex(/^[A-Z]{3}$/);
+const Note = z.string().max(200);
+const TagIds = z.array(Uuid).max(20);
+
+export const BookOut = z.object({
+  id: Uuid,
+  name: z.string(),
+  timezone: z.string(),
+  role: z.enum(["owner", "editor"]),
+  // Номер последнего изменения книги
+  rev: z.number().int(),
+});
+z.globalRegistry.add(BookOut, { id: "Book" });
+
+export const ItemOut = z.object({
+  id: Uuid,
+  kind: z.enum(["income", "account", "expense"]),
+  name: z.string(),
+  icon: z.string(),
+  color: z.string().nullable(),
+  currency: z.string().nullable(),
+  opening: z.number().int(),
+  included: z.boolean(),
+  archived: z.boolean(),
+  position: z.number().int(),
+  budget: z.number().int(),
+  budgets: z.array(z.object({ month: z.string(), amount: z.number().int() })),
+  rev: z.number().int(),
+  deleted: z.boolean(),
+});
+z.globalRegistry.add(ItemOut, { id: "Item" });
+
+export const TagOut = z.object({ id: Uuid, name: z.string(), rev: z.number().int(), deleted: z.boolean() });
+z.globalRegistry.add(TagOut, { id: "Tag" });
+
+export const RepeatOut = z.object({
+  id: Uuid,
+  kind: z.enum(["income", "expense", "transfer"]),
+  sourceId: Uuid,
+  targetId: Uuid,
+  amount: z.number().int(),
+  targetAmount: z.number().int().nullable(),
+  note: z.string(),
+  tagIds: z.array(Uuid),
+  unit: z.enum(["day", "week", "month", "year"]),
+  every: z.number().int(),
+  days: z.array(z.number().int()).nullable(),
+  anchor: z.string().nullable(),
+  startDate: z.string(),
+  until: z.string().nullable(),
+  time: z.string(),
+  nextDate: z.string().nullable(),
+  next: z.array(z.string()),
+  rev: z.number().int(),
+  deleted: z.boolean(),
+});
+z.globalRegistry.add(RepeatOut, { id: "Repeat" });
+
+export const OperationOut = z.object({
+  id: Uuid,
+  kind: z.enum(["income", "expense", "transfer"]),
+  sourceId: Uuid,
+  targetId: Uuid,
+  amount: z.number().int(),
+  targetAmount: z.number().int().nullable(),
+  date: z.string(),
+  note: z.string(),
+  tagIds: z.array(Uuid),
+  origin: z.enum(["manual", "assistant", "repeat"]),
+  repeatRuleId: Uuid.nullable(),
+  createdAt: z.string(),
+  rev: z.number().int(),
+  deleted: z.boolean(),
+});
+z.globalRegistry.add(OperationOut, { id: "Operation" });
+
+// Операция с повтором, который она начала
+export const OperationFull = OperationOut.extend({ repeat: RepeatOut.nullable() });
+
+export const ItemCreate = z.object({
+  id: Uuid.optional(),
+  kind: z.enum(["income", "account", "expense"]),
+  name: Name,
+  icon: Icon,
+  color: Color.nullable().optional(),
+  currency: Currency.optional(),
+  opening: Balance.optional(),
+  included: z.boolean().optional(),
+  position: z.number().int().min(0).max(10_000).optional(),
+  budget: z.number().int().min(0).max(MAX).optional(),
+});
+
+export const ItemPatch = ItemCreate.omit({ id: true, kind: true, budget: true })
+  .partial()
+  .extend({ archived: z.boolean().optional() });
+
+export const RepeatIn = z.object({
+  unit: z.enum(["day", "week", "month", "year"]),
+  every: z.number().int().min(1).max(999),
+  days: z.array(z.number().int().min(1).max(7)).max(7).nullable().optional(),
+  anchor: Day.nullable().optional(),
+  until: Day.nullable().optional(),
+  time: z.string().regex(TIME_RE).optional(),
+});
+
+export const OperationCreate = z.object({
+  id: Uuid.optional(),
+  sourceId: Uuid,
+  targetId: Uuid,
+  amount: Amount,
+  targetAmount: Amount.nullable().optional(),
+  date: Day,
+  note: Note.optional(),
+  tagIds: TagIds.optional(),
+  origin: z.enum(["manual", "assistant"]).optional(),
+  repeat: RepeatIn.nullable().optional(),
+});
+
+export const OperationPatch = OperationCreate.omit({ id: true, origin: true }).partial();
+
+export const RepeatPatch = RepeatIn.partial().extend({
+  amount: Amount.optional(),
+  targetAmount: Amount.nullable().optional(),
+  note: Note.optional(),
+  tagIds: TagIds.optional(),
+});
+
+export const OperationQuery = z.object({
+  from: Day.optional(),
+  to: Day.optional(),
+  itemId: Uuid.optional(),
+  tagId: Uuid.optional(),
+  kind: z.enum(["income", "expense", "transfer"]).optional(),
+  q: z.string().trim().min(1).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(1000).default(200),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+});
+
+export const SummaryOut = z.object({
+  from: z.string(),
+  to: z.string(),
+  categories: z.array(
+    z.object({
+      itemId: Uuid,
+      kind: z.enum(["income", "expense"]),
+      currency: z.string(),
+      amount: z.number().int(),
+      count: z.number().int(),
+    }),
+  ),
+  accounts: z.array(z.object({ itemId: Uuid, currency: z.string(), balance: z.number().int() })),
+  totals: z.array(
+    z.object({
+      currency: z.string(),
+      balance: z.number().int(),
+      income: z.number().int(),
+      expense: z.number().int(),
+      net: z.number().int(),
+    }),
+  ),
+});
+z.globalRegistry.add(SummaryOut, { id: "Summary" });
+
+export const ChangesOut = z.object({
+  book: BookOut,
+  rev: z.number().int(),
+  items: z.array(ItemOut),
+  tags: z.array(TagOut),
+  operations: z.array(OperationOut),
+  repeats: z.array(RepeatOut),
+});
+z.globalRegistry.add(ChangesOut, { id: "Changes" });
+
+export const TemplateOut = z.object({
+  id: z.string(),
+  name: z.string(),
+  hint: z.string(),
+  income: z.array(z.tuple([z.string(), z.string()])),
+  account: z.array(z.tuple([z.string(), z.string()])),
+  expense: z.array(z.tuple([z.string(), z.string()])),
+});
+z.globalRegistry.add(TemplateOut, { id: "Template" });

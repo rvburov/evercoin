@@ -4,6 +4,7 @@ import { changePassword } from "../auth/service.js";
 import { Password, UserOut, errors } from "../schemas.js";
 import { clientOf, currentUser, requireUser } from "../session.js";
 import { publicUser } from "../users.js";
+import { SettingsOut, SettingsPatch, getSettings, updateSettings } from "./settings.js";
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
   app.addHook("preHandler", requireUser);
@@ -29,5 +30,30 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
       await changePassword(app.ctx, user, sessionId, req.body, clientOf(req));
       return reply.code(204).send(null);
     },
+  );
+
+  app.get(
+    "/settings",
+    {
+      schema: {
+        summary: "Настройки, общие для устройств (код-пароль и Face ID — только на устройстве)",
+        tags: ["me"],
+        response: { 200: SettingsOut, ...errors },
+      },
+    },
+    async (req) => getSettings(app.ctx, currentUser(req).user.id),
+  );
+
+  app.patch(
+    "/settings",
+    {
+      schema: {
+        summary: "Изменить часть настроек",
+        tags: ["me"],
+        body: SettingsPatch,
+        response: { 200: SettingsOut, ...errors },
+      },
+    },
+    async (req) => updateSettings(app.ctx, currentUser(req).user.id, req.body),
   );
 };

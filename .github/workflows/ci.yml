@@ -80,7 +80,7 @@ jobs:
         run: pnpm --filter @evercoin/api openapi --check
 
   container:
-    name: Образы сайта и API, Caddy
+    name: Образы сайта, API и worker, Caddy
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [web, api]
@@ -101,17 +101,12 @@ jobs:
           curl -fsS http://127.0.0.1:8090/api/health | grep -q '"db":"ok"'
           curl -fsSI http://127.0.0.1:8090/ | grep -qi '^content-security-policy:'
           curl -fsS -o /dev/null http://127.0.0.1:8090/feed
-      - name: Администратор командой на сервере и вход через Caddy сайта
+      - name: Вход, учет и worker через Caddy стенда (deploy/smoke.mjs)
         run: |
           printf 'ci admin pass 2026\n' | docker compose -f deploy/compose.yml exec -T api \
             node dist/cli.js create-admin --login ci-admin --name CI --password-stdin
           docker compose -f deploy/compose.yml exec -T api node dist/cli.js users | grep -q ci-admin
-          curl -fsS -H 'content-type: application/json' -H 'origin: http://localhost:8090' \
-            -d '{"login":"ci-admin","password":"ci admin pass 2026"}' \
-            http://127.0.0.1:8090/api/v1/auth/login | grep -q '"status":"totp_setup_required"'
-          code="$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
-            -H 'origin: https://evil.example' -d '{}' http://127.0.0.1:8090/api/v1/auth/logout)"
-          test "$code" = 403
+          SMOKE_PASSWORD='ci admin pass 2026' node deploy/smoke.mjs http://127.0.0.1:8090 ci-admin
       - run: corepack enable
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:

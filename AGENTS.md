@@ -30,8 +30,8 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 ## Стек и файлы
 
 Монорепо pnpm + Turborepo: `apps/web` — сайт (сейчас это макет на демоданных),
-`apps/api` — сервер на Fastify, zod, Drizzle и PostgreSQL (пока вход и доступ,
-`apps/api/README.md`), `shared/openapi.json` — описание API из схем; позже
+`apps/api` — сервер на Fastify, zod, Drizzle, PostgreSQL и pg-boss: вход
+и доступ, учет, синхронизация, `worker` для повторов (`apps/api/README.md`), `shared/openapi.json` — описание API из схем; позже
 `packages/*` по `docs/ARCHITECTURE.md`. Выкладка —
 `deploy/` и `.github/workflows/`, подробно в `deploy/README.md`. Сайт —
 https://evercoin.duckdns.org, на сервере `/opt/evercoin` за общим входом edge.

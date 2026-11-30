@@ -1,0 +1,57 @@
+// Фоновые задачи на pg-boss (очередь в той же PostgreSQL): раз в минуту — операции
+// по повторам. Отдельный процесс: docker compose сервис worker, тот же образ, что api.
+import { writeFile } from "node:fs/promises";
+import { PgBoss } from "pg-boss";
+import { loadConfig } from "./config.js";
+import { createCtx } from "./context.js";
+import { createDb } from "./db/client.js";
+import { runDueRepeats } from "./modules/ledger/repeats.js";
+import { cleanup } from "./modules/users.js";
+
+// Проверка здоровья контейнера смотрит, давно ли worker отметился здесь
+export const HEARTBEAT = "/tmp/evercoin-worker-heartbeat";
+
+const config = loadConfig();
+const { db, pool } = createDb(config.databaseUrl);
+const log = (level: "info" | "error", msg: string, extra: Record<string, unknown> = {}) =>
+  console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
+const ctx = createCtx(db, config, { warn: (message) => log("error", message) });
+
+const boss = new PgBoss({ connectionString: config.databaseUrl, schema: "pgboss", application_name: "evercoin-worker" });
+boss.on("error", (err) => log("error", "pg-boss", { err: String(err) }));
+await boss.start();
+
+await boss.createQueue("repeats", { policy: "exclusive", expireInSeconds: 300, retryLimit: 1 });
+await boss.schedule("repeats", "* * * * *");
+await boss.work("repeats", async () => {
+  const created = await runDueRepeats(ctx);
+  if (created > 0) log("info", "операции по повторам", { created });
+  await writeFile(HEARTBEAT, new Date().toISOString());
+});
+
+await boss.createQueue("cleanup", { policy: "exclusive" });
+await boss.schedule("cleanup", "17 * * * *");
+await boss.work("cleanup", async () => {
+  await cleanup(db);
+});
+
+await writeFile(HEARTBEAT, new Date().toISOString());
+log("info", "worker запущен", { version: config.version });
+
+let closing = false;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    if (closing) return;
+    closing = true;
+    boss
+      .stop({ graceful: true, timeout: 20_000 })
+      .then(() => pool.end())
+      .then(
+        () => process.exit(0),
+        (err: unknown) => {
+          log("error", "остановка с ошибкой", { err: String(err) });
+          process.exit(1);
+        },
+      );
+  });
+}

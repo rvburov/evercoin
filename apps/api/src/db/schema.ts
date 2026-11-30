@@ -1,17 +1,21 @@
 // Схема базы. Миграции генерирует drizzle-kit (pnpm db:generate) в папку drizzle/.
-// Этап 1, часть 1: вход и доступ. Учет (книги, счета, операции) — следующей миграцией.
+// Миграции только добавляют: при откате выкладки прежний код работает с новой схемой.
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
+  boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core";
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -119,5 +123,240 @@ export const auditLog = pgTable(
   (table) => [index("audit_log_at_idx").on(table.at)],
 );
 
+// Настройки человека: общие для всех его устройств. Код-пароль и Face ID — только
+// на устройстве, сюда не попадают
+export const userSettings = pgTable("user_settings", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+// ---------- учет ----------
+// Идентификаторы — UUID: их может создать устройство, повторная отправка не дает дубль.
+// rev — номер изменения книги: каждая запись в учет увеличивает books.rev на 1 и ставит
+// его всем измененным строкам. Устройство забирает строки с rev больше своего.
+// Удаление мягкое (deleted_at): так устройства узнают об удалении.
+
+const day = (name: string) => date(name, { mode: "string" });
+const rev = () => bigint("rev", { mode: "number" }).notNull();
+const money = (name: string) => bigint(name, { mode: "number" });
+
+// Книга учета. Сейчас у каждого своя; общий учет — через book_members без переделки
+export const books = pgTable(
+  "books",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    ownerId: integer("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // По этому поясу сервер решает, какой сегодня день: повторы, «сегодня» в итогах
+    timezone: text("timezone").notNull().default("Europe/Moscow"),
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (table) => [index("books_owner_idx").on(table.ownerId)],
+);
+
+export const bookMembers = pgTable(
+  "book_members",
+  {
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["owner", "editor"] }).notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.bookId, table.userId] }), index("book_members_user_idx").on(table.userId)],
+);
+
+// Доходы, счета и расходы — одна таблица, как плитки главного экрана
+export const items = pgTable(
+  "items",
+  {
+    id: uuid("id").primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["income", "account", "expense"] }).notNull(),
+    name: text("name").notNull(),
+    icon: text("icon").notNull(),
+    // Имя цвета из палитры приложения (s1, sky, ...), не hex
+    color: text("color"),
+    // Только у счета: валюта ISO 4217 и остаток на начало учета в копейках (центах)
+    currency: text("currency"),
+    opening: money("opening").notNull().default(0),
+    // Счет учитывается в общем балансе
+    included: boolean("included").notNull().default(true),
+    archived: boolean("archived").notNull().default(false),
+    position: integer("position").notNull().default(0),
+    rev: rev(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    deletedAt: at("deleted_at"),
+  },
+  (table) => [
+    index("items_book_rev_idx").on(table.bookId, table.rev),
+    check("items_currency", sql`(${table.kind} = 'account') = (${table.currency} is not null)`),
+  ],
+);
+
+// План в месяц: действует с month до следующей записи. История сохраняется,
+// план 0 — плана нет
+export const budgets = pgTable(
+  "budgets",
+  {
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    // Первое число месяца
+    month: day("month").notNull(),
+    amount: money("amount").notNull(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  // Изменение плана меняет rev его строки в items: план приходит вместе с ней
+  (table) => [
+    primaryKey({ columns: [table.itemId, table.month] }),
+    index("budgets_book_idx").on(table.bookId),
+    check("budgets_amount", sql`${table.amount} >= 0`),
+  ],
+);
+
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    rev: rev(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    deletedAt: at("deleted_at"),
+  },
+  (table) => [
+    index("tags_book_rev_idx").on(table.bookId, table.rev),
+    uniqueIndex("tags_book_name_key")
+      .on(table.bookId, sql`lower(${table.name})`)
+      .where(sql`${table.deletedAt} is null`),
+  ],
+);
+
+// Правило повтора: шаблон операции и расписание. Операции по нему создает worker
+export const repeatRules = pgTable(
+  "repeat_rules",
+  {
+    id: uuid("id").primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => items.id),
+    targetId: uuid("target_id")
+      .notNull()
+      .references(() => items.id),
+    amount: money("amount").notNull(),
+    targetAmount: money("target_amount"),
+    note: text("note").notNull().default(""),
+    tagIds: uuid("tag_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    unit: text("unit", { enum: ["day", "week", "month", "year"] }).notNull(),
+    every: integer("every").notNull(),
+    // Неделя: дни 1 (понедельник) … 7. Месяц и год: дата, от которой считаются повторы
+    days: integer("days").array(),
+    anchor: day("anchor"),
+    // Дата операции, от которой идут повторы, и последний допустимый день
+    startDate: day("start_date").notNull(),
+    until: day("until"),
+    // Время создания операции в поясе книги, «09:00»
+    time: text("time").notNull(),
+    // Ближайшая дата, на которую операции еще нет. null — повторы закончились
+    nextDate: day("next_date"),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    rev: rev(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    deletedAt: at("deleted_at"),
+  },
+  (table) => [
+    index("repeat_rules_book_rev_idx").on(table.bookId, table.rev),
+    index("repeat_rules_next_idx").on(table.nextDate).where(sql`${table.deletedAt} is null`),
+    check("repeat_rules_every", sql`${table.every} between 1 and 999`),
+    check("repeat_rules_amount", sql`${table.amount} > 0`),
+  ],
+);
+
+// Операция: откуда → куда. Доход: источник → счет, расход: счет → расход,
+// перевод: счет → счет. target_amount — зачисление при переводе между валютами
+export const operations = pgTable(
+  "operations",
+  {
+    id: uuid("id").primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["income", "expense", "transfer"] }).notNull(),
+    sourceId: uuid("source_id")
+      .notNull()
+      .references(() => items.id),
+    targetId: uuid("target_id")
+      .notNull()
+      .references(() => items.id),
+    amount: money("amount").notNull(),
+    targetAmount: money("target_amount"),
+    date: day("date").notNull(),
+    note: text("note").notNull().default(""),
+    origin: text("origin", { enum: ["manual", "assistant", "repeat"] }).notNull().default("manual"),
+    repeatRuleId: uuid("repeat_rule_id").references(() => repeatRules.id, { onDelete: "set null" }),
+    createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+    rev: rev(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    deletedAt: at("deleted_at"),
+  },
+  (table) => [
+    index("operations_book_date_idx").on(table.bookId, table.date),
+    index("operations_book_rev_idx").on(table.bookId, table.rev),
+    index("operations_source_idx").on(table.sourceId),
+    index("operations_target_idx").on(table.targetId),
+    // Повтор создает не больше одной операции на дату, даже если worker запустился дважды
+    uniqueIndex("operations_repeat_date_key")
+      .on(table.repeatRuleId, table.date)
+      .where(sql`${table.origin} = 'repeat'`),
+    check("operations_amount", sql`${table.amount} > 0`),
+    check("operations_target_amount", sql`${table.targetAmount} is null or ${table.targetAmount} > 0`),
+    check("operations_direction", sql`${table.sourceId} <> ${table.targetId}`),
+  ],
+);
+
+export const operationTags = pgTable(
+  "operation_tags",
+  {
+    operationId: uuid("operation_id")
+      .notNull()
+      .references(() => operations.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.operationId, table.tagId] }), index("operation_tags_tag_idx").on(table.tagId)],
+);
+
 export type User = typeof users.$inferSelect;
 export type AccessCode = typeof accessCodes.$inferSelect;
+export type Book = typeof books.$inferSelect;
+export type Item = typeof items.$inferSelect;
+export type Budget = typeof budgets.$inferSelect;
+export type Tag = typeof tags.$inferSelect;
+export type RepeatRule = typeof repeatRules.$inferSelect;
+export type Operation = typeof operations.$inferSelect;

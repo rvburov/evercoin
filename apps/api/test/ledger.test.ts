@@ -1,0 +1,340 @@
+// Учет: книги, доходы, счета и расходы, планы, метки, операции, валюты, итоги,
+// синхронизация, удаление в архив, шаблоны, экспорт и настройки.
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { localNow } from "../src/domain/dates.js";
+import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
+
+let env: TestEnv;
+let maria: string;
+let olga: string;
+let book = "";
+const ids: Record<string, string> = {};
+
+beforeAll(async () => {
+  env = await setup();
+  const admin = await adminSession(env);
+  maria = (await memberSession(env, admin.cookie, "maria")).cookie;
+  olga = (await memberSession(env, admin.cookie, "olga")).cookie;
+});
+afterAll(() => env.close());
+
+const as = (cookie: string) => (req: Omit<Call, "cookie">) => call(env.app, { ...req, cookie });
+const m = (req: Omit<Call, "cookie">) => as(maria)(req);
+const url = (path: string) => `/api/v1/books/${book}${path}`;
+
+async function item(key: string, body: Record<string, unknown>) {
+  const res = await m({ url: url("/items"), body });
+  expect(res.statusCode, res.body).toBe(201);
+  ids[key] = res.json().id;
+  return res.json();
+}
+
+async function op(body: Record<string, unknown>) {
+  const res = await m({ url: url("/operations"), body });
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json();
+}
+
+describe("книги", () => {
+  it("своя книга создается при первом запросе, чужая недоступна", async () => {
+    const first = await m({ method: "GET", url: "/api/v1/books" });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toHaveLength(1);
+    book = first.json()[0].id;
+    expect(first.json()[0]).toMatchObject({ name: "Мой учет", role: "owner", timezone: "Europe/Moscow" });
+    const again = await m({ method: "GET", url: "/api/v1/books" });
+    expect(again.json()[0].id).toBe(book);
+
+    const foreign = await as(olga)({ method: "GET", url: url("/items") });
+    expect(foreign.statusCode).toBe(404);
+    const missing = await m({ method: "GET", url: `/api/v1/books/${randomUUID()}/items` });
+    expect(missing.statusCode).toBe(404);
+    expect((await call(env.app, { method: "GET", url: url("/items") })).statusCode).toBe(401);
+  });
+
+  it("часовой пояс проверяется", async () => {
+    expect((await m({ method: "PATCH", url: url(""), body: { timezone: "Mars/Olympus" } })).json().error).toBe(
+      "ledger.timezone",
+    );
+    const ok = await m({ method: "PATCH", url: url(""), body: { timezone: "Asia/Yekaterinburg", name: " Дом " } });
+    expect(ok.json()).toMatchObject({ timezone: "Asia/Yekaterinburg", name: "Дом" });
+  });
+});
+
+describe("доходы, счета, расходы и планы", () => {
+  it("создание: валюта только у счета, по умолчанию из настроек", async () => {
+    await item("salary", { kind: "income", name: "Зарплата", icon: "money", budget: 10_000_000 });
+    const card = await item("card", { kind: "account", name: "Карта", icon: "card", opening: 500_000 });
+    expect(card).toMatchObject({ currency: "RUB", opening: 500_000, included: true });
+    await item("cash", { kind: "account", name: "Наличные", icon: "wallet" });
+    await item("usd", { kind: "account", name: "Доллары", icon: "money", currency: "USD", included: false });
+    const food = await item("food", { kind: "expense", name: "Продукты", icon: "cart", color: "s3", budget: 3_000_000 });
+    expect(food).toMatchObject({ budget: 3_000_000, currency: null });
+    expect(food.budgets).toHaveLength(1);
+    await item("cafe", { kind: "expense", name: "Кафе", icon: "cafe" });
+
+    const wrong = await m({ url: url("/items"), body: { kind: "expense", name: "Х", icon: "x", currency: "USD" } });
+    expect(wrong.json().error).toBe("ledger.currency_kind");
+    const blank = await m({ url: url("/items"), body: { kind: "expense", name: "   ", icon: "x" } });
+    expect(blank.statusCode).toBe(400);
+  });
+
+  it("тот же id второй раз — уже созданное, без дубля; чужой id — 409", async () => {
+    const id = randomUUID();
+    const body = { id, kind: "expense", name: "Дом", icon: "home" };
+    expect((await m({ url: url("/items"), body })).statusCode).toBe(201);
+    const again = await m({ url: url("/items"), body });
+    expect(again.statusCode).toBe(200);
+    expect(again.json().id).toBe(id);
+    const olgaBook = (await as(olga)({ method: "GET", url: "/api/v1/books" })).json()[0].id;
+    const foreign = await as(olga)({ url: `/api/v1/books/${olgaBook}/items`, body });
+    expect(foreign.statusCode).toBe(409);
+    ids.home = id;
+  });
+
+  it("план в месяц с месяца, история сохраняется", async () => {
+    const res = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-01`), body: { amount: 1_000_000 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().budget).toBe(3_000_000);
+    expect(res.json().budgets.map((row: { month: string }) => row.month)[0]).toBe("2020-01");
+    const future = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2099-12`), body: { amount: 1 } });
+    expect(future.json().budget).toBe(3_000_000);
+    expect(future.json().budgets).toHaveLength(3);
+    const bad = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-13`), body: { amount: 1 } });
+    expect(bad.statusCode).toBe(400);
+  });
+});
+
+describe("операции", () => {
+  it("доход на счет, расход со счета, перевод между счетами", async () => {
+    const income = await op({ sourceId: ids.salary, targetId: ids.card, amount: 6_250_000, date: "2026-11-05" });
+    expect(income).toMatchObject({ kind: "income", origin: "manual", repeat: null, tagIds: [] });
+    const expense = await op({ sourceId: ids.card, targetId: ids.food, amount: 123_456, date: "2026-11-10", note: "Ашан" });
+    expect(expense.kind).toBe("expense");
+    const transfer = await op({ sourceId: ids.card, targetId: ids.cash, amount: 500_000, date: "2026-11-11" });
+    expect(transfer.kind).toBe("transfer");
+  });
+
+  it("из дохода в расход и на тот же счет нельзя", async () => {
+    for (const body of [
+      { sourceId: ids.salary, targetId: ids.food },
+      { sourceId: ids.food, targetId: ids.card },
+      { sourceId: ids.card, targetId: ids.card },
+      { sourceId: ids.salary, targetId: ids.salary },
+    ]) {
+      const res = await m({ url: url("/operations"), body: { ...body, amount: 100, date: "2026-11-12" } });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe("ledger.direction");
+    }
+    const missing = await m({
+      url: url("/operations"),
+      body: { sourceId: ids.card, targetId: randomUUID(), amount: 100, date: "2026-11-12" },
+    });
+    expect(missing.json().error).toBe("ledger.item_missing");
+  });
+
+  it("сумма — целые копейки больше нуля, дата — настоящая", async () => {
+    const base = { sourceId: ids.card, targetId: ids.food, date: "2026-11-12" };
+    for (const amount of [0, -5, 10.5, Number.MAX_SAFE_INTEGER + 2, "100"]) {
+      const res = await m({ url: url("/operations"), body: { ...base, amount } });
+      expect(res.statusCode, String(amount)).toBe(400);
+    }
+    const res = await m({ url: url("/operations"), body: { ...base, amount: 1, date: "2026-02-30" } });
+    expect(res.statusCode).toBe(400);
+    const long = await m({ url: url("/operations"), body: { ...base, amount: 1, note: "x".repeat(201) } });
+    expect(long.statusCode).toBe(400);
+  });
+
+  it("перевод между валютами — с суммой зачисления", async () => {
+    const base = { sourceId: ids.card, targetId: ids.usd, amount: 1_000_000, date: "2026-11-15" };
+    expect((await m({ url: url("/operations"), body: base })).json().error).toBe("ledger.target_amount");
+    const ok = await op({ ...base, targetAmount: 10_500 });
+    expect(ok).toMatchObject({ kind: "transfer", targetAmount: 10_500 });
+    const extra = await m({
+      url: url("/operations"),
+      body: { sourceId: ids.card, targetId: ids.cash, amount: 100, targetAmount: 100, date: "2026-11-15" },
+    });
+    expect(extra.json().error).toBe("ledger.target_amount_extra");
+  });
+
+  it("повторная отправка с тем же id не создает дубль", async () => {
+    const id = randomUUID();
+    const body = { id, sourceId: ids.card, targetId: ids.cafe, amount: 45_000, date: "2026-11-16" };
+    expect((await m({ url: url("/operations"), body })).statusCode).toBe(201);
+    const again = await m({ url: url("/operations"), body });
+    expect(again.statusCode).toBe(200);
+    expect(again.json().id).toBe(id);
+    const list = await m({ method: "GET", url: url(`/operations?itemId=${ids.cafe}`) });
+    expect(list.json().operations).toHaveLength(1);
+    ids.cafeOp = id;
+  });
+
+  it("правка и удаление", async () => {
+    const res = await m({ method: "PATCH", url: url(`/operations/${ids.cafeOp}`), body: { amount: 50_000, note: "Обед" } });
+    expect(res.json()).toMatchObject({ amount: 50_000, note: "Обед", kind: "expense" });
+    const moved = await m({ method: "PATCH", url: url(`/operations/${ids.cafeOp}`), body: { sourceId: ids.cash } });
+    expect(moved.json().sourceId).toBe(ids.cash);
+    const tmp = await op({ sourceId: ids.card, targetId: ids.cafe, amount: 1, date: "2026-11-17" });
+    expect((await m({ method: "DELETE", url: url(`/operations/${tmp.id}`) })).statusCode).toBe(204);
+    expect((await m({ method: "GET", url: url(`/operations/${tmp.id}`) })).statusCode).toBe(404);
+    expect((await m({ method: "DELETE", url: url(`/operations/${tmp.id}`) })).statusCode).toBe(404);
+  });
+});
+
+describe("метки", () => {
+  it("имя без учета регистра не повторяется, на операции — список меток", async () => {
+    const tag = await m({ url: url("/tags"), body: { name: "Отпуск" } });
+    expect(tag.statusCode).toBe(201);
+    ids.tag = tag.json().id;
+    expect((await m({ url: url("/tags"), body: { name: " отпуск " } })).json().error).toBe("ledger.tag_taken");
+    const second = (await m({ url: url("/tags"), body: { name: "Дача" } })).json();
+    const tagged = await op({
+      sourceId: ids.card,
+      targetId: ids.cafe,
+      amount: 70_000,
+      date: "2026-11-18",
+      tagIds: [ids.tag, second.id, ids.tag],
+    });
+    expect(tagged.tagIds.sort()).toEqual([ids.tag, second.id].sort());
+    ids.tagged = tagged.id;
+    const list = await m({ method: "GET", url: url("/tags") });
+    expect(list.json().find((row: { id: string }) => row.id === ids.tag).count).toBe(1);
+    const bad = await m({
+      url: url("/operations"),
+      body: { sourceId: ids.card, targetId: ids.cafe, amount: 1, date: "2026-11-18", tagIds: [randomUUID()] },
+    });
+    expect(bad.json().error).toBe("ledger.tag_missing");
+
+    expect((await m({ method: "DELETE", url: url(`/tags/${second.id}`) })).statusCode).toBe(204);
+    const after = await m({ method: "GET", url: url(`/operations/${tagged.id}`) });
+    expect(after.json().tagIds).toEqual([ids.tag]);
+  });
+});
+
+describe("лента, итоги, синхронизация", () => {
+  it("лента: период, вид, поиск по заметке, названию и метке", async () => {
+    const all = (await m({ method: "GET", url: url("/operations?from=2026-11-01&to=2026-11-30") })).json();
+    expect(all.operations.map((row: { date: string }) => row.date)).toEqual(
+      [...all.operations.map((row: { date: string }) => row.date)].sort().reverse(),
+    );
+    const byNote = (await m({ method: "GET", url: url(`/operations?q=${encodeURIComponent("ашан")}`) })).json();
+    expect(byNote.operations).toHaveLength(1);
+    const byTag = (await m({ method: "GET", url: url(`/operations?q=${encodeURIComponent("отпус")}`) })).json();
+    expect(byTag.operations.map((row: { id: string }) => row.id)).toEqual([ids.tagged]);
+    const byName = (await m({ method: "GET", url: url(`/operations?kind=income&q=${encodeURIComponent("зарп")}`) })).json();
+    expect(byName.operations).toHaveLength(1);
+    const percent = (await m({ method: "GET", url: url(`/operations?q=${encodeURIComponent("%")}`) })).json();
+    expect(percent.operations).toHaveLength(0);
+    const page = (await m({ method: "GET", url: url("/operations?limit=2") })).json();
+    expect(page.operations).toHaveLength(2);
+    expect(page.more).toBe(true);
+  });
+
+  it("итоги: доход, расход, остатки на конец, баланс только учитываемых счетов", async () => {
+    const res = await m({ method: "GET", url: url("/summary?from=2026-11-01&to=2026-11-30") });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    const rub = body.totals.find((row: { currency: string }) => row.currency === "RUB");
+    // Доход 62 500 ₽; расход: Ашан 1 234,56 + Кафе 500 + 700 = 2 434,56 ₽
+    expect(rub).toMatchObject({ income: 6_250_000, expense: 243_456, net: 6_250_000 - 243_456 });
+    const card = body.accounts.find((row: { itemId: string }) => row.itemId === ids.card);
+    // 5 000 + 62 500 − 1 234,56 − 5 000 (наличные) − 10 000 (доллары) − 700
+    expect(card.balance).toBe(500_000 + 6_250_000 - 123_456 - 500_000 - 1_000_000 - 70_000);
+    const usd = body.accounts.find((row: { itemId: string }) => row.itemId === ids.usd);
+    expect(usd).toMatchObject({ currency: "USD", balance: 10_500 });
+    // Долларовый счет не учитывается в балансе
+    expect(body.totals.find((row: { currency: string }) => row.currency === "USD")).toBeUndefined();
+    const cash = body.accounts.find((row: { itemId: string }) => row.itemId === ids.cash);
+    expect(rub.balance).toBe(card.balance + cash.balance);
+    const food = body.categories.find((row: { itemId: string }) => row.itemId === ids.food);
+    expect(food).toMatchObject({ kind: "expense", amount: 123_456, count: 1 });
+
+    const before = (await m({ method: "GET", url: url("/summary?from=2026-10-01&to=2026-10-31") })).json();
+    expect(before.accounts.find((row: { itemId: string }) => row.itemId === ids.card).balance).toBe(500_000);
+  });
+
+  it("синхронизация: с нуля — все, дальше — только изменения, удаленное помечено", async () => {
+    const full = (await m({ method: "GET", url: url("/changes") })).json();
+    expect(full.items.length).toBeGreaterThanOrEqual(7);
+    expect(full.operations.length).toBeGreaterThanOrEqual(6);
+    expect(full.rev).toBe(full.book.rev);
+    const since = full.rev;
+    expect((await m({ method: "GET", url: url(`/changes?since=${since}`) })).json().operations).toHaveLength(0);
+
+    await m({ method: "DELETE", url: url(`/operations/${ids.cafeOp}`) });
+    await m({ method: "PATCH", url: url(`/items/${ids.cafe}`), body: { color: "sky" } });
+    const delta = (await m({ method: "GET", url: url(`/changes?since=${since}`) })).json();
+    expect(delta.operations).toEqual([expect.objectContaining({ id: ids.cafeOp, deleted: true })]);
+    expect(delta.items).toEqual([expect.objectContaining({ id: ids.cafe, color: "sky" })]);
+    expect(delta.rev).toBeGreaterThan(since);
+    const foreign = await as(olga)({ method: "GET", url: url("/changes") });
+    expect(foreign.statusCode).toBe(404);
+  });
+});
+
+describe("удаление строк, шаблоны, экспорт", () => {
+  it("с операциями — в архив, пустая — удаляется; валюту счета с операциями не поменять", async () => {
+    const used = await m({ method: "DELETE", url: url(`/items/${ids.food}`) });
+    expect(used.json()).toMatchObject({ result: "archived", item: { archived: true } });
+    const empty = await m({ method: "DELETE", url: url(`/items/${ids.home}`) });
+    expect(empty.json().result).toBe("deleted");
+    expect((await m({ method: "PATCH", url: url(`/items/${ids.home}`), body: { name: "Х" } })).statusCode).toBe(404);
+    const locked = await m({ method: "PATCH", url: url(`/items/${ids.card}`), body: { currency: "EUR" } });
+    expect(locked.json().error).toBe("ledger.currency_locked");
+    const restored = await m({ method: "PATCH", url: url(`/items/${ids.food}`), body: { archived: false } });
+    expect(restored.json().archived).toBe(false);
+  });
+
+  it("шаблон: остается все с операциями, пустое заменяется", async () => {
+    const templates = (await m({ method: "GET", url: "/api/v1/templates" })).json();
+    expect(templates.map((row: { id: string }) => row.id)).toContain("base");
+    const empty = await item("empty", { kind: "expense", name: "Пустая", icon: "star" });
+    const res = await m({ url: url("/templates/base/apply") });
+    expect(res.statusCode).toBe(200);
+    const names = res.json().map((row: { name: string }) => row.name);
+    expect(names).toContain("Продукты");
+    expect(names).toContain("Зарплата");
+    expect(names).not.toContain("Пустая");
+    // «Продукты» уже были — второй не появился
+    expect(names.filter((name: string) => name === "Продукты")).toHaveLength(1);
+    expect(res.json().find((row: { id: string }) => row.id === empty.id)).toBeUndefined();
+    expect((await m({ url: url("/templates/nope/apply") })).statusCode).toBe(404);
+  });
+
+  it("экспорт: CSV для Excel без исполнения формул и полный JSON", async () => {
+    await op({ sourceId: ids.card, targetId: ids.cafe, amount: 9_900, date: "2026-11-20", note: "=HYPERLINK(1);2" });
+    const csv = await m({ method: "GET", url: url("/export.csv") });
+    expect(csv.statusCode).toBe(200);
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.body.startsWith("﻿Дата;Тип;Откуда")).toBe(true);
+    expect(csv.body).toContain("05.11.2026;Доход;Зарплата;Карта;62500,00;RUB");
+    expect(csv.body).toContain(`"'=HYPERLINK(1);2"`);
+    expect(csv.body).toContain(";Карта;Доллары;10000,00;RUB;105,00;USD;");
+    const json = await m({ method: "GET", url: url("/export.json") });
+    expect(json.json()).toMatchObject({ format: "evercoin-export", version: 1 });
+    expect((await as(olga)({ method: "GET", url: url("/export.csv") })).statusCode).toBe(404);
+  });
+});
+
+describe("настройки", () => {
+  it("значения по умолчанию, частичная правка, проверка", async () => {
+    const first = await m({ method: "GET", url: "/api/v1/me/settings" });
+    expect(first.json()).toMatchObject({ currency: "RUB", repeatTime: "09:00", center: "assistant" });
+    const patched = await m({
+      method: "PATCH",
+      url: "/api/v1/me/settings",
+      body: { center: "add", alerts: { day: true }, repeatTime: "07:30" },
+    });
+    expect(patched.json()).toMatchObject({ center: "add", repeatTime: "07:30", alerts: { day: true, week: true } });
+    for (const body of [{ repeatTime: "25:00" }, { currency: "rub" }, { startDate: "2026-02-30" }, { center: "x" }]) {
+      expect((await m({ method: "PATCH", url: "/api/v1/me/settings", body })).statusCode).toBe(400);
+    }
+    // У другого человека свои настройки
+    expect((await as(olga)({ method: "GET", url: "/api/v1/me/settings" })).json().center).toBe("assistant");
+  });
+
+  it("сегодня у книги — по ее поясу", () => {
+    expect(localNow("Asia/Yekaterinburg").date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});

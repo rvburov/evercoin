@@ -72,7 +72,7 @@ let ipCounter = 0;
 export const nextIp = () => `198.51.100.${(ipCounter = (ipCounter % 250) + 1)}`;
 
 export interface Call {
-  method?: "GET" | "POST" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   url: string;
   body?: unknown;
   cookie?: string | null;
