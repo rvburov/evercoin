@@ -185,12 +185,18 @@ apps/android/
 
 ```
 apps/api/src/
-├── modules/   auth, users, books, items, operations, repeats, tags, stats,
-│              settings, templates, export, assistant, ai-keys, notifications
-├── db/        схема и миграции
-├── jobs/      повторы, итоги дня, недели и месяца, сброс лимитов
-└── server.ts
+├── modules/   сейчас auth, me, admin, health, users; дальше books, items,
+│              operations, repeats, tags, stats, settings, templates, export,
+│              assistant, ai-keys, notifications
+├── db/        схема, подключение, миграции (SQL — apps/api/drizzle)
+├── lib/       пароли, коды, TOTP, подписи и шифрование
+├── jobs/      повторы, итоги дня, недели и месяца, сброс лимитов (позже)
+├── app.ts     сборка сервера; main.ts — запуск
+├── cli.ts     команды на сервере
+└── openapi.ts shared/openapi.json из схем
 ```
+
+Подробно — `apps/api/README.md`.
 
 ### Что куда переедет из нынешнего макета
 
@@ -295,7 +301,7 @@ apps/api/src/
 
 | Таблицы | Что хранят |
 |---|---|
-| `users`, `access_codes`, `sessions`, `login_attempts` | логин, хеш пароля, роль, секрет кода из приложения у администратора; коды приглашения и сброса (только хеш); сессии; неудачные входы для паузы |
+| `users`, `access_codes`, `sessions`, `login_failures` | логин, хеш пароля, роль, секрет кода из приложения у администратора (зашифрован); коды приглашения и сброса (только HMAC); сессии (только SHA-256 токена); неудачные попытки для паузы |
 | `books`, `book_members` | «учет»; сейчас у каждого свой, позже можно сделать общий семейный учет без переделки базы |
 | `accounts`, `categories`, `budgets` | счета, доходы и расходы, план по месяцам; история планов сохраняется |
 | `operations`, `tags`, `operation_tags`, `repeat_rules` | операция: откуда, куда, сумма в копейках (`bigint`), дата, заметка и как записана — вручную, помощником или повтором; метки и правила повторов |
@@ -354,16 +360,17 @@ apps/api/src/
     при каждом входе. Участникам этого шага нет.
   - Пароль и код администратора восстанавливаются только на сервере:
     ```bash
-    cd /opt/evercoin/deploy
-    docker compose exec api node dist/cli.js create-admin --login roman --name "Роман"
-    docker compose exec api node dist/cli.js reset-password --login roman
-    docker compose exec api node dist/cli.js reset-2fa --login roman
+    docker exec -it evercoin-api-1 node dist/cli.js create-admin --login roman --name "Роман"
+    docker exec -it evercoin-api-1 node dist/cli.js reset-password --login roman
+    docker exec -it evercoin-api-1 node dist/cli.js reset-2fa --login roman
     ```
     Команды пишут в `audit_log` с пометкой «терминал».
   - Приложения на телефоне и Electron входят тем же логином и паролем
     в своем окне, без системного браузера.
-- **Сессии.** В вебе — httpOnly-cookie. В приложениях — токены в Keychain,
-  Android Keystore или Electron safeStorage.
+- **Сессии.** В вебе — httpOnly-cookie `evercoin_session` на 30 дней,
+  SameSite=Lax; изменяющий запрос с чужим `Origin` отклоняется. Смена
+  пароля, сброс и закрытие доступа завершают сессии. В приложениях — токены
+  в Keychain, Android Keystore или Electron safeStorage.
 - **Код-пароль из 4 цифр и Face ID или отпечаток** работают только на
   устройстве и на сервер не уходят.
 - **HTTPS везде:** Caddy выпускает сертификаты сам.
@@ -392,8 +399,9 @@ apps/api/src/
 ## Выкладка сервера
 
 - Продакшн — `/opt/evercoin`, домен https://evercoin.duckdns.org:
-  - Docker Compose: сейчас `web` (Caddy со статикой), на этапе 1 добавятся
-    `api`, `worker`, `postgres`, `backup`;
+  - Docker Compose: `web` (Caddy со статикой и `/api/*` → `api`), `api`,
+    `postgres`; миграции — шаг `deploy.sh` после копии базы. Позже добавятся
+    `worker` и `backup`;
   - порты 80 и 443 и сертификаты держит общий вход сервера edge (`/opt/edge`,
     код в `~/dev/edge`). Сайт в его сети `caddy-ingress` под именем `evercoin`,
     `deploy.sh` пишет файл `/opt/edge/sites/evercoin.caddy`;

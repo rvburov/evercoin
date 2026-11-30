@@ -5,6 +5,7 @@ dist-mockup/
 playwright-report/
 test-results/
 deploy/.env
+deploy/backups/
 .DS_Store
 *.log
 .pnpm-store/

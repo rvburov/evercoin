@@ -6,10 +6,12 @@
 #   --no-fetch    не брать код из GitHub: развернуть то, что лежит в папке
 #   --no-pull     не обновлять базовые образы (если Docker Hub недоступен)
 #
-# Шаги: код из origin/master → образ работающей версии получает тег previous → сборка →
+# Шаги: код из origin/master → секреты API в deploy/.env (один раз) → образы работающей
+# версии получают тег previous → сборка → база, ее копия в deploy/backups и миграции →
 # перезапуск → файл сайта для общего входа edge (/opt/edge/sites) → проверка
 # https://<домен>/api/health с версией нового коммита. Сбой после начала сборки — откат на
-# образ previous и код прежней версии.
+# образы previous и код прежней версии. Миграции идут одной транзакцией: упали — схема
+# прежняя. Прошли — схема остается и при откате, поэтому миграции только добавляют.
 #
 # Ключ GitHub Actions ограничен этой командой (authorized_keys: command="bash .../deploy.sh
 # --ssh",restrict): SSH_ORIGINAL_COMMAND — "deploy <sha>", развернуть можно только коммит из
@@ -20,12 +22,16 @@ BRANCH=master
 HEALTH_ATTEMPTS=30
 SITE_NAME=evercoin
 # Сервис → образ. Перед сборкой образ, на котором работает сервис, получает тег previous
-SERVICE_IMAGES=("web:evercoin-web")
+SERVICE_IMAGES=("api:evercoin-api" "web:evercoin-web")
+# Копий базы перед миграциями хранится столько
+BACKUP_KEEP=10
 
 DOMAIN=""
 CODE_FROM_GIT=0
 PREV_VERSION=""
 ROLLBACK_READY=0
+# Образы сервисов, которых в прежней версии не было: при откате их просто нет
+NEW_IMAGES=()
 
 log() {
   printf '%s [deploy] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -88,6 +94,7 @@ remember_images() {
   # Образы, на которых сервисы работают сейчас, получают тег previous: на них откат
   local pair service image container id
   ROLLBACK_READY=1
+  NEW_IMAGES=()
   for pair in "${SERVICE_IMAGES[@]}"; do
     service="${pair%%:*}"
     image="${pair#*:}"
@@ -97,10 +104,14 @@ remember_images() {
       id="$(docker inspect --format '{{.Image}}' "$container" 2> /dev/null || true)"
     fi
     [ -n "$id" ] || id="$(docker image inspect --format '{{.Id}}' "$image:latest" 2> /dev/null || true)"
-    if [ -z "$id" ] || ! docker tag "$id" "$image:previous" 2> /dev/null; then
+    if [ -z "$id" ]; then
+      NEW_IMAGES+=("$image")
+    elif ! docker tag "$id" "$image:previous" 2> /dev/null; then
       ROLLBACK_READY=0
     fi
   done
+  # Не было ни одного образа — первый деплой
+  [ "${#NEW_IMAGES[@]}" -lt "${#SERVICE_IMAGES[@]}" ] || ROLLBACK_READY=0
   if [ "$ROLLBACK_READY" = 1 ]; then
     PREV_VERSION="$(image_version evercoin-web:previous)"
     log "образы прежней версии ${PREV_VERSION:-(версия неизвестна)} сохранены с тегом previous"
@@ -118,6 +129,8 @@ rollback() {
   fi
   log "откат на прежнюю версию ${PREV_VERSION:-(версия неизвестна)}"
   for pair in "${SERVICE_IMAGES[@]}"; do
+    # Нового сервиса в коде прежней версии нет: compose up --remove-orphans его уберет
+    [[ " ${NEW_IMAGES[*]} " == *" ${pair#*:} "* ]] && continue
     docker tag "${pair#*:}:previous" "${pair#*:}:latest" || return 1
   done
   if [ "$CODE_FROM_GIT" = 1 ] && [[ "$PREV_VERSION" =~ ^[0-9a-f]{7,40}$ ]] \
@@ -139,6 +152,40 @@ rollback() {
 fail() {
   rollback || true
   die "$@"
+}
+
+ensure_secrets() {
+  # Пароль базы и ключ сервера API: создаются один раз и дальше не меняются. Ключ шифрует
+  # секреты кодов из приложения: новый ключ — администратору снова сканировать QR-код
+  local name value
+  for name in POSTGRES_PASSWORD EVERCOIN_SECRET_KEY; do
+    [ -z "$(env_value "$name")" ] || continue
+    case "$name" in
+      POSTGRES_PASSWORD) value="$(openssl rand -hex 24)" ;;
+      *) value="$(openssl rand -hex 32)" ;;
+    esac
+    [ -n "$value" ] || die "не удалось создать $name: нужен openssl"
+    [ -z "$(tail -c 1 .env)" ] || printf '\n' >> .env
+    printf '%s=%s\n' "$name" "$value" >> .env
+    log "в deploy/.env добавлен $name (значение не печатается)"
+  done
+}
+
+backup_database() {
+  # Копия базы перед миграциями в deploy/backups (владелец deploy, только для него).
+  # Вернуть схему и данные — deploy/README.md. Это не замена бэкапам вне сервера
+  local file
+  (umask 077 && mkdir -p backups)
+  file="backups/evercoin-$(date -u +%Y%m%d-%H%M%S)-$1.dump"
+  if ! (umask 077 && compose exec -T postgres pg_dump --username=evercoin --dbname=evercoin \
+    --format=custom > "$file.tmp"); then
+    rm -f -- "$file.tmp"
+    return 1
+  fi
+  mv -f -- "$file.tmp" "$file"
+  log "копия базы: deploy/$file ($(du -h "$file" | cut -f1))"
+  find backups -maxdepth 1 -type f -name 'evercoin-*.dump' -printf '%T@ %p\n' | sort -rn \
+    | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f --
 }
 
 ingress_subnet() {
@@ -293,12 +340,18 @@ main() {
     || die "нет сети caddy-ingress: сначала установите общий вход edge (/opt/edge)"
   export EVERCOIN_INGRESS_SUBNET
 
+  ensure_secrets
   remember_images
 
   log "сборка образов"
   local build_args=()
   [ "$pull" = 1 ] && build_args+=(--pull)
   compose build "${build_args[@]}" || fail "сборка образов не удалась"
+
+  log "база: запуск, копия и миграции"
+  compose up -d --wait --wait-timeout 120 postgres || fail "база не запустилась"
+  backup_database "$version" || fail "копия базы не сделана, миграции не запускались"
+  compose run --rm -T migrate || fail "миграции не прошли: схема базы прежняя"
 
   log "перезапуск сервисов"
   if ! compose up -d --remove-orphans --wait --wait-timeout 120; then

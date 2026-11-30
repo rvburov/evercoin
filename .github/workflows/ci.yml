@@ -43,11 +43,47 @@ jobs:
           path: apps/web/playwright-report
           retention-days: 7
 
-  container:
-    name: Образ сайта и Caddy
+  api:
+    name: API — тесты на PostgreSQL, миграции, OpenAPI
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [web]
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: corepack enable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @evercoin/api typecheck
+      - name: Тесты входа, доступа и команд сервера
+        run: pnpm test
+        env:
+          EVERCOIN_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      - name: Миграции совпадают со схемой
+        run: |
+          pnpm --filter @evercoin/api db:generate
+          test -z "$(git status --porcelain -- apps/api/drizzle)" \
+            || { git status --short -- apps/api/drizzle; echo "Схема изменилась без миграции: pnpm --filter @evercoin/api db:generate" >&2; exit 1; }
+      - name: shared/openapi.json совпадает с кодом
+        run: pnpm --filter @evercoin/api openapi --check
+
+  container:
+    name: Образы сайта и API, Caddy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [web, api]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Синтаксис и shellcheck скриптов сервера
@@ -55,12 +91,27 @@ jobs:
           bash -n deploy/*.sh
           shellcheck deploy/*.sh
       - name: Стенд на 127.0.0.1:8090
-        run: docker compose -f deploy/compose.yml up -d --build --wait
+        run: |
+          EVERCOIN_SECRET_KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$EVERCOIN_SECRET_KEY"
+          echo "EVERCOIN_SECRET_KEY=$EVERCOIN_SECRET_KEY" >> "$GITHUB_ENV"
+          EVERCOIN_SECRET_KEY="$EVERCOIN_SECRET_KEY" docker compose -f deploy/compose.yml up -d --build --wait
       - name: Здоровье, заголовки, адреса приложения
         run: |
-          curl -fsS http://127.0.0.1:8090/api/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:8090/api/health | grep -q '"db":"ok"'
           curl -fsSI http://127.0.0.1:8090/ | grep -qi '^content-security-policy:'
           curl -fsS -o /dev/null http://127.0.0.1:8090/feed
+      - name: Администратор командой на сервере и вход через Caddy сайта
+        run: |
+          printf 'ci admin pass 2026\n' | docker compose -f deploy/compose.yml exec -T api \
+            node dist/cli.js create-admin --login ci-admin --name CI --password-stdin
+          docker compose -f deploy/compose.yml exec -T api node dist/cli.js users | grep -q ci-admin
+          curl -fsS -H 'content-type: application/json' -H 'origin: http://localhost:8090' \
+            -d '{"login":"ci-admin","password":"ci admin pass 2026"}' \
+            http://127.0.0.1:8090/api/v1/auth/login | grep -q '"status":"totp_setup_required"'
+          code="$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
+            -H 'origin: https://evil.example' -d '{}' http://127.0.0.1:8090/api/v1/auth/logout)"
+          test "$code" = 403
       - run: corepack enable
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:

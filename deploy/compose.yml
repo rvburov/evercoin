@@ -1,21 +1,81 @@
-# Пробный запуск в ~/dev: сайт на http://127.0.0.1:8090 (снаружи — через SSH-туннель).
+# Пробный запуск в ~/dev: сайт и API на http://127.0.0.1:8090 (снаружи — через SSH-туннель
+# на localhost:8090). База во временной памяти: после down ничего не остается.
+#   export EVERCOIN_SECRET_KEY=$(openssl rand -hex 32)
 #   docker compose -f deploy/compose.yml up -d --build --wait
+#   docker compose -f deploy/compose.yml exec api node dist/cli.js create-admin --login roman --name "Роман"
 #   docker compose -f deploy/compose.yml down
 name: evercoin-dev
 
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
+  postgres:
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_USER: evercoin
+      POSTGRES_DB: evercoin
+      POSTGRES_PASSWORD: evercoin-dev
+    tmpfs: [/var/lib/postgresql]
+    networks: [db]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U evercoin -d evercoin"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *hardening
+    image: evercoin-api:dev
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    # На стенде миграции — при каждом запуске (на сервере — шагом deploy.sh)
+    command: [sh, -c, "node dist/db/migrate.js && exec node dist/main.js"]
+    environment:
+      DATABASE_URL: postgres://evercoin:evercoin-dev@postgres:5432/evercoin
+      EVERCOIN_SECRET_KEY: ${EVERCOIN_SECRET_KEY:?задайте EVERCOIN_SECRET_KEY (openssl rand -hex 32), см. deploy/README.md}
+      EVERCOIN_PUBLIC_ORIGIN: ${EVERCOIN_PUBLIC_ORIGIN:-http://localhost:8090}
+      EVERCOIN_COOKIE_SECURE: "false"
+      EVERCOIN_TRUSTED_PROXIES: 10.206.100.0/24
+      EVERCOIN_HIBP: ${EVERCOIN_HIBP:-on}
+    networks: [db, app, egress]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
   web:
+    <<: *hardening
     image: evercoin-web:dev
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
     ports: ["127.0.0.1:8090:8080"]
-    read_only: true
     tmpfs: [/data, /config, /tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    networks: [app, public]
+    depends_on:
+      api: {condition: service_healthy}
     healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/api/health]
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/]
       interval: 5s
       timeout: 3s
       retries: 10
+
+networks:
+  app:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.206.100.0/24
+  db:
+    internal: true
+  egress: {}
+  # Порт 8090 публикуется только из сети без internal
+  public: {}

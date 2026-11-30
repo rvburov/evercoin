@@ -1,12 +1,86 @@
 # Рабочий стек на сервере (/opt/evercoin). Наружу портов нет: домен и TLS держит общий вход
 # edge (/opt/edge). Он передает запросы домена EVERCOIN_DOMAIN контейнеру web по сети
-# caddy-ingress под именем evercoin. Команды — из папки deploy от пользователя deploy:
-# deploy/.env задает COMPOSE_FILE=compose.prod.yml и COMPOSE_PROJECT_NAME=evercoin.
-# Сервер API, PostgreSQL и бэкапы добавятся на этапе 1 (docs/ROADMAP.md).
+# caddy-ingress под именем evercoin. Caddy сайта отдает статику, а /api/* — серверу api.
+# Команды — из папки deploy от пользователя deploy: deploy/.env задает
+# COMPOSE_FILE=compose.prod.yml и COMPOSE_PROJECT_NAME=evercoin. Бэкапы — после решения
+# docs/ROADMAP.md «Нужно решить», пока перед миграциями deploy.sh делает копию базы.
 name: evercoin
 
+x-logging: &logging
+  driver: local
+  options: {max-size: 10m, max-file: "3"}
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-api-env: &api-env
+  DATABASE_URL: postgres://evercoin:${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в deploy/.env}@postgres:5432/evercoin
+  # Из ключа выводятся ключи кодов и шифрования секретов TOTP: после первого запуска не менять
+  EVERCOIN_SECRET_KEY: ${EVERCOIN_SECRET_KEY:?задайте EVERCOIN_SECRET_KEY в deploy/.env}
+  EVERCOIN_PUBLIC_ORIGIN: https://${EVERCOIN_DOMAIN:?задайте EVERCOIN_DOMAIN в deploy/.env}
+  EVERCOIN_COOKIE_SECURE: "true"
+  # IP посетителя — из X-Forwarded-For только от Caddy сайта (сеть app)
+  EVERCOIN_TRUSTED_PROXIES: ${EVERCOIN_APP_SUBNET:-10.206.0.0/24}
+  EVERCOIN_HIBP: ${EVERCOIN_HIBP:-on}
+
 services:
+  postgres:
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evercoin
+      POSTGRES_DB: evercoin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в deploy/.env}
+    volumes:
+      - database:/var/lib/postgresql
+    networks: [db]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U evercoin -d evercoin"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    logging: *logging
+
+  # Миграции — отдельным шагом deploy.sh до перезапуска api
+  migrate:
+    <<: *hardening
+    image: evercoin-api:latest
+    profiles: [tools]
+    command: [node, dist/db/migrate.js]
+    environment: *api-env
+    networks: [db]
+    depends_on:
+      postgres: {condition: service_healthy}
+    logging: *logging
+
+  api:
+    <<: *hardening
+    image: evercoin-api:latest
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+      args:
+        EVERCOIN_VERSION: ${EVERCOIN_VERSION:-dev}
+    restart: unless-stopped
+    environment: *api-env
+    # db — база; app — запросы от Caddy сайта; egress — проверка паролей по базе утечек
+    networks: [db, app, egress]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging: *logging
+
   web:
+    <<: *hardening
     image: evercoin-web:latest
     build:
       context: ..
@@ -14,27 +88,37 @@ services:
       args:
         EVERCOIN_VERSION: ${EVERCOIN_VERSION:-dev}
     restart: unless-stopped
-    read_only: true
     tmpfs: [/data, /config, /tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
     environment:
       # Подсеть общего входа: только от нее берется IP посетителя
       EVERCOIN_TRUSTED_PROXIES: ${EVERCOIN_INGRESS_SUBNET:-10.204.0.0/24}
     networks:
+      app: {}
       ingress:
         # Имя, по которому edge находит сайт (файл /opt/edge/sites/evercoin.caddy)
         aliases: [evercoin]
+    depends_on:
+      api: {condition: service_healthy}
     healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/api/health]
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/]
       interval: 10s
       timeout: 3s
       retries: 10
-    logging:
-      driver: local
-      options: {max-size: 10m, max-file: "3"}
+    logging: *logging
+
+volumes:
+  database:
 
 networks:
+  # Между web и api: api верит X-Forwarded-For только от адресов этой подсети
+  app:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${EVERCOIN_APP_SUBNET:-10.206.0.0/24}
+  db:
+    internal: true
+  egress: {}
   # Общая сеть сайтов; создает edge (~/dev/edge/edge.sh install)
   ingress:
     name: caddy-ingress

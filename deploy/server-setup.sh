@@ -12,8 +12,8 @@
 #   --edge-dir ПАПКА где лежит общий вход (по умолчанию /opt/edge)
 #   --repo URL       репозиторий (по умолчанию https://github.com/rvburov/Evercoin.git)
 #
-# Что делает: клон в /opt/evercoin (владелец deploy), deploy/.env, проверка папки файлов
-# сайтов edge, ключ CI. Пакеты, пользователи, файрвол и ssh не меняются.
+# Что делает: клон в /opt/evercoin (владелец deploy), deploy/.env с секретами API, проверка
+# папки файлов сайтов edge, ключ CI. Если .env создан раньше, секреты добавит deploy.sh. Пакеты, пользователи, файрвол и ssh не меняются.
 set -Eeuo pipefail
 
 APP_DIR=/opt/evercoin
@@ -38,6 +38,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || die "запускайте через sudo"
+command -v openssl > /dev/null || die "нет openssl"
 [ -z "$domain" ] || [[ "$domain" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
   || die "--domain: ожидается домен, например evercoin.duckdns.org"
 [ -z "$ci_key" ] || [[ "$ci_key" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ .*)?$ ]] \
@@ -73,6 +74,9 @@ if [ ! -f "$env_file" ]; then
     echo "COMPOSE_PROJECT_NAME=evercoin"
     echo "EVERCOIN_DOMAIN=$domain"
     echo "EVERCOIN_SITES_DIR=$EDGE_DIR/sites"
+    echo "# Секреты сервера API: не менять и не публиковать (deploy/README.md)"
+    echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+    echo "EVERCOIN_SECRET_KEY=$(openssl rand -hex 32)"
   } > "$tmp"
   install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$APP_DIR/deploy"
   install -m 600 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$tmp" "$env_file"

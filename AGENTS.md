@@ -12,7 +12,8 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 Основные сценарии — доходы, счета, расходы, лента, настройки и помощник.
 Работаем в существующем checkout `/workspace/Evercoin`. Каждая облачная
 задача изолирована. Git worktree создаем по прямому запросу пользователя.
-Реальный backend и интеграции ИИ подключаем после согласования дизайна.
+Дизайн согласован, идет этап 1 `docs/ROADMAP.md`: сервер `apps/api`.
+Веб подключается к нему на этапе 2, ИИ — на этапе 3.
 Демонстрационный разбор фраз обозначаем явно. Секреты в браузер, Git и логи
 не попадают.
 
@@ -28,14 +29,16 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 
 ## Стек и файлы
 
-Монорепо pnpm + Turborepo: `apps/web` — сайт (сейчас это макет), позже
-`apps/api`, `packages/*` и `shared/` по `docs/ARCHITECTURE.md`. Выкладка —
+Монорепо pnpm + Turborepo: `apps/web` — сайт (сейчас это макет на демоданных),
+`apps/api` — сервер на Fastify, zod, Drizzle и PostgreSQL (пока вход и доступ,
+`apps/api/README.md`), `shared/openapi.json` — описание API из схем; позже
+`packages/*` по `docs/ARCHITECTURE.md`. Выкладка —
 `deploy/` и `.github/workflows/`, подробно в `deploy/README.md`. Сайт —
 https://evercoin.duckdns.org, на сервере `/opt/evercoin` за общим входом edge.
 Push в `master` = выкладка на сайт.
 
 - React, TypeScript в строгом режиме, Vite, функциональные компоненты и хуки.
-- Пути файлов ниже — внутри `apps/web/`.
+- Пути файлов ниже — внутри `apps/web/`. Файлы сервера — в `apps/api/README.md`.
 - `src/App.tsx` — навигация, общий state и сохранение изменений.
 - `src/Home.tsx` — главный экран: плитки, страницы и редактирование.
 - `src/BottomNav.tsx` — нижнее меню-островок.
@@ -218,6 +221,12 @@ Node.js 24 и pnpm (`corepack enable`). Установка — `pnpm install`, �
 `pnpm build:mockup` создает автономный `apps/web/dist-mockup/index.html`
 (`vite-plugin-singlefile`); после изменения экранов его копируем
 в `mockup/index.html` — CI сверяет их.
+Сервер: `pnpm test` — тесты API на настоящей PostgreSQL
+(`EVERCOIN_TEST_DATABASE_URL`, по умолчанию `127.0.0.1:5491`, как запустить —
+`apps/api/README.md`). После изменения `apps/api/src/db/schema.ts` —
+`pnpm --filter @evercoin/api db:generate`, после изменения маршрутов —
+`pnpm --filter @evercoin/api openapi`; CI сверяет оба. Миграции только
+добавляют: откат выкладки схему не возвращает.
 Проверяем мобильные экраны, перенос дохода и расхода, отмену, запись
 помощником и «Изменить», кнопку «Добавить», повтор, ленту, статистику,
 настройки, редактирование, нижнее меню и прокрутку категорий. В отчете
@@ -228,5 +237,6 @@ Node.js 24 и pnpm (`corepack enable`). Установка — `pnpm install`, �
 необходимости.
 
 Автор и коммитер — `Roman Burov <romanburov89@gmail.com>`. Сообщения коммитов
-на русском в формате «Макет: суть изменения». Атрибуцию ИИ в авторство
+на русском в формате «Макет: суть изменения», для сервера и выкладки —
+«Сервер: суть изменения». Атрибуцию ИИ в авторство
 не добавляем. Существующие хуки соблюдаем. Перед отправкой выполняем проверки.

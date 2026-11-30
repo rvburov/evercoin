@@ -5,6 +5,7 @@
     "dev": "turbo run dev --filter=@evercoin/web",
     "typecheck": "turbo run typecheck",
     "build": "turbo run build",
+    "test": "turbo run test",
     "build:mockup": "turbo run build:mockup --filter=@evercoin/web",
     "test:e2e": "turbo run test:e2e"
   },

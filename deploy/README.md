@@ -2,27 +2,51 @@
 
 Сайт работает на сервере `162.35.112.160` по адресу https://evercoin.duckdns.org.
 Обновление: push в `master` → зеленые «Проверки» → GitHub Actions «Деплой» заходит на
-сервер ключом, который может только запустить `deploy.sh` → сборка, перезапуск, проверка
-здоровья, откат при сбое.
+сервер ключом, который может только запустить `deploy.sh` → сборка, копия базы
+и миграции, перезапуск, проверка здоровья, откат при сбое.
 
 ```
-Интернет ─ 443 ─▶ edge (/opt/edge: порты, сертификаты) ─ сеть caddy-ingress ─▶ web (Caddy сайта)
+Интернет ─ 443 ─▶ edge (/opt/edge: порты, сертификаты) ─ caddy-ingress ─▶ web (Caddy сайта)
+web ─ /api/* ─ сеть app (10.206.0.0/24) ─▶ api ─ сеть db ─▶ postgres
+api ─ сеть egress ─▶ интернет (только проверка паролей по базе утечек)
 ```
 
 | Файл | Что делает |
 |---|---|
 | `web.Dockerfile` | Сборка `apps/web` и Caddy со статикой в одном образе |
-| `Caddyfile` | Caddy сайта: статика, `/api/health`, заголовки безопасности, CSP |
-| `compose.yml` | Пробный запуск в `~/dev` на `127.0.0.1:8090` |
-| `compose.prod.yml` | Сервер: сервис `web` без портов, в сети `caddy-ingress` под именем `evercoin` |
+| `api.Dockerfile` | Сборка `apps/api`: в образе только `dist`, миграции и нужные пакеты |
+| `Caddyfile` | Caddy сайта: статика, `/api/*` — серверу api, заголовки безопасности, CSP |
+| `compose.yml` | Пробный запуск в `~/dev` на `127.0.0.1:8090`, база во временной памяти |
+| `compose.prod.yml` | Сервер: `postgres`, `api`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
 | `.env.example` | Образец `deploy/.env` на сервере |
 | `server-setup.sh` | Подготовка сервера, один раз через sudo |
-| `deploy.sh` | Выкладка: код, сборка, перезапуск, файл сайта для edge, здоровье, откат |
-| `../.github/workflows/ci.yml` | «Проверки»: типы, сборка, экраны на 4 ширинах, образ и Caddy, секреты |
+| `deploy.sh` | Выкладка: код, секреты API, сборка, копия базы, миграции, перезапуск, файл сайта для edge, здоровье, откат |
+| `../.github/workflows/ci.yml` | «Проверки»: типы, сборка, экраны на 4 ширинах, тесты API на PostgreSQL, образы и вход через Caddy, секреты |
 | `../.github/workflows/deploy.yml` | «Деплой» после зеленых «Проверок» master или кнопкой Run workflow |
 
-Сервер API, PostgreSQL и бэкапы добавятся на этапе 1 (`docs/ROADMAP.md`). Пока
-`/api/health` отвечает Caddy сайта: `{"status":"ok","version":"<коммит>"}`.
+`/api/health` отвечает сервер API: `{"status":"ok","version":"<коммит>","db":"ok"}`.
+Сервер описан в `apps/api/README.md`. Бэкапы вне сервера — после решения
+`docs/ROADMAP.md` «Нужно решить», п. 9; пока есть только копии перед миграциями.
+
+## Секреты сервера API
+
+`deploy/.env` (владелец `deploy`, права 600) хранит `POSTGRES_PASSWORD`
+и `EVERCOIN_SECRET_KEY`. Их создает `server-setup.sh` или первый `deploy.sh`,
+если их нет; значения нигде не печатаются. Не менять: новый пароль не совпадет
+с базой, новый ключ испортит коды и секреты TOTP — администратору придется
+выполнить `reset-2fa`.
+
+## Первый администратор
+
+После выкладки с API — **на сервере**, пароль спросят дважды:
+
+```bash
+docker exec -it evercoin-api-1 node dist/cli.js create-admin --login roman --name "Роман"
+```
+
+Затем открыть сайт, войти и отсканировать QR-код приложением-аутентификатором.
+Забыли пароль или потеряли телефон — `reset-password` или `reset-2fa`
+(`apps/api/README.md`).
 
 ## Как обновить сайт с любого компьютера
 
@@ -74,11 +98,26 @@ Secrets and variables → Actions → New repository secret:
 sudo -iu deploy bash /opt/evercoin/deploy/deploy.sh --ref <хеш коммита из master>
 ```
 
+Миграции только добавляют таблицы и поля, поэтому прежний код работает с новой
+схемой, и откат схему не трогает. Перед каждой миграцией `deploy.sh` кладет копию
+базы в `/opt/evercoin/deploy/backups` (10 последних). Вернуть базу из копии —
+только с решения хозяина, сайт на это время недоступен:
+
+```bash
+cd /opt/evercoin/deploy
+sudo -u deploy ls -l backups
+sudo -u deploy docker compose stop api web
+sudo -u deploy sh -c 'docker compose exec -T postgres pg_restore --username=evercoin \
+  --dbname=evercoin --clean --if-exists < backups/<файл>.dump'
+sudo -u deploy docker compose start api web
+```
+
 ## Если сайт не открывается
 
 | Что | Где смотреть |
 |---|---|
-| Контейнер | `cd /opt/evercoin/deploy && sudo -u deploy docker compose ps` и `logs --tail=100 web` |
+| Контейнеры | `cd /opt/evercoin/deploy && sudo -u deploy docker compose ps` и `logs --tail=100 web api postgres` |
+| API и база | `curl -s https://evercoin.duckdns.org/api/health` — `"db":"fail"` значит нет связи с базой |
 | Файл сайта | `cat /opt/edge/sites/evercoin.caddy` |
 | Сертификат, общий вход | `cd /opt/edge && sudo -u deploy docker compose logs --tail=100 caddy` |
 | DNS | `dig +short evercoin.duckdns.org` — должен быть IP сервера |
@@ -86,10 +125,14 @@ sudo -iu deploy bash /opt/evercoin/deploy/deploy.sh --ref <хеш коммита
 ## Пробный запуск в ~/dev
 
 ```bash
+export EVERCOIN_SECRET_KEY=$(openssl rand -hex 32)
 docker compose -f deploy/compose.yml up -d --build --wait
 curl http://127.0.0.1:8090/api/health
+docker compose -f deploy/compose.yml exec api node dist/cli.js create-admin --login roman --name "Роман"
 docker compose -f deploy/compose.yml down
 ```
+
+База стенда во временной памяти: после `down` ничего не остается.
 
 Смотреть в браузере через туннель: `ssh -L 8090:127.0.0.1:8090 user@162.35.112.160`,
 затем http://localhost:8090.

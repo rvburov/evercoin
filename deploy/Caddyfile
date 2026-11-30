@@ -1,4 +1,5 @@
-# Caddy сайта: статика apps/web и заголовки безопасности. Слушает только HTTP :8080.
+# Caddy сайта: статика apps/web, /api/* — серверу api, заголовки безопасности.
+# Слушает только HTTP :8080.
 # На сервере домен и TLS держит общий вход edge (/opt/edge): он передает запросы сюда по
 # сети caddy-ingress и ставит X-Forwarded-For с IP посетителя. Локально (deploy/compose.yml)
 # это сам стенд на 127.0.0.1:8090.
@@ -28,11 +29,12 @@
 		defer
 	}
 
-	# Пока сервера API нет, здоровье сайта отвечает версией образа
-	handle /api/health {
-		header Content-Type application/json
-		header Cache-Control no-store
-		respond `{"status":"ok","version":"{$EVERCOIN_VERSION}"}` 200
+	# Сервер API (apps/api), в том числе /api/health. X-Forwarded-For — один адрес:
+	# IP посетителя, который Caddy сайта уже проверил по trusted_proxies
+	handle /api/* {
+		reverse_proxy {$EVERCOIN_API_UPSTREAM:api:3000} {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	# Файлы сборки Vite с хешем в имени не меняются: кэш на год
