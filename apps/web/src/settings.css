@@ -467,32 +467,7 @@
   color: var(--accent-fg);
 }
 
-/* Знак Google — цвета по правилам кнопки входа Google. */
-:root {
-  --google-red: #ea4335;
-  --google-blue: #4285f4;
-  --google-yellow: #fbbc05;
-  --google-green: #34a853;
-}
-.g-mark {
-  flex: none;
-  width: 20px;
-  height: 20px;
-}
-.g-r {
-  fill: var(--google-red);
-}
-.g-b {
-  fill: var(--google-blue);
-}
-.g-y {
-  fill: var(--google-yellow);
-}
-.g-g {
-  fill: var(--google-green);
-}
-
-/* Круг с первой буквой имени, как у аккаунта Google без фото. */
+/* Круг с первой буквой имени. */
 .st-ava {
   flex: none;
   width: 36px;
@@ -529,7 +504,7 @@
   font-size: var(--fs-2xl);
 }
 
-/* Значок справа в строке: число заявок и кнопка «Установить». */
+/* Значок справа в строке и кнопка «Установить». */
 .st-badge,
 .st-pill {
   flex: none;
@@ -553,7 +528,7 @@
   margin-top: 24px;
 }
 
-/* Профиль: аккаунт Google крупно. */
+/* Профиль: имя и логин крупно. */
 .st-me {
   display: flex;
   flex-direction: column;
@@ -605,18 +580,13 @@
   color: var(--accent-ink);
   font-weight: 600;
 }
-.st-chip .g-mark {
+.st-chip svg {
   width: 13px;
   height: 13px;
+  stroke-width: 2;
 }
 
-/* Доступ: заявки с двумя кнопками, участники строками. */
-.st-req {
-  padding: 12px 14px 14px;
-}
-.st-req + .st-req {
-  border-top: 1px solid var(--line);
-}
+/* Доступ: участники и приглашения строками. */
 .st-person {
   width: 100%;
   display: flex;
@@ -658,24 +628,75 @@
   line-height: 1.3;
   color: var(--fg-3);
 }
-.st-person-when {
-  flex: none;
-  align-self: flex-start;
-  margin-top: 2px;
+.st-person-text > small.is-blocked {
+  color: var(--bad-ink);
+}
+.st-ava.is-blocked {
+  opacity: 0.45;
+}
+.st-member-meta {
+  margin: 0 2px 12px;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.st-member-meta b {
+  font-weight: 600;
+  color: var(--fg);
+}
+/* Выданный код: крупно, один раз. */
+.st-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 14px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  text-align: center;
+}
+.st-code small {
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.st-code small b {
+  font-weight: 600;
+  color: var(--fg);
+}
+.st-code strong {
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--fg);
+  user-select: all;
+}
+.st-code span {
   font-size: var(--fs-xs);
   color: var(--fg-3);
 }
-.st-req-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-.st-req-actions > button {
-  height: 44px;
+.st-copy {
+  width: 100%;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
   border-radius: 12px;
+  background: var(--accent-soft);
   font-size: var(--fs-md);
   font-weight: 600;
+  color: var(--accent-ink);
+}
+.st-copy svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+}
+.op-sheet-actions.is-single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .st-field {
   display: block;
@@ -995,20 +1016,151 @@
   line-height: 1.45;
   color: var(--fg-2);
 }
-.au-google {
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  height: 52px;
-  margin-top: 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: var(--surface);
-  font-size: var(--fs-md);
+.au-sub b {
   font-weight: 600;
   color: var(--fg);
+}
+/* Формы входа: поля с подписью, подсказка или ошибка под полем. */
+.au-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.au-card .au-form {
+  margin-top: 4px;
+}
+.au-field > .rp-cap {
+  display: block;
+  margin-bottom: 6px;
+}
+.au-field > small {
+  display: block;
+  margin: 6px 4px 0;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+.au-field > small.is-error {
+  color: var(--bad-ink);
+}
+.au-field input[aria-invalid],
+.au-field input[aria-invalid]:focus {
+  border-color: var(--bad);
+  outline-color: var(--bad);
+}
+.au-field.is-mono input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.au-field.is-mono input::placeholder {
+  letter-spacing: 0.04em;
+}
+.au-form .st-primary {
+  margin-top: 4px;
+}
+.au-forgot {
+  align-self: flex-end;
+  margin: -6px 0 -4px;
+}
+/* 6 цифр: прозрачное поле поверх клеток. */
+.au-otp {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.au-otp input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  caret-color: transparent;
+}
+.au-otp i {
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-style: normal;
+  font-weight: 600;
+  color: var(--fg);
+}
+.au-otp:focus-within i.is-next {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.au-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  color: var(--fg);
+}
+.au-step b {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.au-qr {
+  width: 168px;
+  height: 168px;
+  align-self: center;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  fill: var(--fg);
+}
+.au-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  margin: 0;
+  text-align: center;
+}
+.au-key small {
+  width: 100%;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.au-key code,
+.au-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+}
+.au-note {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--fg-3);
+}
+.au-note code {
+  display: block;
+  width: fit-content;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
 }
 .au-alt {
   display: flex;
@@ -1018,11 +1170,6 @@
   margin: 2px 0 0;
   font-size: var(--fs-sm);
   color: var(--fg-3);
-}
-.au-alt svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
 }
 .au-foot {
   display: flex;
@@ -1079,10 +1226,6 @@
   width: 26px;
   height: 26px;
   stroke-width: 1.7;
-}
-.au-state.is-wait {
-  background: var(--warn-soft);
-  color: var(--warn-ink);
 }
 .au-state.is-closed {
   background: var(--bad-soft);

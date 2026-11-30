@@ -1,7 +1,8 @@
 // Настройки: профиль и установка приложения, помощник и шаблоны,
 // повторные операции, основное, отчетный период, оформление и поддержка.
-// Вход через Google по приглашению администратора — страницы входа здесь же.
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+// Вход по логину и паролю, аккаунт — по коду приглашения от администратора,
+// как в AI Capper. Страницы входа здесь же.
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
   CalendarDays,
@@ -12,6 +13,7 @@ import {
   CircleHelp,
   ClipboardPaste,
   Clock3,
+  Copy,
   Cloud,
   Coins,
   Delete,
@@ -23,7 +25,6 @@ import {
   LayoutTemplate,
   LockKeyhole,
   LockKeyholeOpen,
-  Mail,
   Mic,
   MonitorSmartphone,
   Palette,
@@ -35,6 +36,7 @@ import {
   RotateCcw,
   ScrollText,
   Share,
+  ShieldCheck,
   SquarePlus,
   Timer,
   TriangleAlert,
@@ -65,7 +67,10 @@ export type Page =
   | "profile"
   | "access"
   | "login"
-  | "pending"
+  | "totp"
+  | "totp-setup"
+  | "register"
+  | "reset"
   | "closed"
   | "assistant"
   | "connect"
@@ -80,6 +85,9 @@ type Sheet =
   | "install"
   | "install-ios"
   | "invite"
+  | "code"
+  | "member"
+  | "password"
   | "person"
   | "template";
 
@@ -123,93 +131,89 @@ const PERIODS = [
 ];
 const pad = (value: number) => String(value).padStart(2, "0");
 
-// Демо: аккаунт Google, заявки и участники. Вход только по приглашению,
-// как в AI Capper; Google подтверждает почту, код приглашения не нужен.
+// Демо: участники и приглашения. Аккаунт создается только по коду
+// приглашения от администратора, вход — по логину и паролю. Администратор
+// заводится командой на сервере и входит еще с кодом из приложения.
 type Tone = "accent" | "s1" | "s2" | "s7" | "brown";
 export interface Person {
   id: string;
   name: string;
-  email: string;
+  login: string;
   tone: Tone;
   admin?: boolean;
+  // Приглашение еще не принято: до какого числа действует код.
   invited?: string;
-  when?: string;
+  // Администратор закрыл доступ.
+  blocked?: boolean;
+  since?: string;
   // Имя в родительном падеже: «помощник Дмитрия».
   gen?: string;
 }
 const ME: Person = {
   id: "me",
   name: "Роман Буров",
-  email: "romanburov89@gmail.com",
+  login: "roman",
   tone: "accent",
   admin: true,
+  since: "1 ноября",
 };
-const REQUESTS: Person[] = [
-  {
-    id: "ivan",
-    name: "Иван Петров",
-    email: "ivan.petrov@gmail.com",
-    tone: "s1",
-    when: "14:20",
-  },
-];
 const MEMBERS: Person[] = [
   ME,
   {
     id: "maria",
     name: "Мария Соколова",
-    email: "maria.sokolova@gmail.com",
+    login: "maria",
     tone: "s7",
     gen: "Марии",
+    since: "12 ноября",
   },
   {
     id: "dmitry",
     name: "Дмитрий Орлов",
-    email: "dmitry.orlov@gmail.com",
+    login: "dmitry",
     tone: "brown",
     gen: "Дмитрия",
+    since: "20 ноября",
   },
   {
     id: "olga",
-    name: "",
-    email: "olga.k@gmail.com",
+    name: "Ольга Ковалева",
+    login: "olga",
     tone: "s2",
-    invited: "Приглашена, до 2 декабря",
+    invited: "до 5 декабря",
   },
 ];
+
+// Логин: латиница, цифры, точка, дефис и подчеркивание, 3–32 знака.
+const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+// Пароль: от 12 знаков, буквы и цифры. Пароли из утечек сервер отклонит.
+const PASSWORD_MIN = 12;
+const passwordOk = (value: string) =>
+  value.length >= PASSWORD_MIN && /\p{L}/u.test(value) && /\d/.test(value);
+// Коды от администратора: приставка и 8 знаков без похожих 0/O и 1/I/L.
+const CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+function randomCode(prefix: string) {
+  const pick = () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  const part = () => Array.from({ length: 4 }, pick).join("");
+  return `${prefix}-${part()}-${part()}`;
+}
+// Ввод кода: заглавные буквы, приставка и дефисы появляются сами.
+function formatCode(prefix: string, raw: string) {
+  let body = raw.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  if (body.startsWith(prefix)) body = body.slice(prefix.length);
+  body = body.slice(0, 8);
+  if (!body) return "";
+  return `${prefix}-${body.slice(0, 4)}${body.length > 4 ? `-${body.slice(4)}` : ""}`;
+}
 
 function Avatar({ person, large }: { person: Person; large?: boolean }) {
   return (
     <span
-      className={`st-ava is-${person.tone} ${large ? "is-large" : ""} ${person.invited ? "is-invited" : ""}`}
+      className={`st-ava is-${person.tone} ${large ? "is-large" : ""} ${person.invited ? "is-invited" : ""} ${person.blocked ? "is-blocked" : ""}`}
       aria-hidden="true"
     >
-      {person.invited ? <Mail /> : person.name.charAt(0)}
+      {person.invited ? <Hourglass /> : person.name.charAt(0)}
     </span>
-  );
-}
-
-// Знак Google на кнопке входа — по правилам оформления кнопки Google.
-export function GoogleMark() {
-  return (
-    <svg className="g-mark" viewBox="0 0 48 48" aria-hidden="true">
-      <path
-        className="g-r"
-        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-      />
-      <path
-        className="g-b"
-        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-      />
-      <path
-        className="g-y"
-        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-      />
-      <path
-        className="g-g"
-        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-      />
-    </svg>
   );
 }
 
@@ -427,18 +431,231 @@ function AuthShell({ children }: { children: ReactNode }) {
   );
 }
 
-function AuthAccount({ onNotYou }: { onNotYou: () => void }) {
+// Под чьим логином идет вход — на шаге кода и на «Доступ закрыт».
+function AuthAccount({ person, onNotYou }: { person: Person; onNotYou: () => void }) {
   return (
     <div className="au-acct">
-      <Avatar person={REQUESTS[0]} />
+      <Avatar person={person} />
       <span className="au-acct-text">
         <small>Входите как</small>
-        <b>{REQUESTS[0].email}</b>
+        <b>{person.login}</b>
       </span>
       <button type="button" className="au-link" onClick={onNotYou}>
         Не вы?
       </button>
     </div>
+  );
+}
+
+// Поле формы: подпись сверху, подсказка или ошибка снизу.
+function Field({
+  label,
+  value,
+  onChange,
+  type = "text",
+  autoComplete,
+  placeholder,
+  hint,
+  error,
+  mono,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: "text" | "password";
+  autoComplete?: string;
+  placeholder?: string;
+  hint?: string;
+  error?: string;
+  mono?: boolean;
+}) {
+  const id = useId();
+  const note = error || hint;
+  return (
+    <div className={`st-field au-field ${mono ? "is-mono" : ""}`}>
+      <label className="rp-cap" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type={type}
+        value={value}
+        autoComplete={autoComplete}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={note ? `${id}-note` : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {note && (
+        <small id={`${id}-note`} className={error ? "is-error" : ""}>
+          {note}
+        </small>
+      )}
+    </div>
+  );
+}
+
+// Новый пароль дважды: требования под первым полем, совпадение — под вторым.
+function PasswordFields({
+  label = "Пароль",
+  value,
+  repeat,
+  onChange,
+  onRepeat,
+}: {
+  label?: string;
+  value: string;
+  repeat: string;
+  onChange: (value: string) => void;
+  onRepeat: (value: string) => void;
+}) {
+  const weak = value.length >= PASSWORD_MIN && !passwordOk(value);
+  return (
+    <>
+      <Field
+        label={label}
+        type="password"
+        autoComplete="new-password"
+        value={value}
+        onChange={onChange}
+        hint={`Не короче ${PASSWORD_MIN} знаков, буквы и цифры. Пароль из утечек не подойдет.`}
+        error={weak ? "Нужны и буквы, и цифры" : undefined}
+      />
+      <Field
+        label="Повторите пароль"
+        type="password"
+        autoComplete="new-password"
+        value={repeat}
+        onChange={onRepeat}
+        error={repeat && repeat !== value ? "Пароли не совпадают" : undefined}
+      />
+    </>
+  );
+}
+
+// 6 цифр из приложения-аутентификатора. Одно поле поверх шести клеток:
+// работают вставка и автоподстановка кода.
+function OtpInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="au-otp">
+      <span className="sr-only">Код из приложения-аутентификатора</span>
+      <input
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        maxLength={6}
+        value={value}
+        onChange={(event) => onChange(event.target.value.replace(/\D/g, "").slice(0, 6))}
+      />
+      {[0, 1, 2, 3, 4, 5].map((index) => (
+        <i key={index} className={index === value.length ? "is-next" : ""} aria-hidden="true">
+          {value[index] || ""}
+        </i>
+      ))}
+    </label>
+  );
+}
+
+// QR-код для приложения-аутентификатора. В макете — образец: настоящий
+// с секретом выдаст сервер.
+function QrSample() {
+  const size = 25;
+  const finder = (x: number, y: number) => {
+    for (const [fx, fy] of [
+      [0, 0],
+      [size - 7, 0],
+      [0, size - 7],
+    ]) {
+      const dx = x - fx;
+      const dy = y - fy;
+      if (dx >= -1 && dx <= 7 && dy >= -1 && dy <= 7) {
+        if (dx < 0 || dy < 0 || dx > 6 || dy > 6) return 0;
+        const ring = Math.min(dx, dy, 6 - dx, 6 - dy);
+        return ring === 1 ? 0 : 1;
+      }
+    }
+    return -1;
+  };
+  const cells: ReactNode[] = [];
+  let seed = 7;
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      const fixed = finder(x, y);
+      const on = fixed === -1 ? seed % 7 < 3 : fixed === 1;
+      if (on) cells.push(<rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />);
+    }
+  return (
+    <svg className="au-qr" viewBox={`-2 -2 ${size + 4} ${size + 4}`} role="img" aria-label="QR-код для приложения-аутентификатора">
+      {cells}
+    </svg>
+  );
+}
+
+async function copyText(text: string, notify: (message: string) => void, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify(done);
+  } catch {
+    notify("Не удалось скопировать — выделите и скопируйте вручную");
+  }
+}
+
+// Код от администратора: показывается один раз, на сервере остается
+// только его хеш.
+interface IssuedCode {
+  kind: "invite" | "reset";
+  person: Person;
+  code: string;
+}
+function CodeSheet({
+  issued,
+  onClose,
+  notify,
+}: {
+  issued: IssuedCode;
+  onClose: () => void;
+  notify: (message: string) => void;
+}) {
+  const invite = issued.kind === "invite";
+  const message = invite
+    ? `Приглашение в Evercoin\nhttps://evercoin.duckdns.org → «Регистрация»\nЛогин: ${issued.person.login}\nКод: ${issued.code}\nКод действует 7 дней.`
+    : `Сброс пароля в Evercoin\nhttps://evercoin.duckdns.org → «Забыли пароль?»\nЛогин: ${issued.person.login}\nКод: ${issued.code}\nКод действует 24 часа.`;
+  return (
+    <BottomSheet
+      title={invite ? "Код приглашения" : "Код сброса пароля"}
+      className="st-sheet"
+      onClose={onClose}
+    >
+      <div className="st-code">
+        <small>
+          {issued.person.name} · логин <b>{issued.person.login}</b>
+        </small>
+        <strong>{issued.code}</strong>
+        <span>{invite ? "Действует 7 дней, до 7 декабря" : "Действует 24 часа"}</span>
+      </div>
+      <button
+        type="button"
+        className="st-copy"
+        onClick={() => void copyText(message, notify, "Логин и код скопированы")}
+      >
+        <Copy aria-hidden="true" />
+        Скопировать логин и код
+      </button>
+      <p className="st-sheet-note">
+        {invite
+          ? "Передайте код и логин человеку. Он откроет «Регистрация» на странице входа и сам задаст пароль."
+          : "Передайте код человеку. Он откроет «Забыли пароль?» и задаст новый пароль. Все его сеансы завершатся."}{" "}
+        Код показывается один раз и срабатывает один раз.
+      </p>
+      <div className="op-sheet-actions is-single">
+        <button type="button" className="op-add" onClick={onClose}>
+          Готово
+        </button>
+      </div>
+    </BottomSheet>
   );
 }
 
@@ -573,10 +790,9 @@ const SPEND: Spend[] = [
   },
   { id: "olga", cost: 0, tokens: 0, requests: 0, limit: 100, open: false },
 ];
-// Заявки, участники, ключи ИИ и расход живут в App: не сбрасываются,
+// Участники, приглашения, ключи ИИ и расход живут в App: не сбрасываются,
 // когда уходишь с настроек. В приложении это данные сервера.
 export interface Team {
-  requests: Person[];
   members: Person[];
   spend: Spend[];
   keys: Connection[];
@@ -584,7 +800,6 @@ export interface Team {
   keySource: "admin" | "own";
 }
 export const initialTeam = (): Team => ({
-  requests: REQUESTS,
   members: MEMBERS,
   spend: SPEND,
   keys: MY_KEYS,
@@ -665,7 +880,7 @@ function SpendRow({
       <Avatar person={person} />
       <span className="st-spend-body">
         <strong>
-          {person.name || person.email}
+          {person.name}
           {!onOpen && <span className="st-chip">вы</span>}
         </strong>
         <b className={spend.open ? "" : "is-none"}>
@@ -728,7 +943,7 @@ function PersonSheet({
         : "Без лимита: расход ничем не ограничен.";
   return (
     <BottomSheet
-      title={person.name || person.email}
+      title={person.name}
       className="st-sheet"
       onClose={onClose}
     >
@@ -1107,10 +1322,19 @@ export default function Settings({
   const set = (values: Partial<Preferences>) =>
     onPreferences({ ...preferences, ...values });
   const setTeam = (values: Partial<Team>) => onTeam({ ...team, ...values });
-  const { requests, members, spend, keys, keySource } = team;
+  const { members, spend, keys, keySource } = team;
   const [sheet, setSheet] = useState<Sheet>("");
-  const [inviteMail, setInviteMail] = useState("");
-  const [inviteAdmin, setInviteAdmin] = useState(false);
+  // Формы входа, регистрации и сброса пароля.
+  const [login, setLogin] = useState("");
+  const [secret, setSecret] = useState("");
+  const [secret2, setSecret2] = useState("");
+  const [code, setCode] = useState("");
+  const [otp, setOtp] = useState("");
+  // Приглашение и выданный код.
+  const [inviteName, setInviteName] = useState("");
+  const [inviteLogin, setInviteLogin] = useState("");
+  const [issued, setIssued] = useState<IssuedCode | null>(null);
+  const [memberId, setMemberId] = useState("");
   const [who, setWho] = useState("dmitry");
   const [aiPick, setAiPick] = useState<ProviderId>("deepseek");
   const [model, setModel] = useState(providerOf("deepseek").models[0]?.[0] || "");
@@ -1130,9 +1354,17 @@ export default function Settings({
   const item = (id: string) => state.items.find((entry) => entry.id === id);
   const flip = (key: AlertKey) =>
     set({ alerts: { ...alerts, [key]: !alerts[key] } });
-  const requestsText = requests.length
-    ? `${requests.length} ${plural(requests.length, ["заявка", "заявки", "заявок"])}`
-    : "";
+  // Переход между страницами входа очищает поля.
+  function authTo(next: Page) {
+    setSecret("");
+    setSecret2("");
+    setCode("");
+    setOtp("");
+    onPage(next);
+  }
+  const newPasswordOk = passwordOk(secret) && secret === secret2;
+  // Демо участника: свой профиль без раздела администратора.
+  const self = member ? MEMBERS[1] : ME;
   function centerTo(next: Center) {
     if (next === center) return;
     set({ center: next });
@@ -1168,114 +1400,313 @@ export default function Settings({
   }
   const inMonth = MONTHS_IN[Number(nextMonth.slice(5)) - 1];
 
-  if (page === "login")
+  if (page === "login") {
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      // Демо: администратор входит еще с кодом из приложения, участник —
+      // сразу. Заблокированный видит «Доступ закрыт».
+      const person = members.find((entry) => entry.login === login.trim().toLowerCase());
+      if (person?.blocked) return authTo("closed");
+      if (!person || person.admin) return authTo("totp");
+      setSecret("");
+      onSignIn();
+    };
     return (
       <AuthShell>
         <p className="au-eyebrow">Закрытый доступ</p>
         <h1 className="au-title">Вход в Evercoin</h1>
         <p className="au-sub">
-          Через аккаунт Google — отдельный пароль придумывать не нужно.
+          По логину и паролю. Аккаунт создается только по приглашению
+          администратора.
         </p>
-        <button
-          type="button"
-          className="au-google"
-          onClick={onSignIn}
-        >
-          <GoogleMark />
-          Войти через Google
-        </button>
+        <form className="au-form" onSubmit={submit}>
+          <Field label="Логин" autoComplete="username" value={login} onChange={setLogin} />
+          <Field
+            label="Пароль"
+            type="password"
+            autoComplete="current-password"
+            value={secret}
+            onChange={setSecret}
+          />
+          <button type="button" className="au-link au-forgot" onClick={() => authTo("reset")}>
+            Забыли пароль?
+          </button>
+          <button
+            type="submit"
+            className="st-primary"
+            disabled={!login.trim() || !secret}
+          >
+            Войти
+          </button>
+        </form>
         <p className="au-alt">
-          <LockKeyhole aria-hidden="true" />
-          Вход только по приглашению администратора
+          Есть код приглашения?
+          <button type="button" className="au-link" onClick={() => authTo("register")}>
+            Регистрация
+          </button>
         </p>
       </AuthShell>
     );
+  }
 
-  if (page === "pending")
+  if (page === "totp" || page === "totp-setup") {
+    const setup = page === "totp-setup";
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      setOtp("");
+      setSecret("");
+      onSignIn();
+      if (setup) notify("Код из приложения включен");
+    };
     return (
       <AuthShell>
-        <AuthAccount onNotYou={() => onPage("login")} />
-        <span className="au-state is-wait" aria-hidden="true">
-          <Hourglass />
-        </span>
-        <h1 className="au-title">Заявка отправлена</h1>
-        <p className="au-sub">
-          Администратор увидит ее в разделе «Доступ» и откроет вход. После
-          этого нажмите «Проверить доступ».
+        <AuthAccount person={ME} onNotYou={() => authTo("login")} />
+        <p className="au-eyebrow">
+          {setup ? "Обязательно для администратора" : "Шаг 2 из 2"}
         </p>
-        <button
-          type="button"
-          className="st-primary"
-          onClick={() => notify("Доступ пока не открыт")}
-        >
-          Проверить доступ
-        </button>
-        <button
-          type="button"
-          className="au-text"
-          onClick={() => onPage("login")}
-        >
-          Войти другим аккаунтом
+        <h1 className="au-title">
+          {setup ? "Подключите приложение-аутентификатор" : "Код из приложения"}
+        </h1>
+        <p className="au-sub">
+          {setup
+            ? "Даже если пароль узнают, без кода с вашего телефона в аккаунт администратора не войти."
+            : "Откройте приложение-аутентификатор — там 6 цифр для Evercoin. Код меняется каждые 30 секунд."}
+        </p>
+        <form className="au-form" onSubmit={submit}>
+          {setup && (
+            <>
+              <p className="au-step">
+                <b>1</b>
+                Отсканируйте QR-код в Google Authenticator, Microsoft
+                Authenticator или 1Password
+              </p>
+              <QrSample />
+              <p className="au-key">
+                <small>Не сканируется? Ключ вручную:</small>
+                <code>JBSW Y3DP EHPK 3PXP K4ZQ</code>
+                <button
+                  type="button"
+                  className="au-link"
+                  onClick={() =>
+                    void copyText("JBSWY3DPEHPK3PXPK4ZQ", notify, "Ключ скопирован")
+                  }
+                >
+                  Копировать
+                </button>
+              </p>
+              <p className="au-step">
+                <b>2</b>
+                Введите 6 цифр из приложения
+              </p>
+            </>
+          )}
+          <OtpInput value={otp} onChange={setOtp} />
+          <button type="submit" className="st-primary" disabled={otp.length < 6}>
+            {setup ? "Включить и войти" : "Подтвердить и войти"}
+          </button>
+        </form>
+        <p className="au-note">
+          {setup
+            ? "Потеряете телефон — код сбрасывается только командой на сервере:"
+            : "Нет телефона? Код сбрасывается только командой на сервере:"}
+          <code>reset-2fa --login roman</code>
+        </p>
+      </AuthShell>
+    );
+  }
+
+  if (page === "register") {
+    const codeOk = code.length === 13;
+    const loginOk = LOGIN_RE.test(login.trim().toLowerCase());
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      authTo("main");
+      onSignIn();
+      notify("Аккаунт создан");
+    };
+    return (
+      <AuthShell>
+        <p className="au-eyebrow">Закрытый доступ</p>
+        <h1 className="au-title">Регистрация по приглашению</h1>
+        <p className="au-sub">
+          Открытой регистрации нет: код приглашения и логин выдает
+          администратор. Пароль вы задаете сами.
+        </p>
+        <form className="au-form" onSubmit={submit}>
+          <Field
+            label="Код приглашения"
+            autoComplete="off"
+            placeholder="EVC-XXXX-XXXX"
+            mono
+            value={code}
+            onChange={(value) => setCode(formatCode("EVC", value))}
+            hint="Действует 7 дней"
+          />
+          <Field
+            label="Логин"
+            autoComplete="username"
+            value={login}
+            onChange={setLogin}
+            hint="Тот, что назвал администратор"
+          />
+          <PasswordFields
+            value={secret}
+            repeat={secret2}
+            onChange={setSecret}
+            onRepeat={setSecret2}
+          />
+          <button
+            type="submit"
+            className="st-primary"
+            disabled={!codeOk || !loginOk || !newPasswordOk}
+          >
+            Создать аккаунт
+          </button>
+        </form>
+        <p className="au-alt">
+          Уже есть аккаунт?
+          <button type="button" className="au-link" onClick={() => authTo("login")}>
+            Войти
+          </button>
+        </p>
+      </AuthShell>
+    );
+  }
+
+  if (page === "reset") {
+    const codeOk = code.length === 13;
+    const submit = (event: FormEvent) => {
+      event.preventDefault();
+      authTo("login");
+      notify("Пароль изменен. Войдите с новым паролем");
+    };
+    return (
+      <AuthShell>
+        <p className="au-eyebrow">Восстановление доступа</p>
+        <h1 className="au-title">Сброс пароля</h1>
+        <p className="au-sub">
+          <b>Напишите администратору</b> — он выдаст одноразовый код сброса
+          на 24 часа. Введите его вместе с новым паролем.
+        </p>
+        <form className="au-form" onSubmit={submit}>
+          <Field label="Логин" autoComplete="username" value={login} onChange={setLogin} />
+          <Field
+            label="Код сброса"
+            autoComplete="off"
+            placeholder="RST-XXXX-XXXX"
+            mono
+            value={code}
+            onChange={(value) => setCode(formatCode("RST", value))}
+          />
+          <PasswordFields
+            label="Новый пароль"
+            value={secret}
+            repeat={secret2}
+            onChange={setSecret}
+            onRepeat={setSecret2}
+          />
+          <button
+            type="submit"
+            className="st-primary"
+            disabled={!login.trim() || !codeOk || !newPasswordOk}
+          >
+            Сменить пароль
+          </button>
+        </form>
+        <p className="au-note">
+          Все ваши сеансы завершатся. Пароль администратора меняется только
+          командой на сервере.
+        </p>
+        <button type="button" className="au-text" onClick={() => authTo("login")}>
+          Вернуться ко входу
         </button>
       </AuthShell>
     );
+  }
 
   if (page === "closed")
     return (
       <AuthShell>
-        <AuthAccount onNotYou={() => onPage("login")} />
+        <AuthAccount person={MEMBERS[2]} onNotYou={() => authTo("login")} />
         <span className="au-state is-closed" aria-hidden="true">
           <LockKeyhole />
         </span>
-        <h1 className="au-title">Доступа нет</h1>
+        <h1 className="au-title">Доступ закрыт</h1>
         <p className="au-sub">
-          Администратор отклонил заявку или закрыл доступ этому аккаунту. Если
+          Администратор закрыл вход этому аккаунту. Операции сохранены. Если
           это ошибка, напишите ему.
         </p>
-        <button
-          type="button"
-          className="st-primary"
-          onClick={() => onPage("login")}
-        >
-          Войти другим аккаунтом
+        <button type="button" className="st-primary" onClick={() => authTo("login")}>
+          Войти с другим логином
         </button>
       </AuthShell>
     );
 
+  const joined = members.filter((entry) => !entry.invited).length;
   if (page === "profile")
     return (
       <section className="settings-screen st">
         <ScreenHeader title="Профиль" onBack={() => onPage("main")} />
         <div className="st-scroll">
           <div className="st-me">
-            <Avatar person={ME} large />
-            <strong>{ME.name}</strong>
-            <small>{ME.email}</small>
+            <Avatar person={self} large />
+            <strong>{self.name}</strong>
+            <small>Логин {self.login}</small>
             <span className="st-chips">
-              <span className="st-chip">
-                <GoogleMark />
-                Аккаунт Google
-              </span>
-              <span className="st-chip is-accent">Администратор</span>
+              {self.admin ? (
+                <>
+                  <span className="st-chip is-accent">Администратор</span>
+                  <span className="st-chip">
+                    <ShieldCheck aria-hidden="true" />
+                    Код из приложения
+                  </span>
+                </>
+              ) : (
+                <span className="st-chip">Участник с {self.since}</span>
+              )}
             </span>
           </div>
-          <Caption>Администратор</Caption>
+          <Caption>Вход</Caption>
           <div className="st-group">
             <Row
-              icon={<Users />}
-              label="Доступ"
-              sub={`${members.length} ${plural(members.length, ["участник", "участника", "участников"])}`}
-              badge={requestsText || undefined}
+              icon={<KeyRound />}
+              label="Сменить пароль"
               chevron
-              onClick={() => onPage("access")}
+              onClick={() => {
+                setSecret("");
+                setSecret2("");
+                setCode("");
+                setSheet("password");
+              }}
             />
+            {self.admin && (
+              <Row
+                icon={<ShieldCheck />}
+                label="Код из приложения"
+                sub="Спрашиваем при каждом входе"
+                value="Включен"
+                onClick={() =>
+                  notify("Новый телефон — сбросьте код командой reset-2fa на сервере")
+                }
+              />
+            )}
           </div>
+          {self.admin && (
+            <>
+              <Caption>Администратор</Caption>
+              <div className="st-group">
+                <Row
+                  icon={<Users />}
+                  label="Доступ"
+                  sub={`${joined} ${plural(joined, ["участник", "участника", "участников"])}, приглашения, коды`}
+                  chevron
+                  onClick={() => onPage("access")}
+                />
+              </div>
+            </>
+          )}
           <div className="st-group st-gap">
-            <Row
-              label="Выйти из аккаунта"
-              center
-              onClick={() => onPage("login")}
-            />
+            <Row label="Выйти из аккаунта" center onClick={() => authTo("login")} />
             <Row
               label="Удалить аккаунт"
               danger
@@ -1283,185 +1714,281 @@ export default function Settings({
             />
           </div>
           <p className="st-hint">
-            Имя и фото — из аккаунта Google. Операции хранятся на сервере и
-            видны только вам.
+            {self.admin
+              ? "Операции хранятся на сервере и видны только вам."
+              : "Логин меняет администратор, он же выдает код, если забудете пароль. Операции хранятся на сервере и видны только вам."}
           </p>
         </div>
-      </section>
-    );
-
-  if (page === "access")
-    return (
-      <section className="settings-screen st">
-        <ScreenHeader title="Доступ" onBack={() => onPage("profile")} />
-        <div className="st-scroll">
-          {requests.length > 0 && (
-            <>
-              <Caption>Ждут доступа</Caption>
-              <div className="st-group">
-                {requests.map((person) => (
-                  <div className="st-req" key={person.id}>
-                    <div className="st-person">
-                      <Avatar person={person} />
-                      <span className="st-person-text">
-                        <strong>{person.name}</strong>
-                        <small>{person.email}</small>
-                      </span>
-                      <span className="st-person-when">
-                        Сегодня, {person.when}
-                      </span>
-                    </div>
-                    <div className="st-req-actions">
-                      <button
-                        type="button"
-                        className="op-cancel"
-                        onClick={() => {
-                          setTeam({
-                            requests: requests.filter((entry) => entry !== person),
-                          });
-                          notify(`Заявка отклонена: ${person.name}`);
-                        }}
-                      >
-                        Отклонить
-                      </button>
-                      <button
-                        type="button"
-                        className="op-add"
-                        onClick={() => {
-                          setTeam({
-                            requests: requests.filter((entry) => entry !== person),
-                            members: [...members, person],
-                            spend: [
-                              ...spend,
-                              {
-                                id: person.id,
-                                cost: 0,
-                                tokens: 0,
-                                requests: 0,
-                                limit: 100,
-                                open: false,
-                              },
-                            ],
-                          });
-                          notify(`${person.name} может войти`);
-                        }}
-                      >
-                        Разрешить
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          <Caption>Участники</Caption>
-          <div className="st-group">
-            {members.map((person) => (
-              <button
-                type="button"
-                key={person.id}
-                className="st-person st-member"
-                onClick={() =>
-                  person.id !== ME.id &&
-                  notify("Здесь можно закрыть доступ или сделать администратором")
-                }
-              >
-                <Avatar person={person} />
-                <span className="st-person-text">
-                  <strong>
-                    {person.name || person.email}
-                    {person.admin && <span className="st-chip is-accent">Администратор</span>}
-                  </strong>
-                  <small>{person.invited || person.email}</small>
-                </span>
-                {person.id !== ME.id && (
-                  <ChevronRight className="st-chev" aria-hidden="true" />
-                )}
-              </button>
-            ))}
-            <Row
-              icon={<UserPlus />}
-              label="Пригласить по почте"
-              accent
-              onClick={() => setSheet("invite")}
-            />
-          </div>
-          <p className="st-hint">
-            Вход только по приглашению: человек входит через Google с почтой,
-            которую вы добавили, или отправляет заявку. У каждого свой учет.
-          </p>
-        </div>
-        {sheet === "invite" && (
+        {sheet === "password" && (
           <BottomSheet
-            title="Пригласить"
+            title="Сменить пароль"
             className="st-sheet"
             onClose={() => setSheet("")}
           >
-            <label className="st-field">
-              <span className="rp-cap">Почта Google</span>
-              <input
-                type="email"
-                inputMode="email"
-                autoComplete="off"
-                placeholder="name@gmail.com"
-                value={inviteMail}
-                onChange={(event) => setInviteMail(event.target.value)}
+            <div className="au-form">
+              <Field
+                label="Текущий пароль"
+                type="password"
+                autoComplete="current-password"
+                value={code}
+                onChange={setCode}
               />
-            </label>
-            <p className="rp-cap st-field-cap">Роль</p>
-            <div className="period-steps" role="radiogroup" aria-label="Роль">
-              {[
-                { admin: false, name: "Участник", hint: "Ведет свой учет" },
-                {
-                  admin: true,
-                  name: "Администратор",
-                  hint: "Еще открывает доступ другим",
-                },
-              ].map((option) => (
-                <button
-                  type="button"
-                  key={option.name}
-                  role="radio"
-                  aria-checked={option.admin === inviteAdmin}
-                  className={option.admin === inviteAdmin ? "is-on" : ""}
-                  onClick={() => setInviteAdmin(option.admin)}
-                >
-                  <span className="period-step-radio" />
-                  <span>
-                    <strong>{option.name}</strong>
-                    <small>{option.hint}</small>
-                  </span>
-                </button>
-              ))}
+              <PasswordFields
+                label="Новый пароль"
+                value={secret}
+                repeat={secret2}
+                onChange={setSecret}
+                onRepeat={setSecret2}
+              />
             </div>
             <p className="st-sheet-note">
-              Человек войдет через Google с этой почтой. Приглашение действует
-              7 дней.
+              Другие ваши сеансы на телефонах и компьютерах завершатся.
             </p>
             <div className="op-sheet-actions">
-              <button
-                type="button"
-                className="op-cancel"
-                onClick={() => setSheet("")}
-              >
+              <button type="button" className="op-cancel" onClick={() => setSheet("")}>
                 Отмена
               </button>
               <button
                 type="button"
                 className="op-add"
-                disabled={!inviteMail.includes("@")}
+                disabled={!code || !newPasswordOk}
                 onClick={() => {
                   setSheet("");
-                  notify(`Приглашение для ${inviteMail} создано`);
+                  notify("Пароль изменен");
                 }}
               >
-                Пригласить
+                Сохранить
               </button>
             </div>
           </BottomSheet>
         )}
       </section>
     );
+
+  if (page === "access") {
+    const people = members.filter((entry) => !entry.invited);
+    const invites = members.filter((entry) => entry.invited);
+    const chosen = members.find((entry) => entry.id === memberId);
+    const newLogin = inviteLogin.trim().toLowerCase();
+    const taken = members.some((entry) => entry.login === newLogin);
+    const issue = (kind: IssuedCode["kind"], person: Person) => {
+      setIssued({ kind, person, code: randomCode(kind === "invite" ? "EVC" : "RST") });
+      setSheet("code");
+    };
+    const update = (person: Person, values: Partial<Person>) =>
+      setTeam({
+        members: members.map((entry) =>
+          entry.id === person.id ? { ...entry, ...values } : entry,
+        ),
+      });
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Доступ" onBack={() => onPage("profile")} />
+        <div className="st-scroll">
+          <Caption>Участники</Caption>
+          <div className="st-group">
+            {people.map((person) => (
+              <button
+                type="button"
+                key={person.id}
+                className="st-person st-member"
+                onClick={() => {
+                  if (person.id === ME.id)
+                    return notify("Свой пароль — в «Профиль» → «Сменить пароль»");
+                  setMemberId(person.id);
+                  setSheet("member");
+                }}
+              >
+                <Avatar person={person} />
+                <span className="st-person-text">
+                  <strong>
+                    {person.name}
+                    {person.admin && <span className="st-chip is-accent">Администратор</span>}
+                  </strong>
+                  <small className={person.blocked ? "is-blocked" : ""}>
+                    {person.blocked ? `${person.login} · доступ закрыт` : person.login}
+                  </small>
+                </span>
+                {person.id !== ME.id && (
+                  <ChevronRight className="st-chev" aria-hidden="true" />
+                )}
+              </button>
+            ))}
+          </div>
+          {invites.length > 0 && (
+            <>
+              <Caption>Приглашения</Caption>
+              <div className="st-group">
+                {invites.map((person) => (
+                  <button
+                    type="button"
+                    key={person.id}
+                    className="st-person st-member"
+                    onClick={() => {
+                      setMemberId(person.id);
+                      setSheet("member");
+                    }}
+                  >
+                    <Avatar person={person} />
+                    <span className="st-person-text">
+                      <strong>{person.name}</strong>
+                      <small>
+                        {person.login} · код {person.invited}
+                      </small>
+                    </span>
+                    <ChevronRight className="st-chev" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          <div className="st-group st-gap">
+            <Row
+              icon={<UserPlus />}
+              label="Пригласить"
+              accent
+              onClick={() => {
+                setInviteName("");
+                setInviteLogin("");
+                setSheet("invite");
+              }}
+            />
+          </div>
+          <p className="st-hint">
+            Аккаунт создается только по коду приглашения. Забытый пароль
+            восстанавливается кодом сброса — его выдаете вы. У каждого свой
+            учет.
+          </p>
+        </div>
+        {sheet === "invite" && (
+          <BottomSheet title="Пригласить" className="st-sheet" onClose={() => setSheet("")}>
+            <div className="au-form">
+              <Field
+                label="Имя"
+                autoComplete="off"
+                placeholder="Как подписать в списке"
+                value={inviteName}
+                onChange={setInviteName}
+              />
+              <Field
+                label="Логин"
+                autoComplete="off"
+                placeholder="например, maria"
+                value={inviteLogin}
+                onChange={setInviteLogin}
+                hint="Латиница, цифры, точка, дефис — от 3 знаков"
+                error={taken ? "Такой логин уже есть" : undefined}
+              />
+            </div>
+            <p className="st-sheet-note">
+              Будет код на 7 дней. По нему человек зарегистрируется
+              с этим логином и сам задаст пароль.
+            </p>
+            <div className="op-sheet-actions">
+              <button type="button" className="op-cancel" onClick={() => setSheet("")}>
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="op-add"
+                disabled={!inviteName.trim() || !LOGIN_RE.test(newLogin) || taken}
+                onClick={() => {
+                  const person: Person = {
+                    id: `p-${newLogin}`,
+                    name: inviteName.trim(),
+                    login: newLogin,
+                    tone: "s1",
+                    invited: "до 7 декабря",
+                  };
+                  setTeam({
+                    members: [...members, person],
+                    spend: [
+                      ...spend,
+                      { id: person.id, cost: 0, tokens: 0, requests: 0, limit: 100, open: false },
+                    ],
+                  });
+                  issue("invite", person);
+                }}
+              >
+                Создать код
+              </button>
+            </div>
+          </BottomSheet>
+        )}
+        {sheet === "member" && chosen && (
+          <BottomSheet title={chosen.name} className="st-sheet" onClose={() => setSheet("")}>
+            <p className="st-member-meta">
+              Логин <b>{chosen.login}</b> ·{" "}
+              {chosen.invited
+                ? `приглашение ${chosen.invited}`
+                : `с ${chosen.since}`}
+            </p>
+            <div className="st-group">
+              {chosen.invited ? (
+                <>
+                  <Row
+                    icon={<RotateCcw />}
+                    label="Новый код приглашения"
+                    sub="Прежний перестанет работать"
+                    onClick={() => issue("invite", chosen)}
+                  />
+                  <Row
+                    label="Отозвать приглашение"
+                    danger
+                    onClick={() => {
+                      setTeam({
+                        members: members.filter((entry) => entry.id !== chosen.id),
+                        spend: spend.filter((entry) => entry.id !== chosen.id),
+                      });
+                      setSheet("");
+                      notify(`Приглашение отозвано: ${chosen.name}`);
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  <Row
+                    icon={<KeyRound />}
+                    label="Код сброса пароля"
+                    sub="Если забыл пароль. Действует 24 часа"
+                    onClick={() => issue("reset", chosen)}
+                  />
+                  <Row
+                    icon={chosen.blocked ? <LockKeyholeOpen /> : <LockKeyhole />}
+                    label={chosen.blocked ? "Открыть доступ" : "Закрыть доступ"}
+                    sub={
+                      chosen.blocked
+                        ? "Снова сможет войти"
+                        : "Сеансы завершатся, операции сохранятся"
+                    }
+                    onClick={() => {
+                      update(chosen, { blocked: !chosen.blocked });
+                      setSheet("");
+                      notify(
+                        chosen.blocked
+                          ? `Доступ открыт: ${chosen.name}`
+                          : `Доступ закрыт: ${chosen.name}`,
+                      );
+                    }}
+                  />
+                  <Row
+                    label="Удалить участника"
+                    danger
+                    onClick={() =>
+                      notify("Попросим подтвердить: удалятся все его операции")
+                    }
+                  />
+                </>
+              )}
+            </div>
+          </BottomSheet>
+        )}
+        {sheet === "code" && issued && (
+          <CodeSheet issued={issued} notify={notify} onClose={() => setSheet("")} />
+        )}
+      </section>
+    );
+  }
 
   if (page === "assistant") {
     const mine = spend.find((entry) => entry.id === (member ? "maria" : "me"))!;
@@ -1631,7 +2158,7 @@ export default function Settings({
               notify(
                 next.open
                   ? "Сохранено"
-                  : `Ключи закрыты: ${person.name || person.email}`,
+                  : `Ключи закрыты: ${person.name}`,
               );
             }}
           />
@@ -1932,7 +2459,7 @@ export default function Settings({
   if (page === "password")
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Пароль" onBack={() => onPage("main")} />
+        <ScreenHeader title="Код-пароль" onBack={() => onPage("main")} />
         <div className="st-scroll">
           {password ? (
             <>
@@ -1940,19 +2467,19 @@ export default function Settings({
                 <span className="st-hero-icon" aria-hidden="true">
                   <LockKeyhole />
                 </span>
-                <strong>Пароль включен</strong>
-                <small>Приложение спрашивает пароль при входе.</small>
+                <strong>Код-пароль включен</strong>
+                <small>Приложение спрашивает 4 цифры при открытии.</small>
               </div>
               <div className="st-group">
                 <Row
                   icon={<KeyRound />}
-                  label="Изменить пароль"
+                  label="Изменить код-пароль"
                   chevron
                   onClick={() => onPage("pin")}
                 />
                 <Row
                   icon={<Timer />}
-                  label="3 минуты без пароля"
+                  label="3 минуты без кода"
                   sub="Если выйти ненадолго"
                   toggle={preferences.gracePeriod}
                   onClick={() => set({ gracePeriod: !preferences.gracePeriod })}
@@ -1960,18 +2487,18 @@ export default function Settings({
                 <Row
                   icon={<Fingerprint />}
                   label="Отпечаток или Face ID"
-                  sub="Вместо пароля"
+                  sub="Вместо кода"
                   toggle={preferences.biometric}
                   onClick={() => set({ biometric: !preferences.biometric })}
                 />
               </div>
               <div className="st-group">
                 <Row
-                  label="Выключить пароль"
+                  label="Выключить код-пароль"
                   danger
                   onClick={() => {
                     set({ password: false });
-                    notify("Пароль выключен");
+                    notify("Код-пароль выключен");
                   }}
                 />
               </div>
@@ -1982,10 +2509,10 @@ export default function Settings({
                 <span className="st-hero-icon is-off" aria-hidden="true">
                   <LockKeyholeOpen />
                 </span>
-                <strong>Пароль не задан</strong>
+                <strong>Код-пароль не задан</strong>
                 <small>
-                  Пароль из 4 цифр закроет ваши финансы от чужих глаз.
-                  Приложение спросит его при входе.
+                  4 цифры закроют ваши финансы от чужих глаз на этом
+                  устройстве. Приложение спросит их при открытии.
                 </small>
               </div>
               <button
@@ -1993,7 +2520,7 @@ export default function Settings({
                 className="st-primary"
                 onClick={() => onPage("pin")}
               >
-                Задать пароль
+                Задать код-пароль
               </button>
             </>
           )}
@@ -2005,7 +2532,7 @@ export default function Settings({
     return (
       <section className="settings-screen st st-pin">
         <ScreenHeader
-          title={password ? "Изменить пароль" : "Новый пароль"}
+          title={password ? "Изменить код-пароль" : "Новый код-пароль"}
           onBack={() => {
             setPin("");
             onPage("password");
@@ -2015,8 +2542,8 @@ export default function Settings({
           <span className="st-hero-icon" aria-hidden="true">
             <LockKeyhole />
           </span>
-          <strong>Придумайте пароль</strong>
-          <small>4 цифры, их спросят при входе</small>
+          <strong>Придумайте код</strong>
+          <small>4 цифры, их спросят при открытии</small>
           <div
             className="st-dots"
             role="status"
@@ -2042,7 +2569,7 @@ export default function Settings({
                     setPin("");
                     set({ password: true });
                     onPage("password");
-                    notify(password ? "Пароль изменен" : "Пароль задан");
+                    notify(password ? "Код-пароль изменен" : "Код-пароль задан");
                   }}
                 >
                   {key === "back" ? <Delete aria-hidden="true" /> : key}
@@ -2065,10 +2592,10 @@ export default function Settings({
             className="st-profile"
             onClick={() => onPage("profile")}
           >
-            <Avatar person={ME} />
+            <Avatar person={self} />
             <span className="st-profile-text">
-              <strong>{ME.name}</strong>
-              <small>{ME.email}</small>
+              <strong>{self.name}</strong>
+              <small>Логин {self.login}</small>
             </span>
             <ChevronRight className="st-chev" aria-hidden="true" />
           </button>
@@ -2152,7 +2679,7 @@ export default function Settings({
           />
           <Row
             icon={<KeyRound />}
-            label="Пароль"
+            label="Код-пароль"
             value={password ? "Включен" : "Не задан"}
             chevron
             onClick={() => onPage("password")}

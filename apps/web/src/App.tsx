@@ -29,9 +29,9 @@ import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
-// ?demo=member — настройки помощника глазами участника; pending и closed —
-// экраны «Заявка отправлена» и «Доступа нет»; nokey и limit — помощник
-// без ключа ИИ и после лимита.
+// ?demo=member — настройки помощника глазами участника; setup — первый
+// вход администратора: подключение приложения-аутентификатора; closed —
+// «Доступ закрыт»; nokey и limit — помощник без ключа ИИ и после лимита.
 const demo = new URLSearchParams(location.search).get("demo") || "";
 
 // Кнопка «Добавить» в центре меню: сначала вид операции.
@@ -49,7 +49,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>(
     demo === "nokey" || demo === "limit"
       ? "assistant"
-      : demo === "member" || demo === "pending" || demo === "closed"
+      : demo === "member" || demo === "setup" || demo === "closed"
         ? "settings"
         : "home",
   );
@@ -57,9 +57,11 @@ export default function App() {
   const [settingsPage, setSettingsPage] = useState<Page>(
     demo === "member"
       ? "assistant"
-      : demo === "pending" || demo === "closed"
-        ? demo
-        : "main",
+      : demo === "setup"
+        ? "totp-setup"
+        : demo === "closed"
+          ? "closed"
+          : "main",
   );
   const [team, setTeam] = useState<Team>(initialTeam);
   // Помощник: кнопка в центре меню начинает запись, второе нажатие
