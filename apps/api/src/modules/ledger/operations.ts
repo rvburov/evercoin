@@ -8,6 +8,7 @@ import type { Exec } from "../../db/client.js";
 import { items, operationTags, operations, repeatRules, type Operation, type RepeatRule } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
+import { noteOverspend } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
 import { changeRule, createRule, repeatOut, stopRule, type RepeatInput } from "./repeats.js";
 import { checkTags, resolveFlow } from "./validate.js";
@@ -138,6 +139,7 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
       .returning();
     if (!op) throw new Error("операция не создана");
     await setTags(tx, op.id, tagIds);
+    if (op.kind === "expense") await noteOverspend(tx, book, op.targetId, op.date);
     return { operation: await opOut(tx, op, rule), created: true };
   });
 }
@@ -194,6 +196,7 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
       .where(eq(operations.id, op.id))
       .returning();
     if (patch.tagIds !== undefined) await setTags(tx, op.id, tagIds);
+    if (updated?.kind === "expense") await noteOverspend(tx, book, updated.targetId, updated.date);
     return opOut(tx, updated ?? op, rule);
   });
 }

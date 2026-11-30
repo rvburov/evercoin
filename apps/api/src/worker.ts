@@ -1,11 +1,12 @@
 // Фоновые задачи на pg-boss (очередь в той же PostgreSQL): раз в минуту — операции
-// по повторам. Отдельный процесс: docker compose сервис worker, тот же образ, что api.
+// по повторам и уведомления. Отдельный процесс: docker compose сервис worker, тот же образ, что api.
 import { writeFile } from "node:fs/promises";
 import { PgBoss } from "pg-boss";
 import { loadConfig } from "./config.js";
 import { createCtx } from "./context.js";
 import { createDb } from "./db/client.js";
 import { runDueRepeats } from "./modules/ledger/repeats.js";
+import { cleanupPush, deliver, planDigests } from "./modules/push/service.js";
 import { cleanup } from "./modules/users.js";
 
 // Проверка здоровья контейнера смотрит, давно ли worker отметился здесь
@@ -29,10 +30,21 @@ await boss.work("repeats", async () => {
   await writeFile(HEARTBEAT, new Date().toISOString());
 });
 
+// Уведомления: итоги и напоминание в 21:00 по поясу книги, затем отправка очереди.
+// Повторы и перерасход попадают в очередь вместе с записью операции
+await boss.createQueue("notify", { policy: "exclusive", expireInSeconds: 300, retryLimit: 0 });
+await boss.schedule("notify", "* * * * *");
+await boss.work("notify", async () => {
+  await planDigests(ctx);
+  const sent = await deliver(ctx);
+  if (sent > 0) log("info", "уведомления", { sent });
+});
+
 await boss.createQueue("cleanup", { policy: "exclusive" });
 await boss.schedule("cleanup", "17 * * * *");
 await boss.work("cleanup", async () => {
   await cleanup(db);
+  await cleanupPush(ctx);
 });
 
 await writeFile(HEARTBEAT, new Date().toISOString());

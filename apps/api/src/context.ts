@@ -3,11 +3,14 @@ import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import { deriveKeys, type Keys } from "./lib/crypto.js";
 import type { Fetch } from "./lib/passwords.js";
+import { deriveVapid, type Vapid } from "./lib/webpush.js";
 
 export interface Ctx {
   db: Db;
   config: Config;
   keys: Keys;
+  // Ключ сервера для Web Push
+  vapid: Vapid;
   fetch: Fetch;
   warn: (message: string) => void;
 }
@@ -26,6 +29,7 @@ export function createCtx(db: Db, config: Config, extra: Partial<Pick<Ctx, "fetc
     db,
     config,
     keys: deriveKeys(config.secretKey),
+    vapid: deriveVapid(config.secretKey, config.publicOrigin),
     fetch: extra.fetch ?? fetch,
     warn: extra.warn ?? ((message) => console.warn(message)),
   };

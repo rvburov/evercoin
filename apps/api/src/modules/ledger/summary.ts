@@ -6,7 +6,7 @@ import type { BookAccess } from "./books.js";
 
 const num = (value: unknown) => Number(value ?? 0);
 
-export async function summary(ctx: Ctx, book: BookAccess, from: string, to: string) {
+export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: string, to: string) {
   const categories = await ctx.db.execute<{ item_id: string; kind: string; currency: string; amount: string; count: number }>(sql`
     select case when o.kind = 'income' then o.source_id else o.target_id end as item_id,
            o.kind, a.currency, sum(o.amount) as amount, count(*)::int as count

@@ -154,8 +154,12 @@ export const api = {
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
-  delete: (path: string) => request<void>("DELETE", path),
+  delete: (path: string, body?: unknown) => request<void>("DELETE", path, body),
 };
+
+// Сервер недоступен: нет сети или прокси не достучался до api
+export const isOffline = (error: unknown) =>
+  error instanceof ApiError && (error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504);
 
 export const auth = {
   session: () => api.get<{ user: ApiUser | null }>("/auth/session"),

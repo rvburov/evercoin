@@ -240,7 +240,7 @@ svg {
     var(--name-lh) + var(--value-lh) + var(--budget-lh) + 6px
   );
   --c: 42px;
-  height: 100dvh;
+  height: calc(100dvh - var(--offline-h, 0px));
   min-height: 560px;
   display: flex;
   flex-direction: column;
@@ -571,6 +571,33 @@ svg {
 /* На карточке и в операции сообщение выше кнопок Отмена | Добавить. */
 .app-shell:has(.item-editor-actions, .op-actions) .toast {
   bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+/* Нет связи: полоса сверху, экраны ниже на ее высоту (--offline-h). */
+.app-shell.is-offline {
+  --offline-h: 30px;
+}
+.offline-bar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: var(--offline-h);
+  margin: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.offline-bar svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 .sr-only {
   position: absolute;

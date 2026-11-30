@@ -9,6 +9,7 @@ import { books, items, operationTags, operations, repeatRules, tags, type Repeat
 import { addDays, localNow, weekdayOf } from "../../domain/dates.js";
 import { nextDates, type RepeatSchedule } from "../../domain/repeat.js";
 import { AppError } from "../../lib/errors.js";
+import { noteOverspend, noteRepeat } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
 import { checkTags, resolveFlow } from "./validate.js";
 
@@ -256,7 +257,7 @@ export async function runDueRepeats(ctx: Ctx, now = new Date()): Promise<number>
 async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
   const load = async (tx: Tx) => {
     const [row] = await tx
-      .select({ rule: repeatRules, timezone: books.timezone })
+      .select({ rule: repeatRules, timezone: books.timezone, ownerId: books.ownerId })
       .from(repeatRules)
       .innerJoin(books, eq(books.id, repeatRules.bookId))
       .where(and(eq(repeatRules.id, ruleId), isNull(repeatRules.deletedAt)))
@@ -264,7 +265,8 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
     if (!row || row.rule.nextDate === null) return null;
     const local = localNow(row.timezone, now);
     const due = (date: string) => date < local.date || (date === local.date && row.rule.time <= local.time);
-    return due(row.rule.nextDate) ? { rule: row.rule, nextDate: row.rule.nextDate, due } : null;
+    const book = { id: row.rule.bookId, ownerId: row.ownerId, timezone: row.timezone };
+    return due(row.rule.nextDate) ? { rule: row.rule, nextDate: row.rule.nextDate, due, book } : null;
   };
   return ctx.db.transaction(async (tx) => {
     // Без блокировки: правило сегодня, но время не пришло — rev книги не трогаем,
@@ -276,7 +278,7 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
     const rev = await bumpRev(tx, early.rule.bookId);
     const row = await load(tx);
     if (!row) return 0;
-    const { rule, due: isDue } = row;
+    const { rule, due: isDue, book } = row;
 
     // Доход, счет или расход удалили — повтор останавливается
     const alive = await tx
@@ -300,6 +302,7 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
 
     let next: string | null = row.nextDate;
     let created = 0;
+    let last: { id: string; date: string } | null = null;
     for (let count = 0; next !== null && isDue(next) && count < MAX_PER_RULE; count++) {
       const [op] = await tx
         .insert(operations)
@@ -322,6 +325,7 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
         .returning({ id: operations.id });
       if (op) {
         created += 1;
+        last = { id: op.id, date: next };
         if (liveTags.length > 0) {
           await tx.insert(operationTags).values(liveTags.map((tagId) => ({ operationId: op.id, tagId })));
         }
@@ -329,6 +333,10 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
       next = nextDates(rule.startDate, rule, 1, next)[0] ?? null;
     }
     await tx.update(repeatRules).set({ nextDate: next, rev, updatedAt: new Date() }).where(eq(repeatRules.id, rule.id));
+    if (last) {
+      await noteRepeat(tx, book, rule, kind, last.id, created);
+      if (kind === "expense") await noteOverspend(tx, book, rule.targetId, last.date);
+    }
     return created;
   });
 }

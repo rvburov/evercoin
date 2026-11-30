@@ -1,10 +1,13 @@
 // Что показать: демо на данных браузера, экран входа или приложение на сервере.
+// Без связи — копия книги с устройства, только для просмотра.
 // Макет (сборка mockup, mockup/index.html) — всегда демо, без сервера.
 import { useCallback, useEffect, useState } from "react";
 import App from "./App";
 import Auth from "./Auth";
-import { auth, type ApiUser } from "./api";
+import { auth, isOffline, type ApiUser } from "./api";
 import { DEMO_TODAY, localDate, setToday } from "./data";
+import { clearBook, loadBook } from "./offline";
+import { resumePush } from "./pwa";
 import { ServerStore } from "./server";
 
 const MOCKUP = import.meta.env.MODE === "mockup";
@@ -31,19 +34,35 @@ export default function Root() {
     MOCKUP || demoLink || demoChosen() ? { kind: "demo" } : { kind: "loading" },
   );
 
-  const open = useCallback(async (user: ApiUser) => {
-    setPhase({ kind: "loading" });
-    try {
+  // Копия с устройства, если сервер недоступен. userId — только копия этого человека
+  const openSaved = useCallback(async (error: unknown, userId?: number) => {
+    const saved = isOffline(error) ? await loadBook() : null;
+    if (saved && (userId === undefined || saved.user.id === userId)) {
       setToday(localDate());
-      const store = await ServerStore.open(user);
-      setPhase({ kind: "app", store });
-    } catch (error) {
-      setPhase({
-        kind: "auth",
-        notice: error instanceof Error ? error.message : "Не удалось открыть учет",
-      });
+      setPhase({ kind: "app", store: ServerStore.fromSaved(saved) });
+      return true;
     }
+    return false;
   }, []);
+
+  const open = useCallback(
+    async (user: ApiUser) => {
+      setPhase({ kind: "loading" });
+      try {
+        setToday(localDate());
+        const store = await ServerStore.open(user);
+        setPhase({ kind: "app", store });
+        void resumePush(user.id).catch(() => undefined);
+      } catch (error) {
+        if (await openSaved(error, user.id)) return;
+        setPhase({
+          kind: "auth",
+          notice: error instanceof Error ? error.message : "Не удалось открыть учет",
+        });
+      }
+    },
+    [openSaved],
+  );
 
   useEffect(() => {
     if (phase.kind !== "loading") return;
@@ -51,15 +70,17 @@ export default function Root() {
     auth.session().then(
       ({ user }) => {
         if (!alive) return;
-        if (user) void open(user);
-        else setPhase({ kind: "auth" });
+        if (user) return void open(user);
+        // Сессии нет — копия книги на устройстве больше не нужна
+        void clearBook();
+        setPhase({ kind: "auth" });
       },
-      (error: unknown) => {
-        if (alive)
-          setPhase({
-            kind: "auth",
-            notice: error instanceof Error ? error.message : undefined,
-          });
+      async (error: unknown) => {
+        if (!alive || (await openSaved(error))) return;
+        setPhase({
+          kind: "auth",
+          notice: error instanceof Error ? error.message : undefined,
+        });
       },
     );
     return () => {
@@ -118,7 +139,10 @@ export default function Root() {
     <App
       key={phase.store.user.id}
       store={phase.store}
-      onSignedOut={(notice) => setPhase({ kind: "auth", notice })}
+      onSignedOut={(notice) => {
+        void clearBook();
+        setPhase({ kind: "auth", notice });
+      }}
     />
   );
 }

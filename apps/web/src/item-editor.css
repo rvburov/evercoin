@@ -5,7 +5,7 @@
   --kink: var(--accent-ink);
   --card: color-mix(in srgb, var(--accent-fg) 14%, transparent);
   --soft: color-mix(in srgb, var(--kfg) 72%, transparent);
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--offline-h, 0px));
   background: var(--kc);
   color: var(--kfg);
 }
@@ -20,7 +20,7 @@
   --card: color-mix(in srgb, var(--surface) 42%, transparent);
 }
 .item-editor-form {
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--offline-h, 0px));
   display: flex;
   flex-direction: column;
   padding-top: calc(32px + env(safe-area-inset-top, 0px));

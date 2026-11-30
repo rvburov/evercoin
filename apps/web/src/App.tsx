@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeftRight, Banknote, ChevronRight, ShoppingCart } from "lucide-react";
+import { ArrowLeftRight, Banknote, ChevronRight, CloudOff, ShoppingCart } from "lucide-react";
 import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
@@ -30,6 +30,7 @@ import {
 import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
 import { auth } from "./api";
+import { disablePush } from "./pwa";
 import type { ServerStore } from "./server";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
@@ -48,6 +49,11 @@ const ADD_KINDS: { id: Intent; name: string; hint: string; icon: ReactNode }[] =
 type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help";
 const clockOf = (date: Date) =>
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+// «20:15» сегодня, «28.11, 20:15» в другой день
+const whenOf = (date: Date) =>
+  localDate(date) === localDate()
+    ? clockOf(date)
+    : `${String(date.getDate()).padStart(2, "0")}.${String(date.getMonth() + 1).padStart(2, "0")}, ${clockOf(date)}`;
 
 // store — учет на сервере; без него — демо на данных этого браузера.
 export default function App({
@@ -61,6 +67,7 @@ export default function App({
 }) {
   const [state, setState] = useState<FinanceState>(() => (store ? store.state() : loadState()));
   const [lastSync, setLastSync] = useState(() => store?.lastSync ?? new Date());
+  const [offline, setOffline] = useState(() => store?.offline ?? false);
   const [exportSheet, setExportSheet] = useState(false);
   const signedOut = useRef(onSignedOut);
   signedOut.current = onSignedOut;
@@ -127,20 +134,28 @@ export default function App({
       },
       onError: notify,
       onSignedOut: () => signedOut.current?.("Сессия закончилась, войдите снова"),
+      onOffline: (value) => {
+        setOffline(value);
+        setLastSync(store.lastSync);
+      },
     });
-    const timer = window.setInterval(() => void store.sync(), 60_000);
+    // Без связи проверяем чаще: как только сервер ответит, плашка уйдет
+    const timer = window.setInterval(() => void store.sync(), store.offline ? 15_000 : 60_000);
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       setToday(localDate());
       void store.sync();
     };
+    const onOnline = () => void store.sync();
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
     return () => {
       stop();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
     };
-  }, [store, notify]);
+  }, [store, notify, offline]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -382,19 +397,26 @@ export default function App({
   }
 
   const account: Account | undefined = store && {
+    userId: store.user.id,
     person: personOf(store.user),
     totp: store.user.totpEnabled,
-    syncLabel: `Сегодня, ${clockOf(lastSync)}`,
+    syncLabel: offline
+      ? `Нет связи, данные на ${whenOf(lastSync)}`
+      : localDate(lastSync) === localDate()
+        ? `Сегодня, ${clockOf(lastSync)}`
+        : whenOf(lastSync),
     onSync: () => {
       void store.sync().then((ok) => {
-        if (!ok) return;
+        if (!ok) return notify(store.offline ? "Нет связи с сервером" : "");
         setLastSync(store.lastSync);
         notify("Данные обновлены");
       });
     },
     onLogout: () => {
-      void auth
-        .logout()
+      // Уведомления этого устройства — только для вошедшего: снимаем до выхода
+      void disablePush()
+        .catch(() => undefined)
+        .then(() => auth.logout())
         .catch(() => undefined)
         .then(() => {
           // Переписка с помощником пока в браузере: на чужом устройстве не оставляем
@@ -596,7 +618,13 @@ export default function App({
         ? screen
         : null;
   return (
-    <div className={`app-shell ${navTab ? "has-nav" : ""}`}>
+    <div className={`app-shell ${navTab ? "has-nav" : ""} ${offline ? "is-offline" : ""}`}>
+      {offline && (
+        <p className="offline-bar" role="status">
+          <CloudOff aria-hidden="true" />
+          Нет связи — только просмотр. Данные на {whenOf(lastSync)}
+        </p>
+      )}
       <div className="app-content">{activeScreen}</div>
       {navTab && (
         <BottomNav

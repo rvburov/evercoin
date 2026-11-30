@@ -1,6 +1,6 @@
 // Дымовая проверка стенда через Caddy сайта (CI и deploy/compose.yml), без пакетов:
 // вход администратора с кодом из приложения, приглашение, регистрация, учет и операция,
-// которую создает worker по повтору.
+// которую создает worker по повтору, PWA и уведомления.
 //   node deploy/smoke.mjs http://127.0.0.1:8090 <логин администратора>   пароль — SMOKE_PASSWORD
 import { createHmac, randomUUID } from "node:crypto";
 
@@ -98,6 +98,23 @@ const balance = summary.accounts.find((row) => row.itemId === card).balance;
 if (balance !== 100_000 - 12_345 * (1 + made)) throw new Error(`неверный остаток: ${balance}`);
 const csv = await fetch(base + path("/export.csv"), { headers: { cookie: `evercoin_session=${member}` } });
 if (!(await csv.text()).includes("Продукты")) throw new Error("в CSV нет операций");
+
+step("приложение на экран и уведомления");
+const manifest = await fetch(base + "/manifest.webmanifest");
+if (!manifest.headers.get("content-type")?.includes("application/manifest+json")) throw new Error("манифест без своего типа");
+if ((await manifest.json()).short_name !== "Evercoin") throw new Error("неверный манифест");
+const sw = await fetch(base + "/sw.js");
+if (sw.headers.get("cache-control") !== "no-cache" || !/const PRECACHE = \[[^\]]*"\/"[,\]]/.test(await sw.text()))
+  throw new Error("sw.js кэшируется или без списка файлов");
+const { publicKey } = (await api("GET", "/api/v1/me/push/key", { cookie: member })).json;
+if (Buffer.from(publicKey, "base64url").length !== 65) throw new Error("неверный ключ VAPID");
+// Адрес не push-сервиса браузера сервер не принимает: запросы во внутреннюю сеть закрыты
+await api("PUT", "/api/v1/me/push/subscription", {
+  cookie: member,
+  body: { endpoint: "https://api:3000/x", keys: { p256dh: publicKey, auth: "AAAAAAAAAAAAAAAAAAAAAA" } },
+  expect: [400],
+});
+await api("POST", "/api/v1/me/push/test", { cookie: member, expect: [409] });
 
 step("чужая книга и чужой сайт закрыты");
 await api("GET", path("/items"), { cookie: admin, expect: [404] });

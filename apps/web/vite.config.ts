@@ -1,14 +1,62 @@
-import { defineConfig } from "vite";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
-// Обычная сборка — сайт: файлы в /assets, строгая CSP без встроенных скриптов.
+const PUBLIC = join(import.meta.dirname, "public");
+
+function publicFiles(dir = PUBLIC): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? publicFiles(join(dir, entry.name)) : [relative(PUBLIC, join(dir, entry.name))],
+  );
+}
+
+// PWA сайта: манифест и значки в <head>, sw.js со списком файлов сборки.
+// Версия sw.js — хеш всех файлов: новая выкладка обновляет кэш на устройствах
+function pwa(): Plugin {
+  return {
+    name: "evercoin-pwa",
+    // После плагинов Vite: к этому моменту index.html уже в сборке
+    enforce: "post",
+    transformIndexHtml: () => [
+      { tag: "link", attrs: { rel: "manifest", href: "/manifest.webmanifest" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" }, injectTo: "head" },
+    ],
+    generateBundle(_options, bundle) {
+      const hash = createHash("sha256");
+      const built = Object.values(bundle)
+        .filter((file) => !file.fileName.endsWith(".map"))
+        .sort((a, b) => a.fileName.localeCompare(b.fileName));
+      for (const file of built) hash.update(file.fileName).update(file.type === "chunk" ? file.code : file.source);
+      const extra = publicFiles().sort();
+      for (const name of extra) hash.update(name).update(readFileSync(join(PUBLIC, name)));
+      // Страницу кэшируем по адресу «/»: Caddy переадресует /index.html туда,
+      // а ответ с переадресацией браузер для открытия страницы не примет
+      const precache = [...built.map((file) => file.fileName), ...extra].map((name) =>
+        name === "index.html" ? "/" : `/${name.split("\\").join("/")}`,
+      );
+      if (!precache.includes("/")) this.error("в сборке нет index.html для sw.js");
+      const template = readFileSync(join(import.meta.dirname, "src/sw.js"), "utf8");
+      hash.update(template);
+      const source = template
+        .replace('"__VERSION__"', JSON.stringify(hash.digest("hex").slice(0, 12)))
+        .replace("__PRECACHE__", JSON.stringify(precache));
+      this.emitFile({ type: "asset", fileName: "sw.js", source });
+    },
+  };
+}
+
+// Обычная сборка — сайт: файлы в /assets, строгая CSP без встроенных скриптов, PWA.
 // Режим mockup — один автономный HTML для mockup/index.html, открывается без сервера.
 export default defineConfig(({ mode }) => {
   const mockup = mode === "mockup";
   return {
-    plugins: mockup ? [react(), viteSingleFile()] : [react()],
+    plugins: mockup ? [react(), viteSingleFile()] : [react(), pwa()],
     base: mockup ? "./" : "/",
+    publicDir: mockup ? false : "public",
     build: { outDir: mockup ? "dist-mockup" : "dist" },
     server: { host: "0.0.0.0", port: 3000, strictPort: true },
     preview: { host: "0.0.0.0", port: 3000, strictPort: true },

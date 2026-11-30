@@ -112,3 +112,79 @@ test("операция из окна «Добавить» записываетс
   expect(list.operations).toContainEqual(expect.objectContaining({ amount: 77_700, origin: "manual" }));
   expect(errors).toEqual([]);
 });
+
+test("PWA: манифест, значки и service worker", async ({ page, request }) => {
+  test.skip(!stand, "нужен стенд с сервером");
+  const manifest = await request.get("/manifest.webmanifest");
+  expect(manifest.ok()).toBe(true);
+  expect(manifest.headers()["content-type"]).toContain("application/manifest+json");
+  const json = await manifest.json();
+  expect(json).toMatchObject({ short_name: "Evercoin", display: "standalone", start_url: "/", scope: "/" });
+  for (const icon of json.icons as { src: string }[]) expect((await request.get(icon.src)).ok(), icon.src).toBe(true);
+  const sw = await request.get("/sw.js");
+  expect(sw.headers()["cache-control"]).toBe("no-cache");
+  expect(await sw.text()).toMatch(/const PRECACHE = \[[^\]]*"\/"[,\]]/);
+
+  await page.goto("/");
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/manifest.webmanifest");
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+});
+
+// Копия книги уже в IndexedDB: базу не создаем раньше приложения
+const bookSaved = (page: Page) =>
+  page.evaluate(async () => {
+    const list = await indexedDB.databases();
+    if (!list.some((db) => db.name === "evercoin")) return false;
+    return new Promise<boolean>((resolve) => {
+      const open = indexedDB.open("evercoin");
+      open.onerror = () => resolve(false);
+      open.onsuccess = () => {
+        const db = open.result;
+        if (!db.objectStoreNames.contains("offline")) return resolve(false);
+        const read = db.transaction("offline").objectStore("offline").get("book");
+        read.onsuccess = () => resolve(Boolean(read.result));
+        read.onerror = () => resolve(false);
+      };
+    });
+  });
+
+test("без сети — копия учета только для просмотра, со связью — как обычно", async ({ page, context }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  await signIn(page);
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  await expect.poll(() => bookSaved(page)).toBe(true);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator(".offline-bar")).toContainText("Нет связи — только просмотр");
+  await expect(page.getByRole("navigation", { name: "Основное меню" })).toBeVisible();
+  await expect(page.getByText("Карта").first()).toBeVisible();
+  // Плашка не дает странице прокручиваться вбок
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.locator(".offline-bar")).toHaveCount(0);
+});
+
+test("уведомления: строка этого устройства; установка подсказывает путь", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  // Окно установки браузера здесь не нужно: проверяем подсказку, когда его нет
+  await page.addInitScript(() =>
+    window.addEventListener("beforeinstallprompt", (event) => event.stopImmediatePropagation(), true),
+  );
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-scroll").getByRole("button", { name: /^Уведомления/ }).click();
+  // Headless Chromium запрещает уведомления: строка есть в любом состоянии
+  await expect(page.locator(".st-row", { hasText: "Это устройство" })).toBeVisible();
+  await page.getByRole("button", { name: "Назад" }).click();
+
+  await page.getByRole("button", { name: /^Приложение/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Установить приложение" });
+  await sheet.getByRole("button", { name: "Установить" }).click();
+  await expect(sheet).toContainText("Браузер не предложил установку");
+  expect(errors).toEqual([]);
+});

@@ -35,6 +35,8 @@ import {
   LockKeyholeOpen,
   Mic,
   MonitorSmartphone,
+  Send,
+  Smartphone,
   Palette,
   Pencil,
   PencilLine,
@@ -66,6 +68,17 @@ import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
 import { nextDates, repeatSummary } from "./RepeatSheet";
 import { monthRange, shiftDays, shiftMonth } from "./period";
 import { admin, type ApiInvite, type ApiUser } from "./api";
+import {
+  disablePush,
+  enablePush,
+  isIos,
+  isStandalone,
+  promptInstall,
+  pushState,
+  testPush,
+  useCanInstall,
+  type PushState,
+} from "./pwa";
 import "./settings.css";
 
 export type Page =
@@ -221,6 +234,7 @@ const apiId = (person: Person) => Number(person.id.replace(/^\D+/, ""));
 
 // Аккаунт на сервере. Без него настройки показывают демоданные.
 export interface Account {
+  userId: number;
   person: Person;
   totp: boolean;
   syncLabel: string;
@@ -334,6 +348,121 @@ function Row({
 
 function Caption({ children }: { children: ReactNode }) {
   return <h2 className="st-cap">{children}</h2>;
+}
+
+// Макет (mockup/index.html) показывает установку и уведомления без браузерных окон
+const MOCKUP = import.meta.env.MODE === "mockup";
+
+// Уведомления на этом устройстве: разрешение браузера и подписка на сервере
+function DevicePush({
+  userId,
+  notify,
+  onInstall,
+}: {
+  userId: number;
+  notify: (message: string) => void;
+  onInstall: () => void;
+}) {
+  const [state, setState] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void pushState().then((value) => alive && setState(value));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  async function act(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не получилось, повторите");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (state === null) return null;
+  const device =
+    state === "on" || state === "off" ? (
+      <Row
+        icon={<Smartphone />}
+        label="Это устройство"
+        sub={state === "on" ? "Уведомления приходят сюда" : "Включите, чтобы получать уведомления здесь"}
+        toggle={state === "on"}
+        onClick={() =>
+          void act(async () => {
+            if (state === "on") {
+              await disablePush();
+              setState("off");
+              return notify("На этом устройстве уведомления выключены");
+            }
+            const next = await enablePush(userId);
+            setState(next);
+            notify(
+              next === "on"
+                ? "Уведомления включены на этом устройстве"
+                : next === "denied"
+                  ? "Браузер запретил уведомления — разрешите их в настройках сайта"
+                  : "Уведомления не включены",
+            );
+          })
+        }
+      />
+    ) : state === "install" ? (
+      <Row
+        icon={<Smartphone />}
+        label="Это устройство"
+        sub="На iPhone уведомления приходят только в приложение на экране «Домой»"
+        action="Установить"
+        onClick={onInstall}
+      />
+    ) : (
+      <Row
+        icon={<Smartphone />}
+        label="Это устройство"
+        sub={
+          state === "denied"
+            ? "Уведомления запрещены в настройках браузера для этого сайта"
+            : "Этот браузер не умеет присылать уведомления"
+        }
+        value={state === "denied" ? "Запрещено" : "Нет"}
+        onClick={() =>
+          notify(
+            state === "denied"
+              ? "Откройте настройки сайта в браузере и разрешите уведомления"
+              : "Откройте сайт в Chrome, Safari, Edge или Firefox",
+          )
+        }
+      />
+    );
+  return (
+    <>
+      <Caption>Где приходят</Caption>
+      <div className="st-group">
+        {device}
+        {state === "on" && (
+          <Row
+            icon={<Send />}
+            label="Проверить"
+            sub="Пробное уведомление на все ваши устройства"
+            action={busy ? "Отправляем…" : "Отправить"}
+            onClick={() =>
+              void act(async () => {
+                const { sent, failed } = await testPush();
+                notify(
+                  sent > 0
+                    ? `Отправлено на ${sent} ${plural(sent, ["устройство", "устройства", "устройств"])}`
+                    : `Не дошло до ${failed} ${plural(failed, ["устройства", "устройств", "устройств"])}, повторите позже`,
+                );
+              })
+            }
+          />
+        )}
+      </div>
+    </>
+  );
 }
 
 function Choice({
@@ -1407,6 +1536,14 @@ export default function Settings({
     }
   }
   const [sheet, setSheet] = useState<Sheet>("");
+  // Браузер готов показать свое окно установки
+  const canInstall = useCanInstall();
+  const installed = !MOCKUP && isStandalone();
+  const [installHelp, setInstallHelp] = useState(false);
+  const openInstall = () => {
+    setInstallHelp(false);
+    setSheet(isIos() ? "install-ios" : "install");
+  };
   // Формы входа, регистрации и сброса пароля.
   const [login, setLogin] = useState("");
   const [secret, setSecret] = useState("");
@@ -2562,10 +2699,14 @@ export default function Settings({
             <Row
               icon={<Bell />}
               label="Присылать уведомления"
+              sub={account ? "На всех устройствах, где они включены" : undefined}
               toggle={alerts.all}
               onClick={() => flip("all")}
             />
           </div>
+          {account && (
+            <DevicePush userId={account.userId} notify={notify} onInstall={openInstall} />
+          )}
           <Caption>Что и когда приходит</Caption>
           <div className={`st-group ${alerts.all ? "" : "is-off"}`}>
             <Row
@@ -2616,9 +2757,16 @@ export default function Settings({
             <Row
               icon={<Clock3 />}
               label="Итоги и напоминание"
+              sub={account ? "По времени вашего часового пояса" : undefined}
               value="21:00"
-              chevron
-              onClick={() => notify("Время выбирается так же, как время повторов")}
+              chevron={!account}
+              onClick={() =>
+                notify(
+                  account
+                    ? "Итоги и напоминание приходят в 21:00"
+                    : "Время выбирается так же, как время повторов",
+                )
+              }
             />
           </div>
         </div>
@@ -2771,12 +2919,11 @@ export default function Settings({
           <Row
             icon={<MonitorSmartphone />}
             label="Приложение"
-            sub="Телефон или компьютер"
-            action="Установить"
+            sub={installed ? "Открыто с экрана устройства" : "Телефон или компьютер"}
+            value={installed ? "Установлено" : undefined}
+            action={installed ? undefined : "Установить"}
             onClick={() =>
-              setSheet(
-                /iPhone|iPad|iPod/.test(navigator.userAgent) ? "install-ios" : "install",
-              )
+              installed ? notify("Evercoin уже установлен на этом устройстве") : openInstall()
             }
           />
         </div>
@@ -3047,8 +3194,9 @@ export default function Settings({
                 ))}
               </ul>
               <p className="st-sheet-note">
-                Нажмите «Установить» и подтвердите в окне браузера. Значок
-                появится на экране телефона, на компьютере — в «Пуске» или Dock.
+                {installHelp
+                  ? "Браузер не предложил установку. Откройте меню браузера ⋮ и выберите «Установить приложение» или «Добавить на главный экран». Нет такого пункта — приложение уже установлено или браузер его не поддерживает."
+                  : "Нажмите «Установить» и подтвердите в окне браузера. Значок появится на экране телефона, на компьютере — в «Пуске» или Dock."}
               </p>
               <div className="op-sheet-actions">
                 <button
@@ -3062,8 +3210,16 @@ export default function Settings({
                   type="button"
                   className="op-add st-with-icon"
                   onClick={() => {
-                    setSheet("");
-                    notify("Evercoin на главном экране");
+                    if (MOCKUP) {
+                      setSheet("");
+                      return notify("Evercoin на главном экране");
+                    }
+                    if (!canInstall) return setInstallHelp(true);
+                    void promptInstall().then((result) => {
+                      if (result === "unavailable") return setInstallHelp(true);
+                      setSheet("");
+                      if (result === "accepted") notify("Evercoin на главном экране");
+                    });
                   }}
                 >
                   <Download aria-hidden="true" />

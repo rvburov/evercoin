@@ -1,0 +1,254 @@
+// Уведомления: подписки устройств, отправка, итоги дня, недели и месяца
+// и напоминание. Повторы и перерасход ставит в очередь учет (queue.ts).
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import type { Ctx } from "../../context.js";
+import { notifications, pushSubscriptions, sessions, users } from "../../db/schema.js";
+import { addDays, localNow, monthStart, weekdayOf } from "../../domain/dates.js";
+import { AppError } from "../../lib/errors.js";
+import { pushEndpointAllowed, sendPush, type PushMessage } from "../../lib/webpush.js";
+import { summary } from "../ledger/summary.js";
+import { getSettings, type Settings } from "../me/settings.js";
+import { dayLabel, money, monthOf, plural, rangeLabel } from "./format.js";
+import { monthEnd, queueNotification, type NotificationInput } from "./queue.js";
+
+export interface SubscriptionInput {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
+// Больше устройств у одного человека не бывает: старые подписки уходят
+const MAX_DEVICES = 20;
+// Итоги и напоминание — в 21:00 по поясу книги
+export const DIGEST_TIME = "21:00";
+// Пролежавшее дольше (worker не работал) уже не новость
+const STALE_MS = 12 * 3600_000;
+
+const keyLength = (value: string) => Buffer.from(value, "base64url").length;
+
+export async function subscribe(ctx: Ctx, userId: number, sessionId: number, input: SubscriptionInput, userAgent: string | null) {
+  if (!pushEndpointAllowed(input.endpoint)) throw new AppError(400, "push.endpoint");
+  const { p256dh, auth } = input.keys;
+  if (keyLength(p256dh) !== 65 || Buffer.from(p256dh, "base64url")[0] !== 4 || keyLength(auth) !== 16) {
+    throw new AppError(400, "push.keys");
+  }
+  const values = { userId, sessionId, p256dh, auth, userAgent: userAgent?.slice(0, 300) ?? null, failures: 0 };
+  await ctx.db
+    .insert(pushSubscriptions)
+    .values({ endpoint: input.endpoint, ...values })
+    .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values });
+  await ctx.db.execute(sql`
+    delete from push_subscriptions where user_id = ${userId} and id not in (
+      select id from push_subscriptions where user_id = ${userId} order by id desc limit ${MAX_DEVICES})`);
+}
+
+export async function unsubscribe(ctx: Ctx, userId: number, endpoint: string) {
+  await ctx.db
+    .delete(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, endpoint)));
+}
+
+// Устройства, где человек сейчас вошел
+async function liveTargets(ctx: Ctx, userId: number) {
+  return ctx.db
+    .select({
+      id: pushSubscriptions.id,
+      endpoint: pushSubscriptions.endpoint,
+      p256dh: pushSubscriptions.p256dh,
+      auth: pushSubscriptions.auth,
+      failures: pushSubscriptions.failures,
+    })
+    .from(pushSubscriptions)
+    .innerJoin(sessions, eq(sessions.id, pushSubscriptions.sessionId))
+    .innerJoin(users, eq(users.id, pushSubscriptions.userId))
+    .where(
+      and(
+        eq(pushSubscriptions.userId, userId),
+        eq(sessions.userId, userId),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, new Date()),
+        eq(users.status, "active"),
+      ),
+    );
+}
+
+export async function sendToUser(
+  ctx: Ctx,
+  userId: number,
+  message: PushMessage,
+  options: Parameters<typeof sendPush>[4] = {},
+): Promise<{ sent: number; failed: number }> {
+  let sent = 0;
+  let failed = 0;
+  for (const target of await liveTargets(ctx, userId)) {
+    let status = 0;
+    try {
+      status = await sendPush(ctx.fetch, ctx.vapid, target, message, options);
+    } catch {
+      status = 0;
+    }
+    if (status >= 200 && status < 300) {
+      sent += 1;
+      await ctx.db
+        .update(pushSubscriptions)
+        .set({ failures: 0, lastSentAt: new Date() })
+        .where(eq(pushSubscriptions.id, target.id));
+    } else if (status === 404 || status === 410) {
+      // Браузер отписался или переустановлен: подписки больше нет
+      await ctx.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, target.id));
+    } else {
+      failed += 1;
+      // Адрес подписки — секрет устройства: в журнал только сервис
+      ctx.warn(`push: ${new URL(target.endpoint).hostname} ответил ${status || "без ответа"}`);
+      if (target.failures + 1 >= 10) {
+        await ctx.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, target.id));
+      } else {
+        await ctx.db
+          .update(pushSubscriptions)
+          .set({ failures: target.failures + 1 })
+          .where(eq(pushSubscriptions.id, target.id));
+      }
+    }
+  }
+  return { sent, failed };
+}
+
+export async function sendTest(ctx: Ctx, userId: number) {
+  const result = await sendToUser(
+    ctx,
+    userId,
+    { title: "Evercoin", body: "Уведомления работают", tag: "test", url: "/" },
+    { ttl: 600, urgency: "high" },
+  );
+  if (result.sent === 0 && result.failed === 0) throw new AppError(409, "push.no_devices");
+  return result;
+}
+
+// Отправка очереди. Строки помечаются отправленными до отправки: два worker'а
+// не пошлют одно и то же, а сбой посреди отправки не повторит уведомление
+export async function deliver(ctx: Ctx, now = new Date()): Promise<number> {
+  const claimed = await ctx.db.execute<{
+    id: number;
+    user_id: number;
+    kind: keyof Settings["alerts"];
+    title: string;
+    body: string;
+    tag: string;
+    created_at: Date;
+  }>(sql`
+    update notifications set sent_at = now()
+    where id in (select id from notifications where sent_at is null order by id limit 500 for update skip locked)
+    returning id, user_id, kind, title, body, tag, created_at`);
+  const settings = new Map<number, Settings>();
+  let sent = 0;
+  for (const row of claimed.rows.sort((a, b) => a.id - b.id)) {
+    if (now.getTime() - new Date(row.created_at).getTime() > STALE_MS) continue;
+    let own = settings.get(row.user_id);
+    if (!own) settings.set(row.user_id, (own = await getSettings(ctx, row.user_id)));
+    if (!own.alerts.all || !own.alerts[row.kind]) continue;
+    const result = await sendToUser(ctx, row.user_id, { title: row.title, body: row.body, tag: row.tag, url: "/" });
+    sent += result.sent;
+  }
+  return sent;
+}
+
+type Totals = Awaited<ReturnType<typeof summary>>["totals"];
+
+// «расход 2 340 ₽, доход 50 000 ₽» по каждой валюте, где были деньги
+function totalsText(totals: Totals, withNet: boolean): string {
+  return totals
+    .filter((line) => line.income !== 0 || line.expense !== 0)
+    .map((line) => {
+      const parts = [`расход ${money(line.expense, line.currency)}`, `доход ${money(line.income, line.currency)}`];
+      if (withNet) parts.push(`итог ${money(line.net, line.currency, true)}`);
+      return parts.join(", ");
+    })
+    .join("; ");
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// Итоги и напоминание: в 21:00 по поясу книги, только тем, у кого есть
+// устройство с уведомлениями. Ключ дня не дает отправить второй раз
+export async function planDigests(ctx: Ctx, now = new Date()): Promise<number> {
+  const owners = await ctx.db.execute<{ user_id: number; book_id: string; timezone: string }>(sql`
+    select distinct on (u.id) u.id as user_id, b.id as book_id, b.timezone
+    from users u
+    join books b on b.owner_id = u.id
+    where u.status = 'active' and exists (
+      select 1 from push_subscriptions ps join sessions s on s.id = ps.session_id
+      where ps.user_id = u.id and s.revoked_at is null and s.expires_at > ${now.toISOString()}::timestamptz)
+    order by u.id, b.created_at`);
+  let queued = 0;
+  for (const owner of owners.rows) {
+    const local = localNow(owner.timezone, now);
+    if (local.time < DIGEST_TIME) continue;
+    const settings = await getSettings(ctx, owner.user_id);
+    if (!settings.alerts.all) continue;
+    const date = local.date;
+    const wanted: Array<{ kind: NotificationInput["kind"]; key: string; from: string }> = [];
+    if (settings.alerts.day) wanted.push({ kind: "day", key: `day:${date}`, from: date });
+    if (settings.alerts.week && weekdayOf(date) === 7) wanted.push({ kind: "week", key: `week:${date}`, from: addDays(date, -6) });
+    if (settings.alerts.month && date === monthEnd(monthStart(date)))
+      wanted.push({ kind: "month", key: `month:${date.slice(0, 7)}`, from: monthStart(date) });
+    if (settings.alerts.remind) wanted.push({ kind: "remind", key: `remind:${date}`, from: date });
+    if (wanted.length === 0) continue;
+
+    const done = await ctx.db
+      .select({ key: notifications.key })
+      .from(notifications)
+      .where(and(eq(notifications.userId, owner.user_id), inArray(notifications.key, wanted.map((item) => item.key))));
+    const book = { id: owner.book_id };
+    for (const item of wanted) {
+      if (done.some((row) => row.key === item.key)) continue;
+      const input = await digest(ctx, book, item.kind, item.key, item.from, date);
+      await queueNotification(ctx.db, owner.user_id, input);
+      if (!input.skip) queued += 1;
+    }
+  }
+  return queued;
+}
+
+async function digest(
+  ctx: Ctx,
+  book: { id: string },
+  kind: NotificationInput["kind"],
+  key: string,
+  from: string,
+  to: string,
+): Promise<NotificationInput> {
+  if (kind === "remind") {
+    const [row] = await ctx.db.execute<{ count: number }>(sql`
+      select count(*)::int as count from operations
+      where book_id = ${book.id} and deleted_at is null and date = ${to}`).then((result) => result.rows);
+    return {
+      kind,
+      key,
+      tag: "remind",
+      title: "Запишите расходы за сегодня",
+      body: "Сегодня операций еще не было. Пара минут — и учет точный",
+      skip: (row?.count ?? 0) > 0,
+    };
+  }
+  const totals = await summary(ctx, book, from, to);
+  const count = totals.categories.reduce((sum, line) => sum + line.count, 0);
+  const text = totalsText(totals.totals, kind !== "day");
+  const title =
+    kind === "day" ? `Итоги дня, ${dayLabel(to)}` : kind === "week" ? `Итоги недели, ${rangeLabel(from, to)}` : `Итоги ${monthOf(to)}`;
+  return {
+    kind,
+    key,
+    tag: kind,
+    title,
+    body: count === 0 ? "Доходов и расходов не было" : `${capital(text)} · ${plural(count, ["операция", "операции", "операций"])}`,
+    // Пустой день не присылаем: для этого есть напоминание
+    skip: kind === "day" && count === 0,
+  };
+}
+
+// Подписки закончившихся и закрытых сессий, старые уведомления
+export async function cleanupPush(ctx: Ctx) {
+  await ctx.db.execute(sql`
+    delete from push_subscriptions ps using sessions s
+    where s.id = ps.session_id and (s.revoked_at is not null or s.expires_at < now())`);
+  await ctx.db.delete(notifications).where(sql`${notifications.createdAt} < now() - interval '60 days'`);
+}

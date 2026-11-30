@@ -6,6 +6,7 @@
 import {
   api,
   ApiError,
+  isOffline,
   type ApiBook,
   type ApiChanges,
   type ApiItem,
@@ -27,6 +28,7 @@ import {
   type Preferences,
   type RepeatRule,
 } from "./data";
+import { saveBook, type SavedBook } from "./offline";
 
 export interface Snapshot {
   book: ApiBook;
@@ -319,6 +321,8 @@ export interface StoreEvents {
   onError: (message: string) => void;
   // Сессия кончилась или доступ закрыт — на экран входа
   onSignedOut: () => void;
+  // Связь с сервером пропала или вернулась
+  onOffline?: (offline: boolean) => void;
 }
 
 export class ServerStore {
@@ -328,7 +332,11 @@ export class ServerStore {
   private queue: Promise<void> = Promise.resolve();
   private pending = 0;
   private events: StoreEvents | null = null;
+  // Копия на устройстве уже совпадает с этой
+  private saved = false;
   lastSync = new Date();
+  // Нет связи: открыта копия с устройства, изменения не сохраняются
+  offline = false;
 
   private constructor(
     readonly user: ApiUser,
@@ -355,6 +363,16 @@ export class ServerStore {
       await api.post(`/books/${book.id}/templates/base/apply`).catch(() => undefined);
       await store.pull().catch(() => undefined);
     }
+    store.save();
+    return store;
+  }
+
+  // Без сети: последняя копия с устройства, только для просмотра
+  static fromSaved(saved: SavedBook): ServerStore {
+    const store = new ServerStore(saved.user, saved.snap);
+    store.offline = true;
+    store.saved = true;
+    store.lastSync = saved.savedAt;
     return store;
   }
 
@@ -392,8 +410,10 @@ export class ServerStore {
     this.run(async () => {
       for (const step of planChanges(this.snap, prev, next)) {
         const result = await this.send(step);
-        if (step.path === "/me/settings" && result)
+        if (step.path === "/me/settings" && result) {
           this.snap = { ...this.snap, settings: result as ApiSettings };
+          this.saved = false;
+        }
       }
     });
   }
@@ -411,7 +431,8 @@ export class ServerStore {
     try {
       await this.pull();
     } catch (error) {
-      this.fail(error, false);
+      // Нет связи — это видно по плашке, сообщение каждую минуту не нужно
+      if (!isOffline(error)) this.fail(error, false);
       return false;
     }
     if (!this.pending && this.snap.rev !== rev) this.events?.onState(this.state());
@@ -423,11 +444,31 @@ export class ServerStore {
   }
 
   private async pull() {
-    const changes = await api.get<ApiChanges>(
-      `/books/${this.snap.book.id}/changes?since=${this.snap.rev}`,
-    );
+    let changes: ApiChanges;
+    try {
+      changes = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=${this.snap.rev}`);
+    } catch (error) {
+      if (isOffline(error)) this.setOffline(true);
+      throw error;
+    }
+    const rev = this.snap.rev;
     this.snap = mergeChanges(this.snap, changes);
     this.lastSync = new Date();
+    if (this.snap.rev !== rev) this.saved = false;
+    this.save();
+    this.setOffline(false);
+  }
+
+  private save() {
+    if (this.saved) return;
+    this.saved = true;
+    void saveBook(this.user, this.snap);
+  }
+
+  private setOffline(offline: boolean) {
+    if (this.offline === offline) return;
+    this.offline = offline;
+    this.events?.onOffline?.(offline);
   }
 
   private send(step: Step) {

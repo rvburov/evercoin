@@ -1,5 +1,5 @@
 .feed-screen {
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--offline-h, 0px));
   color: var(--fg-2);
   background: var(--bg);
   font-family: var(--font-body);

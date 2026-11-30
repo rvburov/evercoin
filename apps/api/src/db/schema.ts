@@ -352,6 +352,62 @@ export const operationTags = pgTable(
   (table) => [primaryKey({ columns: [table.operationId, table.tagId] }), index("operation_tags_tag_idx").on(table.tagId)],
 );
 
+// ---------- уведомления ----------
+
+// Подписка устройства на Web Push. Действует, пока жива сессия входа на этом
+// устройстве: после выхода, смены пароля или закрытия доступа уведомления туда не идут
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sessionId: integer("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    // Адрес push-сервиса браузера и ключи шифрования устройства
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    // Неудачи подряд: после 10 подписка удаляется
+    failures: integer("failures").notNull().default(0),
+    createdAt: at("created_at").notNull().defaultNow(),
+    lastSentAt: at("last_sent_at"),
+  },
+  (table) => [
+    uniqueIndex("push_subscriptions_endpoint_key").on(table.endpoint),
+    index("push_subscriptions_user_idx").on(table.userId),
+    index("push_subscriptions_session_idx").on(table.sessionId),
+  ],
+);
+
+// Очередь уведомлений. key («day:2026-11-30», «over:<id>:2026-11») не дает
+// отправить одно и то же дважды. Worker отправляет раз в минуту
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["repeat", "over", "day", "week", "month", "remind"] }).notNull(),
+    key: text("key").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    // Уведомления с одинаковым tag на телефоне заменяют друг друга
+    tag: text("tag").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    sentAt: at("sent_at"),
+  },
+  (table) => [
+    uniqueIndex("notifications_user_key").on(table.userId, table.key),
+    index("notifications_pending_idx").on(table.id).where(sql`${table.sentAt} is null`),
+    index("notifications_created_idx").on(table.createdAt),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type AccessCode = typeof accessCodes.$inferSelect;
 export type Book = typeof books.$inferSelect;
@@ -360,3 +416,5 @@ export type Budget = typeof budgets.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
 export type RepeatRule = typeof repeatRules.$inferSelect;
 export type Operation = typeof operations.$inferSelect;
+export type PushSubscription = typeof pushSubscriptions.$inferSelect;
+export type Notification = typeof notifications.$inferSelect;

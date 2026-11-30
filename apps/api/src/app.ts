@@ -22,6 +22,7 @@ import { authRoutes } from "./modules/auth/routes.js";
 import { healthRoutes } from "./modules/health/routes.js";
 import { ledgerRoutes } from "./modules/ledger/routes.js";
 import { meRoutes } from "./modules/me/routes.js";
+import { pushRoutes } from "./modules/push/routes.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -112,6 +113,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(healthRoutes);
   await app.register(authRoutes, { prefix: "/api/v1/auth" });
   await app.register(meRoutes, { prefix: "/api/v1/me" });
+  await app.register(pushRoutes, { prefix: "/api/v1/me/push" });
   await app.register(adminRoutes, { prefix: "/api/v1/admin" });
   await app.register(ledgerRoutes, { prefix: "/api/v1" });
   return app;

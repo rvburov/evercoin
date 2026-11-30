@@ -44,10 +44,13 @@
 		file_server
 	}
 
-	# Приложение на одной странице: неизвестный путь отдает index.html
+	# Приложение на одной странице: неизвестный путь отдает index.html.
+	# sw.js и манифест тоже без кэша: так телефон быстрее узнает о новой версии
 	handle {
 		root * /srv
 		header Cache-Control no-cache
+		@manifest path /manifest.webmanifest
+		header @manifest Content-Type application/manifest+json
 		try_files {path} /index.html
 		file_server
 	}
