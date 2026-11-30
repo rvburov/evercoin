@@ -150,8 +150,14 @@ describe("сессия и ответы", () => {
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400, secure: true });
     expect(res.headers["cache-control"]).toBe("no-store");
 
+    const who = await call(env.app, { method: "GET", url: "/api/v1/auth/session", cookie: member.cookie });
+    expect(who.json().user).toMatchObject({ login: "cookie.user", role: "member" });
     const out = await call(env.app, { url: "/api/v1/auth/logout", cookie: member.cookie });
     expect(out.statusCode).toBe(204);
+    // Без входа — 200 и user: null, чтобы браузер не писал ошибку в консоль
+    const anon = await call(env.app, { method: "GET", url: "/api/v1/auth/session", cookie: member.cookie });
+    expect(anon.statusCode).toBe(200);
+    expect(anon.json()).toEqual({ user: null });
     expect((await call(env.app, { method: "GET", url: "/api/v1/me", cookie: member.cookie })).statusCode).toBe(401);
     expect((await call(env.app, { url: "/api/v1/auth/logout" })).statusCode).toBe(204);
   });

@@ -51,9 +51,35 @@ services:
       timeout: 5s
       retries: 20
 
+  # Как на сервере, но копии — в памяти контейнера: проверить, что скрипт работает
+  backup:
+    <<: *hardening
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    user: "70:70"
+    tmpfs: [/tmp, /backups]
+    entrypoint: [sh, /usr/local/bin/evercoin-backup]
+    environment:
+      PGHOST: postgres
+      PGUSER: evercoin
+      PGDATABASE: evercoin
+      PGPASSWORD: evercoin-dev
+      HOME: /tmp
+    volumes:
+      - ./backup.sh:/usr/local/bin/evercoin-backup:ro
+    networks: [db]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, "find /backups -maxdepth 1 -name 'evercoin-*.dump' -mmin -1500 | grep -q ."]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   worker:
     <<: *hardening
     image: evercoin-api:dev
+    # Образ собирает сервис api; из реестров не скачивать
+    pull_policy: never
     command: [node, dist/worker.js]
     environment:
       DATABASE_URL: postgres://evercoin:evercoin-dev@postgres:5432/evercoin

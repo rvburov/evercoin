@@ -8,7 +8,6 @@ export interface Span {
   anchor: string;
   custom: [string, string] | null;
 }
-export const initialSpan: Span = { step: "month", anchor: today, custom: null };
 // Период, с которым открываются главная, лента и статистика.
 export const spanFor = (step: "week" | "month" | "year"): Span => ({
   step,

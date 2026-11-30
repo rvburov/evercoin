@@ -109,6 +109,9 @@ importers:
       vite-plugin-singlefile:
         specifier: ^2.3.0
         version: 2.3.4(rollup@4.69.1)(vite@7.3.8(@types/node@24.19.4)(tsx@4.23.15)(yaml@2.9.1))
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@7.3.8(@types/node@24.19.4)(tsx@4.23.15)(yaml@2.9.1))
 
 packages:
 

@@ -26,6 +26,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm --filter @evercoin/web test
       - run: pnpm build
       - name: mockup/index.html совпадает со сборкой макета
         run: |
@@ -117,7 +118,11 @@ jobs:
       - name: Экраны через Caddy сайта (CSP и заголовки как на сервере)
         run: pnpm --filter @evercoin/web test:e2e
         env:
-          EVERCOIN_E2E_URL: http://127.0.0.1:8090
+          # Адрес как у стенда (EVERCOIN_PUBLIC_ORIGIN): иначе вход отклонит проверка Origin
+          EVERCOIN_E2E_URL: http://localhost:8090
+          # Участник, которого зарегистрировал deploy/smoke.mjs
+          EVERCOIN_E2E_LOGIN: smoke.user
+          EVERCOIN_E2E_PASSWORD: ci admin pass 2026 m
       - name: Логи стенда
         if: failure()
         run: docker compose -f deploy/compose.yml logs --no-color --tail=100

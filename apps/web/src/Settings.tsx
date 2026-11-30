@@ -2,7 +2,15 @@
 // повторные операции, основное, отчетный период, оформление и поддержка.
 // Вход по логину и паролю, аккаунт — по коду приглашения от администратора,
 // как в AI Capper. Страницы входа здесь же.
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   Bell,
   CalendarDays,
@@ -44,6 +52,7 @@ import {
   Users,
   Volume2,
   ArrowDownToLine,
+  LogOut,
 } from "lucide-react";
 import {
   today,
@@ -56,6 +65,7 @@ import { BottomSheet, Icon, ScreenHeader } from "./ui";
 import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
 import { nextDates, repeatSummary } from "./RepeatSheet";
 import { monthRange, shiftDays, shiftMonth } from "./period";
+import { admin, type ApiInvite, type ApiUser } from "./api";
 import "./settings.css";
 
 export type Page =
@@ -184,11 +194,46 @@ const MEMBERS: Person[] = [
   },
 ];
 
+// Люди с сервера: участник или администратор и еще не принятое приглашение.
+const TONES: Tone[] = ["s1", "s7", "brown", "s2"];
+export function personOf(user: ApiUser): Person {
+  return {
+    id: `user-${user.id}`,
+    name: user.name,
+    login: user.login,
+    tone: user.role === "admin" ? "accent" : TONES[user.id % TONES.length],
+    admin: user.role === "admin",
+    blocked: user.status === "blocked",
+    since: dayMonth(user.createdAt.slice(0, 10)),
+  };
+}
+const untilText = (iso: string) => dayMonth(iso.slice(0, 10));
+function inviteePerson(invite: ApiInvite): Person {
+  return {
+    id: `invite-${invite.id}`,
+    name: invite.name,
+    login: invite.login,
+    tone: "s1",
+    invited: `до ${untilText(invite.expiresAt)}`,
+  };
+}
+const apiId = (person: Person) => Number(person.id.replace(/^\D+/, ""));
+
+// Аккаунт на сервере. Без него настройки показывают демоданные.
+export interface Account {
+  person: Person;
+  totp: boolean;
+  syncLabel: string;
+  onSync: () => void;
+  onLogout: () => void;
+  changePassword: (current: string, next: string) => Promise<void>;
+}
+
 // Логин: латиница, цифры, точка, дефис и подчеркивание, 3–32 знака.
-const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+export const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 // Пароль: от 12 знаков, буквы и цифры. Пароли из утечек сервер отклонит.
 const PASSWORD_MIN = 12;
-const passwordOk = (value: string) =>
+export const passwordOk = (value: string) =>
   value.length >= PASSWORD_MIN && /\p{L}/u.test(value) && /\d/.test(value);
 // Коды от администратора: приставка и 8 знаков без похожих 0/O и 1/I/L.
 const CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -198,7 +243,7 @@ function randomCode(prefix: string) {
   return `${prefix}-${part()}-${part()}`;
 }
 // Ввод кода: заглавные буквы, приставка и дефисы появляются сами.
-function formatCode(prefix: string, raw: string) {
+export function formatCode(prefix: string, raw: string) {
   let body = raw.toUpperCase().replace(/[^0-9A-Z]/g, "");
   if (body.startsWith(prefix)) body = body.slice(prefix.length);
   body = body.slice(0, 8);
@@ -206,7 +251,7 @@ function formatCode(prefix: string, raw: string) {
   return `${prefix}-${body.slice(0, 4)}${body.length > 4 ? `-${body.slice(4)}` : ""}`;
 }
 
-function Avatar({ person, large }: { person: Person; large?: boolean }) {
+export function Avatar({ person, large }: { person: Person; large?: boolean }) {
   return (
     <span
       className={`st-ava is-${person.tone} ${large ? "is-large" : ""} ${person.invited ? "is-invited" : ""} ${person.blocked ? "is-blocked" : ""}`}
@@ -406,7 +451,7 @@ function Wheel({
 }
 
 // Экраны входа: шапка как у AI Capper на телефоне, под ней карточка шага.
-function AuthShell({ children }: { children: ReactNode }) {
+export function AuthShell({ children }: { children: ReactNode }) {
   return (
     <section className="au">
       <header className="au-hero">
@@ -432,7 +477,7 @@ function AuthShell({ children }: { children: ReactNode }) {
 }
 
 // Под чьим логином идет вход — на шаге кода и на «Доступ закрыт».
-function AuthAccount({ person, onNotYou }: { person: Person; onNotYou: () => void }) {
+export function AuthAccount({ person, onNotYou }: { person: Person; onNotYou: () => void }) {
   return (
     <div className="au-acct">
       <Avatar person={person} />
@@ -448,7 +493,7 @@ function AuthAccount({ person, onNotYou }: { person: Person; onNotYou: () => voi
 }
 
 // Поле формы: подпись сверху, подсказка или ошибка снизу.
-function Field({
+export function Field({
   label,
   value,
   onChange,
@@ -499,7 +544,7 @@ function Field({
 }
 
 // Новый пароль дважды: требования под первым полем, совпадение — под вторым.
-function PasswordFields({
+export function PasswordFields({
   label = "Пароль",
   value,
   repeat,
@@ -538,7 +583,7 @@ function PasswordFields({
 
 // 6 цифр из приложения-аутентификатора. Одно поле поверх шести клеток:
 // работают вставка и автоподстановка кода.
-function OtpInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function OtpInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <label className="au-otp">
       <span className="sr-only">Код из приложения-аутентификатора</span>
@@ -594,7 +639,7 @@ function QrSample() {
   );
 }
 
-async function copyText(text: string, notify: (message: string) => void, done: string) {
+export async function copyText(text: string, notify: (message: string) => void, done: string) {
   try {
     await navigator.clipboard.writeText(text);
     notify(done);
@@ -609,6 +654,8 @@ interface IssuedCode {
   kind: "invite" | "reset";
   person: Person;
   code: string;
+  // До какого числа действует приглашение — из ответа сервера
+  until?: string;
 }
 function CodeSheet({
   issued,
@@ -634,7 +681,9 @@ function CodeSheet({
           {issued.person.name} · логин <b>{issued.person.login}</b>
         </small>
         <strong>{issued.code}</strong>
-        <span>{invite ? "Действует 7 дней, до 7 декабря" : "Действует 24 часа"}</span>
+        <span>
+          {invite ? `Действует 7 дней, до ${issued.until || "7 декабря"}` : "Действует 24 часа"}
+        </span>
       </div>
       <button
         type="button"
@@ -1295,9 +1344,12 @@ interface Props {
   onTemplate: (template: Template) => void;
   onHelp: () => void;
   onExport: () => void;
-  onReset: () => void;
+  // Только демо: вернуть демоданные и выйти к экрану входа
+  onReset?: () => void;
+  onExitDemo?: () => void;
   onEditRepeat: (entry: Entry) => void;
   notify: (message: string) => void;
+  account?: Account;
 }
 
 export default function Settings({
@@ -1315,14 +1367,45 @@ export default function Settings({
   onHelp,
   onExport,
   onReset,
+  onExitDemo,
   onEditRepeat,
   notify,
+  account,
 }: Props) {
   const preferences = state.preferences;
   const set = (values: Partial<Preferences>) =>
     onPreferences({ ...preferences, ...values });
   const setTeam = (values: Partial<Team>) => onTeam({ ...team, ...values });
-  const { members, spend, keys, keySource } = team;
+  const { spend, keys, keySource } = team;
+  // Участники и приглашения с сервера — для администратора, в профиле и «Доступ»
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const serverAdmin = Boolean(account?.person.admin);
+  async function loadPeople() {
+    const { members: users, invites } = await admin.people();
+    setPeople([...users.map(personOf), ...invites.map(inviteePerson)]);
+  }
+  useEffect(() => {
+    if (serverAdmin && (page === "access" || page === "profile"))
+      loadPeople().catch((error: unknown) =>
+        notify(error instanceof Error ? error.message : "Не удалось загрузить участников"),
+      );
+    // Список обновляется при входе на страницу
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, serverAdmin]);
+  const members = account ? people ?? [account.person] : team.members;
+  // Запрос к серверу из настроек: ошибка — сообщением, повторное нажатие не уходит
+  async function remote(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не получилось, повторите");
+    } finally {
+      setBusy(false);
+    }
+  }
   const [sheet, setSheet] = useState<Sheet>("");
   // Формы входа, регистрации и сброса пароля.
   const [login, setLogin] = useState("");
@@ -1364,7 +1447,7 @@ export default function Settings({
   }
   const newPasswordOk = passwordOk(secret) && secret === secret2;
   // Демо участника: свой профиль без раздела администратора.
-  const self = member ? MEMBERS[1] : ME;
+  const self = account?.person ?? (member ? MEMBERS[1] : ME);
   function centerTo(next: Center) {
     if (next === center) return;
     set({ center: next });
@@ -1679,7 +1762,7 @@ export default function Settings({
                 setSheet("password");
               }}
             />
-            {self.admin && (
+            {self.admin && (account?.totp ?? true) && (
               <Row
                 icon={<ShieldCheck />}
                 label="Код из приложения"
@@ -1698,7 +1781,11 @@ export default function Settings({
                 <Row
                   icon={<Users />}
                   label="Доступ"
-                  sub={`${joined} ${plural(joined, ["участник", "участника", "участников"])}, приглашения, коды`}
+                  sub={
+                    account && !people
+                      ? "Участники, приглашения, коды"
+                      : `${joined} ${plural(joined, ["участник", "участника", "участников"])}, приглашения, коды`
+                  }
                   chevron
                   onClick={() => onPage("access")}
                 />
@@ -1706,11 +1793,23 @@ export default function Settings({
             </>
           )}
           <div className="st-group st-gap">
-            <Row label="Выйти из аккаунта" center onClick={() => authTo("login")} />
+            <Row
+              label="Выйти из аккаунта"
+              center
+              onClick={() =>
+                account ? account.onLogout() : onExitDemo ? onExitDemo() : authTo("login")
+              }
+            />
             <Row
               label="Удалить аккаунт"
               danger
-              onClick={() => notify("Попросим подтвердить: удалятся все операции")}
+              onClick={() =>
+                notify(
+                  account
+                    ? "Удаление аккаунта появится позже. Пока — напишите администратору"
+                    : "Попросим подтвердить: удалятся все операции",
+                )
+              }
             />
           </div>
           <p className="st-hint">
@@ -1751,10 +1850,18 @@ export default function Settings({
               <button
                 type="button"
                 className="op-add"
-                disabled={!code || !newPasswordOk}
+                disabled={busy || !code || !newPasswordOk}
                 onClick={() => {
-                  setSheet("");
-                  notify("Пароль изменен");
+                  if (!account) {
+                    setSheet("");
+                    notify("Пароль изменен");
+                    return;
+                  }
+                  void remote(async () => {
+                    await account.changePassword(code, secret);
+                    setSheet("");
+                    notify("Пароль изменен. Другие сеансы завершены");
+                  });
                 }}
               >
                 Сохранить
@@ -1772,8 +1879,23 @@ export default function Settings({
     const newLogin = inviteLogin.trim().toLowerCase();
     const taken = members.some((entry) => entry.login === newLogin);
     const issue = (kind: IssuedCode["kind"], person: Person) => {
-      setIssued({ kind, person, code: randomCode(kind === "invite" ? "EVC" : "RST") });
-      setSheet("code");
+      if (!account) {
+        setIssued({ kind, person, code: randomCode(kind === "invite" ? "EVC" : "RST") });
+        setSheet("code");
+        return;
+      }
+      // Сервер: новый код приглашения или код сброса пароля
+      void remote(async () => {
+        if (kind === "invite") {
+          const { invite, code: issuedCode } = await admin.renew(apiId(person));
+          setIssued({ kind, person, code: issuedCode, until: untilText(invite.expiresAt) });
+        } else {
+          const { code: issuedCode } = await admin.resetCode(apiId(person));
+          setIssued({ kind, person, code: issuedCode });
+        }
+        setSheet("code");
+        await loadPeople();
+      });
     };
     const update = (person: Person, values: Partial<Person>) =>
       setTeam({
@@ -1793,7 +1915,7 @@ export default function Settings({
                 key={person.id}
                 className="st-person st-member"
                 onClick={() => {
-                  if (person.id === ME.id)
+                  if (person.id === self.id)
                     return notify("Свой пароль — в «Профиль» → «Сменить пароль»");
                   setMemberId(person.id);
                   setSheet("member");
@@ -1809,7 +1931,7 @@ export default function Settings({
                     {person.blocked ? `${person.login} · доступ закрыт` : person.login}
                   </small>
                 </span>
-                {person.id !== ME.id && (
+                {person.id !== self.id && (
                   <ChevronRight className="st-chev" aria-hidden="true" />
                 )}
               </button>
@@ -1891,8 +2013,23 @@ export default function Settings({
               <button
                 type="button"
                 className="op-add"
-                disabled={!inviteName.trim() || !LOGIN_RE.test(newLogin) || taken}
+                disabled={busy || !inviteName.trim() || !LOGIN_RE.test(newLogin) || taken}
                 onClick={() => {
+                  if (account)
+                    return void remote(async () => {
+                      const { invite, code: issuedCode } = await admin.invite(
+                        inviteName.trim(),
+                        newLogin,
+                      );
+                      setIssued({
+                        kind: "invite",
+                        person: inviteePerson(invite),
+                        code: issuedCode,
+                        until: untilText(invite.expiresAt),
+                      });
+                      setSheet("code");
+                      await loadPeople();
+                    });
                   const person: Person = {
                     id: `p-${newLogin}`,
                     name: inviteName.trim(),
@@ -1936,6 +2073,13 @@ export default function Settings({
                     label="Отозвать приглашение"
                     danger
                     onClick={() => {
+                      if (account)
+                        return void remote(async () => {
+                          await admin.revoke(apiId(chosen));
+                          await loadPeople();
+                          setSheet("");
+                          notify(`Приглашение отозвано: ${chosen.name}`);
+                        });
                       setTeam({
                         members: members.filter((entry) => entry.id !== chosen.id),
                         spend: spend.filter((entry) => entry.id !== chosen.id),
@@ -1962,6 +2106,17 @@ export default function Settings({
                         : "Сеансы завершатся, операции сохранятся"
                     }
                     onClick={() => {
+                      if (account)
+                        return void remote(async () => {
+                          await admin.block(apiId(chosen), !chosen.blocked);
+                          await loadPeople();
+                          setSheet("");
+                          notify(
+                            chosen.blocked
+                              ? `Доступ открыт: ${chosen.name}`
+                              : `Доступ закрыт: ${chosen.name}`,
+                          );
+                        });
                       update(chosen, { blocked: !chosen.blocked });
                       setSheet("");
                       notify(
@@ -1975,7 +2130,11 @@ export default function Settings({
                     label="Удалить участника"
                     danger
                     onClick={() =>
-                      notify("Попросим подтвердить: удалятся все его операции")
+                      notify(
+                        account
+                          ? "Удаление участника появится позже. Пока можно закрыть доступ"
+                          : "Попросим подтвердить: удалятся все его операции",
+                      )
                     }
                   />
                 </>
@@ -2030,6 +2189,14 @@ export default function Settings({
               onClick={() => centerTo("add")}
             />
           </div>
+          {account ? (
+            <p className="st-hint">
+              ИИ подключим следующим этапом. Пока помощник понимает простые
+              фразы: сумма, расход или доход, счет — например «Кофе 250 с
+              карты». Переписка хранится в этом браузере.
+            </p>
+          ) : (
+          <>
           <Caption>ИИ для помощника</Caption>
           <div
             className={`st-group ${center === "add" ? "is-off" : ""}`}
@@ -2143,6 +2310,8 @@ export default function Settings({
                 откроете.
               </p>
             </>
+          )}
+          </>
           )}
         </div>
         {sheet === "person" && person && personSpend && (
@@ -2618,7 +2787,9 @@ export default function Settings({
             sub={
               center === "add"
                 ? "Выключен, в меню «Добавить»"
-                : `${providerOf(active).name} · ${usd(totalCost)} за ноябрь`
+                : account
+                  ? "Простые фразы, без ИИ"
+                  : `${providerOf(active).name} · ${usd(totalCost)} за ноябрь`
             }
             chevron
             onClick={() => onPage("assistant")}
@@ -2737,14 +2908,24 @@ export default function Settings({
           <Row
             icon={<Cloud />}
             label="Синхронизация"
-            value="Сегодня, 19:56"
-            onClick={() => notify("Демоданные сохранены в этом браузере")}
+            value={account ? account.syncLabel : "Сегодня, 19:56"}
+            onClick={() =>
+              account ? account.onSync() : notify("Демоданные сохранены в этом браузере")
+            }
           />
         </div>
-        <button type="button" className="settings-reset" onClick={onReset}>
-          <RotateCcw size={15} />
-          Восстановить демоданные
-        </button>
+        {onReset && (
+          <button type="button" className="settings-reset" onClick={onReset}>
+            <RotateCcw size={15} />
+            Восстановить демоданные
+          </button>
+        )}
+        {onExitDemo && (
+          <button type="button" className="settings-reset" onClick={onExitDemo}>
+            <LogOut size={15} />
+            Выйти из демо
+          </button>
+        )}
       </div>
       {sheet === "currency" && (
         <Choice

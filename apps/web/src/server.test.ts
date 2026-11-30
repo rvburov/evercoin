@@ -1,0 +1,205 @@
+// Перевод изменений экрана в запросы к API и сборка состояния из ответа сервера.
+import { describe, expect, it } from "vitest";
+import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
+import { defaultPreferences, type FinanceState } from "./data";
+import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
+
+const BOOK: ApiBook = { id: "b1", name: "Мой учет", timezone: "Europe/Moscow", role: "owner", rev: 5 };
+const { password: _p, gracePeriod: _g, biometric: _b, ...settings } = defaultPreferences();
+const DEVICE = { password: false, gracePeriod: true, biometric: true };
+
+const item = (id: string, kind: ApiItem["kind"], position: number, extra: Partial<ApiItem> = {}): ApiItem => ({
+  id,
+  kind,
+  name: id,
+  icon: "money",
+  color: kind === "income" ? "s1" : null,
+  currency: kind === "account" ? "RUB" : null,
+  opening: 0,
+  included: true,
+  archived: false,
+  position,
+  budget: 0,
+  rev: 1,
+  deleted: false,
+  ...extra,
+});
+const op = (id: string, extra: Partial<ApiOperation> = {}): ApiOperation => ({
+  id,
+  kind: "expense",
+  sourceId: "card",
+  targetId: "food",
+  amount: 1000,
+  targetAmount: null,
+  date: "2026-11-20",
+  note: "",
+  tagIds: [],
+  origin: "manual",
+  repeatRuleId: null,
+  createdAt: "2026-11-20T10:00:00Z",
+  rev: 2,
+  deleted: false,
+  ...extra,
+});
+const rule: ApiRepeat = {
+  id: "r1",
+  unit: "month",
+  every: 1,
+  days: null,
+  anchor: "2026-11-10",
+  until: null,
+  time: "09:00",
+  startDate: "2026-11-10",
+  nextDate: "2026-12-10",
+  deleted: false,
+};
+const tag: ApiTag = { id: "t1", name: "Отпуск", rev: 3, deleted: false };
+
+function snapshot(): Snapshot {
+  return mergeChanges(emptySnapshot(BOOK, settings as ApiSettings), {
+    book: BOOK,
+    rev: 5,
+    items: [item("salary", "income", 0), item("card", "account", 0), item("food", "expense", 0), item("cafe", "expense", 1)],
+    tags: [tag],
+    operations: [
+      op("rent", { repeatRuleId: "r1", date: "2026-11-10", tagIds: ["t1"] }),
+      // Создана повтором: сам повтор у нее не показывается
+      op("rent-2", { repeatRuleId: "r1", origin: "repeat", date: "2026-12-10" }),
+      op("gone", { deleted: true }),
+    ],
+    repeats: [rule],
+  });
+}
+
+describe("состояние из ответа сервера", () => {
+  it("повтор — у операции, с которой начался; удаленное скрыто; метки — названиями", () => {
+    const state = toState(snapshot(), DEVICE, []);
+    expect(state.entries.map((entry) => entry.id)).toEqual(["rent-2", "rent"]);
+    const rent = state.entries.find((entry) => entry.id === "rent")!;
+    expect(rent.repeat).toEqual({ every: 1, unit: "month", until: "", anchor: "2026-11-10" });
+    expect(rent.tags).toEqual(["Отпуск"]);
+    expect(state.entries.find((entry) => entry.id === "rent-2")!.repeat).toBeNull();
+    expect(state.preferences).toMatchObject({ repeatTime: "09:00", biometric: true });
+  });
+
+  it("догрузка: новые версии строк заменяют старые, номер изменения растет", () => {
+    const next = mergeChanges(snapshot(), {
+      book: { ...BOOK, rev: 9 },
+      rev: 9,
+      items: [item("cafe", "expense", 1, { deleted: true })],
+      tags: [],
+      operations: [op("rent", { amount: 2000, repeatRuleId: "r1", date: "2026-11-10" })],
+      repeats: [{ ...rule, deleted: true }],
+    });
+    expect(next.rev).toBe(9);
+    const state = toState(next, DEVICE, []);
+    expect(state.items.map((entry) => entry.id)).not.toContain("cafe");
+    expect(state.entries.find((entry) => entry.id === "rent")).toMatchObject({ amount: 2000, repeat: null });
+  });
+});
+
+describe("изменения экрана — запросы к API", () => {
+  const base = () => toState(snapshot(), DEVICE, []);
+  const ids = (() => {
+    let n = 0;
+    return () => `new-${++n}`;
+  })();
+
+  it("новая операция с новой меткой: сначала метка, затем операция с ее id", () => {
+    const prev = base();
+    const next: FinanceState = {
+      ...prev,
+      entries: [
+        {
+          id: "op-new",
+          sourceId: "card",
+          targetId: "cafe",
+          amount: 45000,
+          date: "2026-11-21",
+          note: "Обед",
+          tags: ["Работа", "отпуск"],
+          repeat: { every: 1, unit: "week", until: "", days: [1, 5] },
+          origin: "assistant",
+        },
+        ...prev.entries,
+      ],
+    };
+    const steps = planChanges(snapshot(), prev, next, ids);
+    expect(steps).toEqual([
+      { method: "POST", path: "/books/b1/tags", body: { id: "new-1", name: "Работа" } },
+      {
+        method: "POST",
+        path: "/books/b1/operations",
+        body: {
+          id: "op-new",
+          sourceId: "card",
+          targetId: "cafe",
+          amount: 45000,
+          date: "2026-11-21",
+          note: "Обед",
+          tagIds: ["new-1", "t1"],
+          origin: "assistant",
+          repeat: { unit: "week", every: 1, days: [1, 5], until: null },
+        },
+      },
+    ]);
+  });
+
+  it("правка суммы и удаление повтора — один PATCH; удаление операции — DELETE", () => {
+    const prev = base();
+    const next: FinanceState = {
+      ...prev,
+      entries: prev.entries
+        .filter((entry) => entry.id !== "rent-2")
+        .map((entry) => (entry.id === "rent" ? { ...entry, amount: 5000, repeat: null } : entry)),
+    };
+    expect(planChanges(snapshot(), prev, next)).toEqual([
+      { method: "DELETE", path: "/books/b1/operations/rent-2" },
+      { method: "PATCH", path: "/books/b1/operations/rent", body: { amount: 5000, repeat: null } },
+    ]);
+  });
+
+  it("строки: новая — в конец своего вида, план — на текущий месяц, удаление — после операций", () => {
+    const prev = base();
+    const next: FinanceState = {
+      ...prev,
+      items: [
+        ...prev.items.map((entry) =>
+          entry.id === "food"
+            ? { ...entry, budget: 3_000_000, name: "Продукты" }
+            : entry.id === "cafe"
+              ? { ...entry, archived: true, included: false }
+              : entry,
+        ),
+        { id: "gym", kind: "expense", name: "Спорт", icon: "dumbbell", budget: 0, opening: 0, included: true, goal: false, color: "s2" },
+      ],
+      entries: prev.entries.filter((entry) => entry.id !== "rent-2"),
+    };
+    const steps = planChanges(snapshot(), prev, next);
+    expect(steps.map((step) => `${step.method} ${step.path}`)).toEqual([
+      "PATCH /books/b1/items/food",
+      expect.stringMatching(/^PUT \/books\/b1\/items\/food\/budgets\/\d{4}-\d{2}$/),
+      "POST /books/b1/items",
+      "DELETE /books/b1/operations/rent-2",
+      "DELETE /books/b1/items/cafe",
+    ]);
+    expect(steps[0].body).toEqual({ name: "Продукты" });
+    expect(steps[2].body).toMatchObject({ id: "gym", position: 2, budget: 0, color: "s2" });
+  });
+
+  it("настройки: на сервер — только общие, код-пароль остается на устройстве", () => {
+    const prev = base();
+    const next: FinanceState = {
+      ...prev,
+      preferences: { ...prev.preferences, center: "add", password: true, alerts: { ...prev.preferences.alerts, day: true } },
+    };
+    expect(planChanges(snapshot(), prev, next)).toEqual([
+      { method: "PATCH", path: "/me/settings", body: { center: "add", alerts: next.preferences.alerts } },
+    ]);
+  });
+
+  it("без изменений учета — ни одного запроса (например, только переписка)", () => {
+    const prev = base();
+    expect(planChanges(snapshot(), prev, { ...prev, chat: [] })).toEqual([]);
+  });
+});

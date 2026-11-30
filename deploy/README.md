@@ -17,7 +17,8 @@ api ─ сеть egress ─▶ интернет (только проверка �
 | `api.Dockerfile` | Сборка `apps/api`: в образе только `dist`, миграции и нужные пакеты |
 | `Caddyfile` | Caddy сайта: статика, `/api/*` — серверу api, заголовки безопасности, CSP |
 | `compose.yml` | Пробный запуск в `~/dev` на `127.0.0.1:8090`, база во временной памяти |
-| `compose.prod.yml` | Сервер: `postgres`, `api`, `worker`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
+| `compose.prod.yml` | Сервер: `postgres`, `api`, `worker`, `backup`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
+| `backup.sh` | Сервис `backup`: копия базы раз в сутки в `deploy/backups/daily`, 14 дней |
 | `smoke.mjs` | Сквозная проверка стенда в CI: вход с кодом из приложения, приглашение, учет, операция от worker |
 | `.env.example` | Образец `deploy/.env` на сервере |
 | `server-setup.sh` | Подготовка сервера, один раз через sudo |
@@ -101,16 +102,19 @@ sudo -iu deploy bash /opt/evercoin/deploy/deploy.sh --ref <хеш коммита
 
 Миграции только добавляют таблицы и поля, поэтому прежний код работает с новой
 схемой, и откат схему не трогает. Перед каждой миграцией `deploy.sh` кладет копию
-базы в `/opt/evercoin/deploy/backups` (10 последних). Вернуть базу из копии —
-только с решения хозяина, сайт на это время недоступен:
+базы в `/opt/evercoin/deploy/backups` (10 последних). Кроме того, сервис `backup`
+раз в сутки кладет копию в `/opt/evercoin/deploy/backups/daily` и хранит 14 дней.
+Обе копии на этом же сервере: от ошибок и неудачной выкладки спасают, от потери
+сервера — нет (копия вне сервера — `docs/ROADMAP.md`, «Нужно решить», п. 9).
+Вернуть базу из копии — только с решения хозяина, сайт на это время недоступен:
 
 ```bash
 cd /opt/evercoin/deploy
-sudo -u deploy ls -l backups
-sudo -u deploy docker compose stop api web
+sudo -u deploy ls -l backups backups/daily
+sudo -u deploy docker compose stop api worker web
 sudo -u deploy sh -c 'docker compose exec -T postgres pg_restore --username=evercoin \
   --dbname=evercoin --clean --if-exists < backups/<файл>.dump'
-sudo -u deploy docker compose start api web
+sudo -u deploy docker compose start api worker web
 ```
 
 ## Если сайт не открывается
@@ -119,6 +123,7 @@ sudo -u deploy docker compose start api web
 |---|---|
 | Контейнеры | `cd /opt/evercoin/deploy && sudo -u deploy docker compose ps` и `logs --tail=100 web api worker postgres` |
 | Повторы не создаются | `docker logs --tail=50 evercoin-worker-1` |
+| Нет свежей копии базы | `docker logs --tail=20 evercoin-backup-1`, `sudo -u deploy ls -l /opt/evercoin/deploy/backups/daily` |
 | API и база | `curl -s https://evercoin.duckdns.org/api/health` — `"db":"fail"` значит нет связи с базой |
 | Файл сайта | `cat /opt/edge/sites/evercoin.caddy` |
 | Сертификат, общий вход | `cd /opt/edge && sudo -u deploy docker compose logs --tail=100 caddy` |

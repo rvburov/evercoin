@@ -342,6 +342,10 @@ main() {
 
   ensure_secrets
   remember_images
+  # Ежедневные копии базы (сервис backup) — в папку deploy, от имени deploy
+  (umask 077 && mkdir -p backups/daily)
+  EVERCOIN_BACKUP_UID="$(id -u)" EVERCOIN_BACKUP_GID="$(id -g)"
+  export EVERCOIN_BACKUP_UID EVERCOIN_BACKUP_GID
 
   log "сборка образов"
   local build_args=()

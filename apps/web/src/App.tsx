@@ -4,7 +4,7 @@ import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
 import Stats from "./Stats";
-import Settings, { initialTeam, type Page, type Team } from "./Settings";
+import Settings, { initialTeam, personOf, type Account, type Page, type Team } from "./Settings";
 import Assistant from "./Assistant";
 import ItemEditor from "./ItemEditor";
 import OperationComposer, { type Intent } from "./OperationComposer";
@@ -15,8 +15,10 @@ import {
   defaultColor,
   defaultDraft,
   loadState,
+  localDate,
   newId,
   saveState,
+  setToday,
   type Entry,
   type FinanceItem,
   type FinanceState,
@@ -27,6 +29,8 @@ import {
 } from "./data";
 import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
+import { auth } from "./api";
+import type { ServerStore } from "./server";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
 // ?demo=member — настройки помощника глазами участника; setup — первый
@@ -42,8 +46,24 @@ const ADD_KINDS: { id: Intent; name: string; hint: string; icon: ReactNode }[] =
 ];
 
 type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help";
-export default function App() {
-  const [state, setState] = useState<FinanceState>(loadState);
+const clockOf = (date: Date) =>
+  `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+
+// store — учет на сервере; без него — демо на данных этого браузера.
+export default function App({
+  store,
+  onSignedOut,
+  onExitDemo,
+}: {
+  store?: ServerStore;
+  onSignedOut?: (notice?: string) => void;
+  onExitDemo?: () => void;
+}) {
+  const [state, setState] = useState<FinanceState>(() => (store ? store.state() : loadState()));
+  const [lastSync, setLastSync] = useState(() => store?.lastSync ?? new Date());
+  const [exportSheet, setExportSheet] = useState(false);
+  const signedOut = useRef(onSignedOut);
+  signedOut.current = onSignedOut;
   // Последнее состояние для ответа помощника, который приходит позже.
   const stateRef = useRef(state);
   const [screen, setScreen] = useState<Screen>(
@@ -95,6 +115,32 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = "light";
   }, []);
+  // Сервер: изменения с других устройств и операции по повторам — раз в минуту
+  // и при возврате на вкладку; ошибки записи — сообщением.
+  useEffect(() => {
+    if (!store) return;
+    const stop = store.listen({
+      onState: (next) => {
+        stateRef.current = next;
+        setState(next);
+        setLastSync(store.lastSync);
+      },
+      onError: notify,
+      onSignedOut: () => signedOut.current?.("Сессия закончилась, войдите снова"),
+    });
+    const timer = window.setInterval(() => void store.sync(), 60_000);
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      setToday(localDate());
+      void store.sync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stop();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [store, notify]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -115,9 +161,11 @@ export default function App() {
   }, [addSheet, pendingDelete, resetConfirm, operation, editor]);
 
   function updateState(next: FinanceState) {
+    const prev = stateRef.current;
     stateRef.current = next;
     setState(next);
-    if (!saveState(next))
+    if (store) store.commit(prev, next);
+    else if (!saveState(next))
       notify("Изменения сохранены до закрытия этой вкладки");
   }
   function updateWith(change: (current: FinanceState) => FinanceState) {
@@ -313,18 +361,53 @@ export default function App() {
     setEditor(null);
     notify("Удалено с главного экрана");
   }
+  function download(href: string, name: string) {
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    anchor.download = name;
+    anchor.click();
+  }
   function exportEntries() {
+    if (store) {
+      setExportSheet(true);
+      return;
+    }
     const blob = new Blob([JSON.stringify(state, null, 2)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "evercoin-finances.json";
-    anchor.click();
+    download(url, "evercoin-finances.json");
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("Данные экспортированы");
   }
+
+  const account: Account | undefined = store && {
+    person: personOf(store.user),
+    totp: store.user.totpEnabled,
+    syncLabel: `Сегодня, ${clockOf(lastSync)}`,
+    onSync: () => {
+      void store.sync().then((ok) => {
+        if (!ok) return;
+        setLastSync(store.lastSync);
+        notify("Данные обновлены");
+      });
+    },
+    onLogout: () => {
+      void auth
+        .logout()
+        .catch(() => undefined)
+        .then(() => {
+          // Переписка с помощником пока в браузере: на чужом устройстве не оставляем
+          try {
+            localStorage.removeItem(`evercoin-chat-${store.user.id}`);
+          } catch {
+            // Нечего удалять
+          }
+          onSignedOut?.();
+        });
+    },
+    changePassword: (current, next) => auth.changePassword(current, next),
+  };
 
   const activeScreen = operation ? (
     <OperationComposer
@@ -413,10 +496,14 @@ export default function App() {
             setEditing(true);
             navigate("home");
           }}
-          onTemplate={(template) => updateState(applyTemplate(state, template))}
+          onTemplate={(template) =>
+            store ? store.applyTemplate(template.id) : updateState(applyTemplate(state, template))
+          }
           onHelp={() => navigate("help")}
           onExport={exportEntries}
-          onReset={() => setResetConfirm(true)}
+          onReset={store ? undefined : () => setResetConfirm(true)}
+          onExitDemo={onExitDemo}
+          account={account}
           onEditRepeat={(entry) => editEntry(entry.id)}
           notify={notify}
         />
@@ -478,9 +565,9 @@ export default function App() {
               на кафе?».
             </p>
             <p>
-              В макете ИИ не подключен: фразы разбираются простыми правилами,
-              ключи, участники и расход в настройках — демоданные. Если
-              браузер не распознает речь, отправляется пример фразы.
+              {store
+                ? "ИИ пока не подключен: помощник разбирает фразы простыми правилами — сумма, расход или доход, счет. Переписка хранится в этом браузере. Если браузер не распознает речь, отправляется пример фразы."
+                : "В демо ИИ не подключен: фразы разбираются простыми правилами, ключи, участники и расход в настройках — демоданные. Если браузер не распознает речь, отправляется пример фразы."}
             </p>
             <p>
               Вместо помощника в центре меню можно поставить кнопку
@@ -580,6 +667,31 @@ export default function App() {
             }}
           >
             Сбросить
+          </button>
+        </ActionSheet>
+      )}
+      {exportSheet && store && (
+        <ActionSheet title="Экспорт" onClose={() => setExportSheet(false)}>
+          <p className="sheet-description">
+            Все операции книги. Файл сохранится в загрузки.
+          </p>
+          <button
+            className="sheet-option"
+            onClick={() => {
+              download(store.exportUrl("csv"), "evercoin.csv");
+              setExportSheet(false);
+            }}
+          >
+            Таблица для Excel (CSV)
+          </button>
+          <button
+            className="sheet-option"
+            onClick={() => {
+              download(store.exportUrl("json"), "evercoin.json");
+              setExportSheet(false);
+            }}
+          >
+            Все данные (JSON)
           </button>
         </ActionSheet>
       )}

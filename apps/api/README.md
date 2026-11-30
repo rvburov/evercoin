@@ -38,6 +38,7 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `POST /api/v1/auth/totp` | администратор | 6 цифр при каждом входе, один код — один раз |
 | `POST /api/v1/auth/register` | все | код `EVC-XXXX-XXXX`, логин из приглашения, пароль |
 | `POST /api/v1/auth/reset` | все | логин, код `RST-XXXX-XXXX`, новый пароль; сессии завершаются |
+| `GET /api/v1/auth/session` | все | кто вошел; без входа — `user: null` и 200, приложение решает, показать ли вход |
 | `POST /api/v1/auth/logout` | все | сессия завершается |
 | `GET /api/v1/me`, `POST /api/v1/me/password` | вошедший | кто вошел; смена пароля, другие сессии завершаются |
 | `GET /api/v1/admin/people` | администратор | участники и действующие приглашения |

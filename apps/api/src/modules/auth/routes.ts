@@ -4,7 +4,7 @@ import { sha256 } from "../../lib/crypto.js";
 import { audit } from "../audit.js";
 import { Login, Password, SignedIn, UserOut, errors } from "../schemas.js";
 import { COOKIE, clearSessionCookie, clientOf, setSessionCookie } from "../session.js";
-import { publicUser, revokeSessionByHash } from "../users.js";
+import { publicUser, revokeSessionByHash, sessionUser } from "../users.js";
 import { confirmTotp, enableTotp, login, register, resetPassword, startTotpSetup } from "./service.js";
 
 const LoginToken = z.string().min(1).max(1000);
@@ -116,6 +116,22 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       await resetPassword(ctx, req.body, clientOf(req));
       return reply.code(204).send(null);
+    },
+  );
+
+  app.get(
+    "/session",
+    {
+      schema: {
+        summary: "Кто вошел. Без входа — user: null и 200: приложение решает, показать ли экран входа",
+        tags: ["auth"],
+        response: { 200: z.object({ user: UserOut.nullable() }) },
+      },
+    },
+    async (req) => {
+      const token = req.cookies[COOKIE];
+      const found = token ? await sessionUser(ctx.db, token) : null;
+      return { user: found ? publicUser(found.user) : null };
     },
   );
 

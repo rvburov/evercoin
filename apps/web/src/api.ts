@@ -1,0 +1,189 @@
+// Запросы к серверу /api/v1: сессия в httpOnly-cookie, ответы и ошибки в JSON.
+// Типы повторяют shared/openapi.json.
+
+export interface ApiUser {
+  id: number;
+  login: string;
+  name: string;
+  role: "admin" | "member";
+  status: "active" | "blocked";
+  totpEnabled: boolean;
+  createdAt: string;
+}
+export interface ApiInvite {
+  id: number;
+  login: string;
+  name: string;
+  createdAt: string;
+  expiresAt: string;
+}
+export interface ApiBook {
+  id: string;
+  name: string;
+  timezone: string;
+  role: "owner" | "editor";
+  rev: number;
+}
+export interface ApiItem {
+  id: string;
+  kind: "income" | "account" | "expense";
+  name: string;
+  icon: string;
+  color: string | null;
+  currency: string | null;
+  opening: number;
+  included: boolean;
+  archived: boolean;
+  position: number;
+  budget: number;
+  rev: number;
+  deleted: boolean;
+}
+export interface ApiTag {
+  id: string;
+  name: string;
+  rev: number;
+  deleted: boolean;
+}
+export interface ApiRepeatIn {
+  unit: "day" | "week" | "month" | "year";
+  every: number;
+  days?: number[];
+  anchor?: string;
+  until?: string | null;
+  time?: string;
+}
+export interface ApiRepeat {
+  id: string;
+  unit: ApiRepeatIn["unit"];
+  every: number;
+  days: number[] | null;
+  anchor: string | null;
+  until: string | null;
+  time: string;
+  startDate: string;
+  nextDate: string | null;
+  deleted: boolean;
+}
+export interface ApiOperation {
+  id: string;
+  kind: "income" | "expense" | "transfer";
+  sourceId: string;
+  targetId: string;
+  amount: number;
+  targetAmount: number | null;
+  date: string;
+  note: string;
+  tagIds: string[];
+  origin: "manual" | "assistant" | "repeat";
+  repeatRuleId: string | null;
+  createdAt: string;
+  rev: number;
+  deleted: boolean;
+}
+export interface ApiChanges {
+  book: ApiBook;
+  rev: number;
+  items: ApiItem[];
+  tags: ApiTag[];
+  operations: ApiOperation[];
+  repeats: ApiRepeat[];
+}
+export interface ApiSettings {
+  center: "assistant" | "add";
+  aiProvider: string;
+  currency: "RUB" | "USD" | "GBP" | "CNY";
+  language: "ru" | "en";
+  period: "week" | "month" | "year";
+  startDate: string;
+  repeatTime: string;
+  colorOverspend: boolean;
+  sounds: boolean;
+  alerts: Record<"all" | "repeat" | "over" | "day" | "week" | "month" | "remind", boolean>;
+}
+export type LoginResult =
+  | { status: "ok"; user: ApiUser }
+  | { status: "totp_required" | "totp_setup_required"; loginToken: string };
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// Сеть или сервер недоступны — та же ошибка, что и ответ сервера, с понятным текстом.
+const OFFLINE = "Нет связи с сервером. Проверьте интернет и повторите";
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "network", OFFLINE);
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // Не JSON: прокси или сервер еще не запущен
+  }
+  if (!res.ok) {
+    const error = (data || {}) as { error?: string; message?: string };
+    throw new ApiError(
+      res.status,
+      error.error || "http",
+      error.message || (res.status >= 500 || !data ? OFFLINE : `Ошибка ${res.status}`),
+    );
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>("GET", path),
+  post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
+  patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
+  put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+  delete: (path: string) => request<void>("DELETE", path),
+};
+
+export const auth = {
+  session: () => api.get<{ user: ApiUser | null }>("/auth/session"),
+  login: (login: string, password: string) =>
+    api.post<LoginResult>("/auth/login", { login, password }),
+  totp: (loginToken: string, code: string) =>
+    api.post<{ status: "ok"; user: ApiUser }>("/auth/totp", { loginToken, code }),
+  totpSetup: (loginToken: string) =>
+    api.post<{ secret: string; uri: string; qrSvg: string }>("/auth/totp/setup", { loginToken }),
+  totpEnable: (loginToken: string, code: string) =>
+    api.post<{ status: "ok"; user: ApiUser }>("/auth/totp/enable", { loginToken, code }),
+  register: (code: string, login: string, password: string) =>
+    api.post<{ status: "ok"; user: ApiUser }>("/auth/register", { code, login, password }),
+  reset: (login: string, code: string, password: string) =>
+    api.post<void>("/auth/reset", { login, code, password }),
+  logout: () => api.post<void>("/auth/logout"),
+  changePassword: (currentPassword: string, password: string) =>
+    api.post<void>("/me/password", { currentPassword, password }),
+};
+
+export const admin = {
+  people: () => api.get<{ members: ApiUser[]; invites: ApiInvite[] }>("/admin/people"),
+  invite: (name: string, login: string) =>
+    api.post<{ invite: ApiInvite; code: string }>("/admin/invites", { name, login }),
+  renew: (id: number) => api.post<{ invite: ApiInvite; code: string }>(`/admin/invites/${id}/renew`),
+  revoke: (id: number) => api.delete(`/admin/invites/${id}`),
+  resetCode: (id: number) =>
+    api.post<{ code: string; expiresAt: string; user: ApiUser }>(`/admin/users/${id}/reset-code`),
+  block: (id: number, blocked: boolean) =>
+    api.post<ApiUser>(`/admin/users/${id}/${blocked ? "block" : "unblock"}`),
+};

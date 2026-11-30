@@ -1,6 +1,6 @@
 // Синхронизация: все, что изменилось в книге после номера since, включая удаленное.
 // Читается одним снимком базы: номер книги и строки согласованы.
-import { and, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import { books, items, operations, repeatRules, tags } from "../../db/schema.js";
 import { publicBook, type BookAccess } from "./books.js";
@@ -13,7 +13,12 @@ export async function changes(ctx: Ctx, book: BookAccess, since: number) {
   return ctx.db.transaction(
     async (tx) => {
       const [fresh] = await tx.select().from(books).where(eq(books.id, book.id)).limit(1);
-      const changedItems = await tx.select().from(items).where(and(eq(items.bookId, book.id), gt(items.rev, since)));
+      // Порядок плиток — по позиции, при равной — по дате создания
+      const changedItems = await tx
+        .select()
+        .from(items)
+        .where(and(eq(items.bookId, book.id), gt(items.rev, since)))
+        .orderBy(asc(items.position), asc(items.createdAt));
       const history = await budgetsFor(tx, changedItems.map((item) => item.id));
       const changedTags = await tx.select().from(tags).where(and(eq(tags.bookId, book.id), gt(tags.rev, since)));
       const changedOps = await tx
