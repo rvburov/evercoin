@@ -1,0 +1,41 @@
+# Рабочий стек на сервере (/opt/evercoin). Наружу портов нет: домен и TLS держит общий вход
+# edge (/opt/edge). Он передает запросы домена EVERCOIN_DOMAIN контейнеру web по сети
+# caddy-ingress под именем evercoin. Команды — из папки deploy от пользователя deploy:
+# deploy/.env задает COMPOSE_FILE=compose.prod.yml и COMPOSE_PROJECT_NAME=evercoin.
+# Сервер API, PostgreSQL и бэкапы добавятся на этапе 1 (docs/ROADMAP.md).
+name: evercoin
+
+services:
+  web:
+    image: evercoin-web:latest
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+      args:
+        EVERCOIN_VERSION: ${EVERCOIN_VERSION:-dev}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/data, /config, /tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Подсеть общего входа: только от нее берется IP посетителя
+      EVERCOIN_TRUSTED_PROXIES: ${EVERCOIN_INGRESS_SUBNET:-10.204.0.0/24}
+    networks:
+      ingress:
+        # Имя, по которому edge находит сайт (файл /opt/edge/sites/evercoin.caddy)
+        aliases: [evercoin]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/api/health]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "3"}
+
+networks:
+  # Общая сеть сайтов; создает edge (~/dev/edge/edge.sh install)
+  ingress:
+    name: caddy-ingress
+    external: true

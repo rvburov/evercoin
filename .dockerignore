@@ -1,0 +1,13 @@
+.git
+.github
+.turbo
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/dist
+**/dist-mockup
+**/test-results
+**/playwright-report
+mockup
+docs

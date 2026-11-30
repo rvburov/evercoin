@@ -1,24 +1,18 @@
 {
-  "name": "evercoin-design",
-  "version": "0.1.0",
+  "name": "evercoin",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 3000 --strictPort",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 3000 --strictPort"
-  },
-  "dependencies": {
-    "lucide-react": "^0.468.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "dev": "turbo run dev --filter=@evercoin/web",
+    "typecheck": "turbo run typecheck",
+    "build": "turbo run build",
+    "build:mockup": "turbo run build:mockup --filter=@evercoin/web",
+    "test:e2e": "turbo run test:e2e"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^5.0.0",
-    "typescript": "~5.9.3",
-    "vite": "^7.0.0",
-    "vite-plugin-singlefile": "^2.3.0"
-  }
+    "turbo": "^2.5.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.34.9+sha512.f49b5a8ea0fdedb44bb3c0c1d6575092a53c2950d95b7ad15df11f17974877a2de3a01c07e934e9b28ce716e51c09a94962c7306d09be2e1e4b18a8c8762fd32"
 }

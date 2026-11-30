@@ -14,6 +14,8 @@
   Согласован 29.11.2026, коммит `7665efd`.
   Вид — `mockup/evercoin-mockup.png`, кликабельный макет — `mockup/index.html`.
 - [x] Описана архитектура — `docs/ARCHITECTURE.md`, 29.11.2026.
+- [x] Макет работает как сайт https://evercoin.duckdns.org и обновляется
+  через GitHub Actions после push в `master`, 30.11.2026 (`deploy/README.md`).
 
 ## Принятые решения
 
@@ -44,7 +46,7 @@
 7. **Минимальные версии.** Предложение: iOS 17 и новее, Android 8.0
    (API 26) и новее.
 8. **Аккаунты и адреса:**
-   - домен для сервиса;
+   - домен для сервиса — `evercoin.duckdns.org`, решено 30.11.2026;
    - Apple Developer;
    - Google Play;
    - при необходимости RuStore.
@@ -56,8 +58,9 @@
 
 ## Этап 0. Подготовка репозитория
 
-- [ ] Монорепо pnpm + Turborepo: нынешний `src` → `apps/web`, вид
-  и поведение без изменений.
+- [x] Монорепо pnpm + Turborepo: нынешний `src` → `apps/web`, вид
+  и поведение без изменений. 30.11.2026, сборка макета совпадает
+  с `mockup/index.html` байт в байт.
 - [ ] Расчеты в `packages/domain` с тестами:
   - деньги;
   - периоды;
@@ -69,8 +72,10 @@
 - [ ] Токены дизайна в `shared/design-tokens/tokens.json`, генерация CSS.
 - [ ] Тексты в `shared/strings/` (ru, en), веб на i18next.
 - [ ] Шрифты внутри приложения через @fontsource вместо Google Fonts.
-- [ ] CI в GitHub Actions: типы, тесты, сборка, клики по экранам
-  на 4 ширинах.
+- [x] CI в GitHub Actions: типы, сборка, экраны на 4 ширинах (Playwright),
+  образ сайта и Caddy, поиск секретов. 30.11.2026.
+- [ ] Тесты расчетов (Vitest) — вместе с `packages/domain`.
+- [ ] Сценарии Playwright: перенос дохода и расхода, отмена, повтор, помощник.
 
 ## Этап 1. Сервер
 
@@ -89,10 +94,11 @@
   - сброс лимитов ИИ.
 - [ ] `shared/openapi.json` из схем, CI сверяет его с кодом.
 - [ ] Тесты API на настоящей PostgreSQL.
-- [ ] Выкладка в `/opt/evercoin`:
-  - Docker Compose, Caddy, `deploy.sh`;
-  - GitHub Actions;
-  - зашифрованные бэкапы.
+- [x] Выкладка в `/opt/evercoin` за общим входом edge: Docker Compose, Caddy,
+  `deploy.sh`, GitHub Actions. 30.11.2026, пока только сайт.
+- [ ] Добавить в выкладку api, worker, PostgreSQL, миграции и копию базы
+  перед ними.
+- [ ] Зашифрованные бэкапы (после решения «Нужно решить», п. 9).
 
 ## Этап 2. Веб на сервере
 

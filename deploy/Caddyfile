@@ -1,0 +1,52 @@
+# Caddy сайта: статика apps/web и заголовки безопасности. Слушает только HTTP :8080.
+# На сервере домен и TLS держит общий вход edge (/opt/edge): он передает запросы сюда по
+# сети caddy-ingress и ставит X-Forwarded-For с IP посетителя. Локально (deploy/compose.yml)
+# это сам стенд на 127.0.0.1:8090.
+{
+	admin off
+	auto_https off
+	servers {
+		# IP посетителя из X-Forwarded-For — только от адресов общего входа
+		# (EVERCOIN_TRUSTED_PROXIES, на сервере — подсеть caddy-ingress)
+		trusted_proxies static {$EVERCOIN_TRUSTED_PROXIES:127.0.0.1/32}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:8080 {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		# Микрофон нужен помощнику для голосового ввода
+		Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+		# Шрифты пока с Google Fonts (переход на @fontsource — docs/ROADMAP.md, этап 0)
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		X-Frame-Options DENY
+		-Server
+		defer
+	}
+
+	# Пока сервера API нет, здоровье сайта отвечает версией образа
+	handle /api/health {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"status":"ok","version":"{$EVERCOIN_VERSION}"}` 200
+	}
+
+	# Файлы сборки Vite с хешем в имени не меняются: кэш на год
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Приложение на одной странице: неизвестный путь отдает index.html
+	handle {
+		root * /srv
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}

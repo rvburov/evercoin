@@ -94,7 +94,7 @@
 10. **ИИ — только через сервер.** Подробности — в разделе
     «Помощник и ИИ».
 11. **Инфраструктура — как в AI Capper и Private Gateway.**
-    - Docker Compose, Caddy, выкладка через пользователя `deploy`
+    - Docker Compose, Caddy за общим входом edge, выкладка через пользователя `deploy`
       и GitHub Actions, бэкапы.
     - В вебе — те же библиотеки, что в двух других проектах.
 
@@ -369,12 +369,16 @@ apps/api/src/
 
 ## Выкладка сервера
 
-- Продакшн — `/opt/evercoin` по схеме двух других проектов:
-  - Docker Compose: `api`, `worker`, `postgres`, `backup`;
-  - Caddy;
-  - выкладка через GitHub Actions и пользователя `deploy`.
+- Продакшн — `/opt/evercoin`, домен https://evercoin.duckdns.org:
+  - Docker Compose: сейчас `web` (Caddy со статикой), на этапе 1 добавятся
+    `api`, `worker`, `postgres`, `backup`;
+  - порты 80 и 443 и сертификаты держит общий вход сервера edge (`/opt/edge`,
+    код в `~/dev/edge`). Сайт в его сети `caddy-ingress` под именем `evercoin`,
+    `deploy.sh` пишет файл `/opt/edge/sites/evercoin.caddy`;
+  - выкладка через GitHub Actions и пользователя `deploy`, как у AI Capper
+    и Private Gateway. Подробно — `deploy/README.md`.
 - Разработка — в `~/dev/Evercoin`:
-  - свое имя проекта Compose;
+  - свое имя проекта Compose (`evercoin-dev`);
   - порты только на `127.0.0.1`;
   - свой `.env`, никогда не база продакшна.
 - Ресурсы: продакшн сейчас занимает около 0,9 ГБ из 9,2 ГБ памяти,

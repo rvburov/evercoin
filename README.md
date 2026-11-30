@@ -5,7 +5,7 @@
 Стек React + TypeScript + Vite взят из
 [AI Capper](https://github.com/rvburov/ai_agent_capper), правила разработки
 адаптированы из его `CLAUDE.md` в `AGENTS.md`. Цвета и шрифты (Golos Text,
-Geologica) — из дизайн-системы AI Capper, токены в начале `src/style.css`.
+Geologica) — из дизайн-системы AI Capper, токены в начале `apps/web/src/style.css`.
 Шрифты загружаются с Google Fonts, без интернета макет показывается
 системным шрифтом.
 
@@ -19,28 +19,23 @@ Geologica) — из дизайн-системы AI Capper, токены в на�
 
 ## Запуск
 
-Требуется Node.js 22.12+ или 24 LTS.
+Сайт: https://evercoin.duckdns.org. Обновляется сам после push в `master`
+(GitHub Actions «Проверки» → «Деплой»), подробно — `deploy/README.md`.
+
+Разработка: Node.js 24 и pnpm (`corepack enable`).
 
 ```bash
-npm ci
-npm run dev
+pnpm install
+pnpm dev          # http://localhost:3000
+pnpm typecheck
+pnpm build        # сайт: apps/web/dist
+pnpm test:e2e     # экраны на 360, 375, 390 и 430 px
+pnpm build:mockup # автономный макет: apps/web/dist-mockup/index.html
 ```
 
-Сервер запускается на порту 3000. Проверка TypeScript и сборка выполняются
-одной командой.
-
-```bash
-npm run build
-```
-
-Автономный макет — `dist/index.html`. После сборки его можно открыть
-в браузере. CSS и JavaScript встроены в HTML через `vite-plugin-singlefile`.
-Исходники доступны в `index.html`, `src/*.tsx`, `src/*.css` и `src/data.ts`.
-
-
-Готовый HTML для просмотра сохранен в `mockup/index.html`. Это копия
-согласуемой сборки из `dist/index.html`. После изменения исходников выполните
-`npm run build` и обновите эту копию.
+Готовый HTML для просмотра без сервера — `mockup/index.html`, копия
+`apps/web/dist-mockup/index.html`. После изменения экранов выполните
+`pnpm build:mockup` и обновите копию: CI сверяет их.
 
 ## Сценарии
 
@@ -74,6 +69,9 @@ npm run build
 и HTTPS или localhost. Для просмотра сценария доступен демопример.
 
 ## Основные файлы
+
+Внутри `apps/web/`.
+
 
 - `src/App.tsx` — навигация и состояние.
 - `src/Home.tsx` — главный экран и страницы плиток.

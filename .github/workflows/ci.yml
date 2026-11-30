@@ -1,0 +1,94 @@
+name: Проверки
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Веб — типы, сборка, экраны
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: corepack enable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: mockup/index.html совпадает со сборкой макета
+        run: |
+          pnpm build:mockup
+          cmp apps/web/dist-mockup/index.html mockup/index.html \
+            || { echo "Обновите mockup/index.html: pnpm build:mockup, затем скопируйте apps/web/dist-mockup/index.html" >&2; exit 1; }
+      - run: pnpm --filter @evercoin/web exec playwright install --with-deps chromium
+      - name: Экраны на 360, 375, 390 и 430 px
+        run: pnpm test:e2e
+      - name: Отчет Playwright
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
+  container:
+    name: Образ сайта и Caddy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Синтаксис и shellcheck скриптов сервера
+        run: |
+          bash -n deploy/*.sh
+          shellcheck deploy/*.sh
+      - name: Стенд на 127.0.0.1:8090
+        run: docker compose -f deploy/compose.yml up -d --build --wait
+      - name: Здоровье, заголовки, адреса приложения
+        run: |
+          curl -fsS http://127.0.0.1:8090/api/health | grep -q '"status":"ok"'
+          curl -fsSI http://127.0.0.1:8090/ | grep -qi '^content-security-policy:'
+          curl -fsS -o /dev/null http://127.0.0.1:8090/feed
+      - run: corepack enable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @evercoin/web exec playwright install --with-deps chromium
+      - name: Экраны через Caddy сайта (CSP и заголовки как на сервере)
+        run: pnpm --filter @evercoin/web test:e2e
+        env:
+          EVERCOIN_E2E_URL: http://127.0.0.1:8090
+      - name: Логи стенда
+        if: failure()
+        run: docker compose -f deploy/compose.yml logs --no-color --tail=100
+      - name: Остановить стенд
+        if: always()
+        run: docker compose -f deploy/compose.yml down
+
+  secrets:
+    name: Секреты в репозитории
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Закрепленный gitleaks с проверкой архива
+        run: |
+          tool_dir="$(mktemp -d)"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$tool_dir/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt -o "$tool_dir/checksums.txt"
+          (cd "$tool_dir" && awk '$2 == "gitleaks_8.30.1_linux_x64.tar.gz"' checksums.txt > selected.sha256 && test -s selected.sha256 && sha256sum -c selected.sha256 && tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks)
+          "$tool_dir/gitleaks" dir . --redact --no-banner

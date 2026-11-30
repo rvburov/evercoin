@@ -1,4 +1,10 @@
 node_modules/
 dist/
+dist-mockup/
+.turbo/
+playwright-report/
+test-results/
+deploy/.env
 .DS_Store
 *.log
+.pnpm-store/

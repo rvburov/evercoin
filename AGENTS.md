@@ -17,7 +17,7 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 не попадают.
 
 Согласованный вид всех экранов — `mockup/evercoin-mockup.png`, кликабельный
-макет — `mockup/index.html` (копия `dist/index.html`). Прежние листы —
+макет — `mockup/index.html` (копия `apps/web/dist-mockup/index.html`). Прежние листы —
 в `mockup/archive/`. Состояния, до которых администратор сам не дойдет,
 открываются ссылкой `?demo=member|pending|closed|nokey|limit`.
 
@@ -28,7 +28,14 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 
 ## Стек и файлы
 
+Монорепо pnpm + Turborepo: `apps/web` — сайт (сейчас это макет), позже
+`apps/api`, `packages/*` и `shared/` по `docs/ARCHITECTURE.md`. Выкладка —
+`deploy/` и `.github/workflows/`, подробно в `deploy/README.md`. Сайт —
+https://evercoin.duckdns.org, на сервере `/opt/evercoin` за общим входом edge.
+Push в `master` = выкладка на сайт.
+
 - React, TypeScript в строгом режиме, Vite, функциональные компоненты и хуки.
+- Пути файлов ниже — внутри `apps/web/`.
 - `src/App.tsx` — навигация, общий state и сохранение изменений.
 - `src/Home.tsx` — главный экран: плитки, страницы и редактирование.
 - `src/BottomNav.tsx` — нижнее меню-островок.
@@ -198,8 +205,12 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 
 ## Проверки и изменения
 
-Установка — `npm ci`, запуск — `npm run dev`, проверка типов и сборка —
-`npm run build`. `vite-plugin-singlefile` создает автономный `dist/index.html`.
+Node.js 24 и pnpm (`corepack enable`). Установка — `pnpm install`, запуск —
+`pnpm dev` (порт 3000), проверка типов — `pnpm typecheck`, сборка сайта —
+`pnpm build`, экраны на 360, 375, 390 и 430 px — `pnpm test:e2e` (Playwright).
+`pnpm build:mockup` создает автономный `apps/web/dist-mockup/index.html`
+(`vite-plugin-singlefile`); после изменения экранов его копируем
+в `mockup/index.html` — CI сверяет их.
 Проверяем мобильные экраны, перенос дохода и расхода, отмену, запись
 помощником и «Изменить», кнопку «Добавить», повтор, ленту, статистику,
 настройки, редактирование, нижнее меню и прокрутку категорий. В отчете
