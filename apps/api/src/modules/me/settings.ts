@@ -3,6 +3,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
+import type { Exec } from "../../db/client.js";
 import { userSettings } from "../../db/schema.js";
 import { isDate } from "../../domain/dates.js";
 
@@ -69,6 +70,12 @@ function merge(stored: Record<string, unknown>): Settings {
 export async function getSettings(ctx: Ctx, userId: number): Promise<Settings> {
   const [row] = await ctx.db.select().from(userSettings).where(eq(userSettings.userId, userId)).limit(1);
   return merge(row?.data ?? {});
+}
+
+// Язык человека для уведомлений и помощника; db — и внутри транзакции
+export async function languageOf(db: Exec, userId: number): Promise<Settings["language"]> {
+  const [row] = await db.select({ data: userSettings.data }).from(userSettings).where(eq(userSettings.userId, userId)).limit(1);
+  return row?.data.language === "en" ? "en" : "ru";
 }
 
 export async function updateSettings(ctx: Ctx, userId: number, patch: z.infer<typeof SettingsPatch>): Promise<Settings> {

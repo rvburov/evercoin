@@ -315,6 +315,20 @@ describe("удаление строк, шаблоны, экспорт", () => {
     expect(json.json()).toMatchObject({ format: "evercoin-export", version: 1 });
     expect((await as(olga)({ method: "GET", url: url("/export.csv") })).statusCode).toBe(404);
   });
+
+  it("по-английски: шаблоны и CSV на языке из настроек", async () => {
+    expect((await m({ method: "PATCH", url: "/api/v1/me/settings", body: { language: "en" } })).statusCode).toBe(200);
+    try {
+      const templates = (await m({ method: "GET", url: "/api/v1/templates" })).json();
+      expect(templates.find((row: { id: string }) => row.id === "base")).toMatchObject({ name: "Basic" });
+      expect(templates[0].income[0][0]).toBe("Salary");
+      const csv = (await m({ method: "GET", url: url("/export.csv") })).body;
+      expect(csv.startsWith("\ufeffDate,Type,From,To,Amount")).toBe(true);
+      expect(csv).toContain("2026-11-05,Income,Зарплата,Карта,62500.00,RUB");
+    } finally {
+      await m({ method: "PATCH", url: "/api/v1/me/settings", body: { language: "ru" } });
+    }
+  });
 });
 
 describe("настройки", () => {

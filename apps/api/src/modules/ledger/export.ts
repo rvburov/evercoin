@@ -8,15 +8,30 @@ import { operationsOut } from "./operations.js";
 import { publicRepeat } from "./repeats.js";
 import { publicTag } from "./tags.js";
 
-const KIND = { income: "Доход", expense: "Расход", transfer: "Перевод" } as const;
+// Русский CSV — для Excel с запятой в числах: «;» между полями, дата дд.мм.гггг.
+// Английский — запятая между полями, точка в суммах, дата ГГГГ-ММ-ДД
+const CSV = {
+  ru: {
+    kind: { income: "Доход", expense: "Расход", transfer: "Перевод" },
+    head: ["Дата", "Тип", "Откуда", "Куда", "Сумма", "Валюта", "Зачислено", "Валюта зачисления", "Заметка", "Метки"],
+    sep: ";",
+    point: ",",
+  },
+  en: {
+    kind: { income: "Income", expense: "Expense", transfer: "Transfer" },
+    head: ["Date", "Type", "From", "To", "Amount", "Currency", "Credited", "Credited currency", "Note", "Tags"],
+    sep: ",",
+    point: ".",
+  },
+} as const;
 
-const cell = (value: string) => (/[";\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+const cell = (value: string) => (/[";,\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
 // Формулы в ячейках не исполняются: начало с = + - @ экранируется апострофом
 const text = (value: string) => cell(/^[=+\-@]/.test(value) ? `'${value}` : value);
-const amount = (kopeks: number) => {
+const amount = (kopeks: number, point: string) => {
   const sign = kopeks < 0 ? "-" : "";
   const abs = Math.abs(kopeks);
-  return `${sign}${Math.floor(abs / 100)},${String(abs % 100).padStart(2, "0")}`;
+  return `${sign}${Math.floor(abs / 100)}${point}${String(abs % 100).padStart(2, "0")}`;
 };
 
 export async function exportJson(ctx: Ctx, book: BookAccess) {
@@ -48,28 +63,29 @@ export async function exportJson(ctx: Ctx, book: BookAccess) {
   };
 }
 
-export async function exportCsv(ctx: Ctx, book: BookAccess): Promise<string> {
+export async function exportCsv(ctx: Ctx, book: BookAccess, lang: "ru" | "en" = "ru"): Promise<string> {
+  const csv = CSV[lang];
   const data = await exportJson(ctx, book);
   const names = new Map(data.items.map((item) => [item.id, item.name]));
   const currencies = new Map(data.items.map((item) => [item.id, item.currency]));
   const tagNames = new Map(data.tags.map((tag) => [tag.id, tag.name]));
-  const lines = [["Дата", "Тип", "Откуда", "Куда", "Сумма", "Валюта", "Зачислено", "Валюта зачисления", "Заметка", "Метки"].join(";")];
+  const lines = [csv.head.join(csv.sep)];
   for (const op of data.operations) {
     const accountCurrency = currencies.get(op.kind === "income" ? op.targetId : op.sourceId) ?? "";
-    const date = `${op.date.slice(8, 10)}.${op.date.slice(5, 7)}.${op.date.slice(0, 4)}`;
+    const date = lang === "en" ? op.date : `${op.date.slice(8, 10)}.${op.date.slice(5, 7)}.${op.date.slice(0, 4)}`;
     lines.push(
       [
         date,
-        KIND[op.kind],
+        csv.kind[op.kind],
         text(names.get(op.sourceId) ?? ""),
         text(names.get(op.targetId) ?? ""),
-        amount(op.amount),
+        amount(op.amount, csv.point),
         accountCurrency,
-        op.targetAmount === null ? "" : amount(op.targetAmount),
+        op.targetAmount === null ? "" : amount(op.targetAmount, csv.point),
         op.targetAmount === null ? "" : (currencies.get(op.targetId) ?? ""),
         text(op.note),
         text(op.tagIds.map((id) => tagNames.get(id) ?? "").filter(Boolean).join(", ")),
-      ].join(";"),
+      ].join(csv.sep),
     );
   }
   return `﻿${lines.join("\r\n")}\r\n`;

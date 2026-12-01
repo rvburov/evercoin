@@ -7,7 +7,7 @@ import { notifications, pushSubscriptions } from "../src/db/schema.js";
 import { localNow } from "../src/domain/dates.js";
 import { deriveVapid, encryptPayload, pushEndpointAllowed, vapidAuthorization } from "../src/lib/webpush.js";
 import { runDueRepeats } from "../src/modules/ledger/repeats.js";
-import { money, plural, rangeLabel } from "../src/modules/push/format.js";
+import { dayLabel, money, plural, rangeLabel } from "../src/modules/push/format.js";
 import { deliver, planDigests } from "../src/modules/push/service.js";
 import {
   ORIGIN,
@@ -107,6 +107,14 @@ describe("шифрование и подпись", () => {
       "21 операция",
       "112 операций",
     ]);
+  });
+
+  it("по-английски: знак валюты впереди, даты с английскими месяцами", () => {
+    expect(money(1_234_567, "RUB", false, "en")).toBe("₽12,346");
+    expect(money(50_000, "USD", true, "en")).toBe("+$500");
+    expect(money(-50_000, "KZT", true, "en")).toBe("−500 KZT");
+    expect(rangeLabel("2026-11-30", "2026-12-06", "en")).toBe("30 November – 6 December");
+    expect(dayLabel("2026-05-25", "en")).toBe("25 May");
   });
 });
 

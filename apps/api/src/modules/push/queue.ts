@@ -5,7 +5,8 @@ import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import type { Exec } from "../../db/client.js";
 import { budgets, items, notifications, type Notification } from "../../db/schema.js";
 import { daysIn, localNow, monthStart } from "../../domain/dates.js";
-import { money, monthName, plural } from "./format.js";
+import { countOf, money, monthName, PUSH } from "./format.js";
+import { languageOf } from "../me/settings.js";
 
 export type NotificationInput = Pick<Notification, "kind" | "key" | "title" | "body" | "tag"> & {
   // Уже обработано без отправки: например, итогов дня нет — операций не было
@@ -53,11 +54,12 @@ export async function noteOverspend(db: Exec, book: BookRef, categoryId: string,
   const spent = Number(row?.spent ?? 0);
   if (!row || spent <= plan.amount) return;
   const currency = row.currency ?? "RUB";
+  const lang = await languageOf(db, book.ownerId);
   await queueNotification(db, book.ownerId, {
     kind: "over",
     key: `over:${categoryId}:${month.slice(0, 7)}`,
-    title: `Перерасход: ${row.name}`,
-    body: `Потрачено ${money(spent, currency)} из ${money(plan.amount, currency)} за ${monthName(month)}`,
+    title: PUSH[lang].overTitle(row.name),
+    body: PUSH[lang].overBody(money(spent, currency, false, lang), money(plan.amount, currency, false, lang), monthName(month, lang)),
     tag: `over-${categoryId}`,
   });
 }
@@ -78,18 +80,23 @@ export async function noteRepeat(
   const source = found.find((item) => item.id === rule.sourceId);
   const target = found.find((item) => item.id === rule.targetId);
   if (!source || !target) return;
-  const times = created > 1 ? ` · ${plural(created, ["раз", "раза", "раз"])}` : "";
+  const lang = await languageOf(db, book.ownerId);
+  const words = PUSH[lang];
+  const times = created > 1 ? ` · ${countOf(created, ["раз", "раза", "раз"], ["time", "times"], lang)}` : "";
   const text =
     kind === "income"
       ? {
-          title: `Повтор: ${source.name}`,
-          body: `${money(rule.amount, target.currency ?? "RUB", true)} на счет «${target.name}»`,
+          title: words.repeatTitle(source.name),
+          body: words.toAccount(money(rule.amount, target.currency ?? "RUB", true, lang), target.name),
         }
       : kind === "expense"
-        ? { title: `Повтор: ${target.name}`, body: `${money(-rule.amount, source.currency ?? "RUB", true)} со счета «${source.name}»` }
+        ? {
+            title: words.repeatTitle(target.name),
+            body: words.fromAccount(money(-rule.amount, source.currency ?? "RUB", true, lang), source.name),
+          }
         : {
-            title: "Повтор: перевод",
-            body: `${money(rule.amount, source.currency ?? "RUB")}: «${source.name}» → «${target.name}»`,
+            title: words.transferTitle,
+            body: words.transfer(money(rule.amount, source.currency ?? "RUB", false, lang), source.name, target.name),
           };
   await queueNotification(db, book.ownerId, {
     kind: "repeat",

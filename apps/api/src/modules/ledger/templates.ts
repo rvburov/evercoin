@@ -161,6 +161,83 @@ export const TEMPLATES: Template[] = [
   },
 ];
 
+// Названия на английском: шаблон — на языке человека из его настроек
+const ENGLISH: Record<string, string> = {
+  "Вторая зарплата": "Second salary",
+  "Дети": "Kids",
+  "Долги": "Debts",
+  "Дом и ЖКХ": "Home and utilities",
+  "Дом. хозяйство": "Household",
+  "Другие доходы": "Other income",
+  "Другое": "Other",
+  "Еда": "Food",
+  "ЖКХ": "Utilities",
+  "Заказы": "Orders",
+  "Зарплата": "Salary",
+  "Здоровье": "Health",
+  "Карта": "Card",
+  "Кафе": "Cafes",
+  "Кафе и рестораны": "Cafes and restaurants",
+  "Коворкинг": "Coworking",
+  "Кредит": "Loan",
+  "Кредитка": "Credit card",
+  "Машина": "Car",
+  "На налоги": "For taxes",
+  "Накопления": "Savings",
+  "Наличные": "Cash",
+  "Налоги": "Taxes",
+  "Обслуживание": "Car service",
+  "Обучение": "Education",
+  "Общая карта": "Shared card",
+  "Одежда": "Clothes",
+  "Основная карта": "Main card",
+  "От родителей": "From parents",
+  "Отдых": "Vacation",
+  "Подарки": "Gifts",
+  "Подписки": "Subscriptions",
+  "Подработка": "Side job",
+  "Пособия": "Benefits",
+  "Премия": "Bonus",
+  "Программы": "Software",
+  "Продукты": "Groceries",
+  "Проценты": "Interest",
+  "Путешествия": "Travel",
+  "Развлечения": "Entertainment",
+  "Реклама": "Advertising",
+  "Своя карта": "Own card",
+  "Связь": "Phone and internet",
+  "Сервисы": "Services",
+  "Стипендия": "Scholarship",
+  "Счет ИП": "Business account",
+  "Техника": "Electronics",
+  "Топливо": "Fuel",
+  "Транспорт": "Transport",
+  "Учеба": "Study",
+  "Базовый": "Basic",
+  "Самое нужное, чтобы начать": "The essentials to get started",
+  "Семья": "Family",
+  "Дети, дом, машина и общие покупки": "Kids, home, car and shared purchases",
+  "Студент": "Student",
+  "Стипендия, подработка и учеба": "Scholarship, side jobs and study",
+  "Свое дело": "Own business",
+  "Заказы, налоги и рабочие траты": "Orders, taxes and work expenses",
+  "Подробный": "Detailed",
+  "Все виды трат, как в демоданных": "All kinds of spending, as in the demo",
+};
+const translate = (text: string) => ENGLISH[text] ?? text;
+export function templatesIn(lang: "ru" | "en"): Template[] {
+  if (lang === "ru") return TEMPLATES;
+  const names = (list: TemplateItem[]) => list.map(([name, icon]): TemplateItem => [translate(name), icon]);
+  return TEMPLATES.map((template) => ({
+    ...template,
+    name: translate(template.name),
+    hint: translate(template.hint),
+    income: names(template.income),
+    account: names(template.account),
+    expense: names(template.expense),
+  }));
+}
+
 // ---------- применение ----------
 // Как applyTemplate в макете: остается все, у чего есть операции, повтор или остаток,
 // и архив; пустые удаляются; из шаблона добавляется то, чего нет по названию.
@@ -172,9 +249,9 @@ const colorFor = (kind: "income" | "account" | "expense", index: number) =>
   kind === "income" ? "s1" : kind === "account" ? "s4" : (EXPENSE_COLORS[index % EXPENSE_COLORS.length] ?? "s3");
 
 export async function applyTemplate(ctx: Ctx, book: BookAccess, userId: number, templateId: string) {
-  const template = TEMPLATES.find((entry) => entry.id === templateId);
+  const { currency, language } = await getSettings(ctx, userId);
+  const template = templatesIn(language).find((entry) => entry.id === templateId);
   if (!template) throw new AppError(404, "common.not_found");
-  const { currency } = await getSettings(ctx, userId);
   await ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const all = await tx.select().from(items).where(and(eq(items.bookId, book.id), isNull(items.deletedAt)));

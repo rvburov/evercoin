@@ -158,6 +158,34 @@ describe("разбор фраз", () => {
     replies.push('{"action":"reply","text":"Привет! Я записываю расходы и отвечаю о деньгах."}');
     expect((await say(admin.cookie, "привет")).json()).toEqual({ kind: "text", text: "Привет! Я записываю расходы и отвечаю о деньгах." });
   });
+
+  it("по-английски: ответы, вопросы и подсказка модели на языке из настроек", async () => {
+    const settings = (language: string) =>
+      as(admin.cookie)({ method: "PATCH", url: "/api/v1/me/settings", body: { language } });
+    expect((await settings("en")).statusCode).toBe(200);
+    try {
+      replies.push('{"action":"operation","kind":"expense","amount":120,"source":"a1","target":"e2","note":"latte"}');
+      sent.length = 0;
+      const reply = (await say(admin.cookie, "Coffee 120 from Sber")).json();
+      expect(reply).toMatchObject({
+        kind: "record",
+        title: "Recorded expense",
+        facts: [
+          ["Amount", "−₽120", "minus"],
+          ["Expense", "Кафе"],
+          ["From account", "Сбер"],
+          ["Date", "Today"],
+          ["Note", "latte"],
+        ],
+      });
+      expect(JSON.stringify(sent.find((entry) => entry.url.endsWith("/chat/completions"))!.body)).toContain("по-английски");
+      replies.push('{"action":"operation","kind":"expense","amount":null,"source":"a1","target":"e1"}');
+      expect((await say(admin.cookie, "groceries")).json()).toEqual({ kind: "ask", text: "How much did you spend?" });
+      await as(admin.cookie)({ method: "DELETE", url: `/api/v1/books/${book}/operations/${reply.operationId}` });
+    } finally {
+      await settings("ru");
+    }
+  });
 });
 
 describe("ключи администратора для участников", () => {

@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import { bookFor } from "../ledger/books.js";
+import { getSettings } from "../me/settings.js";
 import { IdParams, errors } from "../schemas.js";
 import { currentUser, requireAdmin, requireUser } from "../session.js";
 import { AssistantIn, ask } from "./assistant.js";
@@ -166,7 +167,7 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!Buffer.isBuffer(audio) || audio.length < 100 || !type.startsWith("audio/")) throw new AppError(400, "ai.audio");
       const used = await resolveKey(ctx, user, "voice");
       const seconds = Math.min(600, Math.max(1, Math.round(Number(req.headers["x-evercoin-seconds"]) || 1)));
-      const text = await transcribe(ctx.fetch, used.key, audio, type);
+      const text = await transcribe(ctx.fetch, used.key, audio, type, (await getSettings(ctx, user.id)).language);
       await recordUsage(ctx, user, used, { kind: "voice", seconds, costMicro: seconds * VOICE_MICRO_PER_SECOND, model: "gpt-4o-mini-transcribe" });
       return { text };
     },

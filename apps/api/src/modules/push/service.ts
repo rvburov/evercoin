@@ -8,7 +8,7 @@ import { AppError } from "../../lib/errors.js";
 import { pushEndpointAllowed, sendPush, type PushMessage } from "../../lib/webpush.js";
 import { summary } from "../ledger/summary.js";
 import { getSettings, type Settings } from "../me/settings.js";
-import { dayLabel, money, monthOf, plural, rangeLabel } from "./format.js";
+import { countOf, dayLabel, money, monthOf, PUSH, rangeLabel, type Lang } from "./format.js";
 import { monthEnd, queueNotification, type NotificationInput } from "./queue.js";
 
 export interface SubscriptionInput {
@@ -116,7 +116,7 @@ export async function sendTest(ctx: Ctx, userId: number) {
   const result = await sendToUser(
     ctx,
     userId,
-    { title: "Evercoin", body: "Уведомления работают", tag: "test", url: "/" },
+    { title: "Evercoin", body: PUSH[(await getSettings(ctx, userId)).language].test, tag: "test", url: "/" },
     { ttl: 600, urgency: "high" },
   );
   if (result.sent === 0 && result.failed === 0) throw new AppError(409, "push.no_devices");
@@ -154,14 +154,16 @@ export async function deliver(ctx: Ctx, now = new Date()): Promise<number> {
 type Totals = Awaited<ReturnType<typeof summary>>["totals"];
 
 // «расход 2 340 ₽, доход 50 000 ₽» по каждой валюте, где были деньги
-function totalsText(totals: Totals, withNet: boolean): string {
+function totalsText(totals: Totals, withNet: boolean, lang: Lang): string {
   return totals
     .filter((line) => line.income !== 0 || line.expense !== 0)
-    .map((line) => {
-      const parts = [`расход ${money(line.expense, line.currency)}`, `доход ${money(line.income, line.currency)}`];
-      if (withNet) parts.push(`итог ${money(line.net, line.currency, true)}`);
-      return parts.join(", ");
-    })
+    .map((line) =>
+      PUSH[lang].totals(
+        money(line.expense, line.currency, false, lang),
+        money(line.income, line.currency, false, lang),
+        withNet ? money(line.net, line.currency, true, lang) : undefined,
+      ),
+    )
     .join("; ");
 }
 
@@ -200,7 +202,7 @@ export async function planDigests(ctx: Ctx, now = new Date()): Promise<number> {
     const book = { id: owner.book_id };
     for (const item of wanted) {
       if (done.some((row) => row.key === item.key)) continue;
-      const input = await digest(ctx, book, item.kind, item.key, item.from, date);
+      const input = await digest(ctx, book, item.kind, item.key, item.from, date, settings.language);
       await queueNotification(ctx.db, owner.user_id, input);
       if (!input.skip) queued += 1;
     }
@@ -215,7 +217,9 @@ async function digest(
   key: string,
   from: string,
   to: string,
+  lang: Lang,
 ): Promise<NotificationInput> {
+  const words = PUSH[lang];
   if (kind === "remind") {
     const [row] = await ctx.db.execute<{ count: number }>(sql`
       select count(*)::int as count from operations
@@ -224,22 +228,29 @@ async function digest(
       kind,
       key,
       tag: "remind",
-      title: "Запишите расходы за сегодня",
-      body: "Сегодня операций еще не было. Пара минут — и учет точный",
+      title: words.remindTitle,
+      body: words.remindBody,
       skip: (row?.count ?? 0) > 0,
     };
   }
   const totals = await summary(ctx, book, from, to);
   const count = totals.categories.reduce((sum, line) => sum + line.count, 0);
-  const text = totalsText(totals.totals, kind !== "day");
+  const text = totalsText(totals.totals, kind !== "day", lang);
   const title =
-    kind === "day" ? `Итоги дня, ${dayLabel(to)}` : kind === "week" ? `Итоги недели, ${rangeLabel(from, to)}` : `Итоги ${monthOf(to)}`;
+    kind === "day"
+      ? words.dayTitle(dayLabel(to, lang))
+      : kind === "week"
+        ? words.weekTitle(rangeLabel(from, to, lang))
+        : words.monthTitle(monthOf(to, lang));
   return {
     kind,
     key,
     tag: kind,
     title,
-    body: count === 0 ? "Доходов и расходов не было" : `${capital(text)} · ${plural(count, ["операция", "операции", "операций"])}`,
+    body:
+      count === 0
+        ? words.empty
+        : `${capital(text)} · ${countOf(count, ["операция", "операции", "операций"], ["operation", "operations"], lang)}`,
     // Пустой день не присылаем: для этого есть напоминание
     skip: kind === "day" && count === 0,
   };

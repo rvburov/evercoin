@@ -33,7 +33,8 @@ import {
 import { summary } from "./summary.js";
 import { changes } from "./sync.js";
 import { createTag, deleteTag, listTags, renameTag } from "./tags.js";
-import { TEMPLATES, applyTemplate } from "./templates.js";
+import { applyTemplate, templatesIn } from "./templates.js";
+import { getSettings } from "../me/settings.js";
 
 const BookParams = z.object({ bookId: Uuid });
 const ItemParams = BookParams.extend({ itemId: Uuid });
@@ -53,7 +54,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get(
     "/templates",
     { schema: { summary: "Шаблоны главного экрана", tags: ["ledger"], response: { 200: z.array(TemplateOut), ...errors } } },
-    async () => TEMPLATES,
+    async (req) => templatesIn((await getSettings(ctx, userId(req))).language),
   );
 
   // ---------- книги ----------
@@ -122,7 +123,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       return reply
         .type("text/csv; charset=utf-8")
         .header("content-disposition", 'attachment; filename="evercoin.csv"')
-        .send(await exportCsv(ctx, book));
+        .send(await exportCsv(ctx, book, (await getSettings(ctx, userId(req))).language));
     },
   );
 

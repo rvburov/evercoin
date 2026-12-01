@@ -102,12 +102,13 @@ export async function chat(
 }
 
 // Голос в текст: запись с телефона (m4a из Safari, webm из Chrome)
-export async function transcribe(fetchImpl: Fetch, key: string, audio: Buffer, type: string): Promise<string> {
+export async function transcribe(fetchImpl: Fetch, key: string, audio: Buffer, type: string, language: "ru" | "en" = "ru"): Promise<string> {
   const form = new FormData();
   const ext = type.includes("mp4") || type.includes("m4a") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm";
   form.append("file", new Blob([new Uint8Array(audio)], { type }), `voice.${ext}`);
   form.append("model", VOICE_MODEL);
-  form.append("language", "ru");
+  // Язык речи — язык интерфейса человека: так точнее
+  form.append("language", language);
   const res = await call(fetchImpl, `${PROVIDERS.openai.base}/audio/transcriptions`, key, {
     method: "POST",
     body: form,
