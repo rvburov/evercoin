@@ -178,6 +178,7 @@ export const auth = {
   logout: () => api.post<void>("/auth/logout"),
   changePassword: (currentPassword: string, password: string) =>
     api.post<void>("/me/password", { currentPassword, password }),
+  deleteAccount: (password: string) => api.delete("/me", { password }),
 };
 
 export const admin = {
@@ -190,4 +191,5 @@ export const admin = {
     api.post<{ code: string; expiresAt: string; user: ApiUser }>(`/admin/users/${id}/reset-code`),
   block: (id: number, blocked: boolean) =>
     api.post<ApiUser>(`/admin/users/${id}/${blocked ? "block" : "unblock"}`),
+  remove: (id: number) => api.delete(`/admin/users/${id}`),
 };

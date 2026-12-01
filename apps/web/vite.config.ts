@@ -50,12 +50,21 @@ function pwa(): Plugin {
   };
 }
 
-// Значок вкладки в автономном макете: файлов рядом нет, SVG встраиваем в страницу
+// Автономный макет: значок вкладки встроен в страницу, шрифты — ссылкой на Google,
+// чтобы файл не вырос на сотни килобайт. Сайт берет шрифты из src/fonts.css
+const GOOGLE_FONTS =
+  "https://fonts.googleapis.com/css2?family=Geologica:wght@500;600;700&family=Golos+Text:wght@400;500;600&display=swap";
+
 function mockupIcon(): Plugin {
   const svg = readFileSync(join(import.meta.dirname, "icons/icon.svg"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
   return {
     name: "evercoin-mockup-icon",
+    enforce: "pre",
+    load: (id) => (id.endsWith("/src/fonts.css") ? "" : undefined),
     transformIndexHtml: () => [
+      { tag: "link", attrs: { rel: "preconnect", href: "https://fonts.googleapis.com" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: true }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "stylesheet", href: GOOGLE_FONTS }, injectTo: "head" },
       {
         tag: "link",
         attrs: { rel: "icon", type: "image/svg+xml", href: `data:image/svg+xml,${encodeURIComponent(svg.replace(/\s+/g, " ").trim())}` },

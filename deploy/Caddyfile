@@ -23,7 +23,7 @@
 		# Микрофон нужен помощнику для голосового ввода
 		Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
 		# Шрифты пока с Google Fonts (переход на @fontsource — docs/ROADMAP.md, этап 0)
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 		X-Frame-Options DENY
 		-Server
 		defer

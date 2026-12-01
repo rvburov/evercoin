@@ -188,3 +188,23 @@ test("уведомления: строка этого устройства; ус
   await expect(sheet).toContainText("Браузер не предложил установку");
   expect(errors).toEqual([]);
 });
+
+test("удаление аккаунта: окно с паролем, неверный пароль ничего не удаляет", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  await page.getByRole("navigation").getByRole("button", { name: "Настройки" }).click();
+  await page.getByText(`Логин ${login}`).click();
+  await page.getByText("Удалить аккаунт", { exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Удалить аккаунт?" });
+  await expect(sheet).toBeVisible();
+  const remove = sheet.getByRole("button", { name: "Удалить" });
+  await expect(remove).toBeDisabled();
+  await sheet.getByLabel("Пароль для подтверждения").fill("wrong password 2026");
+  await remove.click();
+  await expect(page.getByText("Текущий пароль неверный")).toBeVisible();
+  await sheet.getByRole("button", { name: "Отмена" }).click();
+  await expect(sheet).toBeHidden();
+  // Ответ 400 на неверный пароль браузер пишет в консоль — это ожидаемо
+  expect(errors.filter((error) => !/status of 400/.test(error))).toEqual([]);
+});

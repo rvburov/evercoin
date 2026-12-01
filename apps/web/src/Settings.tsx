@@ -111,6 +111,8 @@ type Sheet =
   | "code"
   | "member"
   | "password"
+  | "delete-account"
+  | "delete-member"
   | "person"
   | "template";
 
@@ -241,6 +243,7 @@ export interface Account {
   onSync: () => void;
   onLogout: () => void;
   changePassword: (current: string, next: string) => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
 }
 
 // Логин: латиница, цифры, точка, дефис и подчеркивание, 3–32 знака.
@@ -1936,13 +1939,12 @@ export default function Settings({
             <Row
               label="Удалить аккаунт"
               danger
-              onClick={() =>
-                notify(
-                  account
-                    ? "Удаление аккаунта появится позже. Пока — напишите администратору"
-                    : "Попросим подтвердить: удалятся все операции",
-                )
-              }
+              onClick={() => {
+                if (self.admin)
+                  return notify("Аккаунт администратора удаляется командой на сервере");
+                setCode("");
+                setSheet("delete-account");
+              }}
             />
           </div>
           <p className="st-hint">
@@ -1951,6 +1953,44 @@ export default function Settings({
               : "Логин меняет администратор, он же выдает код, если забудете пароль. Операции хранятся на сервере и видны только вам."}
           </p>
         </div>
+        {sheet === "delete-account" && (
+          <BottomSheet title="Удалить аккаунт?" className="st-sheet" onClose={() => setSheet("")}>
+            <p className="op-del-text">
+              Удалятся все операции, доходы, счета, расходы и настройки. Вернуть их не получится —
+              сначала можно сохранить «Экспорт».
+            </p>
+            {account && (
+              <div className="au-form st-del-form">
+                <Field
+                  label="Пароль для подтверждения"
+                  type="password"
+                  autoComplete="current-password"
+                  value={code}
+                  onChange={setCode}
+                />
+              </div>
+            )}
+            <div className="op-sheet-actions">
+              <button type="button" className="op-cancel" onClick={() => setSheet("")}>
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="op-add op-danger"
+                disabled={busy || (Boolean(account) && !code)}
+                onClick={() => {
+                  if (!account) {
+                    setSheet("");
+                    return notify("В демо ничего не удаляется");
+                  }
+                  void remote(() => account.deleteAccount(code));
+                }}
+              >
+                Удалить
+              </button>
+            </div>
+          </BottomSheet>
+        )}
         {sheet === "password" && (
           <BottomSheet
             title="Сменить пароль"
@@ -2262,16 +2302,42 @@ export default function Settings({
                   <Row
                     label="Удалить участника"
                     danger
-                    onClick={() =>
-                      notify(
-                        account
-                          ? "Удаление участника появится позже. Пока можно закрыть доступ"
-                          : "Попросим подтвердить: удалятся все его операции",
-                      )
-                    }
+                    onClick={() => setSheet("delete-member")}
                   />
                 </>
               )}
+            </div>
+          </BottomSheet>
+        )}
+        {sheet === "delete-member" && chosen && (
+          <BottomSheet title={`Удалить: ${chosen.name}?`} className="st-sheet" onClose={() => setSheet("")}>
+            <p className="op-del-text">
+              Удалятся аккаунт <b>{chosen.login}</b> и весь его учет: операции, счета и настройки.
+              Вернуть не получится. Чтобы только запретить вход, есть «Закрыть доступ».
+            </p>
+            <div className="op-sheet-actions">
+              <button type="button" className="op-cancel" onClick={() => setSheet("")}>
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="op-add op-danger"
+                disabled={busy}
+                onClick={() => {
+                  if (!account) {
+                    setSheet("");
+                    return notify("В демо ничего не удаляется");
+                  }
+                  void remote(async () => {
+                    await admin.remove(apiId(chosen));
+                    await loadPeople();
+                    setSheet("");
+                    notify(`Удален: ${chosen.name}`);
+                  });
+                }}
+              >
+                Удалить
+              </button>
             </div>
           </BottomSheet>
         )}

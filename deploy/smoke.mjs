@@ -120,4 +120,19 @@ step("чужая книга и чужой сайт закрыты");
 await api("GET", path("/items"), { cookie: admin, expect: [404] });
 const evil = await fetch(base + "/api/v1/auth/logout", { method: "POST", headers: { origin: "https://evil.example" } });
 if (evil.status !== 403) throw new Error(`запрос с чужого сайта: ${evil.status}`);
+step("удаление: участник — себя по паролю, администратор — участника");
+for (const [login, self] of [["smoke.gone.a", true], ["smoke.gone.b", false]]) {
+  const code = (await api("POST", "/api/v1/admin/invites", { body: { name: "Удалить", login }, cookie: admin })).json.code;
+  const reg = await api("POST", "/api/v1/auth/register", { body: { code, login, password: `${password} g` } });
+  if (self) {
+    await api("DELETE", "/api/v1/me", { body: { password: "wrong password 2026" }, cookie: reg.session, expect: [400] });
+    await api("DELETE", "/api/v1/me", { body: { password: `${password} g` }, cookie: reg.session, expect: [204] });
+  } else {
+    await api("DELETE", `/api/v1/admin/users/${reg.json.user.id}`, { cookie: admin, expect: [204] });
+  }
+  await api("GET", "/api/v1/me", { cookie: reg.session, expect: [401] });
+  await api("POST", "/api/v1/auth/login", { body: { login, password: `${password} g` }, expect: [401] });
+}
+await api("DELETE", "/api/v1/me", { body: { password }, cookie: admin, expect: [403] });
+
 console.log("стенд в порядке");

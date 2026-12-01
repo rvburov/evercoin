@@ -7,6 +7,7 @@ import { accessCodes, loginFailures, sessions, users, type User } from "../db/sc
 import { randomToken, sha256 } from "../lib/crypto.js";
 import { AppError } from "../lib/errors.js";
 import { checkNewPassword, hashPassword } from "../lib/passwords.js";
+import { audit } from "./audit.js";
 
 export const SESSION_DAYS = 30;
 export const LOCK_FAILURES = 5;
@@ -156,4 +157,18 @@ export async function revokeSessionByHash(db: Exec, tokenHash: string): Promise<
     .where(and(eq(sessions.tokenHash, tokenHash), isNull(sessions.revokedAt)))
     .returning({ userId: sessions.userId });
   return row?.userId ?? null;
+}
+
+// Удаление человека со всем учетом: книги, операции, настройки, сессии и уведомления
+// уходят каскадом. В журнале остаются логин и кто удалил
+export async function removeUser(ctx: Ctx, user: User, actorId: number | null, client: Client) {
+  const self = actorId === user.id;
+  await ctx.db.transaction(async (tx) => {
+    await lockAccess(tx);
+    await audit(tx, client, self ? "account_delete" : "user_delete", {
+      actorId: self ? null : actorId,
+      details: { login: user.login },
+    });
+    await tx.delete(users).where(eq(users.id, user.id));
+  });
 }

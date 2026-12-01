@@ -5,6 +5,7 @@ import { clientOf, currentUser, requireAdmin } from "../session.js";
 import {
   createInvite,
   createResetCode,
+  deleteMember,
   listPeople,
   renewInvite,
   revokeInvite,
@@ -85,6 +86,22 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       reply.code(201);
       return createResetCode(ctx, currentUser(req).user, req.params.id, clientOf(req));
+    },
+  );
+
+  app.delete(
+    "/users/:id",
+    {
+      schema: {
+        summary: "Удалить участника со всеми его операциями",
+        tags: ["admin"],
+        params: IdParams,
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (req, reply) => {
+      await deleteMember(ctx, currentUser(req).user, req.params.id, clientOf(req));
+      return reply.code(204).send(null);
     },
   );
 

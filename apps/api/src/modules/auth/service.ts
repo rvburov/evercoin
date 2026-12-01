@@ -18,6 +18,7 @@ import {
   newPasswordHash,
   normalizeLogin,
   recordFailure,
+  removeUser,
   revokeSessions,
 } from "../users.js";
 
@@ -227,6 +228,17 @@ export async function resetPassword(
 }
 
 // Смена своего пароля: остальные сессии завершаются, эта остается
+// Удалить свой аккаунт: нужен текущий пароль. Администратора — только командой на сервере
+export async function deleteAccount(ctx: Ctx, user: User, input: { password: string }, client: Client) {
+  if (user.role === "admin") throw new AppError(403, "admin.delete_terminal");
+  await assertNotLocked(ctx.db, client);
+  if (!(await verifyPassword(user.passwordHash, input.password))) {
+    await recordFailure(ctx.db, client, "password", user.login);
+    throw new AppError(400, "auth.password_wrong");
+  }
+  await removeUser(ctx, user, user.id, client);
+}
+
 export async function changePassword(
   ctx: Ctx,
   user: User,

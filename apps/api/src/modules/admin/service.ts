@@ -14,6 +14,7 @@ import {
   newPasswordHash,
   normalizeLogin,
   publicUser,
+  removeUser,
   revokeSessions,
 } from "../users.js";
 
@@ -194,6 +195,13 @@ export async function createResetCode(ctx: Ctx, actor: User | null, userId: numb
 }
 
 // Закрыть или открыть доступ. Закрытие завершает сессии, операции остаются
+// Удаление участника со всем учетом: книги, операции, настройки, сессии, уведомления.
+// В журнале остаются логин и кто удалил. Администратора удаляют только командой на сервере
+export async function deleteMember(ctx: Ctx, actor: User | null, userId: number, client: Client) {
+  const user = await memberOrFail(ctx, actor, userId);
+  await removeUser(ctx, user, actor?.id ?? null, client);
+}
+
 export async function setBlocked(ctx: Ctx, actor: User | null, userId: number, blocked: boolean, client: Client) {
   const user = await memberOrFail(ctx, actor, userId);
   return ctx.db.transaction(async (tx) => {

@@ -396,6 +396,14 @@ export default function App({
     notify("Данные экспортированы");
   }
 
+  // Переписка с помощником пока в браузере: на чужом устройстве не оставляем
+  const forgetChat = (userId: number) => {
+    try {
+      localStorage.removeItem(`evercoin-chat-${userId}`);
+    } catch {
+      // Нечего удалять
+    }
+  };
   const account: Account | undefined = store && {
     userId: store.user.id,
     person: personOf(store.user),
@@ -419,16 +427,18 @@ export default function App({
         .then(() => auth.logout())
         .catch(() => undefined)
         .then(() => {
-          // Переписка с помощником пока в браузере: на чужом устройстве не оставляем
-          try {
-            localStorage.removeItem(`evercoin-chat-${store.user.id}`);
-          } catch {
-            // Нечего удалять
-          }
+          forgetChat(store.user.id);
           onSignedOut?.();
         });
     },
     changePassword: (current, next) => auth.changePassword(current, next),
+    deleteAccount: async (password) => {
+      await auth.deleteAccount(password);
+      // Подписки и учет на сервере уже удалены — здесь только следы на устройстве
+      await disablePush().catch(() => undefined);
+      forgetChat(store.user.id);
+      onSignedOut?.("Аккаунт удален");
+    },
   };
 
   const activeScreen = operation ? (

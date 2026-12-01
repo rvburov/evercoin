@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  // Чужие адреса (шрифты) и API идут мимо
+  // Чужие адреса и API идут мимо
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (request.mode === "navigate") {
     // Страница — сначала из сети: после выкладки сразу новая версия

@@ -1,8 +1,8 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { changePassword } from "../auth/service.js";
+import { changePassword, deleteAccount } from "../auth/service.js";
 import { Password, UserOut, errors } from "../schemas.js";
-import { clientOf, currentUser, requireUser } from "../session.js";
+import { clearSessionCookie, clientOf, currentUser, requireUser } from "../session.js";
 import { publicUser } from "../users.js";
 import { SettingsOut, SettingsPatch, getSettings, updateSettings } from "./settings.js";
 
@@ -28,6 +28,23 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user, sessionId } = currentUser(req);
       await changePassword(app.ctx, user, sessionId, req.body, clientOf(req));
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.delete(
+    "/",
+    {
+      schema: {
+        summary: "Удалить свой аккаунт со всеми операциями (нужен пароль). Администратора — только командой на сервере",
+        tags: ["me"],
+        body: z.object({ password: Password }),
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (req, reply) => {
+      await deleteAccount(app.ctx, currentUser(req).user, req.body, clientOf(req));
+      clearSessionCookie(req, reply);
       return reply.code(204).send(null);
     },
   );
