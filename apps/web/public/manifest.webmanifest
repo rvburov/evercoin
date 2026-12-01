@@ -9,7 +9,7 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f1f4f0",
+  "background_color": "#14684a",
   "theme_color": "#fcfcfb",
   "categories": ["finance", "productivity"],
   "icons": [

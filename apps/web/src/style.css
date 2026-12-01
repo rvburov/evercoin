@@ -17,6 +17,10 @@
   --accent-fg: #ffffff;
   --accent-soft: #dcede3;
   --accent-ink: #0d4a34;
+  /* Значок приложения: одинаковый в светлой и темной теме */
+  --app-icon-bg: #14684a;
+  --app-icon-fg: #ffffff;
+  --app-icon-coin: #fab219;
   --focus: #2a78d6;
   --good: #0ca30c;
   --good-ink: #006300;

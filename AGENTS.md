@@ -44,6 +44,8 @@ Push в `master` = выкладка на сайт.
 - `src/Auth.tsx` — вход, код из приложения и QR-код, регистрация, сброс
   пароля, «Доступ закрыт», кнопка «Посмотреть демо».
 - `src/api.ts` — запросы к `/api/v1` и типы ответов.
+- `icons/` — исходники значка приложения (SVG): `pnpm --filter @evercoin/web gen:icons`
+  делает из них PNG в `public/icons/`. Тот же рисунок в интерфейсе — `AppIcon` в `src/ui.tsx`.
 - `src/pwa.ts` — установка на экран и уведомления на устройстве;
   `src/sw.js` — service worker (список файлов подставляет `vite.config.ts`),
   `public/` — манифест и значки; `src/offline.ts` — копия книги в IndexedDB

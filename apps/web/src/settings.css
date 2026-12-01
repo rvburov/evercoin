@@ -828,25 +828,11 @@
 /* Установка: значок приложения, плюсы и шаги для iPhone. */
 .st-appicon {
   flex: none;
-  width: 52px;
-  height: 52px;
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-.st-appicon svg {
-  width: 28px;
-  height: 28px;
-  stroke-width: 1.7;
+  display: block;
+  border-radius: 22%;
 }
 .st-appicon.is-inverse {
-  width: 46px;
-  height: 46px;
-  border-radius: 13px;
-  background: var(--surface);
-  color: var(--accent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent-fg) 55%, transparent);
 }
 .st-app {
   display: flex;

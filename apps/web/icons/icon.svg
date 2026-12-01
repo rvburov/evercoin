@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Значок Evercoin (purpose: any): монета «E» в круге со стрелкой — деньги всегда под рукой. Цвета не зависят от темы -->
+  <rect width="512" height="512" rx="112" fill="#14684a"/>
+  <path d="M256 86A170 170 0 1 1 108.8 171" stroke="#ffffff" stroke-width="24" stroke-linecap="round" fill="none" opacity=".9"/><path d="M68 186L108.8 171L117 214" stroke="#ffffff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".9"/><circle cx="256" cy="256" r="112" fill="#fab219"/><path d="M298 198h-72v116h72M226 256h58" stroke="#14684a" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

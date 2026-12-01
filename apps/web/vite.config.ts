@@ -23,6 +23,7 @@ function pwa(): Plugin {
     transformIndexHtml: () => [
       { tag: "link", attrs: { rel: "manifest", href: "/manifest.webmanifest" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" }, injectTo: "head" },
+      { tag: "link", attrs: { rel: "icon", href: "/icons/favicon-32.png", type: "image/png", sizes: "32x32" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" }, injectTo: "head" },
     ],
     generateBundle(_options, bundle) {
@@ -49,12 +50,27 @@ function pwa(): Plugin {
   };
 }
 
+// Значок вкладки в автономном макете: файлов рядом нет, SVG встраиваем в страницу
+function mockupIcon(): Plugin {
+  const svg = readFileSync(join(import.meta.dirname, "icons/icon.svg"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  return {
+    name: "evercoin-mockup-icon",
+    transformIndexHtml: () => [
+      {
+        tag: "link",
+        attrs: { rel: "icon", type: "image/svg+xml", href: `data:image/svg+xml,${encodeURIComponent(svg.replace(/\s+/g, " ").trim())}` },
+        injectTo: "head",
+      },
+    ],
+  };
+}
+
 // Обычная сборка — сайт: файлы в /assets, строгая CSP без встроенных скриптов, PWA.
 // Режим mockup — один автономный HTML для mockup/index.html, открывается без сервера.
 export default defineConfig(({ mode }) => {
   const mockup = mode === "mockup";
   return {
-    plugins: mockup ? [react(), viteSingleFile()] : [react(), pwa()],
+    plugins: mockup ? [react(), mockupIcon(), viteSingleFile()] : [react(), pwa()],
     base: mockup ? "./" : "/",
     publicDir: mockup ? false : "public",
     build: { outDir: mockup ? "dist-mockup" : "dist" },

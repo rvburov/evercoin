@@ -14,6 +14,38 @@ export function Icon({ name, size = 24 }: { name: string; size?: number }) {
   const Component = iconMap[name] || iconMap.money;
   return <Component size={size} strokeWidth={1} aria-hidden="true" />;
 }
+// Значок приложения — тот же рисунок, что на экране «Домой» и во вкладке
+// (исходник apps/web/icons/icon.svg). Цвета не меняются с темой: это картинка
+export function AppIcon({ size = 48, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      className={`app-icon ${className ?? ""}`}
+      viewBox="0 0 512 512"
+      width={size}
+      height={size}
+      // Общие правила для svg в строках и окнах значок не сжимают
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect width={512} height={512} rx={112} fill="var(--app-icon-bg)" />
+      <g stroke="var(--app-icon-fg)" strokeWidth={24} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.9}>
+        <path d="M256 86A170 170 0 1 1 108.8 171" />
+        <path d="M68 186L108.8 171L117 214" />
+      </g>
+      <circle cx={256} cy={256} r={112} fill="var(--app-icon-coin)" />
+      <path
+        d="M298 198h-72v116h72M226 256h58"
+        stroke="var(--app-icon-bg)"
+        strokeWidth={30}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
 export function ScreenHeader({
   title,
   onBack,

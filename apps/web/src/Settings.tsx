@@ -63,7 +63,7 @@ import {
   type FinanceState,
   type Preferences,
 } from "./data";
-import { BottomSheet, Icon, ScreenHeader } from "./ui";
+import { AppIcon, BottomSheet, Icon, ScreenHeader } from "./ui";
 import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
 import { nextDates, repeatSummary } from "./RepeatSheet";
 import { monthRange, shiftDays, shiftMonth } from "./period";
@@ -276,13 +276,9 @@ export function Avatar({ person, large }: { person: Person; large?: boolean }) {
   );
 }
 
-// Значок приложения — временный: зеленый квадрат с монетами.
-function AppIcon({ inverse }: { inverse?: boolean }) {
-  return (
-    <span className={`st-appicon ${inverse ? "is-inverse" : ""}`} aria-hidden="true">
-      <Coins />
-    </span>
-  );
+// Значок приложения на входе и в окне установки. На зеленом — с белой каймой
+function BrandIcon({ inverse }: { inverse?: boolean }) {
+  return <AppIcon size={inverse ? 46 : 52} className={`st-appicon ${inverse ? "is-inverse" : ""}`} />;
 }
 
 function Row({
@@ -585,7 +581,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
     <section className="au">
       <header className="au-hero">
         <div className="au-brand">
-          <AppIcon inverse />
+          <BrandIcon inverse />
           <span>
             <strong>Evercoin</strong>
             <small>учет личных финансов</small>
@@ -3173,7 +3169,7 @@ export default function Settings({
           onClose={() => setSheet("")}
         >
           <div className="st-app">
-            <AppIcon />
+            <BrandIcon />
             <span>
               <strong>Evercoin</strong>
               <small>Приложение с этого сайта, без магазина приложений</small>
