@@ -88,6 +88,20 @@ import {
 } from "lucide-react";
 
 export type ItemKind = "income" | "account" | "expense";
+// Валюта счета. Курсов нет: итоги считаются по каждой валюте отдельно,
+// главная, лента и статистика показывают основную валюту из настроек.
+export type Currency = "RUB" | "USD" | "EUR" | "GBP" | "CNY";
+export const CURRENCIES: { id: Currency; name: string; sign: string }[] = [
+  { id: "RUB", name: "Российский рубль", sign: "₽" },
+  { id: "USD", name: "Доллар США", sign: "$" },
+  { id: "EUR", name: "Евро", sign: "€" },
+  { id: "GBP", name: "Фунт стерлингов", sign: "£" },
+  { id: "CNY", name: "Китайский юань", sign: "¥" },
+];
+export const isCurrency = (value: unknown): value is Currency =>
+  CURRENCIES.some((entry) => entry.id === value);
+export const signOf = (currency: string = "RUB") =>
+  CURRENCIES.find((entry) => entry.id === currency)?.sign ?? currency;
 // Что показывает статистика: кольцо и список расходов или доходов.
 export type ReportKind = "expense" | "income";
 export interface FinanceItem {
@@ -102,6 +116,8 @@ export interface FinanceItem {
   archived?: boolean;
   // Цвет из палитры CATEGORY_COLORS: метка фильтра и панель поиска.
   color?: string;
+  // Только у счета; нет — рубль.
+  currency?: Currency;
 }
 export interface RepeatRule {
   every: number;
@@ -117,6 +133,9 @@ export interface Entry {
   sourceId: string;
   targetId: string;
   amount: number;
+  // Перевод между счетами в разных валютах: сколько пришло на счет
+  // в его валюте. amount — сколько списано в валюте счета-источника.
+  targetAmount?: number;
   date: string;
   note: string;
   tags: string[];
@@ -127,6 +146,8 @@ export interface OperationDraft {
   sourceId: string;
   targetId: string;
   amount: string;
+  // «Зачислено» при переводе между валютами.
+  targetAmount?: string;
   date: string;
   note: string;
   tags: string[];
@@ -146,7 +167,8 @@ export interface Preferences {
   center: "assistant" | "add";
   // Сервис ИИ, на котором сейчас работает помощник.
   aiProvider: string;
-  currency: "RUB" | "USD" | "GBP" | "CNY";
+  // Основная валюта: в ней итоги главной, ленты и статистики.
+  currency: Currency;
   language: "ru" | "en";
   // С этим периодом открываются главная, лента и статистика.
   period: "week" | "month" | "year";
@@ -290,20 +312,48 @@ export const iconMap: Record<string, LucideIcon> = {
   luggage: Luggage,
 };
 export const iconChoices = Object.keys(iconMap);
-export function money(kopeks: number): string {
+export function money(kopeks: number, currency: string = "RUB"): string {
   return (
     new Intl.NumberFormat("ru-RU", {
       maximumFractionDigits: kopeks % 100 ? 2 : 0,
-    }).format(kopeks / 100) + " ₽"
+    }).format(kopeks / 100) +
+    " " +
+    signOf(currency)
   );
 }
-export function compactMoney(kopeks: number): string {
+export function compactMoney(kopeks: number, currency: string = "RUB"): string {
   return Math.abs(kopeks) >= 100000000
     ? new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(
         kopeks / 100000,
-      ) + "к ₽"
-    : money(kopeks);
+      ) +
+        "к " +
+        signOf(currency)
+    : money(kopeks, currency);
 }
+export const currencyOf = (item?: FinanceItem): Currency => item?.currency ?? "RUB";
+// Валюта операции — валюта ее счета: у дохода счет-получатель, у расхода
+// и перевода — счет-источник.
+export function entryCurrency(byId: Map<string, FinanceItem>, entry: Entry): Currency {
+  const source = byId.get(entry.sourceId);
+  return currencyOf(source?.kind === "account" ? source : byId.get(entry.targetId));
+}
+// Доходы и расходы одной валюты: в итоги и планы идут только они.
+// Переводы остаются — на доходы и расходы они не влияют.
+export function entriesIn(
+  state: FinanceState,
+  entries: Entry[],
+  currency: Currency = state.preferences.currency,
+): Entry[] {
+  const byId = new Map(state.items.map((item) => [item.id, item]));
+  return entries.filter((entry) => {
+    const source = byId.get(entry.sourceId);
+    const target = byId.get(entry.targetId);
+    if (source?.kind === "account" && target?.kind === "account") return true;
+    return entryCurrency(byId, entry) === currency;
+  });
+}
+// Перевод между счетами в разных валютах: на счет приходит targetAmount.
+export const credited = (entry: Entry) => entry.targetAmount ?? entry.amount;
 export const monthLabel = (period: string) =>
   new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" })
     .format(new Date(period + "-15T12:00:00"))
@@ -353,20 +403,28 @@ export function accountBalance(item: FinanceItem, entries: Entry[]): number {
     entries.reduce(
       (total, entry) =>
         total +
-        (entry.targetId === item.id ? entry.amount : 0) -
+        (entry.targetId === item.id ? credited(entry) : 0) -
         (entry.sourceId === item.id ? entry.amount : 0),
       0,
     )
   );
 }
-// Остаток на счетах, включенных в расчет; с датой — на конец этого дня.
-export function totalBalance(state: FinanceState, date?: string): number {
+// Остаток на счетах одной валюты, включенных в расчет; с датой — на конец этого дня.
+export function totalBalance(
+  state: FinanceState,
+  date?: string,
+  currency: Currency = state.preferences.currency,
+): number {
   const entries = date
     ? state.entries.filter((entry) => entry.date <= date)
     : state.entries;
   return state.items
     .filter(
-      (item) => item.kind === "account" && item.included && !item.archived,
+      (item) =>
+        item.kind === "account" &&
+        item.included &&
+        !item.archived &&
+        currencyOf(item) === currency,
     )
     .reduce((total, item) => total + accountBalance(item, entries), 0);
 }
@@ -379,9 +437,14 @@ export function entriesBetween(
 ): Entry[] {
   return entries.filter((entry) => entry.date >= start && entry.date <= end);
 }
-// Доходы и расходы по операциям периода.
-export function totals(state: FinanceState, entries: Entry[]) {
+// Доходы и расходы по операциям периода в одной валюте.
+export function totals(
+  state: FinanceState,
+  all: Entry[],
+  currency: Currency = state.preferences.currency,
+) {
   const byId = new Map(state.items.map((item) => [item.id, item]));
+  const entries = entriesIn(state, all, currency);
   const income = entries
     .filter((entry) => byId.get(entry.sourceId)?.kind === "income")
     .reduce((total, entry) => total + entry.amount, 0);
@@ -389,6 +452,39 @@ export function totals(state: FinanceState, entries: Entry[]) {
     .filter((entry) => byId.get(entry.targetId)?.kind === "expense")
     .reduce((total, entry) => total + entry.amount, 0);
   return { income, expense };
+}
+// Счета в других валютах: остаток и движение без пересчета в основную.
+// Пусто, если все счета в основной валюте.
+export function otherCurrencies(state: FinanceState, entries: Entry[], date?: string) {
+  const main = state.preferences.currency;
+  const used = new Set(
+    state.items
+      .filter((item) => item.kind === "account" && !item.archived && currencyOf(item) !== main)
+      .map((item) => currencyOf(item)),
+  );
+  return CURRENCIES.filter((entry) => used.has(entry.id)).map(({ id }) => ({
+    currency: id,
+    balance: totalBalance(state, date, id),
+    ...totals(state, entries, id),
+  }));
+}
+// «1 200 $ · расход −20 $» — строка под итогами
+export function otherCurrenciesText(
+  list: ReturnType<typeof otherCurrencies>,
+  withBalance = true,
+): string {
+  return list
+    .map(({ currency, balance, income, expense }) =>
+      [
+        withBalance ? money(balance, currency).replace(/^-/, "−") : "",
+        income ? `доход +${money(income, currency)}` : "",
+        expense ? `расход −${money(expense, currency)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    )
+    .filter(Boolean)
+    .join("; ");
 }
 export function defaultDraft(): OperationDraft {
   return {
@@ -934,7 +1030,8 @@ export function loadState(): FinanceState {
           !!iconMap[item.icon] &&
           Number.isSafeInteger(item.opening) &&
           Number.isSafeInteger(item.budget) &&
-          item.budget >= 0,
+          item.budget >= 0 &&
+          (item.currency === undefined || isCurrency(item.currency)),
       )
     )
       return createInitialState();
@@ -943,6 +1040,8 @@ export function loadState(): FinanceState {
         (entry) =>
           Number.isSafeInteger(entry.amount) &&
           entry.amount > 0 &&
+          (entry.targetAmount === undefined ||
+            (Number.isSafeInteger(entry.targetAmount) && entry.targetAmount > 0)) &&
           ids.has(entry.sourceId) &&
           ids.has(entry.targetId) &&
           typeof entry.date === "string" &&
@@ -956,6 +1055,7 @@ export function loadState(): FinanceState {
       )
     )
       return createInitialState();
+    if (!isCurrency(state.preferences.currency)) state.preferences.currency = "RUB";
     return state;
   } catch {
     return createInitialState();

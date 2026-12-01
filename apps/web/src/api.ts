@@ -92,7 +92,7 @@ export interface ApiChanges {
 export interface ApiSettings {
   center: "assistant" | "add";
   aiProvider: string;
-  currency: "RUB" | "USD" | "GBP" | "CNY";
+  currency: string;
   language: "ru" | "en";
   period: "week" | "month" | "year";
   startDate: string;

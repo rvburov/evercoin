@@ -9,6 +9,9 @@ import {
   colorCss,
   entriesBetween,
   money,
+  entriesIn,
+  otherCurrencies,
+  otherCurrenciesText,
   today,
   totalBalance,
   totals,
@@ -88,7 +91,8 @@ function plural(count: number, one: string, few: string, many: string) {
 }
 const operations = (count: number) =>
   `${count} ${plural(count, "операция", "операции", "операций")}`;
-const rub = (kopeks: number) => money(Math.round(kopeks / 100) * 100);
+const rub = (kopeks: number, currency?: string) =>
+  money(Math.round(kopeks / 100) * 100, currency);
 const dayMonth = (date: string) =>
   new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(
     new Date(date + "T12:00:00"),
@@ -193,7 +197,8 @@ function categoryRows(
 ): Row[] {
   const byId = new Map(state.items.map((item) => [item.id, item]));
   const rows = new Map<string, Row>();
-  for (const entry of entriesBetween(state.entries, range)) {
+  // Доли и планы — в основной валюте
+  for (const entry of entriesIn(state, entriesBetween(state.entries, range))) {
     const item = byId.get(kind === "expense" ? entry.targetId : entry.sourceId);
     if (!item || item.kind !== kind) continue;
     const row = rows.get(item.id) || { item, amount: 0, count: 0 };
@@ -430,6 +435,10 @@ export default function Stats({
         balance={totalBalance(state, range[1])}
         income={sums.income}
         expense={sums.expense}
+        currency={state.preferences.currency}
+        other={otherCurrenciesText(
+          otherCurrencies(state, entriesBetween(state.entries, range), range[1]),
+        )}
       />
       <div className="stats-steps">
         <Seg
@@ -476,7 +485,7 @@ export default function Stats({
               <div className="stats-ring-center">
                 <small>{kind === "expense" ? "Расходы" : "Доходы"}</small>
                 <b className={total >= 100000000 ? "is-long" : ""}>
-                  {rub(total)}
+                  {rub(total, state.preferences.currency)}
                 </b>
               </div>
             </div>
@@ -519,8 +528,8 @@ export default function Stats({
                   </small>
                 </span>
                 <span className="stats-cat-values">
-                  <strong>{rub(row.amount)}</strong>
-                  {plan > 0 && <small>из {rub(plan)}</small>}
+                  <strong>{rub(row.amount, state.preferences.currency)}</strong>
+                  {plan > 0 && <small>из {rub(plan, state.preferences.currency)}</small>}
                 </span>
               </div>
             );

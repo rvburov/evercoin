@@ -19,6 +19,7 @@ import {
 } from "./api";
 import {
   defaultPreferences,
+  isCurrency,
   newId,
   today,
   type ChatMessage,
@@ -122,6 +123,7 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       goal: false,
       archived: item.archived,
       ...(item.color ? { color: item.color } : {}),
+      ...(item.kind === "account" && isCurrency(item.currency) ? { currency: item.currency } : {}),
     }));
   const tagName = new Map(
     [...snap.tags.values()].filter((tag) => !tag.deleted).map((tag) => [tag.id, tag.name]),
@@ -137,6 +139,7 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       sourceId: op.sourceId,
       targetId: op.targetId,
       amount: op.amount,
+      ...(op.targetAmount !== null ? { targetAmount: op.targetAmount } : {}),
       date: op.date,
       note: op.note,
       tags: op.tagIds.map((id) => tagName.get(id)).filter((name): name is string => !!name),
@@ -147,7 +150,12 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
     version: 3,
     items,
     entries,
-    preferences: { ...defaultPreferences(), ...snap.settings, ...device },
+    preferences: {
+      ...defaultPreferences(),
+      ...snap.settings,
+      currency: isCurrency(snap.settings.currency) ? snap.settings.currency : "RUB",
+      ...device,
+    },
     chat,
   };
 }
@@ -226,6 +234,7 @@ export function planChanges(
           ...(item.color ? { color: item.color } : {}),
           opening: item.opening,
           included: item.included,
+          ...(item.kind === "account" && item.currency ? { currency: item.currency } : {}),
           position: positions[item.kind],
           budget: item.budget,
         },
@@ -238,7 +247,7 @@ export function planChanges(
       continue;
     }
     const patch: Record<string, unknown> = {};
-    for (const key of ["name", "icon", "color", "opening", "included"] as const)
+    for (const key of ["name", "icon", "color", "opening", "included", "currency"] as const)
       if (item[key] !== old[key] && item[key] !== undefined) patch[key] = item[key];
     if (!item.archived && old.archived) patch.archived = false;
     if (Object.keys(patch).length) steps.push({ method: "PATCH", path, body: patch });
@@ -264,6 +273,7 @@ export function planChanges(
           sourceId: entry.sourceId,
           targetId: entry.targetId,
           amount: entry.amount,
+          ...(entry.targetAmount !== undefined ? { targetAmount: entry.targetAmount } : {}),
           date: entry.date,
           note: entry.note,
           tagIds: idsOf(entry.tags),
@@ -276,6 +286,7 @@ export function planChanges(
     const patch: Record<string, unknown> = {};
     for (const key of ["sourceId", "targetId", "amount", "date", "note"] as const)
       if (entry[key] !== old[key]) patch[key] = entry[key];
+    if (entry.targetAmount !== old.targetAmount) patch.targetAmount = entry.targetAmount ?? null;
     if (!same(entry.tags, old.tags)) patch.tagIds = idsOf(entry.tags);
     if (!sameRepeat(entry.repeat, old.repeat))
       patch.repeat = entry.repeat ? repeatIn(entry.repeat) : null;

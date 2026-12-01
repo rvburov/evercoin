@@ -41,9 +41,8 @@ export type SheetKind = "none" | "step" | "period";
 
 // Суммы плашки до рубля, копейки видны в операциях. Один знак минуса:
 // «−1 223к ₽», «−370 ₽», «+25 000 ₽».
-const rubles = (kopeks: number) => compactMoney(Math.round(kopeks / 100) * 100);
-const signed = (value: number) =>
-  (value < 0 ? "−" : value > 0 ? "+" : "") + rubles(Math.abs(value));
+const rounded = (kopeks: number, currency: string) =>
+  compactMoney(Math.round(kopeks / 100) * 100, currency);
 
 // Зеленая плашка главной и ленты: стрелки листают шаг, нажатие на период
 // открывает «Листать по». Ниже четыре суммы: Баланс | Доход | Расход | Итог.
@@ -53,6 +52,8 @@ export function PeriodPlate({
   balance,
   income,
   expense,
+  currency = "RUB",
+  other = "",
   onStep,
   onSum,
 }: {
@@ -61,10 +62,16 @@ export function PeriodPlate({
   balance: number;
   income: number;
   expense: number;
+  // Основная валюта; other — счета в других валютах без пересчета
+  currency?: string;
+  other?: string;
   onStep?: () => void;
   onSum?: (kind: SumKind) => void;
 }) {
   const [back, next] = arrowLabels(span);
+  const rubles = (kopeks: number) => rounded(kopeks, currency);
+  const signed = (value: number) =>
+    (value < 0 ? "−" : value > 0 ? "+" : "") + rubles(Math.abs(value));
   const sums: Array<[SumKind, string, string]> = [
     ["balance", "Баланс", rubles(balance).replace("-", "−")],
     ["income", "Доход", signed(income)],
@@ -107,6 +114,7 @@ export function PeriodPlate({
           ),
         )}
       </div>
+      {other && <p className="period-plate-more">Без пересчета: {other}</p>}
     </div>
   );
 }

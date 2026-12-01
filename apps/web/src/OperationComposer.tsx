@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import {
   accountBalance,
+  currencyOf,
   isValidDate,
+  signOf,
   today,
   type FinanceItem,
   type FinanceState,
@@ -77,6 +79,19 @@ const IN_MONTH = [
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"];
 const groupDigits = (value: string) =>
   value.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+// Курс для проверки: сколько более дешевой валюты за 1 более дорогую.
+function rateText(spent: number, got: number, from: string, to: string) {
+  if (!spent || !got) return "";
+  const forward = spent / got >= 1;
+  const rate = forward ? spent / got : got / spent;
+  const value = new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: rate >= 10 ? 2 : 4,
+  }).format(rate);
+  return forward
+    ? `Курс ${value} ${signOf(from)} за 1 ${signOf(to)}`
+    : `Курс ${value} ${signOf(to)} за 1 ${signOf(from)}`;
+}
+const toKopeks = (value = "") => Math.round(Number(value.replace(",", ".") || "0") * 100);
 function prettyAmount(amount: string) {
   const [whole, cents] = amount.replace(".", ",").split(",");
   return groupDigits(whole || "0") + (cents !== undefined ? "," + cents : "");
@@ -138,8 +153,17 @@ export default function OperationComposer({
   const [draft, setDraft] = useState<OperationDraft>(initialDraft);
   const [panel, setPanel] = useState<Panel>(initialPanel || null);
   const [error, setError] = useState("");
+  // Какое поле набирают цифры при переводе между валютами
+  const [field, setField] = useState<"amount" | "targetAmount">("amount");
   const source = state.items.find((item) => item.id === draft.sourceId);
   const target = state.items.find((item) => item.id === draft.targetId);
+  const main = state.preferences.currency;
+  // Валюта суммы — валюта счета операции: у дохода счет-получатель
+  const currency = currencyOf(source?.kind === "account" ? source : target);
+  const targetCurrency = currencyOf(target);
+  const cross =
+    source?.kind === "account" && target?.kind === "account" && currency !== targetCurrency;
+  const active = cross ? field : "amount";
   const yesterday = shiftDays(today, -1);
   const month = draft.date.slice(0, 7);
   const kind =
@@ -153,7 +177,8 @@ export default function OperationComposer({
     : kind === "перевод"
       ? "Новый перевод"
       : `Новый ${kind}`;
-  const kopeks = Math.round(Number(draft.amount.replace(",", ".") || "0") * 100);
+  const kopeks = toKopeks(draft.amount);
+  const targetKopeks = toKopeks(draft.targetAmount);
   const { listRef, hidden } = useHiddenCount(draft.tags);
 
   function update(values: Partial<OperationDraft>) {
@@ -162,7 +187,7 @@ export default function OperationComposer({
   }
   function press(key: string) {
     setDraft((previous) => {
-      const current = previous.amount;
+      const current = previous[active] ?? "";
       let amount = current;
       if (key === "back") amount = current.slice(0, -1);
       else if (key === ",") {
@@ -174,7 +199,7 @@ export default function OperationComposer({
         } else if (whole.length < 10)
           amount = current === "0" ? key : current + key;
       }
-      return { ...previous, amount };
+      return { ...previous, [active]: amount };
     });
     setError("");
   }
@@ -199,7 +224,13 @@ export default function OperationComposer({
 
   function save() {
     if (!Number.isSafeInteger(kopeks) || kopeks <= 0 || kopeks > 99999999999) {
-      setError("Наберите сумму больше нуля, до 999 999 999,99 ₽");
+      setError(`Наберите сумму больше нуля, до 999 999 999,99 ${signOf(currency)}`);
+      setField("amount");
+      return;
+    }
+    if (cross && (!Number.isSafeInteger(targetKopeks) || targetKopeks <= 0 || targetKopeks > 99999999999)) {
+      setError(`Наберите, сколько зачислено в ${signOf(targetCurrency)}`);
+      setField("targetAmount");
       return;
     }
     if (
@@ -217,13 +248,17 @@ export default function OperationComposer({
       setError("Выберите дату");
       return;
     }
-    onSave({ ...draft, amount: (kopeks / 100).toString() });
+    onSave({
+      ...draft,
+      amount: (kopeks / 100).toString(),
+      targetAmount: cross ? (targetKopeks / 100).toString() : undefined,
+    });
   }
 
   function partyNote(item: FinanceItem, role: "source" | "target") {
     if (item.kind === "account")
       return {
-        text: `${role === "source" ? "Со счета" : "На счет"} · остаток ${rub(accountBalance(item, state.entries))}`,
+        text: `${role === "source" ? "Со счета" : "На счет"} · остаток ${rub(accountBalance(item, state.entries), currencyOf(item))}`,
         over: false,
       };
     const spent = monthTotal(state, item, month, entryId);
@@ -236,7 +271,7 @@ export default function OperationComposer({
       over:
         item.kind === "expense" &&
         item.budget > 0 &&
-        spent + kopeks > item.budget,
+        spent + (currency === main ? kopeks : 0) > item.budget,
     };
   }
   function pickParty(role: "source" | "target", item: FinanceItem) {
@@ -346,9 +381,33 @@ export default function OperationComposer({
           <ChevronRight aria-hidden="true" />
         </button>
       </div>
+      {cross ? (
+        <div className="op-amount op-fx">
+          {(["amount", "targetAmount"] as const).map((key) => (
+            <button
+              type="button"
+              key={key}
+              className={`op-fx-row ${active === key ? "is-on" : ""}`}
+              aria-pressed={active === key}
+              onClick={() => setField(key)}
+            >
+              <small>{key === "amount" ? "Списано" : "Зачислено"}</small>
+              <output aria-label={key === "amount" ? "Списано" : "Зачислено"} aria-live="polite">
+                {prettyAmount(draft[key] ?? "")}{" "}
+                <span>{signOf(key === "amount" ? currency : targetCurrency)}</span>
+              </output>
+            </button>
+          ))}
+          <small className={error ? "is-error" : ""} role={error ? "alert" : undefined}>
+            {error ||
+              rateText(kopeks, targetKopeks, currency, targetCurrency) ||
+              `Сколько пришло на счет в ${signOf(targetCurrency)}`}
+          </small>
+        </div>
+      ) : (
       <div className="op-amount">
         <output aria-label="Сумма операции" aria-live="polite">
-          {prettyAmount(draft.amount)} <span>₽</span>
+          {prettyAmount(draft.amount)} <span>{signOf(currency)}</span>
         </output>
         {error ? (
           <small className="is-error" role="alert">
@@ -360,6 +419,7 @@ export default function OperationComposer({
           )
         )}
       </div>
+      )}
       <div className="op-seg op-dates" role="radiogroup" aria-label="Дата операции">
         {dates.map(([id, label]) => (
           <button

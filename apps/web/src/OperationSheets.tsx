@@ -2,6 +2,8 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import { Check, ChevronLeft, ChevronRight, Hash, Plus, Search } from "lucide-react";
 import {
   accountBalance,
+  currencyOf,
+  entriesIn,
   colorCss,
   iconMap,
   monthLabel,
@@ -25,7 +27,8 @@ import { otherDay } from "./PeriodPlate";
 // Окна, которые открываются с экрана операции: счет или расход, дата,
 // заметка, повтор и метки.
 
-export const rub = (kopeks: number) => money(kopeks).replace(/^-/, "−");
+export const rub = (kopeks: number, currency?: string) =>
+  money(kopeks, currency).replace(/^-/, "−");
 export const dayMonth = (date: string) =>
   new Intl.DateTimeFormat("ru-RU", {
     day: "numeric",
@@ -63,7 +66,8 @@ export function monthTotal(
   month: string,
   skipId: string | null,
 ) {
-  return state.entries
+  // План — в основной валюте: операции счетов в других валютах не считаются
+  return entriesIn(state, state.entries)
     .filter(
       (entry) =>
         entry.id !== skipId &&
@@ -148,7 +152,7 @@ export function PartySheet({
                   item.kind === "expense" && item.budget > 0 && spent > item.budget;
                 const note =
                   item.kind === "account"
-                    ? `остаток ${rub(accountBalance(item, state.entries))}`
+                    ? `остаток ${rub(accountBalance(item, state.entries), currencyOf(item))}`
                     : item.budget
                       ? `${rub(spent).replace(" ₽", "")} из ${rub(item.budget)}`
                       : rub(spent);

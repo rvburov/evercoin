@@ -335,3 +335,14 @@
   font-size: var(--fs-xs);
   color: var(--fg-3);
 }
+
+/* Счета в других валютах: курсов нет, их итоги — строкой под суммами. */
+.period-plate-more {
+  margin: 4px 0 0;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}

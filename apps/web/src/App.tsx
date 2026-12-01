@@ -285,7 +285,15 @@ export default function App({
       notify("Эта операция уже удалена");
       return;
     }
-    openOperation({ ...entry, amount: String(entry.amount / 100) }, entry.id);
+    const { targetAmount, ...rest } = entry;
+    openOperation(
+      {
+        ...rest,
+        amount: String(entry.amount / 100),
+        ...(targetAmount !== undefined ? { targetAmount: String(targetAmount / 100) } : {}),
+      },
+      entry.id,
+    );
   }
   // «Добавить»: вид выбран, расход или источник дохода — в окне выбора.
   // Счет — тот, с которого записывали в последний раз.
@@ -326,10 +334,13 @@ export default function App({
   function saveOperation(draft: OperationDraft) {
     if (saveLock.current) return;
     saveLock.current = true;
+    const { targetAmount, ...rest } = draft;
     const entry: Entry = {
-      ...draft,
+      ...rest,
       id: editingEntryId || newId(),
       amount: Math.round(Number(draft.amount.replace(",", ".")) * 100),
+      // Окно операции оставляет «Зачислено» только у перевода между валютами
+      ...(targetAmount ? { targetAmount: Math.round(Number(targetAmount.replace(",", ".")) * 100) } : {}),
     };
     const entries = editingEntryId
       ? state.entries.map((previous) =>
@@ -353,6 +364,7 @@ export default function App({
       budget: 0,
       included: true,
       goal: false,
+      ...(kind === "account" ? { currency: state.preferences.currency } : {}),
       color: defaultColor(
         kind,
         state.items.filter((item) => item.kind === kind).length,
@@ -533,6 +545,9 @@ export default function App({
       item={editor}
       balance={accountBalance(editor, state.entries)}
       isNew={!state.items.some((item) => item.id === editor.id)}
+      used={state.entries.some(
+        (entry) => entry.sourceId === editor.id || entry.targetId === editor.id,
+      )}
       onSave={saveItem}
       onDelete={() => deleteItem(editor)}
       onCancel={() => setEditor(null)}

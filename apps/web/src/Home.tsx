@@ -7,9 +7,14 @@ import { Pencil, Plus, X } from "lucide-react";
 import {
   accountBalance,
   compactMoney,
+  currencyOf,
   entriesBetween,
+  entriesIn,
   itemTotal,
   money,
+  otherCurrencies,
+  otherCurrenciesText,
+  signOf,
   totalBalance,
   totals,
   type FinanceItem,
@@ -65,6 +70,10 @@ export default function Home({
   const periodEntries = entriesBetween(state.entries, range);
   const balanceEntries = state.entries.filter((entry) => entry.date <= range[1]);
   const summary = totals(state, periodEntries);
+  // Плитки доходов и расходов и их планы — в основной валюте
+  const main = state.preferences.currency;
+  const mainEntries = entriesIn(state, periodEntries);
+  const other = otherCurrenciesText(otherCurrencies(state, periodEntries, range[1]));
   const incomes = state.items.filter(
     (item) => item.kind === "income" && !item.archived,
   );
@@ -105,10 +114,10 @@ export default function Home({
       item.kind === "account"
         ? accountBalance(item, balanceEntries)
         : item.kind === "income"
-          ? periodEntries
+          ? mainEntries
               .filter((entry) => entry.sourceId === item.id)
               .reduce((total, entry) => total + entry.amount, 0)
-          : itemTotal(item.id, periodEntries);
+          : itemTotal(item.id, mainEntries);
     const budget = prorate(item.budget, range);
     const isOver =
       state.preferences.colorOverspend &&
@@ -167,11 +176,11 @@ export default function Home({
           <span
             className={`tile-value ${item.kind === "expense" ? (isOver ? "over-value" : "under-value") : item.kind + "-value"}`}
           >
-            {compactMoney(amount)}
+            {compactMoney(amount, item.kind === "account" ? currencyOf(item) : main)}
           </span>
           {item.kind !== "account" && (
             <span className="tile-budget">
-              {budget > 0 ? money(budget).replace(" ₽", "") : " "}
+              {budget > 0 ? money(budget, main).replace(` ${signOf(main)}`, "") : " "}
             </span>
           )}
         </button>
@@ -223,6 +232,8 @@ export default function Home({
           balance={totalBalance(state, range[1])}
           income={summary.income}
           expense={summary.expense}
+          currency={main}
+          other={other}
           onStep={() => setSheet("step")}
           onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}
         />

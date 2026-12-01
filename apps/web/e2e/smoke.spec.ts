@@ -237,3 +237,48 @@ test("помощник без ключа: карточка с действиям
   // Ответ 409 «нет ключа» браузер пишет в консоль — это ожидаемо
   expect(errors.filter((error) => !/status of 409/.test(error))).toEqual([]);
 });
+
+test("счет в долларах и перевод с «Зачислено»: сервер хранит обе суммы", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // Свое имя на каждый запуск: стенд мог остаться от прошлого
+  const name = `Доллары ${Date.now() % 100_000}`;
+
+  await page.getByRole("button", { name: "Добавить счет" }).first().click();
+  await page.getByPlaceholder("Введите название").fill(name);
+  await page.getByRole("button", { name: /Валюта/ }).click();
+  await page.getByRole("radio", { name: /Доллар США/ }).click();
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-scroll").getByRole("button", { name: /^Помощник/ }).click();
+  await page.getByRole("radio", { name: /^Добавить/ }).click();
+  await page.getByRole("button", { name: "Назад" }).click();
+  await nav.getByRole("button", { name: "Добавить операцию" }).click();
+  await page.getByRole("button", { name: /^Перевод/ }).click();
+  await page.getByRole("button", { name: new RegExp(`^${name}`) }).last().click();
+  // Источник — счет в рублях
+  await page.getByRole("button", { name: /^Откуда/ }).click();
+  await page.getByRole("button", { name: /^Карта/ }).last().click();
+
+  for (const digit of ["9", "0", "0", "0"]) await page.getByRole("button", { name: digit, exact: true }).click();
+  // Без «Зачислено» не сохраняется
+  await page.locator(".op-add").click();
+  await expect(page.getByRole("alert")).toContainText("сколько зачислено");
+  for (const digit of ["1", "0", "0"]) await page.getByRole("button", { name: digit, exact: true }).click();
+  await expect(page.getByText("Курс 90 ₽ за 1 $")).toBeVisible();
+  await page.locator(".op-add").click();
+  await expect(page.getByRole("status").filter({ hasText: "Операция записана" })).toBeVisible();
+  await nav.getByRole("button", { name: "Главная" }).click();
+  await expect(page.locator(".period-plate-more")).toContainText("$");
+
+  await page.reload();
+  await expect(nav).toBeVisible();
+  const [book] = await (await page.request.get("/api/v1/books")).json();
+  const list = await (await page.request.get(`/api/v1/books/${book.id}/operations?kind=transfer`)).json();
+  expect(list.operations).toContainEqual(expect.objectContaining({ amount: 900_000, targetAmount: 10_000 }));
+  expect(errors).toEqual([]);
+});

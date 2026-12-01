@@ -1,9 +1,13 @@
 import { useState, type CSSProperties, type FormEvent } from "react";
-import { Check, Pencil } from "lucide-react";
+import { Check, ChevronRight, Pencil } from "lucide-react";
 import {
   CATEGORY_COLORS,
+  CURRENCIES,
   colorCss,
+  currencyOf,
   iconMap,
+  signOf,
+  type Currency,
   type FinanceItem,
   type ItemKind,
 } from "./data";
@@ -95,6 +99,8 @@ interface ItemEditorProps {
   item: FinanceItem;
   balance: number;
   isNew: boolean;
+  // У счета есть операции: валюту сменить нельзя, суммы уже в ней.
+  used?: boolean;
   onSave: (item: FinanceItem, desiredBalance?: number) => void;
   onDelete: () => void;
   onCancel: () => void;
@@ -104,6 +110,7 @@ export default function ItemEditor({
   item,
   balance,
   isNew,
+  used = false,
   onSave,
   onDelete,
   onCancel,
@@ -116,7 +123,9 @@ export default function ItemEditor({
     amountText(isAccount ? balance : item.budget, isAccount),
   );
   const [included, setIncluded] = useState(item.included);
+  const [currency, setCurrency] = useState<Currency>(currencyOf(item));
   const [picker, setPicker] = useState(false);
+  const [currencySheet, setCurrencySheet] = useState(false);
   const [error, setError] = useState("");
   const SelectedIcon = iconMap[icon] || iconMap.money;
   const kind = item.kind;
@@ -132,7 +141,7 @@ export default function ItemEditor({
     }
     const parsed = parseAmount(amount);
     if (parsed === null || (!isAccount && parsed < 0)) {
-      setError("Введите сумму до 999 999 999,99 ₽");
+      setError(`Введите сумму до 999 999 999,99 ${signOf(isAccount ? currency : "RUB")}`);
       return;
     }
     onSave(
@@ -143,6 +152,7 @@ export default function ItemEditor({
         color: isAccount ? item.color : color,
         included,
         budget: isAccount ? item.budget : parsed,
+        ...(isAccount ? { currency } : {}),
       },
       isAccount ? parsed : undefined,
     );
@@ -194,9 +204,28 @@ export default function ItemEditor({
                   setError("");
                 }}
               />
-              <em>₽</em>
+              <em>{signOf(isAccount ? currency : "RUB")}</em>
             </span>
           </label>
+          {isAccount && (
+            <button
+              type="button"
+              className="item-editor-card item-editor-currency"
+              aria-disabled={used}
+              onClick={() =>
+                used
+                  ? setError("У счета есть операции — валюту уже не сменить")
+                  : setCurrencySheet(true)
+              }
+            >
+              <span>
+                <small>Валюта</small>
+                <b>{CURRENCIES.find((entry) => entry.id === currency)?.name ?? currency}</b>
+              </span>
+              <em>{signOf(currency)}</em>
+              {!used && <ChevronRight aria-hidden="true" />}
+            </button>
+          )}
           {isAccount ? (
             <button
               type="button"
@@ -265,6 +294,37 @@ export default function ItemEditor({
           </button>
         </footer>
       </form>
+      {currencySheet && (
+        <BottomSheet title="Валюта счета" className="st-sheet" onClose={() => setCurrencySheet(false)}>
+          <div className="period-steps" role="radiogroup" aria-label="Валюта счета">
+            {CURRENCIES.map((option) => (
+              <button
+                type="button"
+                key={option.id}
+                role="radio"
+                aria-checked={option.id === currency}
+                className={option.id === currency ? "is-on" : ""}
+                onClick={() => {
+                  setCurrency(option.id);
+                  setCurrencySheet(false);
+                  setError("");
+                }}
+              >
+                <span className="period-step-radio" />
+                <span>
+                  <strong>{option.name}</strong>
+                  <small>{option.id}</small>
+                </span>
+                <b className="st-cur">{option.sign}</b>
+              </button>
+            ))}
+          </div>
+          <p className="st-sheet-note">
+            Валюту меняем, пока у счета нет операций. Курсов нет: итоги
+            по этому счету идут отдельной строкой «Без пересчета».
+          </p>
+        </BottomSheet>
+      )}
       {picker && (
         <BottomSheet
           title="Выберите иконку"

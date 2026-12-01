@@ -59,6 +59,7 @@ import {
   LogOut,
 } from "lucide-react";
 import {
+  CURRENCIES,
   today,
   type AlertKey,
   type Entry,
@@ -141,12 +142,6 @@ function nextText(date: string) {
   return `${day}.${month}.${year}`;
 }
 
-const CURRENCIES = [
-  { id: "RUB", name: "Российский рубль", sign: "₽" },
-  { id: "USD", name: "Доллар США", sign: "$" },
-  { id: "GBP", name: "Фунт стерлингов", sign: "£" },
-  { id: "CNY", name: "Китайский юань", sign: "¥" },
-];
 const LANGUAGES = [
   { id: "ru", name: "Русский", hint: "Russian" },
   { id: "en", name: "English", hint: "Английский" },
@@ -3438,7 +3433,7 @@ export default function Settings({
         <div className="st-group">
           <Row
             icon={<Coins />}
-            label="Валюта по умолчанию"
+            label="Основная валюта"
             value={preferences.currency}
             chevron
             onClick={() => setSheet("currency")}
@@ -3538,8 +3533,9 @@ export default function Settings({
       </div>
       {sheet === "currency" && (
         <Choice
-          title="Валюта по умолчанию"
+          title="Основная валюта"
           value={preferences.currency}
+          note="В ней итоги главной, ленты и статистики, планы и новые счета. Курсов нет: счета в других валютах считаются отдельно."
           options={CURRENCIES.map((entry) => ({
             id: entry.id,
             name: entry.name,
@@ -3549,7 +3545,7 @@ export default function Settings({
           onPick={(id) => {
             set({ currency: id as Preferences["currency"] });
             setSheet("");
-            if (id !== "RUB") notify("В макете суммы пока в рублях");
+            notify("Итоги — в этой валюте, счета в других валютах — строкой «Без пересчета»");
           }}
           onClose={() => setSheet("")}
         />

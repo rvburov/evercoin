@@ -10,7 +10,9 @@ import { ApiError, type AssistantAnswer } from "./api";
 import {
   accountBalance,
   dateLabel,
+  currencyOf,
   entriesBetween,
+  entriesIn,
   itemTotal,
   money,
   newId,
@@ -284,18 +286,18 @@ function answer(text: string, state: FinanceState): Reply {
     return account
       ? {
           title: account.name,
-          facts: [["Остаток", money(accountBalance(account, state.entries))]],
+          facts: [["Остаток", money(accountBalance(account, state.entries), currencyOf(account))]],
         }
       : {
           title: "Баланс счетов",
-          facts: [["Все счета", money(totalBalance(state))]],
+          facts: [["Все счета", money(totalBalance(state), state.preferences.currency)]],
         };
   }
   const found = MONTH_PATTERNS.findIndex((pattern) => pattern.test(lower));
   const index = found >= 0 ? found : Number(today.slice(5, 7)) - 1;
   const year = Number(today.slice(0, 4)) - (index + 1 > Number(today.slice(5, 7)) ? 1 : 0);
   const month = `${year}-${String(index + 1).padStart(2, "0")}`;
-  const entries = entriesBetween(state.entries, monthRange(month));
+  const entries = entriesIn(state, entriesBetween(state.entries, monthRange(month)));
   const item = findItems(
     state.items.filter((entry) => entry.kind !== "account" && !entry.archived),
     lower,

@@ -4,9 +4,15 @@ import {
   accountBalance,
   colorCss,
   compactMoney,
+  credited,
+  currencyOf,
   dateLabel,
   entriesBetween,
+  entriesIn,
+  entryCurrency,
   money,
+  otherCurrencies,
+  otherCurrenciesText,
   type Entry,
   type FinanceItem,
   type FinanceState,
@@ -30,8 +36,8 @@ interface FeedProps {
 
 // Один знак минуса во всей ленте: «−1 223к ₽», «−370 ₽», «+25 000 ₽».
 const minus = (text: string) => text.replace("-", "−");
-function signed(value: number): string {
-  return (value < 0 ? "−" : value > 0 ? "+" : "") + money(Math.abs(value));
+function signed(value: number, currency?: string): string {
+  return (value < 0 ? "−" : value > 0 ? "+" : "") + money(Math.abs(value), currency);
 }
 function operationsWord(count: number): string {
   const last = count % 10;
@@ -84,10 +90,22 @@ export default function Feed({
     itemsById.get(entry.sourceId)?.kind === "income";
   const isExpense = (entry: Entry) =>
     itemsById.get(entry.targetId)?.kind === "expense";
+  // Итоги — в валюте выбранного счета, без него — в основной.
+  // Остальные валюты — строкой «Без пересчета»
+  const currency =
+    selectedItem?.kind === "account" ? currencyOf(selectedItem) : state.preferences.currency;
   const sumIncome = (entries: Entry[]) =>
-    entries.filter(isIncome).reduce((value, entry) => value + entry.amount, 0);
+    entriesIn(state, entries, currency)
+      .filter(isIncome)
+      .reduce((value, entry) => value + entry.amount, 0);
   const sumExpense = (entries: Entry[]) =>
-    entries.filter(isExpense).reduce((value, entry) => value + entry.amount, 0);
+    entriesIn(state, entries, currency)
+      .filter(isExpense)
+      .reduce((value, entry) => value + entry.amount, 0);
+  const otherText = (entries: Entry[], date?: string) =>
+    selectedItem?.kind === "account"
+      ? ""
+      : otherCurrenciesText(otherCurrencies(state, entries, date), date !== undefined);
   const totalIncome = sumIncome(periodEntries);
   const totalExpense = sumExpense(periodEntries);
   // Поиск по всей информации операции: категория, счет, заметка, метки,
@@ -98,7 +116,7 @@ export default function Feed({
       itemsById.get(entry.targetId)?.name,
       entry.note,
       ...entry.tags,
-      money(entry.amount),
+      money(entry.amount, entryCurrency(itemsById, entry)),
       String(entry.amount / 100),
       dateLabel(entry.date),
       isIncome(entry) ? "доход" : isExpense(entry) ? "расход" : "",
@@ -130,7 +148,10 @@ export default function Feed({
   const accountItems =
     selectedItem?.kind === "account"
       ? [selectedItem]
-      : state.items.filter((item) => item.kind === "account" && item.included);
+      : state.items.filter(
+          (item) =>
+            item.kind === "account" && item.included && currencyOf(item) === currency,
+        );
   function balanceAt(date: string): number {
     const entries = state.entries.filter((entry) => entry.date <= date);
     return accountItems.reduce(
@@ -148,7 +169,7 @@ export default function Feed({
       return entries.reduce(
         (value, entry) =>
           value +
-          (entry.targetId === selectedItem.id ? entry.amount : 0) -
+          (entry.targetId === selectedItem.id ? credited(entry) : 0) -
           (entry.sourceId === selectedItem.id ? entry.amount : 0),
         0,
       );
@@ -290,6 +311,8 @@ export default function Feed({
         balance={balanceAt(range[1])}
         income={totalIncome}
         expense={totalExpense}
+        currency={currency}
+        other={otherText(periodEntries, range[1])}
         onStep={() => setSheet("step")}
       />
       <header className="feed-header">
@@ -357,6 +380,7 @@ export default function Feed({
         const net = dailyChange(dayEntries);
         const dayIncome = sumIncome(dayEntries);
         const dayExpense = sumExpense(dayEntries);
+        const dayOther = otherText(dayEntries);
         return (
           <section className="feed-day" key={date}>
             <h2>{dateLabel(date)}</h2>
@@ -374,7 +398,21 @@ export default function Feed({
               // Крупно — на что или откуда деньги, мелко — счет.
               const main = isIncome(entry) ? source : target;
               const via = isIncome(entry) ? target : source;
+              // Сумма в валюте счета. Перевод между валютами: крупно — сколько
+              // пришло, мелко — сколько списано; по счету-источнику — наоборот
+              const sourceCurrency = currencyOf(source);
+              const cross = entry.targetAmount !== undefined && target.kind === "account";
+              const fromSource = cross && selectedItem?.id === source.id;
+              const shown = cross && !fromSource
+                ? money(credited(entry), currencyOf(target))
+                : money(entry.amount, entryCurrency(itemsById, entry));
+              const second = cross
+                ? fromSource
+                  ? `зачислено ${money(credited(entry), currencyOf(target))}`
+                  : `списано ${money(entry.amount, sourceCurrency)}`
+                : "";
               const meta = [
+                second,
                 ...entry.tags.map((value) => "#" + value),
                 entry.note,
               ]
@@ -407,7 +445,7 @@ export default function Feed({
                       }
                     >
                       {positive ? "+" : negative ? "−" : ""}
-                      {money(entry.amount)}
+                      {shown}
                     </strong>
                     {meta && <small>{meta}</small>}
                   </div>
@@ -418,19 +456,19 @@ export default function Feed({
               <span>
                 <small>Баланс</small>
                 <b className="balance-text">
-                  {minus(compactMoney(balanceAt(date)))}
+                  {minus(compactMoney(balanceAt(date), currency))}
                 </b>
               </span>
               <span>
                 <small>Доход</small>
                 <b className={dayIncome ? "income-text" : "zero-text"}>
-                  {signed(dayIncome)}
+                  {signed(dayIncome, currency)}
                 </b>
               </span>
               <span>
                 <small>Расход</small>
                 <b className={dayExpense ? "expense-text" : "zero-text"}>
-                  {signed(-dayExpense)}
+                  {signed(-dayExpense, currency)}
                 </b>
               </span>
               <span>
@@ -444,9 +482,10 @@ export default function Feed({
                         : "zero-text"
                   }
                 >
-                  {signed(net)}
+                  {signed(net, currency)}
                 </b>
               </span>
+              {dayOther && <small className="feed-day-other">Без пересчета: {dayOther}</small>}
             </div>
           </section>
         );

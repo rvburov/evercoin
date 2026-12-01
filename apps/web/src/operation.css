@@ -757,3 +757,89 @@
   background: var(--bad);
   color: var(--accent-fg);
 }
+
+/* Перевод между счетами в разных валютах: «Списано» и «Зачислено».
+   Цифры набирают выделенное поле, курс внизу — для проверки. */
+.op-amount.op-fx {
+  align-items: stretch;
+  gap: 8px;
+}
+.op-fx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 4px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--fg-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.op-fx-row small {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg-3);
+}
+.op-fx-row output {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.op-fx-row output > span {
+  font-weight: 500;
+  color: var(--fg-3);
+}
+.op-fx-row.is-on {
+  min-height: 62px;
+  border: 2px solid var(--accent);
+  color: var(--fg);
+}
+.op-fx-row.is-on output {
+  font-size: calc(var(--fs-amount) * 0.8);
+}
+.op-fx > small {
+  min-height: 1.3em;
+}
+/* Низкий экран: поля рядом, подпись над суммой */
+@media (max-height: 700px) {
+  .op-amount.op-fx {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-content: center;
+    gap: 4px 8px;
+  }
+  .op-fx-row,
+  .op-fx-row.is-on {
+    min-height: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding: 4px 12px;
+  }
+  .op-fx-row small {
+    font-size: var(--fs-xs);
+  }
+  .op-fx-row output,
+  .op-fx-row.is-on output {
+    max-width: 100%;
+    font-size: var(--fs-lg);
+  }
+  .op-fx > small {
+    grid-column: 1 / -1;
+    min-height: 0;
+    font-size: var(--fs-xs);
+  }
+  /* Курс не помещается — его видно на экранах выше; ошибка остается */
+  .op-fx > small:not(.is-error) {
+    display: none;
+  }
+}
