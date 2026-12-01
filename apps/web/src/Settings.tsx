@@ -70,6 +70,15 @@ import { AppIcon, BottomSheet, Icon, ScreenHeader } from "./ui";
 import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
 import { nextDates, repeatSummary } from "./RepeatSheet";
 import { capital, monthRange, shiftDays, shiftMonth } from "./period";
+import {
+  biometricAvailable,
+  clearPin,
+  disableBiometric,
+  enableBiometric,
+  hasBiometric,
+  hasPin,
+  savePin,
+} from "./lock";
 import { admin, ai, type AiPerson, type AiProvider, type AiStatus, type ApiInvite, type ApiUser } from "./api";
 import {
   disablePush,
@@ -1851,6 +1860,8 @@ interface Props {
   onEditRepeat: (entry: Entry) => void;
   notify: (message: string) => void;
   account?: Account;
+  // Чей код-пароль на этом устройстве: «demo» или «u<id>»
+  lockScope?: string;
 }
 
 export default function Settings({
@@ -1872,6 +1883,7 @@ export default function Settings({
   onEditRepeat,
   notify,
   account,
+  lockScope = "demo",
 }: Props) {
   const preferences = state.preferences;
   const set = (values: Partial<Preferences>) =>
@@ -1932,11 +1944,18 @@ export default function Settings({
   const [model, setModel] = useState(providerOf("deepseek").models[0]?.[0] || "");
   const [aiKey, setAiKey] = useState("");
   const [tpl, setTpl] = useState("base");
-  // Новый пароль: сколько цифр уже набрано.
+  // Новый код-пароль: сколько цифр уже набрано и первый ввод для сверки.
   const [pin, setPin] = useState("");
+  const [pinFirst, setPinFirst] = useState("");
+  const [bioReady, setBioReady] = useState(false);
+  useEffect(() => {
+    void biometricAvailable().then(setBioReady);
+  }, []);
   const center = preferences.center;
   const active = providerOf(preferences.aiProvider).id;
-  const password = preferences.password;
+  // Код включен, только если его хеш есть на этом устройстве
+  const password = preferences.password && hasPin(lockScope);
+  const bioOn = password && preferences.biometric && hasBiometric(lockScope);
   const alerts = preferences.alerts;
   const time = preferences.repeatTime;
   const [hour, minute] = time.split(":").map(Number);
@@ -3257,9 +3276,23 @@ export default function Settings({
                 <Row
                   icon={<Fingerprint />}
                   label="Отпечаток или Face ID"
-                  sub="Вместо кода"
-                  toggle={preferences.biometric}
-                  onClick={() => set({ biometric: !preferences.biometric })}
+                  sub={bioReady ? "Вместо кода" : "Недоступно на этом устройстве"}
+                  toggle={bioOn}
+                  onClick={() => {
+                    if (bioOn) {
+                      disableBiometric(lockScope);
+                      set({ biometric: false });
+                      return;
+                    }
+                    if (!bioReady)
+                      return notify("Браузер не дает сайту Face ID или отпечаток на этом устройстве");
+                    enableBiometric(lockScope, account?.person.name ?? "")
+                      .then(() => {
+                        set({ biometric: true });
+                        notify("Face ID или отпечаток подключен");
+                      })
+                      .catch(() => notify("Не получилось подключить — попробуйте еще раз"));
+                  }}
                 />
               </div>
               <div className="st-group">
@@ -3267,7 +3300,8 @@ export default function Settings({
                   label="Выключить код-пароль"
                   danger
                   onClick={() => {
-                    set({ password: false });
+                    clearPin(lockScope);
+                    set({ password: false, biometric: false });
                     notify("Код-пароль выключен");
                   }}
                 />
@@ -3305,6 +3339,7 @@ export default function Settings({
           title={password ? "Изменить код-пароль" : "Новый код-пароль"}
           onBack={() => {
             setPin("");
+            setPinFirst("");
             onPage("password");
           }}
         />
@@ -3312,8 +3347,8 @@ export default function Settings({
           <span className="st-hero-icon" aria-hidden="true">
             <LockKeyhole />
           </span>
-          <strong>Придумайте код</strong>
-          <small>4 цифры, их спросят при открытии</small>
+          <strong>{pinFirst ? "Повторите код" : "Придумайте код"}</strong>
+          <small>{pinFirst ? "Те же 4 цифры еще раз" : "4 цифры, их спросят при открытии"}</small>
           <div
             className="st-dots"
             role="status"
@@ -3337,9 +3372,15 @@ export default function Settings({
                     const next = pin + key;
                     if (next.length < 4) return setPin(next);
                     setPin("");
-                    set({ password: true });
-                    onPage("password");
-                    notify(password ? "Код-пароль изменен" : "Код-пароль задан");
+                    if (!pinFirst) return setPinFirst(next);
+                    setPinFirst("");
+                    if (next !== pinFirst) return notify("Коды не совпали — придумайте заново");
+                    const changed = password;
+                    void savePin(lockScope, next).then(() => {
+                      set({ password: true });
+                      onPage("password");
+                      notify(changed ? "Код-пароль изменен" : "Код-пароль задан");
+                    });
                   }}
                 >
                   {key === "back" ? <Delete aria-hidden="true" /> : key}

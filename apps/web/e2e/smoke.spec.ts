@@ -36,6 +36,47 @@ for (const width of widths) {
   });
 }
 
+test("демо: код-пароль закрывает приложение при открытии и при возврате", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  const digits = async (code: string) => {
+    for (const digit of code) await page.getByRole("button", { name: digit, exact: true }).click();
+  };
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-row", { hasText: "Код-пароль" }).click();
+  await page.getByRole("button", { name: "Задать код-пароль" }).click();
+  await digits("2468");
+  await expect(page.getByText("Повторите код")).toBeVisible();
+  await digits("2468");
+  await expect(page.getByText("Код-пароль включен")).toBeVisible();
+
+  // При открытии — экран блокировки, неверный код не пускает
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await digits("1111");
+  await expect(page.getByRole("alert")).toContainText("Неверный код");
+  await digits("2468");
+  await expect(nav).toBeVisible();
+
+  // «3 минуты без кода» выключены — блокировка сразу после ухода из приложения
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-row", { hasText: "Код-пароль" }).click();
+  await page.getByRole("switch", { name: /3 минуты без кода/ }).click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible();
+
+  // «Забыли код?» в демо сбрасывает код, данные остаются
+  await page.getByRole("button", { name: /Забыли код/ }).click();
+  await expect(page.getByText("Код-пароль не задан")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 // Дальше — только на стенде с сервером (EVERCOIN_E2E_URL): vite preview API не отдает
 const stand = Boolean(process.env.EVERCOIN_E2E_URL);
 

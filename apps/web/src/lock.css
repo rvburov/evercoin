@@ -1,0 +1,54 @@
+/* Экран блокировки код-паролем: как «Новый код-пароль», плюс сообщение
+   о неверном коде и строка «Забыли код?». */
+.lock-screen {
+  padding-top: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+}
+.lock-screen .st-pin-body .app-icon {
+  margin-bottom: 10px;
+}
+.lock-screen.st-pin .st-keys {
+  padding-bottom: 4px;
+}
+.lock-screen .st-keys button:disabled {
+  opacity: 0.45;
+}
+.lock-message {
+  min-height: 1.4em;
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--bad-ink);
+}
+.lock-forgot {
+  align-self: center;
+  margin: 4px 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.st-dots.is-wrong {
+  animation: lock-shake 0.4s ease-in-out;
+}
+.st-dots.is-wrong > i {
+  box-shadow: inset 0 0 0 2px var(--bad);
+}
+@keyframes lock-shake {
+  20%,
+  60% {
+    transform: translateX(-8px);
+  }
+  40%,
+  80% {
+    transform: translateX(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-dots.is-wrong {
+    animation: none;
+  }
+}

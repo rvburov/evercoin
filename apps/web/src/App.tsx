@@ -31,6 +31,8 @@ import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
 import { ApiError, ai, auth, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
+import LockScreen from "./LockScreen";
+import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
 import type { ServerStore } from "./server";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
@@ -108,6 +110,26 @@ export default function App({
   const [report, setReport] = useState<ReportKind | undefined>();
   const [editing, setEditing] = useState(false);
   const [editor, setEditor] = useState<FinanceItem | null>(null);
+  // Код-пароль этого устройства: свой у демо и у каждого вошедшего
+  const lockScope = store ? `u${store.user.id}` : "demo";
+  const lockOn = () => stateRef.current.preferences.password && hasPin(lockScope);
+  const [locked, setLocked] = useState(() => state.preferences.password && hasPin(lockScope));
+  // Ушли из приложения: без «3 минуты без кода» — блокировка сразу,
+  // с ней — если не было дольше трех минут
+  useEffect(() => {
+    let hiddenAt = 0;
+    function onVisibility() {
+      if (!lockOn()) return;
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        if (!stateRef.current.preferences.gracePeriod) setLocked(true);
+      } else if (hiddenAt && Date.now() - hiddenAt > GRACE_MS) setLocked(true);
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+    // lockOn читает свежее состояние через stateRef
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockScope]);
   const [operation, setOperation] = useState<OperationDraft | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FinanceItem | null>(null);
@@ -461,6 +483,7 @@ export default function App({
         .catch(() => undefined)
         .then(() => {
           forgetChat(store.user.id);
+          clearPin(lockScope);
           onSignedOut?.();
         });
     },
@@ -472,6 +495,7 @@ export default function App({
       // Подписки и учет на сервере уже удалены — здесь только следы на устройстве
       await disablePush().catch(() => undefined);
       forgetChat(store.user.id);
+      clearPin(lockScope);
       onSignedOut?.("Аккаунт удален");
     },
   };
@@ -625,6 +649,7 @@ export default function App({
           onReset={store ? undefined : () => setResetConfirm(true)}
           onExitDemo={onExitDemo}
           account={account}
+          lockScope={lockScope}
           onEditRepeat={(entry) => editEntry(entry.id)}
           notify={notify}
         />
@@ -717,6 +742,25 @@ export default function App({
           (screen === "settings" && settingsPage === "main")
         ? screen
         : null;
+  if (locked)
+    return (
+      <div className="app-shell">
+        <LockScreen
+          scope={lockScope}
+          name={store ? store.user.name.split(" ")[0] ?? "" : ""}
+          biometric={state.preferences.biometric && hasBiometric(lockScope)}
+          forgotLabel={store ? "Выйти из аккаунта" : "Сбросить код"}
+          onUnlock={() => setLocked(false)}
+          onForgot={() => {
+            if (account) return account.onLogout();
+            // Демо: код сбрасывается, данные остаются
+            clearPin(lockScope);
+            setPreferences({ ...state.preferences, password: false, biometric: false });
+            setLocked(false);
+          }}
+        />
+      </div>
+    );
   return (
     <div className={`app-shell ${navTab ? "has-nav" : ""} ${offline ? "is-offline" : ""}`}>
       {offline && (
