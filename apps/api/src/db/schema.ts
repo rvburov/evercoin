@@ -408,6 +408,64 @@ export const notifications = pgTable(
   ],
 );
 
+// ---------- помощник ----------
+// Ключи ИИ: у каждого человека свои, по одному на сервис. Ключ зашифрован (AES-GCM,
+// ключ сервера из EVERCOIN_SECRET_KEY), наружу — только последние 4 знака
+export const aiKeys = pgTable(
+  "ai_keys",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: ["deepseek", "openai"] }).notNull(),
+    model: text("model").notNull(),
+    keyEnc: text("key_enc").notNull(),
+    tail: text("tail").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    checkedAt: at("checked_at").notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("ai_keys_user_provider").on(table.userId, table.provider)],
+);
+
+// Ключи администратора для участника: открыты ли и лимит в месяц в микродолларах
+// (1 $ = 1 000 000). Лимит 0 — без лимита. Нет строки — ключи закрыты
+export const aiAccess = pgTable("ai_access", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  open: boolean("open").notNull().default(false),
+  limitMicro: bigint("limit_micro", { mode: "number" }).notNull().default(1_000_000),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+// Расход помощника: каждый запрос к сервису ИИ. Стоимость — по токенам из ответа
+// сервиса и его ценам (src/modules/ai/prices.ts), точный счет — в кабинете сервиса
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // Чей ключ оплатил запрос: свой или администратора
+    keyOwnerId: integer("key_owner_id").references(() => users.id, { onDelete: "set null" }),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    kind: text("kind", { enum: ["chat", "voice"] }).notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedTokens: integer("cached_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    seconds: integer("seconds").notNull().default(0),
+    costMicro: bigint("cost_micro", { mode: "number" }).notNull().default(0),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("ai_usage_user_idx").on(table.userId, table.createdAt),
+    index("ai_usage_owner_idx").on(table.keyOwnerId, table.createdAt),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type AccessCode = typeof accessCodes.$inferSelect;
 export type Book = typeof books.$inferSelect;
@@ -418,3 +476,4 @@ export type RepeatRule = typeof repeatRules.$inferSelect;
 export type Operation = typeof operations.$inferSelect;
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
+export type AiKey = typeof aiKeys.$inferSelect;

@@ -208,3 +208,32 @@ test("удаление аккаунта: окно с паролем, невер�
   // Ответ 400 на неверный пароль браузер пишет в консоль — это ожидаемо
   expect(errors.filter((error) => !/status of 400/.test(error))).toEqual([]);
 });
+
+test("помощник без ключа: карточка с действиями, в настройках — подключение DeepSeek и ChatGPT", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
+  // В центре меню — помощник (другой тест мог выбрать «Добавить»)
+  await page.getByRole("radio", { name: /^Помощник/ }).click();
+  // deploy/smoke.mjs открыл участнику ключи администратора, но ключей у администратора нет
+  await expect(page.getByText("Открыты, но администратор еще не подключил ИИ")).toBeVisible();
+  await page.getByRole("button", { name: "Подключить ключ" }).click();
+  await expect(page.getByRole("heading", { name: "Подключить ИИ" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /DeepSeek/ })).toBeChecked();
+  await expect(page.getByRole("radio", { name: /ChatGPT/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Проверить ключ" })).toBeDisabled();
+  // Назад: «Подключить ИИ» → «Помощник» → настройки, там снова видно меню
+  await page.getByRole("button", { name: "Назад" }).click();
+  await page.getByRole("button", { name: "Назад" }).click();
+
+  await nav.getByRole("button", { name: /Помощник/ }).click();
+  await expect(page.getByText("Помощнику нужен ИИ")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Сообщение помощнику" })).toBeDisabled();
+  await page.getByRole("button", { name: "Подключить свой ключ" }).click();
+  await expect(page.getByRole("heading", { name: "Подключить ИИ" })).toBeVisible();
+  // Ответ 409 «нет ключа» браузер пишет в консоль — это ожидаемо
+  expect(errors.filter((error) => !/status of 409/.test(error))).toEqual([]);
+});

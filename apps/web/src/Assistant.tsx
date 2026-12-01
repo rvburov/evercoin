@@ -1,11 +1,12 @@
 // Помощник: кнопка в центре меню начинает запись, второе нажатие
 // останавливает ее и отправляет текстом. Помощник сразу записывает
 // операцию и отвечает в чате «ключ: значение», «Изменить» открывает ее.
-// Если данных не хватает — спрашивает. Переписка хранится вместе
-// с данными. В макете вместо ИИ — простые правила разбора, об этом
-// сказано в «Помощи».
+// Если данных не хватает — спрашивает. Переписка хранится в браузере.
+// С учетом на сервере фразу разбирает ИИ на сервере (props.server),
+// в демо и макете — простые правила разбора, об этом сказано в «Помощи».
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, Check, CircleAlert, KeyRound, Mic, Pencil } from "lucide-react";
+import { ApiError, type AssistantAnswer } from "./api";
 import {
   accountBalance,
   dateLabel,
@@ -369,10 +370,13 @@ const WAVE = [
 
 // Демо: ИИ недоступен — нет ключа или кончился лимит на ключах
 // администратора. Помощник сразу говорит, что можно сделать.
-const ALERTS: Record<
-  "nokey" | "limit",
-  { kind: "key" | "limit"; title: string; text: string; actions: Action[] }
-> = {
+interface Alert {
+  kind: "key" | "limit";
+  title: string;
+  text: string;
+  actions: Action[];
+}
+const ALERTS: Record<"nokey" | "limit", Alert> = {
   nokey: {
     kind: "key",
     title: "Помощнику нужен ИИ",
@@ -454,7 +458,38 @@ function Bubble({
   );
 }
 
+// Переписка для ИИ: что писал человек и что ответил помощник
+type History = { role: "user" | "assistant"; text: string }[];
+
+// Ответ бота одной строкой: «Записал расход. Сумма: −5 000 ₽; Расход: Продукты»
+function asText(msg: ChatMessage): string {
+  const facts = (msg.facts ?? []).map(([key, value]) => `${key}: ${value}`).join("; ");
+  return [msg.title, msg.text, facts].filter(Boolean).join(". ").slice(0, 600);
+}
+
+export interface AssistantServer {
+  ask: (text: string, history: History) => Promise<AssistantAnswer>;
+  // Голос распознает сервер (есть ключ ChatGPT), иначе — браузер
+  voice: boolean;
+  transcribe: (audio: Blob, seconds: number) => Promise<string>;
+  // Операция записана: подтянуть ее с сервера, чтобы «Изменить» ее нашло
+  onRecorded: () => Promise<void>;
+  // Нет ключа или лимит: true — ошибку показали карточкой
+  onBlocked: (error: unknown) => boolean;
+  // Карточка вместо демо-текста: свой для администратора, участника и лимита
+  alert?: Alert;
+}
+
+// Формат записи, который понимает браузер: Safari — mp4, Chrome и Firefox — webm
+function recorderType(): string {
+  const Recorder = (window as Window & { MediaRecorder?: typeof MediaRecorder }).MediaRecorder;
+  if (!Recorder) return "";
+  return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((type) => Recorder.isTypeSupported(type)) ?? "";
+}
+
 interface Props {
+  // Учет на сервере: фразы разбирает ИИ
+  server?: AssistantServer;
   state: FinanceState;
   recording: boolean;
   // Растет при каждом втором нажатии на кнопку в меню: запись уходит.
@@ -471,6 +506,7 @@ interface Props {
 }
 
 export default function Assistant({
+  server,
   state,
   recording,
   voiceSent,
@@ -492,6 +528,59 @@ export default function Assistant({
   const failed = useRef(false);
   const elapsed = useRef(0);
   const first = useRef(true);
+  // Запись звука для распознавания на сервере
+  const recorder = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
+  const stream = useRef<MediaStream | null>(null);
+
+  function stopStream() {
+    stream.current?.getTracks().forEach((track) => track.stop());
+    stream.current = null;
+  }
+
+  // ИИ на сервере: ответ приходит, когда операция уже записана
+  async function sendToServer(api: AssistantServer, message: string) {
+    const history: History = state.chat.slice(-8).map((msg) =>
+      msg.who === "me" ? { role: "user", text: (msg.text ?? "").slice(0, 600) } : { role: "assistant", text: asText(msg) },
+    );
+    try {
+      const answer = await api.ask(message, history);
+      if (answer.operationId) await api.onRecorded().catch(() => undefined);
+      onChange((current) => ({
+        ...current,
+        chat: [
+          ...current.chat,
+          {
+            id: newId(),
+            who: "bot",
+            date: today,
+            time: clock(),
+            ...(answer.title ? { title: answer.title } : {}),
+            ...(answer.text ? { text: answer.text } : {}),
+            ...(answer.facts ? { facts: answer.facts } : {}),
+            ...(answer.operationId ? { entryId: answer.operationId } : {}),
+          },
+        ],
+      }));
+    } catch (error) {
+      if (!api.onBlocked(error))
+        onChange((current) => ({
+          ...current,
+          chat: [
+            ...current.chat,
+            {
+              id: newId(),
+              who: "bot",
+              date: today,
+              time: clock(),
+              text: error instanceof Error ? error.message : "Не получилось, повторите",
+            },
+          ],
+        }));
+    } finally {
+      setWaiting(false);
+    }
+  }
 
   function send(raw: string, voice?: string) {
     const message = raw.trim();
@@ -507,7 +596,11 @@ export default function Assistant({
     };
     onChange((current) => ({ ...current, chat: [...current.chat, mine] }));
     setWaiting(true);
-    // Ответ приходит через секунду: операция уже записана.
+    if (server) {
+      void sendToServer(server, message);
+      return;
+    }
+    // Демо: ответ приходит через секунду, операция уже записана.
     window.setTimeout(() => {
       onChange((current) => {
         const result = reply(current, message);
@@ -531,6 +624,35 @@ export default function Assistant({
     elapsed.current = 0;
     heard.current = "";
     failed.current = false;
+    chunks.current = [];
+    const timer = setInterval(() => {
+      elapsed.current += 1;
+      setSeconds(elapsed.current);
+    }, 1000);
+    const type = server?.voice ? recorderType() : "";
+    if (type && navigator.mediaDevices?.getUserMedia) {
+      let cancelled = false;
+      navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((media) => {
+          if (cancelled) return media.getTracks().forEach((track) => track.stop());
+          stream.current = media;
+          const rec = new MediaRecorder(media, { mimeType: type });
+          rec.ondataavailable = (event) => {
+            if (event.data.size) chunks.current.push(event.data);
+          };
+          rec.start();
+          recorder.current = rec;
+        })
+        .catch(() => {
+          failed.current = true;
+          notify("Нет доступа к микрофону — напишите текстом");
+        });
+      return () => {
+        cancelled = true;
+        clearInterval(timer);
+      };
+    }
     const speech = window as SpeechWindow;
     const Speech = speech.SpeechRecognition || speech.webkitSpeechRecognition;
     if (Speech)
@@ -554,10 +676,6 @@ export default function Assistant({
         failed.current = true;
       }
     else failed.current = true;
-    const timer = setInterval(() => {
-      elapsed.current += 1;
-      setSeconds(elapsed.current);
-    }, 1000);
     return () => clearInterval(timer);
   }, [recording]);
 
@@ -565,6 +683,32 @@ export default function Assistant({
   useEffect(() => {
     if (!voiceSent) return;
     const voice = duration(Math.max(1, elapsed.current));
+    const rec = recorder.current;
+    if (rec && server) {
+      recorder.current = null;
+      const api = server;
+      const seconds = Math.max(1, elapsed.current);
+      rec.onstop = () => {
+        stopStream();
+        const audio = new Blob(chunks.current, { type: rec.mimeType.split(";")[0] });
+        chunks.current = [];
+        if (audio.size < 500) return notify("Не расслышал. Скажите еще раз или напишите текстом");
+        setWaiting(true);
+        api
+          .transcribe(audio, seconds)
+          .then((text) => {
+            setWaiting(false);
+            if (text.trim()) send(text, voice);
+            else notify("Не расслышал. Скажите еще раз или напишите текстом");
+          })
+          .catch((error: unknown) => {
+            setWaiting(false);
+            if (!api.onBlocked(error)) notify(error instanceof ApiError ? error.message : "Не получилось распознать запись");
+          });
+      };
+      rec.stop();
+      return;
+    }
     const listener = recognition.current;
     recognition.current = null;
     let done = false;
@@ -572,6 +716,8 @@ export default function Assistant({
       if (done) return;
       done = true;
       if (heard.current) send(heard.current, voice);
+      else if (failed.current && server)
+        notify("Браузер не распознает речь. Напишите текстом или подключите ChatGPT — он распознает голос");
       else if (failed.current) {
         notify("Браузер не распознал речь — отправил пример фразы");
         send(DEMO_PHRASE, voice);
@@ -589,6 +735,12 @@ export default function Assistant({
     () => () => {
       recognition.current?.abort();
       recognition.current = null;
+      if (recorder.current) {
+        recorder.current.onstop = null;
+        recorder.current.stop();
+        recorder.current = null;
+      }
+      stopStream();
     },
     [],
   );
@@ -621,7 +773,7 @@ export default function Assistant({
     lines.push(<Bubble key={msg.id} msg={msg} onEdit={onEdit} />);
   }
   if (blocked) {
-    const alert = ALERTS[blocked];
+    const alert = server?.alert ?? ALERTS[blocked];
     if (day !== today)
       lines.push(
         <p key="day-alert" className="as-day">
@@ -699,6 +851,12 @@ export default function Assistant({
               onClick={() => {
                 recognition.current?.abort();
                 recognition.current = null;
+                if (recorder.current) {
+                  recorder.current.onstop = null;
+                  recorder.current.stop();
+                  recorder.current = null;
+                }
+                stopStream();
                 onCancel();
               }}
             >
@@ -721,7 +879,9 @@ export default function Assistant({
                 blocked === "nokey"
                   ? "Сначала подключите ИИ"
                   : blocked === "limit"
-                    ? "Помощник ждет 1 декабря"
+                    ? server
+                      ? "Лимит на этот месяц исчерпан"
+                      : "Помощник ждет 1 декабря"
                     : "Напишите сообщение"
               }
               disabled={Boolean(blocked)}

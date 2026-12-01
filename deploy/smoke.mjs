@@ -120,6 +120,16 @@ step("чужая книга и чужой сайт закрыты");
 await api("GET", path("/items"), { cookie: admin, expect: [404] });
 const evil = await fetch(base + "/api/v1/auth/logout", { method: "POST", headers: { origin: "https://evil.example" } });
 if (evil.status !== 403) throw new Error(`запрос с чужого сайта: ${evil.status}`);
+step("помощник: без ключа — понятный отказ; ключи администратора открывает администратор");
+const aiStatus = (await api("GET", "/api/v1/ai", { cookie: member })).json;
+if (aiStatus.source !== "none" || aiStatus.admin?.open !== false) throw new Error(`помощник: ${JSON.stringify(aiStatus)}`);
+const noKey = await api("POST", path("/assistant"), { body: { text: "кофе 300" }, cookie: member, expect: [409] });
+if (noKey.json.error !== "ai.no_key") throw new Error(`помощник без ключа: ${noKey.json.error}`);
+const memberId = (await api("GET", "/api/v1/me", { cookie: member })).json.id;
+await api("PUT", `/api/v1/admin/ai/users/${memberId}`, { body: { open: true, limitMicro: 500_000 }, cookie: admin, expect: [204] });
+if (!(await api("GET", "/api/v1/ai", { cookie: member })).json.admin.open) throw new Error("ключи администратора не открылись");
+await api("GET", "/api/v1/admin/ai", { cookie: member, expect: [403] });
+
 step("удаление: участник — себя по паролю, администратор — участника");
 for (const [login, self] of [["smoke.gone.a", true], ["smoke.gone.b", false]]) {
   const code = (await api("POST", "/api/v1/admin/invites", { body: { name: "Удалить", login }, cookie: admin })).json.code;

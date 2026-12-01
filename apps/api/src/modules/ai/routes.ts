@@ -1,0 +1,221 @@
+// Помощник: ключи ИИ, расход и лимиты, разбор фраз, голос в текст.
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { AppError } from "../../lib/errors.js";
+import { bookFor } from "../ledger/books.js";
+import { IdParams, errors } from "../schemas.js";
+import { currentUser, requireAdmin, requireUser } from "../session.js";
+import { AssistantIn, ask } from "./assistant.js";
+import { transcribe } from "./providers.js";
+import { VOICE_MICRO_PER_SECOND } from "./prices.js";
+import {
+  aiStatus,
+  checkKey,
+  deleteKey,
+  recordUsage,
+  resolveKey,
+  saveKey,
+  setAccess,
+  setModel,
+  teamUsage,
+} from "./service.js";
+
+const Provider = z.enum(["deepseek", "openai"]);
+const ProviderParams = z.object({ provider: Provider });
+const ApiKey = z.string().trim().min(8).max(300);
+const Model = z.string().trim().min(1).max(100);
+
+const KeyOut = z.object({
+  provider: Provider,
+  name: z.string(),
+  model: z.string(),
+  tail: z.string(),
+  checkedAt: z.string(),
+});
+const Usage = z.object({ costMicro: z.number(), tokens: z.number(), requests: z.number() });
+const Fact = z.union([z.tuple([z.string(), z.string()]), z.tuple([z.string(), z.string(), z.enum(["plus", "minus"])])]);
+
+// Запись голоса: до 5 МБ — это несколько минут
+const AUDIO_LIMIT = 5 * 1024 * 1024;
+
+export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
+  const ctx = app.ctx;
+  app.addHook("preHandler", requireUser);
+  app.addContentTypeParser(/^audio\//, { parseAs: "buffer", bodyLimit: AUDIO_LIMIT }, (_req, body, done) => done(null, body));
+
+  app.get(
+    "/ai",
+    {
+      schema: {
+        summary: "Помощник: свои ключи, чьим ключом работает, расход за месяц",
+        tags: ["ai"],
+        response: {
+          200: z.object({
+            keys: z.array(KeyOut),
+            source: z.enum(["own", "admin", "none"]),
+            active: z.object({ provider: z.string(), name: z.string(), model: z.string() }).nullable(),
+            voice: z.boolean(),
+            usage: Usage,
+            admin: z
+              .object({ open: z.boolean(), available: z.boolean(), limitMicro: z.number(), spent: Usage })
+              .nullable(),
+          }),
+          ...errors,
+        },
+      },
+    },
+    async (req) => aiStatus(ctx, currentUser(req).user),
+  );
+
+  app.post(
+    "/ai/check",
+    {
+      schema: {
+        summary: "Проверить ключ у сервиса и получить его модели. Ключ не сохраняется",
+        tags: ["ai"],
+        body: z.object({ provider: Provider, key: ApiKey }),
+        response: { 200: z.object({ models: z.array(z.string()), suggested: z.string().nullable() }), ...errors },
+      },
+    },
+    async (req) => checkKey(ctx, req.body.provider, req.body.key),
+  );
+
+  app.put(
+    "/ai/keys/:provider",
+    {
+      schema: {
+        summary: "Подключить сервис: ключ проверяется и хранится зашифрованным",
+        tags: ["ai"],
+        params: ProviderParams,
+        body: z.object({ key: ApiKey, model: Model }),
+        response: { 200: KeyOut, ...errors },
+      },
+    },
+    async (req) => saveKey(ctx, currentUser(req).user, req.params.provider, req.body),
+  );
+
+  app.patch(
+    "/ai/keys/:provider",
+    {
+      schema: {
+        summary: "Сменить модель подключенного сервиса",
+        tags: ["ai"],
+        params: ProviderParams,
+        body: z.object({ model: Model }),
+        response: { 200: KeyOut, ...errors },
+      },
+    },
+    async (req) => setModel(ctx, currentUser(req).user, req.params.provider, req.body.model),
+  );
+
+  app.delete(
+    "/ai/keys/:provider",
+    {
+      schema: {
+        summary: "Отключить сервис: ключ удаляется",
+        tags: ["ai"],
+        params: ProviderParams,
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (req, reply) => {
+      await deleteKey(ctx, currentUser(req).user, req.params.provider);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    "/books/:bookId/assistant",
+    {
+      schema: {
+        summary: "Фраза помощнику: записать операцию, уточнить или ответить по данным книги",
+        tags: ["ai"],
+        params: z.object({ bookId: z.uuid() }),
+        body: AssistantIn,
+        response: {
+          200: z.object({
+            kind: z.enum(["record", "ask", "answer", "text"]),
+            title: z.string().optional(),
+            text: z.string().optional(),
+            facts: z.array(Fact).optional(),
+            operationId: z.string().optional(),
+          }),
+          ...errors,
+        },
+      },
+    },
+    async (req) => {
+      const user = currentUser(req).user;
+      return ask(ctx, user, await bookFor(ctx, user, req.params.bookId), req.body);
+    },
+  );
+
+  app.post(
+    "/ai/transcribe",
+    {
+      schema: {
+        summary: "Голос в текст (тело — запись audio/*, длительность в заголовке x-evercoin-seconds). Нужен ключ ChatGPT",
+        tags: ["ai"],
+        response: { 200: z.object({ text: z.string() }), ...errors },
+      },
+    },
+    async (req) => {
+      const user = currentUser(req).user;
+      const audio = req.body;
+      const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim();
+      if (!Buffer.isBuffer(audio) || audio.length < 100 || !type.startsWith("audio/")) throw new AppError(400, "ai.audio");
+      const used = await resolveKey(ctx, user, "voice");
+      const seconds = Math.min(600, Math.max(1, Math.round(Number(req.headers["x-evercoin-seconds"]) || 1)));
+      const text = await transcribe(ctx.fetch, used.key, audio, type);
+      await recordUsage(ctx, user, used, { kind: "voice", seconds, costMicro: seconds * VOICE_MICRO_PER_SECOND, model: "gpt-4o-mini-transcribe" });
+      return { text };
+    },
+  );
+
+  app.get(
+    "/admin/ai",
+    {
+      preHandler: requireAdmin,
+      schema: {
+        summary: "Расход помощника на ключах администратора по людям, доступ и лимиты",
+        tags: ["admin", "ai"],
+        response: {
+          200: z.object({
+            people: z.array(
+              z.object({
+                userId: z.number(),
+                name: z.string(),
+                login: z.string(),
+                admin: z.boolean(),
+                open: z.boolean(),
+                limitMicro: z.number(),
+                month: Usage,
+                previous: Usage,
+              }),
+            ),
+          }),
+          ...errors,
+        },
+      },
+    },
+    async (req) => teamUsage(ctx, currentUser(req).user),
+  );
+
+  app.put(
+    "/admin/ai/users/:id",
+    {
+      preHandler: requireAdmin,
+      schema: {
+        summary: "Открыть или закрыть участнику ключи администратора, лимит в месяц (0 — без лимита)",
+        tags: ["admin", "ai"],
+        params: IdParams,
+        body: z.object({ open: z.boolean(), limitMicro: z.number().int().min(0).max(1_000_000_000) }),
+        response: { 204: z.null(), ...errors },
+      },
+    },
+    async (req, reply) => {
+      await setAccess(ctx, req.params.id, req.body);
+      return reply.code(204).send(null);
+    },
+  );
+};

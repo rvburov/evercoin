@@ -14,6 +14,8 @@ export interface Keys {
   code: Buffer;
   token: Buffer;
   totp: Buffer;
+  // Ключи ИИ пользователей
+  ai: Buffer;
 }
 
 export function deriveKeys(secret: Buffer): Keys {
@@ -22,6 +24,7 @@ export function deriveKeys(secret: Buffer): Keys {
     code: derive("evercoin:access-code"),
     token: derive("evercoin:login-token"),
     totp: derive("evercoin:totp-secret"),
+    ai: derive("evercoin:ai-key"),
   };
 }
 

@@ -193,3 +193,75 @@ export const admin = {
     api.post<ApiUser>(`/admin/users/${id}/${blocked ? "block" : "unblock"}`),
   remove: (id: number) => api.delete(`/admin/users/${id}`),
 };
+
+// ---------- помощник ----------
+export type AiProvider = "deepseek" | "openai";
+export interface AiKey {
+  provider: AiProvider;
+  name: string;
+  model: string;
+  tail: string;
+  checkedAt: string;
+}
+// Стоимость в микродолларах: 1 $ = 1 000 000
+export interface AiUsage {
+  costMicro: number;
+  tokens: number;
+  requests: number;
+}
+export interface AiStatus {
+  keys: AiKey[];
+  source: "own" | "admin" | "none";
+  active: { provider: string; name: string; model: string } | null;
+  voice: boolean;
+  usage: AiUsage;
+  admin: { open: boolean; available: boolean; limitMicro: number; spent: AiUsage } | null;
+}
+export interface AiPerson {
+  userId: number;
+  name: string;
+  login: string;
+  admin: boolean;
+  open: boolean;
+  limitMicro: number;
+  month: AiUsage;
+  previous: AiUsage;
+}
+export interface AssistantAnswer {
+  kind: "record" | "ask" | "answer" | "text";
+  title?: string;
+  text?: string;
+  facts?: ([string, string] | [string, string, "plus" | "minus"])[];
+  operationId?: string;
+}
+
+export const ai = {
+  status: () => api.get<AiStatus>("/ai"),
+  check: (provider: AiProvider, key: string) =>
+    api.post<{ models: string[]; suggested: string | null }>("/ai/check", { provider, key }),
+  save: (provider: AiProvider, key: string, model: string) => api.put<AiKey>(`/ai/keys/${provider}`, { key, model }),
+  model: (provider: AiProvider, model: string) => api.patch<AiKey>(`/ai/keys/${provider}`, { model }),
+  remove: (provider: AiProvider) => api.delete(`/ai/keys/${provider}`),
+  ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[]) =>
+    api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history }),
+  team: () => api.get<{ people: AiPerson[] }>("/admin/ai"),
+  access: (userId: number, open: boolean, limitMicro: number) =>
+    api.put<void>(`/admin/ai/users/${userId}`, { open, limitMicro }),
+  // Запись голоса уходит как есть: тело — звук, длительность — в заголовке
+  async transcribe(audio: Blob, seconds: number): Promise<string> {
+    let res: Response;
+    try {
+      res = await fetch("/api/v1/ai/transcribe", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": audio.type || "audio/webm", "x-evercoin-seconds": String(Math.round(seconds)) },
+        body: audio,
+      });
+    } catch {
+      throw new ApiError(0, "network", OFFLINE);
+    }
+    const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string; message?: string };
+    if (!res.ok) throw new ApiError(res.status, data.error || "http", data.message || OFFLINE);
+    return data.text ?? "";
+  },
+};

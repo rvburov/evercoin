@@ -3,6 +3,7 @@
 // Вход по логину и паролю, аккаунт — по коду приглашения от администратора,
 // как в AI Capper. Страницы входа здесь же.
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,6 +21,7 @@ import {
   CircleAlert,
   CircleHelp,
   ClipboardPaste,
+  RefreshCw,
   Clock3,
   Copy,
   Cloud,
@@ -66,8 +68,8 @@ import {
 import { AppIcon, BottomSheet, Icon, ScreenHeader } from "./ui";
 import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
 import { nextDates, repeatSummary } from "./RepeatSheet";
-import { monthRange, shiftDays, shiftMonth } from "./period";
-import { admin, type ApiInvite, type ApiUser } from "./api";
+import { capital, monthRange, shiftDays, shiftMonth } from "./period";
+import { admin, ai, type AiPerson, type AiProvider, type AiStatus, type ApiInvite, type ApiUser } from "./api";
 import {
   disablePush,
   enablePush,
@@ -244,6 +246,9 @@ export interface Account {
   onLogout: () => void;
   changePassword: (current: string, next: string) => Promise<void>;
   deleteAccount: (password: string) => Promise<void>;
+  // Помощник: чьим ключом работает, расход; refreshAi — перечитать после изменений
+  ai: AiStatus | null;
+  refreshAi: () => void;
 }
 
 // Логин: латиница, цифры, точка, дефис и подчеркивание, 3–32 знака.
@@ -986,7 +991,9 @@ export const initialTeam = (): Team => ({
 const LIMITS = [100, 200, 500, 1000, 0];
 // Рубли — для подсказки; в приложении по курсу ЦБ на сегодня.
 const USD_RUB = 91;
-function usd(cents: number, short = false) {
+// Микродоллары сервера (1 $ = 1 000 000) — в центы экрана
+export const centsOf = (micro: number) => Math.round(micro / 10_000);
+export function usd(cents: number, short = false) {
   const digits = short && cents % 100 === 0 ? 0 : 2;
   const value = (cents / 100).toLocaleString("ru-RU", {
     minimumFractionDigits: digits,
@@ -1096,16 +1103,387 @@ function SpendRow({
 
 // Окно участника: открыть или закрыть ключи администратора, лимит в месяц
 // и расход за ноябрь.
+// Месяцы в окне участника: «Декабрь», «Ноябрь», «1 января»
+interface Months {
+  now: string;
+  prev: string;
+  next: string;
+}
+const DEMO_MONTHS: Months = { now: "Ноябрь", prev: "Октябрь", next: "1 декабря" };
+function currentMonths(date = new Date()): Months {
+  const name = (value: Date) => capital(new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(value));
+  const next = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+  return {
+    now: name(date),
+    prev: name(new Date(date.getFullYear(), date.getMonth() - 1, 1)),
+    next: new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(next),
+  };
+}
+// «за декабрь»
+const monthLower = () => new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(new Date());
+
+// ---------- Помощник с учетом на сервере: ключи ИИ, расход и лимиты ----------
+
+const SERVER_PROVIDERS: { id: AiProvider; name: string; company: string; where: string }[] = [
+  { id: "deepseek", name: "DeepSeek", company: "DeepSeek", where: "platform.deepseek.com → API keys. Счет пополняется заранее." },
+  { id: "openai", name: "ChatGPT", company: "OpenAI", where: "platform.openai.com → API keys. ChatGPT еще и распознает голос." },
+];
+
+// Расход человека для строки и окна: сервер считает в микродолларах, экран — в центах
+function spendOf(person: AiPerson): Spend {
+  return {
+    id: `user-${person.userId}`,
+    cost: centsOf(person.month.costMicro),
+    tokens: person.month.tokens,
+    requests: person.month.requests,
+    limit: centsOf(person.limitMicro),
+    open: person.open,
+    october: [centsOf(person.previous.costMicro), person.previous.tokens],
+  };
+}
+
+function AccountAi({
+  account,
+  center,
+  onProvider,
+  onPage,
+  notify,
+}: {
+  account: Account;
+  center: Preferences["center"];
+  onProvider: (provider: AiProvider) => void;
+  onPage: (page: Page) => void;
+  notify: (message: string) => void;
+}) {
+  const status = account.ai;
+  const isAdmin = Boolean(account.person.admin);
+  const [team, setTeam] = useState<AiPerson[] | null>(null);
+  const [sheet, setSheet] = useState<"" | "key" | "person">("");
+  const [picked, setPicked] = useState<AiProvider | null>(null);
+  const [who, setWho] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const months = currentMonths();
+
+  const loadTeam = useCallback(() => {
+    if (isAdmin) ai.team().then((data) => setTeam(data.people), () => setTeam([]));
+  }, [isAdmin]);
+  useEffect(() => {
+    account.refreshAi();
+    loadTeam();
+    // Один раз при открытии экрана
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!status) return <p className="st-hint">Загружаю…</p>;
+  const key = status.keys.find((entry) => entry.provider === picked);
+  const person = team?.find((entry) => entry.userId === who);
+  const total = (team ?? []).reduce(
+    (sum, entry) => ({
+      cost: sum.cost + entry.month.costMicro,
+      tokens: sum.tokens + entry.month.tokens,
+      requests: sum.requests + entry.month.requests,
+    }),
+    { cost: 0, tokens: 0, requests: 0 },
+  );
+  const shared = status.admin;
+  const off = center === "add" ? "is-off" : "";
+
+  return (
+    <>
+      <Caption>{isAdmin ? "ИИ для помощника" : "Ваши ключи ИИ"}</Caption>
+      <div className={`st-group ${off}`} role="radiogroup" aria-label="ИИ для помощника">
+        {status.keys.map((entry) => (
+          <Option
+            key={entry.provider}
+            mark={<ProviderMark id={entry.provider} />}
+            label={entry.name}
+            sub={`${entry.model} · ключ …${entry.tail}`}
+            on={status.source === "own" && status.active?.provider === entry.provider}
+            onClick={() => {
+              if (status.active?.provider === entry.provider) {
+                setPicked(entry.provider);
+                setSheet("key");
+              } else onProvider(entry.provider);
+            }}
+          />
+        ))}
+        <Row icon={<Plus />} label={status.keys.length ? "Подключить сервис" : "Подключить ключ"} accent onClick={() => onPage("connect")} />
+      </div>
+      {!isAdmin && shared && (
+        <>
+          <Caption>Ключи администратора</Caption>
+          <div className="st-group">
+            <div className="st-total">
+              <small>
+                {shared.open
+                  ? shared.available
+                    ? `Открыты · ${months.now.toLowerCase()}`
+                    : "Открыты, но администратор еще не подключил ИИ"
+                  : "Закрыты — помощник работает только на вашем ключе"}
+              </small>
+              {shared.open && (
+                <>
+                  <b>
+                    {usd(centsOf(shared.spent.costMicro))}{" "}
+                    <span>{shared.limitMicro ? `из ${usd(centsOf(shared.limitMicro), true)}` : "без лимита"}</span>
+                  </b>
+                  {shared.limitMicro > 0 && (
+                    <span className="st-meter" aria-hidden="true">
+                      <i style={{ width: `${Math.min(100, Math.round((shared.spent.costMicro / shared.limitMicro) * 100))}%` }} />
+                    </span>
+                  )}
+                  <span>
+                    {tokensText(shared.spent.tokens)} · {callsText(shared.spent.requests)}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+          <p className="st-hint">
+            Свой ключ важнее: пока он подключен, помощник работает на нем. Лимит на ключах
+            администратора задает администратор, после него помощник ждет {months.next}.
+          </p>
+        </>
+      )}
+      {isAdmin && (
+        <>
+          <Caption>Расход на ваших ключах</Caption>
+          <div className="st-group">
+            <div className="st-total">
+              <small>{months.now}, все участники</small>
+              <b>{usd(centsOf(total.cost))}</b>
+              <span>
+                {tokensText(total.tokens)} · {callsText(total.requests)}
+              </span>
+            </div>
+            {(team ?? []).map((entry) => (
+              <SpendRow
+                key={entry.userId}
+                person={{ ...personOfAi(entry) }}
+                spend={spendOf(entry)}
+                onOpen={
+                  entry.admin
+                    ? undefined
+                    : () => {
+                        setWho(entry.userId);
+                        setSheet("person");
+                      }
+                }
+              />
+            ))}
+          </div>
+          <p className="st-hint">
+            Сумма — по ценам сервиса за токены, точный счет — в кабинете сервиса. Новым
+            участникам ключи закрыты, пока вы их не откроете.
+          </p>
+        </>
+      )}
+      {status.keys.length > 0 && !status.voice && (
+        <p className="st-hint">Голос сейчас распознает браузер. Точнее распознает ChatGPT — подключите и его ключ.</p>
+      )}
+      {sheet === "key" && key && (
+        <BottomSheet title={key.name} className="st-sheet" onClose={() => setSheet("")}>
+          <div className="st-group">
+            <Row icon={<KeyRound />} label={`Ключ …${key.tail}`} sub={`Модель ${key.model}`} />
+            <Row
+              icon={<RefreshCw />}
+              label="Сменить ключ или модель"
+              chevron
+              onClick={() => {
+                setSheet("");
+                onPage("connect");
+              }}
+            />
+            <Row
+              label={`Отключить ${key.name}`}
+              danger
+              center
+              onClick={() => {
+                if (busy) return;
+                setBusy(true);
+                ai.remove(key.provider)
+                  .then(() => {
+                    setSheet("");
+                    account.refreshAi();
+                    notify(`${key.name} отключен, ключ удален`);
+                  })
+                  .catch((error: unknown) => notify(error instanceof Error ? error.message : "Не получилось"))
+                  .finally(() => setBusy(false));
+              }}
+            />
+          </div>
+        </BottomSheet>
+      )}
+      {sheet === "person" && person && (
+        <PersonSheet
+          person={personOfAi(person)}
+          spend={spendOf(person)}
+          months={months}
+          onClose={() => setSheet("")}
+          onSave={(next) => {
+            ai.access(person.userId, next.open, next.limit * 10_000)
+              .then(() => {
+                setSheet("");
+                loadTeam();
+                notify(next.open ? "Сохранено" : `Ключи закрыты: ${person.name}`);
+              })
+              .catch((error: unknown) => notify(error instanceof Error ? error.message : "Не получилось"));
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function personOfAi(entry: AiPerson): Person {
+  return {
+    id: `user-${entry.userId}`,
+    name: entry.name,
+    login: entry.login,
+    tone: entry.admin ? "accent" : TONES[entry.userId % TONES.length],
+    admin: entry.admin,
+  };
+}
+
+// Подключить сервис: ключ → проверка у сервиса → модель из его списка → сохранить
+function AccountConnect({
+  account,
+  onProvider,
+  onDone,
+  notify,
+}: {
+  account: Account;
+  onProvider: (provider: AiProvider) => void;
+  onDone: () => void;
+  notify: (message: string) => void;
+}) {
+  const [provider, setProvider] = useState<AiProvider>("deepseek");
+  const [key, setKey] = useState("");
+  const [models, setModels] = useState<string[] | null>(null);
+  const [model, setModel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const info = SERVER_PROVIDERS.find((entry) => entry.id === provider)!;
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Не получилось, повторите");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const reset = () => {
+    setModels(null);
+    setModel("");
+  };
+
+  return (
+    <>
+      <Caption>Сервис</Caption>
+      <div className="st-group" role="radiogroup" aria-label="Сервис">
+        {SERVER_PROVIDERS.map((entry) => (
+          <Option
+            key={entry.id}
+            mark={<ProviderMark id={entry.id} />}
+            label={entry.name}
+            sub={entry.company === entry.name ? undefined : entry.company}
+            on={provider === entry.id}
+            onClick={() => {
+              setProvider(entry.id);
+              reset();
+            }}
+          />
+        ))}
+      </div>
+      <Caption>Ключ API</Caption>
+      <div className="st-field st-key-field">
+        <input
+          type="password"
+          autoComplete="off"
+          aria-label="Ключ API"
+          placeholder="Вставьте ключ"
+          value={key}
+          onChange={(event) => {
+            setKey(event.target.value);
+            reset();
+          }}
+        />
+        <button
+          type="button"
+          className="st-paste"
+          onClick={() => {
+            navigator.clipboard
+              ?.readText()
+              .then((text) => {
+                setKey(text.trim());
+                reset();
+              })
+              .catch(() => notify("Браузер не дал прочитать буфер — вставьте ключ долгим нажатием"));
+          }}
+        >
+          <ClipboardPaste aria-hidden="true" />
+          Вставить
+        </button>
+      </div>
+      <p className="st-field-hint">Где взять: {info.where}</p>
+      {models && (
+        <>
+          <Caption>Модель</Caption>
+          <div className="st-group" role="radiogroup" aria-label="Модель">
+            {models.map((id) => (
+              <Option key={id} label={id} on={model === id} onClick={() => setModel(id)} />
+            ))}
+          </div>
+        </>
+      )}
+      <button
+        type="button"
+        className="st-primary st-submit"
+        disabled={busy || key.trim().length < 8 || (models !== null && !model)}
+        onClick={() =>
+          void run(async () => {
+            if (!models) {
+              const found = await ai.check(provider, key.trim());
+              if (!found.models.length) return notify("У сервиса нет подходящих моделей для этого ключа");
+              setModels(found.models);
+              setModel(found.suggested ?? found.models[0]!);
+              return;
+            }
+            await ai.save(provider, key.trim(), model);
+            onProvider(provider);
+            setKey("");
+            account.refreshAi();
+            notify(`${info.name}: ключ работает, сервис подключен`);
+            onDone();
+          })
+        }
+      >
+        {busy ? "Проверяю…" : models ? "Подключить" : "Проверить ключ"}
+      </button>
+      <p className="st-hint">
+        Проверим ключ у сервиса и покажем его модели. Ключ хранится на сервере зашифрованным,
+        целиком его больше не покажем — только последние 4 знака. Фразы для разбора уходят
+        в выбранный сервис: DeepSeek — в Китае, OpenAI — в США.
+      </p>
+    </>
+  );
+}
+
 function PersonSheet({
   person,
   spend,
   onSave,
   onClose,
+  months = DEMO_MONTHS,
 }: {
   person: Person;
   spend: Spend;
   onSave: (next: Spend) => void;
   onClose: () => void;
+  months?: Months;
 }) {
   const [open, setOpen] = useState(spend.open);
   const [limit, setLimit] = useState(spend.limit);
@@ -1114,9 +1492,9 @@ function PersonSheet({
   const note = !open
     ? `Ключи закрыты: ${whose} будет работать только на своем ключе.`
     : full
-      ? `Лимит исчерпан: ${whose} стоит до 1 декабря. Поднимите лимит — заработает сразу.`
+      ? `Лимит исчерпан: ${whose} стоит до ${months.next}. Поднимите лимит — заработает сразу.`
       : limit
-        ? `Когда лимит кончится, ${whose} остановится до 1 декабря.`
+        ? `Когда лимит кончится, ${whose} остановится до ${months.next}.`
         : "Без лимита: расход ничем не ограничен.";
   return (
     <BottomSheet
@@ -1153,7 +1531,7 @@ function PersonSheet({
           </button>
         ))}
       </div>
-      <p className="rp-cap st-field-cap">Ноябрь</p>
+      <p className="rp-cap st-field-cap">{months.now}</p>
       <dl className="st-stats">
         <div>
           <dt>Потрачено</dt>
@@ -1172,7 +1550,7 @@ function PersonSheet({
         </div>
         {spend.october && (
           <div>
-            <dt>Октябрь</dt>
+            <dt>{months.prev}</dt>
             <dd>
               {usd(spend.october[0])} · {tokensText(spend.october[1])}
             </dd>
@@ -2389,11 +2767,13 @@ export default function Settings({
             />
           </div>
           {account ? (
-            <p className="st-hint">
-              ИИ подключим следующим этапом. Пока помощник понимает простые
-              фразы: сумма, расход или доход, счет — например «Кофе 250 с
-              карты». Переписка хранится в этом браузере.
-            </p>
+            <AccountAi
+              account={account}
+              center={center}
+              onProvider={(provider) => set({ aiProvider: provider })}
+              onPage={onPage}
+              notify={notify}
+            />
           ) : (
           <>
           <Caption>ИИ для помощника</Caption>
@@ -2531,6 +2911,22 @@ export default function Settings({
             }}
           />
         )}
+      </section>
+    );
+  }
+
+  if (page === "connect" && account) {
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title="Подключить ИИ" onBack={() => onPage("assistant")} />
+        <div className="st-scroll">
+          <AccountConnect
+            account={account}
+            onProvider={(provider) => set({ aiProvider: provider })}
+            onDone={() => onPage("assistant")}
+            notify={notify}
+          />
+        </div>
       </section>
     );
   }
@@ -2997,7 +3393,11 @@ export default function Settings({
               center === "add"
                 ? "Выключен, в меню «Добавить»"
                 : account
-                  ? "Простые фразы, без ИИ"
+                  ? account.ai?.active
+                    ? `${account.ai.active.name} · ${usd(centsOf(account.ai.usage.costMicro))} за ${monthLower()}`
+                    : account.ai?.source === "admin"
+                      ? "Лимит на этот месяц исчерпан"
+                      : "Нужен ключ ИИ"
                   : `${providerOf(active).name} · ${usd(totalCost)} за ноябрь`
             }
             chevron

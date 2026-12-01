@@ -4,8 +4,8 @@ import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
 import Stats from "./Stats";
-import Settings, { initialTeam, personOf, type Account, type Page, type Team } from "./Settings";
-import Assistant from "./Assistant";
+import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
+import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
 import OperationComposer, { type Intent } from "./OperationComposer";
 import {
@@ -29,7 +29,7 @@ import {
 } from "./data";
 import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
-import { auth } from "./api";
+import { ApiError, ai, auth, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
 import type { ServerStore } from "./server";
 
@@ -98,6 +98,8 @@ export default function App({
   const [blocked, setBlocked] = useState<"" | "nokey" | "limit">(
     demo === "nokey" || demo === "limit" ? demo : "",
   );
+  // Помощник на сервере: чьим ключом работает, лимит, голос
+  const [aiInfo, setAiInfo] = useState<AiStatus | null>(null);
   const [addSheet, setAddSheet] = useState(false);
   const [intent, setIntent] = useState<Intent | undefined>();
   // Период плашки общий для главной, ленты и статистики.
@@ -174,6 +176,25 @@ export default function App({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [addSheet, pendingDelete, resetConfirm, operation, editor]);
+
+  // Помощник на сервере: есть ли ключ и не кончился ли лимит — при входе
+  // и при переходах между экранами (ключ могли подключить в настройках)
+  const refreshAi = useCallback(() => {
+    if (!store || store.offline) return;
+    ai.status()
+      .then((status) => {
+        setAiInfo(status);
+        setBlocked(status.source === "none" ? "nokey" : status.active ? "" : "limit");
+      })
+      .catch(() => undefined);
+  }, [store]);
+  useEffect(() => {
+    refreshAi();
+  }, [refreshAi, screen, settingsPage]);
+  // Ключа нет или лимит кончился, пока шла запись: запись не нужна
+  useEffect(() => {
+    if (blocked) setRecording(false);
+  }, [blocked]);
 
   function updateState(next: FinanceState) {
     const prev = stateRef.current;
@@ -432,6 +453,8 @@ export default function App({
         });
     },
     changePassword: (current, next) => auth.changePassword(current, next),
+    ai: aiInfo,
+    refreshAi,
     deleteAccount: async (password) => {
       await auth.deleteAccount(password);
       // Подписки и учет на сервере уже удалены — здесь только следы на устройстве
@@ -439,6 +462,57 @@ export default function App({
       forgetChat(store.user.id);
       onSignedOut?.("Аккаунт удален");
     },
+  };
+
+  // Карточка помощника без ИИ: свой текст администратору, участнику и после лимита
+  function aiAlert(): AssistantServer["alert"] {
+    if (!aiInfo || !blocked) return undefined;
+    if (blocked === "limit") {
+      const spent = centsOf(aiInfo.admin?.spent.costMicro ?? 0);
+      const limit = centsOf(aiInfo.admin?.limitMicro ?? 0);
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const month = new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(now);
+      const from = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(next);
+      return {
+        kind: "limit",
+        title: `Лимит на ${month} исчерпан`,
+        text: `На ключах администратора потрачено ${usd(spent)} из ${usd(limit, true)}. Помощник снова заработает ${from} или когда администратор поднимет лимит.`,
+        actions: ["manual", "connect"],
+      };
+    }
+    return {
+      kind: "key",
+      title: "Помощнику нужен ИИ",
+      text:
+        store?.user.role === "admin"
+          ? "Подключите ключ DeepSeek или ChatGPT — помощник начнет понимать фразы и записывать операции. Или включите кнопку «Добавить» и записывайте без ИИ."
+          : "Администратор еще не открыл вам свои ключи ИИ. Подключите свой ключ DeepSeek или ChatGPT. Или включите кнопку «Добавить» и записывайте без ИИ.",
+      actions: ["connect", "add"],
+    };
+  }
+  const assistantServer: AssistantServer | undefined = store && {
+    ask: (text, history) => ai.ask(store.bookId, text, history),
+    voice: aiInfo?.voice ?? false,
+    transcribe: (audio, seconds) => ai.transcribe(audio, seconds),
+    onRecorded: async () => {
+      await store.sync();
+    },
+    onBlocked: (error) => {
+      if (!(error instanceof ApiError)) return false;
+      if (error.code === "ai.no_key" || error.code === "ai.limit") {
+        setBlocked(error.code === "ai.limit" ? "limit" : "nokey");
+        refreshAi();
+        return true;
+      }
+      if (error.code === "ai.no_voice") {
+        notify("Голос распознает ChatGPT — подключите его ключ или напишите текстом");
+        refreshAi();
+        return true;
+      }
+      return false;
+    },
+    alert: aiAlert(),
   };
 
   const activeScreen = operation ? (
@@ -542,6 +616,7 @@ export default function App({
       )}
       {screen === "assistant" && (
         <Assistant
+          server={assistantServer}
           state={state}
           recording={recording}
           voiceSent={voiceSent}

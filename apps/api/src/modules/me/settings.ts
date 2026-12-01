@@ -40,7 +40,7 @@ export const SettingsPatch = SettingsOut.omit({ alerts: true }).partial().extend
 
 export const DEFAULT_SETTINGS: Settings = {
   center: "assistant",
-  aiProvider: "openai",
+  aiProvider: "deepseek",
   currency: "RUB",
   language: "ru",
   period: "month",

@@ -122,7 +122,8 @@ services:
     command: [node, dist/worker.js]
     restart: unless-stopped
     environment: *api-env
-    networks: [db]
+    # Уведомления уходят в службы Apple, Google и Mozilla — нужен выход в интернет
+    networks: [db, egress]
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:

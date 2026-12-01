@@ -84,7 +84,8 @@ services:
     environment:
       DATABASE_URL: postgres://evercoin:evercoin-dev@postgres:5432/evercoin
       EVERCOIN_SECRET_KEY: ${EVERCOIN_SECRET_KEY:?задайте EVERCOIN_SECRET_KEY (openssl rand -hex 32), см. deploy/README.md}
-    networks: [db]
+    # Уведомления уходят в службы Apple, Google и Mozilla — нужен выход в интернет
+    networks: [db, egress]
     # Миграции делает api при запуске
     depends_on:
       api: {condition: service_healthy}
