@@ -63,7 +63,8 @@ export async function exportJson(ctx: Ctx, book: BookAccess) {
   };
 }
 
-export async function exportCsv(ctx: Ctx, book: BookAccess, lang: "ru" | "en" = "ru"): Promise<string> {
+// only — только эти операции (выгрузка помощника по условию)
+export async function exportCsv(ctx: Ctx, book: BookAccess, lang: "ru" | "en" = "ru", only?: Set<string>): Promise<string> {
   const csv = CSV[lang];
   const data = await exportJson(ctx, book);
   const names = new Map(data.items.map((item) => [item.id, item.name]));
@@ -71,6 +72,7 @@ export async function exportCsv(ctx: Ctx, book: BookAccess, lang: "ru" | "en" = 
   const tagNames = new Map(data.tags.map((tag) => [tag.id, tag.name]));
   const lines = [csv.head.join(csv.sep)];
   for (const op of data.operations) {
+    if (only && !only.has(op.id)) continue;
     const accountCurrency = currencies.get(op.kind === "income" ? op.targetId : op.sourceId) ?? "";
     const date = lang === "en" ? op.date : `${op.date.slice(8, 10)}.${op.date.slice(5, 7)}.${op.date.slice(0, 4)}`;
     lines.push(

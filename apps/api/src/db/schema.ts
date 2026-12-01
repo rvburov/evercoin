@@ -466,6 +466,28 @@ export const aiUsage = pgTable(
   ],
 );
 
+// Действия помощника-агента: что он предложил и ждет «Подтвердить», что изменил
+// (снимок прежнего состояния для «Отменить») и выгрузки по условию.
+// payload — план или снимок, сервер читает его через zod (ai/actions.ts)
+export const aiActions = pgTable(
+  "ai_actions",
+  {
+    id: uuid("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["confirm", "change", "export"] }).notNull(),
+    status: text("status", { enum: ["pending", "done", "cancelled", "undone"] }).notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (table) => [index("ai_actions_user_idx").on(table.userId, table.createdAt)],
+);
+
 export type User = typeof users.$inferSelect;
 export type AccessCode = typeof accessCodes.$inferSelect;
 export type Book = typeof books.$inferSelect;
@@ -477,3 +499,4 @@ export type Operation = typeof operations.$inferSelect;
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type AiKey = typeof aiKeys.$inferSelect;
+export type AiAction = typeof aiActions.$inferSelect;

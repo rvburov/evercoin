@@ -21,16 +21,47 @@ export const VOICE_MODEL = "gpt-4o-mini-transcribe";
 // Модели для чата: без картинок, звука, эмбеддингов и модерации
 const NOT_CHAT = /embed|whisper|tts|transcribe|audio|realtime|image|dall-e|moderation|search|vision|sora|davinci|babbage/i;
 
-export interface ChatMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
+// Вызов инструмента моделью: имя и аргументы JSON-строкой (формат OpenAI)
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export type ChatMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+
+// Описание инструмента для модели: JSON Schema аргументов
+export interface ToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
 }
 
 export interface ChatResult {
   content: string;
+  toolCalls: ToolCall[];
   inputTokens: number;
   cachedTokens: number;
   outputTokens: number;
+}
+
+// Сообщения в формате /chat/completions
+function wire(message: ChatMessage) {
+  if (message.role === "tool") return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
+  if (message.role === "assistant" && message.toolCalls?.length)
+    return {
+      role: "assistant",
+      content: message.content || null,
+      tool_calls: message.toolCalls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: call.arguments },
+      })),
+    };
+  return { role: message.role, content: message.content };
 }
 
 async function call(fetchImpl: Fetch, url: string, key: string, init: { method: string; body?: FormData; json?: unknown; timeout: number; headers?: Record<string, string> }) {
@@ -64,25 +95,40 @@ export async function listModels(fetchImpl: Fetch, provider: ProviderId, key: st
   return [...new Set(ids.filter((id) => !NOT_CHAT.test(id)))].sort();
 }
 
+// С инструментами модель может вместо ответа попросить их вызвать: тогда
+// content пустой, а toolCalls — что вызвать. Без инструментов — ответ JSON-объектом
 export async function chat(
   fetchImpl: Fetch,
   provider: ProviderId,
   key: string,
   model: string,
   messages: ChatMessage[],
+  tools: ToolSpec[] = [],
 ): Promise<ChatResult> {
   const res = await call(fetchImpl, `${PROVIDERS[provider].base}/chat/completions`, key, {
     method: "POST",
-    timeout: 30_000,
+    timeout: 45_000,
     json: {
       model,
-      messages,
-      ...(PROVIDERS[provider].json ? { response_format: { type: "json_object" } } : {}),
-      max_completion_tokens: 600,
+      messages: messages.map(wire),
+      ...(tools.length
+        ? {
+            tools: tools.map((tool) => ({ type: "function", function: tool })),
+            tool_choice: "auto",
+          }
+        : PROVIDERS[provider].json
+          ? { response_format: { type: "json_object" } }
+          : {}),
+      max_completion_tokens: 900,
     },
   });
   const body = (await res.json().catch(() => null)) as {
-    choices?: { message?: { content?: unknown } }[];
+    choices?: {
+      message?: {
+        content?: unknown;
+        tool_calls?: { id?: unknown; function?: { name?: unknown; arguments?: unknown } }[];
+      };
+    }[];
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
@@ -90,11 +136,20 @@ export async function chat(
       prompt_tokens_details?: { cached_tokens?: number };
     };
   } | null;
-  const content = body?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw new AppError(502, "ai.unavailable");
+  const message = body?.choices?.[0]?.message;
+  const toolCalls: ToolCall[] = (message?.tool_calls ?? [])
+    .map((tool, index) => ({
+      id: typeof tool.id === "string" ? tool.id : `call_${index}`,
+      name: typeof tool.function?.name === "string" ? tool.function.name : "",
+      arguments: typeof tool.function?.arguments === "string" ? tool.function.arguments : "{}",
+    }))
+    .filter((tool) => tool.name);
+  const content = message?.content;
+  if (typeof content !== "string" && toolCalls.length === 0) throw new AppError(502, "ai.unavailable");
   const usage = body?.usage ?? {};
   return {
-    content,
+    content: typeof content === "string" ? content : "",
+    toolCalls,
     inputTokens: usage.prompt_tokens ?? 0,
     cachedTokens: usage.prompt_cache_hit_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? 0,
     outputTokens: usage.completion_tokens ?? 0,

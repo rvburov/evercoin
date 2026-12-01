@@ -6,6 +6,7 @@ import { bookFor } from "../ledger/books.js";
 import { getSettings } from "../me/settings.js";
 import { IdParams, errors } from "../schemas.js";
 import { currentUser, requireAdmin, requireUser } from "../session.js";
+import { actionFile, cancelAction, confirmAction, undoAction } from "./actions.js";
 import { AssistantIn, ask } from "./assistant.js";
 import { transcribe } from "./providers.js";
 import { VOICE_MICRO_PER_SECOND } from "./prices.js";
@@ -35,6 +36,31 @@ const KeyOut = z.object({
 });
 const Usage = z.object({ costMicro: z.number(), tokens: z.number(), requests: z.number() });
 const Fact = z.union([z.tuple([z.string(), z.string()]), z.tuple([z.string(), z.string(), z.enum(["plus", "minus"])])]);
+// Ответ помощника: карточка в переписке. actionId — для кнопок «Подтвердить»,
+// «Отменить» и «Скачать», rows — найденные операции списком
+const AssistantOut = z.object({
+  kind: z.enum(["record", "ask", "answer", "text", "confirm", "done", "list", "file"]),
+  title: z.string().optional(),
+  text: z.string().optional(),
+  facts: z.array(Fact).optional(),
+  operationId: z.string().optional(),
+  actionId: z.string().optional(),
+  undo: z.boolean().optional(),
+  rows: z
+    .array(
+      z.object({
+        id: z.string(),
+        date: z.string(),
+        title: z.string(),
+        sub: z.string(),
+        amount: z.string(),
+        tone: z.enum(["plus", "minus"]).optional(),
+      }),
+    )
+    .optional(),
+  settings: z.boolean().optional(),
+});
+const ActionParams = z.object({ id: z.uuid() });
 
 // Запись голоса: до 5 МБ — это несколько минут
 const AUDIO_LIMIT = 5 * 1024 * 1024;
@@ -129,25 +155,69 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/assistant",
     {
       schema: {
-        summary: "Фраза помощнику: записать операцию, уточнить или ответить по данным книги",
+        summary: "Фраза помощнику: найти и посчитать, записать, изменить или предложить изменение с подтверждением",
         tags: ["ai"],
         params: z.object({ bookId: z.uuid() }),
         body: AssistantIn,
-        response: {
-          200: z.object({
-            kind: z.enum(["record", "ask", "answer", "text"]),
-            title: z.string().optional(),
-            text: z.string().optional(),
-            facts: z.array(Fact).optional(),
-            operationId: z.string().optional(),
-          }),
-          ...errors,
-        },
+        response: { 200: AssistantOut, ...errors },
       },
     },
     async (req) => {
       const user = currentUser(req).user;
       return ask(ctx, user, await bookFor(ctx, user, req.params.bookId), req.body);
+    },
+  );
+
+  app.post(
+    "/ai/actions/:id/confirm",
+    {
+      schema: {
+        summary: "«Подтвердить»: выполнить предложенное помощником (удаление, правку пачкой, слияние меток)",
+        tags: ["ai"],
+        params: ActionParams,
+        response: { 200: AssistantOut, ...errors },
+      },
+    },
+    async (req) => confirmAction(ctx, currentUser(req).user, req.params.id),
+  );
+
+  app.post(
+    "/ai/actions/:id/cancel",
+    {
+      schema: {
+        summary: "«Отмена»: не выполнять предложенное",
+        tags: ["ai"],
+        params: ActionParams,
+        response: { 200: AssistantOut, ...errors },
+      },
+    },
+    async (req) => cancelAction(ctx, currentUser(req).user, req.params.id),
+  );
+
+  app.post(
+    "/ai/actions/:id/undo",
+    {
+      schema: {
+        summary: "«Отменить»: вернуть то, что изменил помощник",
+        tags: ["ai"],
+        params: ActionParams,
+        response: { 200: AssistantOut, ...errors },
+      },
+    },
+    async (req) => undoAction(ctx, currentUser(req).user, req.params.id),
+  );
+
+  app.get(
+    "/ai/actions/:id/file",
+    {
+      schema: { summary: "Файл выгрузки помощника: CSV с отобранными операциями", tags: ["ai"], params: ActionParams },
+    },
+    async (req, reply) => {
+      const file = await actionFile(ctx, currentUser(req).user, req.params.id);
+      return reply
+        .type("text/csv; charset=utf-8")
+        .header("content-disposition", `attachment; filename="${file.name}"`)
+        .send(file.csv);
     },
   );
 

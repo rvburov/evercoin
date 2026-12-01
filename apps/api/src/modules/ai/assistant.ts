@@ -1,18 +1,24 @@
-// Помощник: фраза → ИИ → JSON с намерением → запись операции или ответ по данным.
-// ИИ только понимает фразу. Суммы в ответах и проверки — из базы на сервере,
-// идентификаторы строк ИИ не видит: вместо UUID — короткие метки i1, a1, e1
-import { and, desc, eq, isNull, lte } from "drizzle-orm";
+// Помощник-агент: фраза → ИИ с инструментами (agent.ts) → ответ карточкой.
+// Модель ищет и считает через инструменты, записывает и меняет учет теми же
+// функциями, что экраны. Простые фразы — сразу JSON с намерением: запись
+// операции или вопрос о сумме. Суммы в ответах — из базы на сервере,
+// идентификаторы строк ИИ не видит: вместо UUID — метки i1, a1, e1, t1, o1
+import { and, desc, eq, lte } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import { budgets, items, type Item, type User } from "../../db/schema.js";
+import { budgets, operations, type Item, type User } from "../../db/schema.js";
 import { addDays, daysIn, isDate, localNow, monthStart } from "../../domain/dates.js";
 import { dayLabel, monthName, rangeLabel, type Lang } from "../push/format.js";
 import { getSettings } from "../me/settings.js";
 import type { BookAccess } from "../ledger/books.js";
 import { createOperation } from "../ledger/operations.js";
 import { summary } from "../ledger/summary.js";
+import { AGENT_RULES, TOOL_SPECS, bookLines, cash, listRows, loadAgent, runTool, toCents, type Agent, type Fact } from "./agent.js";
+import { saveAction } from "./actions.js";
 import { chat, type ChatMessage } from "./providers.js";
 import { recordUsage, resolveKey } from "./service.js";
+
+export { cash, toCents };
 
 export const AssistantIn = z.object({
   text: z.string().trim().min(1).max(500),
@@ -23,29 +29,32 @@ export const AssistantIn = z.object({
     .default([]),
 });
 
-type Tone = "plus" | "minus";
-export type Fact = [string, string] | [string, string, Tone];
+export type { Fact };
 
+export interface ReplyRow {
+  id: string;
+  date: string;
+  title: string;
+  sub: string;
+  amount: string;
+  tone?: "plus" | "minus";
+}
+
+// record — записал операцию, ask — уточняет, answer — ответ по данным,
+// list — найденные операции, confirm — ждет «Подтвердить», done — изменил
+// (можно «Отменить»), file — выгрузка, text — просто текст
 export interface AssistantReply {
-  kind: "record" | "ask" | "answer" | "text";
+  kind: "record" | "ask" | "answer" | "text" | "confirm" | "done" | "list" | "file";
   title?: string;
   text?: string;
   facts?: Fact[];
   operationId?: string;
-}
-
-const SYMBOLS: Record<string, string> = { RUB: "₽", USD: "$", EUR: "€", GBP: "£", CNY: "¥" };
-
-// 500000 → «5 000 ₽», 35050 → «350,50 ₽»; по-английски «₽5,000», «$350.50»
-export function cash(cents: number, currency = "RUB", lang: Lang = "ru"): string {
-  const abs = Math.abs(cents);
-  const whole = new Intl.NumberFormat(lang === "en" ? "en-GB" : "ru-RU").format(Math.floor(abs / 100));
-  const rest = abs % 100;
-  const number = `${whole}${rest ? `${lang === "en" ? "." : ","}${String(rest).padStart(2, "0")}` : ""}`;
-  const symbol = SYMBOLS[currency];
-  if (lang === "en") return symbol ? `${symbol}${number}` : `${number}\u00a0${currency}`;
-  // Знак валюты не отрывается от числа: неразрывный пробел
-  return `${number}\u00a0${symbol ?? currency}`;
+  // Действие для кнопок: «Подтвердить» и «Отмена», «Отменить» или «Скачать»
+  actionId?: string;
+  undo?: boolean;
+  rows?: ReplyRow[];
+  // Изменились настройки: приложению перечитать их
+  settings?: boolean;
 }
 
 // Тексты ответов на языке человека
@@ -53,7 +62,7 @@ const SAY = {
   ru: {
     today: "Сегодня",
     yesterday: "Вчера",
-    notUnderstood: "Не понял. Напишите, например: «Кофе 350 со Сбера» или «Сколько ушло на кафе в ноябре?»",
+    notUnderstood: "Не понял. Напишите, например: «Кофе 350 с карты» или «Сколько ушло на кафе в ноябре?»",
     howMuchIn: "Сколько пришло?",
     howMuchTransfer: "Сколько перевели?",
     howMuchSpent: "Сколько потратили?",
@@ -86,11 +95,15 @@ const SAY = {
     incomes: "Доходы",
     expenses: "Расходы",
     net: "Итог",
+    done: "Готово",
+    tooLong: "Не успел разобраться: спросите проще или по частям.",
+    file: (n: number) => `Выгрузка: ${n} ${n % 10 === 1 && n % 100 !== 11 ? "операция" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "операции" : "операций"}`,
+    nothing: "Ничего не нашлось.",
   },
   en: {
     today: "Today",
     yesterday: "Yesterday",
-    notUnderstood: "I didn't get that. Try, for example: “Coffee 350 from Sber” or “How much went on cafes in November?”",
+    notUnderstood: "I didn't get that. Try, for example: “Coffee 350 from my card” or “How much went on cafes in November?”",
     howMuchIn: "How much came in?",
     howMuchTransfer: "How much was transferred?",
     howMuchSpent: "How much did you spend?",
@@ -123,6 +136,10 @@ const SAY = {
     incomes: "Income",
     expenses: "Expenses",
     net: "Net",
+    done: "Done",
+    tooLong: "I couldn't finish: please ask in simpler steps.",
+    file: (n: number) => `Export: ${n} ${n === 1 ? "operation" : "operations"}`,
+    nothing: "Nothing found.",
   },
 } as const;
 
@@ -154,66 +171,31 @@ function periodText(from: string, to: string, today: string, lang: Lang): string
 
 // ---------- разговор с ИИ ----------
 
-interface Book {
-  aliases: Map<string, Item>;
-  lines: string;
-  accounts: Item[];
-  today: string;
-  lang: Lang;
-}
-
-async function bookContext(ctx: Ctx, book: BookAccess, lang: Lang): Promise<Book> {
-  const rows = await ctx.db
-    .select()
-    .from(items)
-    .where(and(eq(items.bookId, book.id), isNull(items.deletedAt), eq(items.archived, false)))
-    .orderBy(items.position, items.createdAt);
-  const aliases = new Map<string, Item>();
-  const counters = { income: 0, account: 0, expense: 0 };
-  const prefix = { income: "i", account: "a", expense: "e" } as const;
-  const groups: Record<Item["kind"], string[]> = { income: [], account: [], expense: [] };
-  for (const item of rows) {
-    const alias = `${prefix[item.kind]}${++counters[item.kind]}`;
-    aliases.set(alias, item);
-    groups[item.kind].push(`${alias}: ${item.name}${item.currency && item.currency !== "RUB" ? ` (${item.currency})` : ""}`);
-  }
-  const list = (values: string[]) => (values.length ? values.join("; ") : "нет");
-  return {
-    aliases,
-    accounts: rows.filter((item) => item.kind === "account"),
-    today: localNow(book.timezone).date,
-    lang,
-    lines: [
-      `Источники дохода: ${list(groups.income)}`,
-      `Счета: ${list(groups.account)}`,
-      `Расходы (категории): ${list(groups.expense)}`,
-    ].join("\n"),
-  };
-}
-
 const WEEKDAYS = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+// Сколько раз модель может вызвать инструменты, прежде чем ответить
+const MAX_ROUNDS = 6;
 
-function systemPrompt(book: Book): string {
-  const weekday = WEEKDAYS[new Date(`${book.today}T12:00:00Z`).getUTCDay()];
-  return `Ты — помощник приложения личных финансов Evercoin. Понимаешь фразы по-русски и по-английски и отвечаешь только JSON-объектом.
-Язык интерфейса — ${book.lang === "en" ? "английский: text и note пиши по-английски" : "русский: text и note пиши по-русски"}.
-Сегодня ${book.today}, ${weekday}. Деньги: доход идет из источника дохода на счет, расход — со счета в категорию расхода, перевод — со счета на другой счет.
+function systemPrompt(agent: Agent): string {
+  const weekday = WEEKDAYS[new Date(`${agent.today}T12:00:00Z`).getUTCDay()];
+  return `Ты — помощник приложения личных финансов Evercoin. Понимаешь фразы по-русски и по-английски, отвечаешь JSON-объектом.
+Язык интерфейса — ${agent.lang === "en" ? "английский: тексты для человека пиши по-английски" : "русский: тексты для человека пиши по-русски"}.
+Сегодня ${agent.today}, ${weekday}. Деньги: доход идет из источника дохода на счет, расход — со счета в категорию расхода, перевод — со счета на другой счет.
 
-${book.lines}
+${bookLines(agent)}
 
-Ответь одним JSON-объектом одного из видов:
-1) Записать операцию: {"action":"operation","kind":"expense"|"income"|"transfer","amount":число в рублях или null,"source":"метка или null","target":"метка или null","date":"ГГГГ-ММ-ДД","note":"короткая заметка или пустая строка"}
+${AGENT_RULES}
+
+Простые фразы можно без инструментов, сразу ответом:
+{"action":"operation","kind":"expense"|"income"|"transfer","amount":число в рублях или null,"source":"метка или null","target":"метка или null","date":"ГГГГ-ММ-ДД","note":"короткая заметка или пустая строка"}
    expense: source — счет (a…), target — расход (e…). income: source — источник (i…), target — счет (a…). transfer: оба счета.
-   Подбирай метку по смыслу: «продукты в Пятерочке» — расход про продукты, «Сбер» — счет со словом Сбер. Магазин или подробность — в note.
+   Подбирай метку по смыслу: «продукты в супермаркете» — расход про продукты, «с кредитки» — счет со словом кредитная. Магазин или подробность — в note.
    Чего во фразе нет и по смыслу не угадать — ставь null, не выдумывай. «Вчера», «в пятницу» переводи в дату; без даты — сегодня.
    Если это ответ на уточнение из прошлых сообщений — верни ту же операцию целиком, дополнив недостающее.
-2) Вопрос о деньгах: {"action":"query","metric":"expense"|"income"|"total"|"balance","item":"метка или null","from":"ГГГГ-ММ-ДД","to":"ГГГГ-ММ-ДД"}
-   expense/income — сколько потрачено или получено (item — категория или источник, если назван), total — доходы, расходы и итог, balance — остаток (item — счет или null для всех).
-   Период по умолчанию — текущий месяц; «в прошлом месяце» — прошлый; для balance from и to — сегодня.
-3) Другое: {"action":"reply","text":"короткий ответ"} — без чисел о деньгах пользователя: их считает приложение.
+{"action":"query","metric":"expense"|"income"|"total"|"balance","item":"метка или null","from":"ГГГГ-ММ-ДД","to":"ГГГГ-ММ-ДД"} — сколько потрачено или получено (item — категория или источник), total — доходы, расходы и итог, balance — остаток (item — счет или null). Период по умолчанию — текущий месяц.
 Используй только метки из списков выше.`;
 }
 
+const Facts = z.array(z.tuple([z.string(), z.string()]).or(z.tuple([z.string(), z.string(), z.enum(["plus", "minus"])]))).max(16);
 const Intent = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("operation"),
@@ -231,6 +213,9 @@ const Intent = z.discriminatedUnion("action", [
     from: z.string().nullish(),
     to: z.string().nullish(),
   }),
+  z.object({ action: z.literal("answer"), title: z.string().nullish(), facts: Facts.nullish(), text: z.string().nullish() }),
+  z.object({ action: z.literal("list"), title: z.string().nullish(), ops: z.array(z.string()).max(60) }),
+  z.object({ action: z.literal("ask"), text: z.string() }),
   z.object({ action: z.literal("reply"), text: z.string() }),
 ]);
 type Intent = z.infer<typeof Intent>;
@@ -248,60 +233,141 @@ export function parseIntent(content: string): Intent | null {
   }
 }
 
-// «5 000,50» и 5000.5 → 500050 копеек; null — суммы нет
-export function toCents(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const number = typeof value === "number" ? value : Number(String(value).replace(/\s/g, "").replace(",", "."));
-  if (!Number.isFinite(number) || number <= 0) return null;
-  const cents = Math.round(number * 100);
-  return Number.isSafeInteger(cents) && cents <= 1_000_000_000_000 ? cents : null;
-}
-
 const notUnderstood = (lang: Lang): AssistantReply => ({ kind: "text", text: SAY[lang].notUnderstood });
 
 export async function ask(ctx: Ctx, user: User, book: BookAccess, input: z.infer<typeof AssistantIn>): Promise<AssistantReply> {
   const used = await resolveKey(ctx, user, "chat");
-  const context = await bookContext(ctx, book, (await getSettings(ctx, user.id)).language);
+  const lang = (await getSettings(ctx, user.id)).language;
+  const agent = await loadAgent(ctx, user, book, lang, localNow(book.timezone).date);
   const messages: ChatMessage[] = [
-    { role: "system", content: systemPrompt(context) },
+    { role: "system", content: systemPrompt(agent) },
     ...input.history.map((message) => ({ role: message.role, content: message.text })),
     { role: "user", content: input.text },
   ];
-  const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages);
-  await recordUsage(ctx, user, used, {
-    kind: "chat",
-    input: result.inputTokens,
-    cached: result.cachedTokens,
-    output: result.outputTokens,
-  });
-  const intent = parseIntent(result.content);
-  if (!intent) return notUnderstood(context.lang);
-  if (intent.action === "reply")
-    return { kind: "text", text: intent.text.slice(0, 400) || SAY[context.lang].notUnderstood };
-  if (intent.action === "query") return answer(ctx, book, context, intent);
-  return record(ctx, user, book, context, intent);
+  let final: string | null = null;
+  for (let round = 0; round < MAX_ROUNDS && final === null; round++) {
+    const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, TOOL_SPECS);
+    await recordUsage(ctx, user, used, {
+      kind: "chat",
+      input: result.inputTokens,
+      cached: result.cachedTokens,
+      output: result.outputTokens,
+    });
+    if (!result.toolCalls.length) {
+      final = result.content;
+      break;
+    }
+    messages.push({ role: "assistant", content: result.content, toolCalls: result.toolCalls });
+    for (const call of result.toolCalls) {
+      const output = await runTool(agent, call.name, call.arguments);
+      messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(output).slice(0, 12_000) });
+    }
+    // Предложили удаление или правку пачкой — дальше решает человек
+    if (agent.confirm) final = "";
+  }
+  return finish(agent, final ?? "");
+}
+
+// Ответ из того, что сделали инструменты, и последнего сообщения модели
+async function finish(agent: Agent, content: string): Promise<AssistantReply> {
+  const { ctx, lang } = agent;
+  const say = SAY[lang];
+  if (agent.confirm) {
+    const actionId = await saveAction(ctx, agent, "confirm", "pending", { plan: agent.confirm.plan, title: agent.confirm.title });
+    return {
+      kind: "confirm",
+      title: agent.confirm.title,
+      facts: agent.confirm.facts,
+      ...(agent.confirm.text ? { text: agent.confirm.text } : {}),
+      actionId,
+    };
+  }
+  const intent = parseIntent(content);
+  let reply: AssistantReply;
+  if (intent?.action === "operation") reply = await record(agent, intent);
+  else if (intent?.action === "query") reply = await answer(agent, intent);
+  else if (intent?.action === "answer")
+    reply = {
+      kind: "answer",
+      ...(intent.title ? { title: intent.title.slice(0, 120) } : {}),
+      ...(intent.facts?.length ? { facts: intent.facts.map((fact) => fact.map((part) => part.slice(0, 120)) as Fact) } : {}),
+      ...(intent.text ? { text: intent.text.slice(0, 600) } : {}),
+    };
+  else if (intent?.action === "list") {
+    const rows = await listRows(agent, intent.ops);
+    reply = rows.length ? { kind: "list", title: (intent.title ?? "").slice(0, 120), rows } : { kind: "text", text: say.nothing };
+  } else if (intent?.action === "ask") reply = { kind: "ask", text: intent.text.slice(0, 400) };
+  else if (intent?.action === "reply") reply = { kind: "text", text: intent.text.slice(0, 600) || say.notUnderstood };
+  // Модель ответила словами, а не JSON — показываем как есть
+  else if (content.trim() && !content.trim().startsWith("{")) reply = { kind: "text", text: content.trim().slice(0, 600) };
+  else reply = agent.steps.length || agent.exportIds ? { kind: "text" } : content.trim() ? notUnderstood(lang) : { kind: "text", text: say.tooLong };
+
+  if (agent.exportIds) {
+    const count = agent.exportIds.length;
+    const actionId = await saveAction(ctx, agent, "export", "done", { ids: agent.exportIds, name: `evercoin-${agent.today}.csv` });
+    return { kind: "file", title: say.file(count), ...(reply.text ? { text: reply.text } : {}), actionId };
+  }
+  if (!agent.steps.length) return reply;
+  const actionId = await saveAction(ctx, agent, "change", "done", { steps: agent.steps });
+  const extra = { actionId, undo: true, ...(agent.settingsChanged ? { settings: true } : {}) };
+  if (reply.kind === "record") return { ...reply, ...extra };
+  // Записана одна операция и больше ничего — карточка «Записал …»
+  const created = agent.steps.filter((step) => step.t === "op.created");
+  if (agent.recorded.length === 1 && created.length === 1 && !agent.done.length) {
+    const card = await recordCard(agent, agent.recorded[0]!);
+    if (card) return { ...card, ...extra };
+  }
+  const cards = await Promise.all(agent.recorded.map((id) => recordCard(agent, id)));
+  return {
+    kind: "done",
+    title: say.done,
+    facts: [...agent.done, ...cards.flatMap((card) => (card ? [[card.title ?? "", card.facts?.[0]?.[1] ?? ""] as Fact] : []))],
+    ...(reply.text ? { text: reply.text } : {}),
+    ...(agent.recorded.length === 1 ? { operationId: agent.recorded[0] } : {}),
+    ...extra,
+  };
+}
+
+// Карточка записанной операции: сумма, статья, счет, дата, заметка
+async function recordCard(agent: Agent, opId: string): Promise<AssistantReply | null> {
+  const [op] = await agent.ctx.db.select().from(operations).where(eq(operations.id, opId)).limit(1);
+  if (!op) return null;
+  const source = agent.items.find((item) => item.id === op.sourceId);
+  const target = agent.items.find((item) => item.id === op.targetId);
+  if (!source || !target) return null;
+  return { kind: "record", title: SAY[agent.lang].recorded[op.kind], facts: opFacts(agent, op.kind, op.amount, source, target, op.date, op.note), operationId: op.id };
+}
+
+function opFacts(agent: Agent, kind: "income" | "expense" | "transfer", amount: number, source: Item, target: Item, date: string, note: string): Fact[] {
+  const say = SAY[agent.lang];
+  const currency = (kind === "income" ? target.currency : source.currency) ?? "RUB";
+  const money = cash(amount, currency, agent.lang);
+  const when: Fact = [say.date, dateText(date, agent.today, agent.lang)];
+  const facts: Fact[] =
+    kind === "income"
+      ? [[say.amount, `+${money}`, "plus"], [say.income, source.name], [say.toAccount, target.name], when]
+      : kind === "transfer"
+        ? [[say.amount, money], [say.fromAccount, source.name], [say.toAccount, target.name], when]
+        : [[say.amount, `−${money}`, "minus"], [say.expense, target.name], [say.fromAccount, source.name], when];
+  if (note) facts.push([say.note, note]);
+  return facts;
 }
 
 // ---------- запись операции ----------
 
-async function record(
-  ctx: Ctx,
-  user: User,
-  book: BookAccess,
-  context: Book,
-  intent: Extract<Intent, { action: "operation" }>,
-): Promise<AssistantReply> {
-  const { kind, today, lang } = { kind: intent.kind, today: context.today, lang: context.lang };
+async function record(agent: Agent, intent: Extract<Intent, { action: "operation" }>): Promise<AssistantReply> {
+  const { kind, today, lang } = { kind: intent.kind, today: agent.today, lang: agent.lang };
   const say = SAY[lang];
   const pickItem = (alias: string | null | undefined, want: Item["kind"]) => {
-    const item = alias ? context.aliases.get(alias.trim()) : undefined;
-    return item?.kind === want ? item : undefined;
+    const item = alias ? agent.aliases.get(alias.trim()) : undefined;
+    return item?.kind === want && !item.archived ? item : undefined;
   };
   const amount = toCents(intent.amount);
   let source = pickItem(intent.source, kind === "income" ? "income" : "account");
   let target = pickItem(intent.target, kind === "expense" ? "expense" : "account");
   // Счет один — спрашивать не о чем
-  const only = context.accounts.length === 1 ? context.accounts[0] : undefined;
+  const accounts = agent.items.filter((item) => item.kind === "account" && !item.archived);
+  const only = accounts.length === 1 ? accounts[0] : undefined;
   if (only && kind === "expense" && !source) source = only;
   if (only && kind === "income" && !target) target = only;
   const sum = amount ? cash(amount, "RUB", lang) : "";
@@ -322,7 +388,7 @@ async function record(
       ? intent.date
       : today;
   const note = (intent.note ?? "").trim().slice(0, 200);
-  const { operation } = await createOperation(ctx, book, user.id, {
+  const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
     sourceId: source.id,
     targetId: target.id,
     amount,
@@ -330,17 +396,8 @@ async function record(
     note,
     origin: "assistant",
   });
-  const currency = (kind === "income" ? target.currency : source.currency) ?? "RUB";
-  const money = cash(amount, currency, lang);
-  const when: Fact = [say.date, dateText(date, today, lang)];
-  const facts: Fact[] =
-    kind === "income"
-      ? [[say.amount, `+${money}`, "plus"], [say.income, source.name], [say.toAccount, target.name], when]
-      : kind === "transfer"
-        ? [[say.amount, money], [say.fromAccount, source.name], [say.toAccount, target.name], when]
-        : [[say.amount, `−${money}`, "minus"], [say.expense, target.name], [say.fromAccount, source.name], when];
-  if (note) facts.push([say.note, note]);
-  return { kind: "record", title: say.recorded[kind], facts, operationId: operation.id };
+  agent.steps.push({ t: "op.created", id: operation.id });
+  return { kind: "record", title: say.recorded[kind], facts: opFacts(agent, kind, amount, source, target, date, note), operationId: operation.id };
 }
 
 // ---------- ответы по данным ----------
@@ -355,20 +412,15 @@ async function planFor(ctx: Ctx, itemId: string, month: string): Promise<number>
   return row?.amount ?? 0;
 }
 
-async function answer(
-  ctx: Ctx,
-  book: BookAccess,
-  context: Book,
-  intent: Extract<Intent, { action: "query" }>,
-): Promise<AssistantReply> {
-  const { today, lang } = context;
+async function answer(agent: Agent, intent: Extract<Intent, { action: "query" }>): Promise<AssistantReply> {
+  const { ctx, book, today, lang } = agent;
   const say = SAY[lang];
   const money = (cents: number, currency?: string) => cash(cents, currency, lang);
   const valid = (value: string | null | undefined) => (value && isDate(value) ? value : null);
   let from = valid(intent.from) ?? monthStart(today);
   let to = valid(intent.to) ?? (intent.metric === "balance" ? today : monthEndOf(today));
   if (from > to) [from, to] = [to, from];
-  const item = intent.item ? context.aliases.get(intent.item.trim()) : undefined;
+  const item = intent.item ? agent.aliases.get(intent.item.trim()) : undefined;
 
   if (intent.metric === "balance") {
     const data = await summary(ctx, book, to, to);

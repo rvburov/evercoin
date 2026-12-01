@@ -1,0 +1,1547 @@
+// Помощник-агент: инструменты поверх тех же функций учета, что у экранов.
+// Модель решает, что вызвать; сервер проверяет аргументы, ищет и считает.
+// Чтение и одиночные записи выполняются сразу, удаления, слияния и правки
+// пачкой — после «Подтвердить». Каждое изменение можно отменить: перед ним
+// снимается прежнее состояние (шаги Step), «Отменить» возвращает его.
+// Модель не видит UUID: статьи — i1/a1/e1, метки — t1, операции — o1.
+// Пароль, вход, доступ участников, коды, ключи ИИ и удаление аккаунта
+// агенту недоступны: таких инструментов нет. Подробно — docs/ASSISTANT.md
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { z } from "zod";
+import type { Ctx } from "../../context.js";
+import {
+  budgets,
+  items,
+  operationTags,
+  operations,
+  repeatRules,
+  tags,
+  type Item,
+  type Operation,
+  type Tag,
+  type User,
+} from "../../db/schema.js";
+import { addDays, daysIn, isDate, monthStart } from "../../domain/dates.js";
+import { AppError } from "../../lib/errors.js";
+import { getSettings, updateSettings, type Settings } from "../me/settings.js";
+import type { Lang } from "../push/format.js";
+import { bumpRev, type BookAccess } from "../ledger/books.js";
+import { createItem, currentMonth, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
+import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
+import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
+import { summary } from "../ledger/summary.js";
+import { createTag, deleteTag, renameTag } from "../ledger/tags.js";
+import { applyTemplate, templatesIn } from "../ledger/templates.js";
+import type { ToolSpec } from "./providers.js";
+
+type Tone = "plus" | "minus";
+export type Fact = [string, string] | [string, string, Tone];
+
+// Значки и цвета, которые знает приложение (apps/web/src/data.ts)
+export const ICONS = (
+  "money work card person wallet cart cafe radio home fuel car transit film globe study monitor hammer speaker shirt " +
+  "health paw gift calculator percent plane at bandage bank presentation cocktail spray beer bike book notebook chart " +
+  "camera building coffee game scale dice drama dumbbell flower food music phone heart star target baby bath bed tent " +
+  "trees truck umbrella watch wrench electricity scissors dog hospital lamp sofa fridge dollar coins headphones piggy " +
+  "ticket boat compass croissant cookie pizza gem palette mountain key cloud luggage"
+).split(" ");
+const COLORS = ["s1", "s2", "s3", "s4", "sky", "s6", "s7", "s8", "brown", "graphite"];
+const ICON_HINT = `Значок, одно из: ${ICONS.join(" ")}`;
+
+// Сколько операций трогает одна правка пачкой и сколько попадает в выгрузку
+const BULK_LIMIT = 2000;
+const EXPORT_LIMIT = 20_000;
+
+// ---------- шаги «Отменить» ----------
+
+const OpRow = z.object({
+  id: z.string(),
+  kind: z.enum(["income", "expense", "transfer"]),
+  sourceId: z.string(),
+  targetId: z.string(),
+  amount: z.number(),
+  targetAmount: z.number().nullable(),
+  date: z.string(),
+  note: z.string(),
+  tagIds: z.array(z.string()),
+});
+const RepeatSnap = z
+  .object({
+    unit: z.enum(["day", "week", "month", "year"]),
+    every: z.number(),
+    days: z.array(z.number()).nullable().optional(),
+    anchor: z.string().nullable().optional(),
+    until: z.string().nullable().optional(),
+    time: z.string().optional(),
+  })
+  .nullable();
+export const Step = z.discriminatedUnion("t", [
+  z.object({ t: z.literal("op.created"), id: z.string() }),
+  z.object({ t: z.literal("op.before"), row: OpRow }),
+  z.object({ t: z.literal("op.repeat"), id: z.string(), repeat: RepeatSnap }),
+  z.object({ t: z.literal("item.created"), id: z.string() }),
+  z.object({
+    t: z.literal("item.before"),
+    row: z.object({
+      id: z.string(),
+      name: z.string(),
+      icon: z.string(),
+      color: z.string().nullable(),
+      archived: z.boolean(),
+      included: z.boolean(),
+    }),
+    // План этого месяца до правки: null — записи плана на месяц не было
+    budget: z.object({ month: z.string(), amount: z.number().nullable() }).optional(),
+  }),
+  z.object({ t: z.literal("tag.created"), id: z.string() }),
+  z.object({ t: z.literal("tag.before"), row: z.object({ id: z.string(), name: z.string() }) }),
+  z.object({ t: z.literal("settings.before"), data: z.record(z.string(), z.unknown()) }),
+]);
+export type Step = z.infer<typeof Step>;
+
+// План действия, которое ждет «Подтвердить»: что именно сделать, уже с UUID
+export const Plan = z.discriminatedUnion("tool", [
+  z.object({
+    tool: z.literal("change_operations"),
+    ids: z.array(z.string()),
+    set: z.object({
+      sourceId: z.string().optional(),
+      targetId: z.string().optional(),
+      amount: z.number().optional(),
+      date: z.string().optional(),
+      note: z.string().optional(),
+      addTags: z.array(z.string()).default([]),
+      removeTagIds: z.array(z.string()).default([]),
+    }),
+  }),
+  z.object({ tool: z.literal("delete_operations"), ids: z.array(z.string()) }),
+  z.object({ tool: z.literal("delete_item"), id: z.string() }),
+  z.object({ tool: z.literal("merge_tags"), ids: z.array(z.string()), into: z.string() }),
+  z.object({ tool: z.literal("delete_tag"), id: z.string() }),
+  z.object({ tool: z.literal("apply_template"), id: z.string() }),
+]);
+export type Plan = z.infer<typeof Plan>;
+
+// ---------- тексты ----------
+
+const SYMBOLS: Record<string, string> = { RUB: "₽", USD: "$", EUR: "€", GBP: "£", CNY: "¥" };
+
+// 500000 → «5 000 ₽», 35050 → «350,50 ₽»; по-английски «₽5,000», «$350.50»
+export function cash(cents: number, currency = "RUB", lang: Lang = "ru"): string {
+  const abs = Math.abs(cents);
+  const whole = new Intl.NumberFormat(lang === "en" ? "en-GB" : "ru-RU").format(Math.floor(abs / 100));
+  const rest = abs % 100;
+  const number = `${whole}${rest ? `${lang === "en" ? "." : ","}${String(rest).padStart(2, "0")}` : ""}`;
+  const symbol = SYMBOLS[currency];
+  if (lang === "en") return symbol ? `${symbol}${number}` : `${number} ${currency}`;
+  // Знак валюты не отрывается от числа: неразрывный пробел
+  return `${number} ${symbol ?? currency}`;
+}
+
+const T = {
+  ru: {
+    confirmTitle: "Что сделаю",
+    action: "Действие",
+    touches: "Затронет",
+    sum: "Сумма",
+    ops: (n: number) => `${n} ${plural(n, ["операцию", "операции", "операций"])}`,
+    opsDone: (n: number) => `${n} ${plural(n, ["операция", "операции", "операций"])}`,
+    changeOps: "Изменить операции",
+    deleteOps: "Удалить операции",
+    deleteItem: (name: string) => `Удалить «${name}»`,
+    deleteItemHint: "Если у статьи есть операции, она уйдет в архив, операции останутся.",
+    mergeTags: (names: string, into: string) => `Объединить метки ${names} в «${into}»`,
+    deleteTag: (name: string) => `Удалить метку «${name}»`,
+    applyTemplate: (name: string) => `Применить шаблон «${name}»`,
+    adds: "Добавит",
+    removes: "Уберет пустые",
+    templateHint: "Остается все, у чего есть операции, повтор или остаток.",
+    templateApplied: (name: string) => `Применил шаблон «${name}»`,
+    set: "Что меняю",
+    done: "Готово",
+    changed: (n: number) => `Изменил ${n} ${plural(n, ["операцию", "операции", "операций"])}`,
+    deleted: (n: number) => `Удалил ${n} ${plural(n, ["операцию", "операции", "операций"])}`,
+    itemDeleted: (name: string) => `Удалил «${name}»`,
+    itemArchived: (name: string) => `«${name}» — в архиве: у нее есть операции`,
+    tagsMerged: (into: string) => `Объединил метки в «${into}»`,
+    tagDeleted: (name: string) => `Удалил метку «${name}»`,
+    skipped: (n: number) => `Не получилось у ${n}`,
+    itemCreated: { income: "Новый доход", account: "Новый счет", expense: "Новый расход" },
+    itemChanged: "Изменил",
+    tagCreated: "Новая метка",
+    tagRenamed: "Переименовал метку",
+    repeatSet: "Повтор",
+    repeatStopped: "Повтор остановлен",
+    settings: "Настройки",
+    plan: "План в месяц",
+    name: "Название",
+    archived: "В архиве",
+    yes: "да",
+    no: "нет",
+    amount: "Сумма",
+    date: "Дата",
+    note: "Заметка",
+    tags: "Метки",
+    from: "Откуда",
+    to: "Куда",
+    every: (unit: string, n: number) =>
+      n === 1
+        ? (({ day: "каждый день", week: "каждую неделю", month: "каждый месяц", year: "каждый год" }) as Record<string, string>)[unit] ?? unit
+        : `раз в ${n} ${(({ day: "дн.", week: "нед.", month: "мес.", year: "г." }) as Record<string, string>)[unit] ?? unit}`,
+  },
+  en: {
+    confirmTitle: "What I'll do",
+    action: "Action",
+    touches: "Affects",
+    sum: "Amount",
+    ops: (n: number) => `${n} ${n === 1 ? "operation" : "operations"}`,
+    opsDone: (n: number) => `${n} ${n === 1 ? "operation" : "operations"}`,
+    changeOps: "Change operations",
+    deleteOps: "Delete operations",
+    deleteItem: (name: string) => `Delete “${name}”`,
+    deleteItemHint: "If it has operations, it goes to the archive and the operations stay.",
+    mergeTags: (names: string, into: string) => `Merge tags ${names} into “${into}”`,
+    deleteTag: (name: string) => `Delete tag “${name}”`,
+    applyTemplate: (name: string) => `Apply template “${name}”`,
+    adds: "Adds",
+    removes: "Removes empty",
+    templateHint: "Everything with operations, repeats or a balance stays.",
+    templateApplied: (name: string) => `Applied template “${name}”`,
+    set: "Changes",
+    done: "Done",
+    changed: (n: number) => `Changed ${n} ${n === 1 ? "operation" : "operations"}`,
+    deleted: (n: number) => `Deleted ${n} ${n === 1 ? "operation" : "operations"}`,
+    itemDeleted: (name: string) => `Deleted “${name}”`,
+    itemArchived: (name: string) => `“${name}” is archived: it has operations`,
+    tagsMerged: (into: string) => `Merged tags into “${into}”`,
+    tagDeleted: (name: string) => `Deleted tag “${name}”`,
+    skipped: (n: number) => `Failed for ${n}`,
+    itemCreated: { income: "New income", account: "New account", expense: "New expense" },
+    itemChanged: "Changed",
+    tagCreated: "New tag",
+    tagRenamed: "Renamed tag",
+    repeatSet: "Repeat",
+    repeatStopped: "Repeat stopped",
+    settings: "Settings",
+    plan: "Monthly plan",
+    name: "Name",
+    archived: "Archived",
+    yes: "yes",
+    no: "no",
+    amount: "Amount",
+    date: "Date",
+    note: "Note",
+    tags: "Tags",
+    from: "From",
+    to: "To",
+    every: (unit: string, n: number) => (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`),
+  },
+};
+
+function plural(count: number, forms: [string, string, string]): string {
+  const tens = count % 100;
+  const ones = count % 10;
+  return tens >= 11 && tens <= 14 ? forms[2] : ones === 1 ? forms[0] : ones >= 2 && ones <= 4 ? forms[1] : forms[2];
+}
+
+const monthEndOf = (date: string) =>
+  `${date.slice(0, 7)}-${String(daysIn(Number(date.slice(0, 4)), Number(date.slice(5, 7)))).padStart(2, "0")}`;
+
+// ---------- книга для агента ----------
+
+export interface Agent {
+  ctx: Ctx;
+  user: User;
+  book: BookAccess;
+  lang: Lang;
+  today: string;
+  items: Item[];
+  aliases: Map<string, Item>;
+  itemAlias: Map<string, string>;
+  tags: Tag[];
+  tagAliases: Map<string, Tag>;
+  // o1 → UUID операции: ссылки в пределах одного запроса
+  ops: Map<string, string>;
+  opAlias: Map<string, string>;
+  // Сделанное в этом запросе: шаги для «Отменить» и строки карточки «Готово»
+  steps: Step[];
+  done: Fact[];
+  recorded: string[];
+  // Предложено, ждет «Подтвердить»
+  confirm?: { plan: Plan; title: string; facts: Fact[]; text?: string };
+  // Выгрузка: какие операции
+  exportIds?: string[];
+  settingsChanged: boolean;
+}
+
+export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: Lang, today: string): Promise<Agent> {
+  const rows = await ctx.db
+    .select()
+    .from(items)
+    .where(and(eq(items.bookId, book.id), isNull(items.deletedAt)))
+    .orderBy(items.archived, items.position, items.createdAt);
+  const tagRows = await ctx.db
+    .select()
+    .from(tags)
+    .where(and(eq(tags.bookId, book.id), isNull(tags.deletedAt)))
+    .orderBy(asc(tags.name));
+  const agent: Agent = {
+    ctx,
+    user,
+    book,
+    lang,
+    today,
+    items: rows,
+    aliases: new Map(),
+    itemAlias: new Map(),
+    tags: tagRows,
+    tagAliases: new Map(),
+    ops: new Map(),
+    opAlias: new Map(),
+    steps: [],
+    done: [],
+    recorded: [],
+    settingsChanged: false,
+  };
+  const counters = { income: 0, account: 0, expense: 0 };
+  const prefix = { income: "i", account: "a", expense: "e" } as const;
+  for (const item of rows) addItem(agent, item, `${prefix[item.kind]}${++counters[item.kind]}`);
+  tagRows.forEach((tag, index) => addTag(agent, tag, `t${index + 1}`));
+  return agent;
+}
+
+function addItem(agent: Agent, item: Item, alias?: string) {
+  const prefix = { income: "i", account: "a", expense: "e" } as const;
+  const name = alias ?? `${prefix[item.kind]}${agent.items.filter((row) => row.kind === item.kind).length + 1}`;
+  agent.aliases.set(name, item);
+  agent.itemAlias.set(item.id, name);
+  if (!agent.items.includes(item)) agent.items.push(item);
+}
+
+function addTag(agent: Agent, tag: Tag, alias?: string) {
+  const name = alias ?? `t${agent.tagAliases.size + 1}`;
+  agent.tagAliases.set(name, tag);
+  if (!agent.tags.includes(tag)) agent.tags.push(tag);
+}
+
+const opRef = (agent: Agent, id: string) => {
+  let ref = agent.opAlias.get(id);
+  if (!ref) {
+    ref = `o${agent.ops.size + 1}`;
+    agent.ops.set(ref, id);
+    agent.opAlias.set(id, ref);
+  }
+  return ref;
+};
+
+// Списки для системной подсказки: метки вместо UUID
+export function bookLines(agent: Agent): string {
+  const list = (values: string[]) => (values.length ? values.join("; ") : agent.lang === "en" ? "none" : "нет");
+  const line = (kind: Item["kind"]) =>
+    list(
+      agent.items
+        .filter((item) => item.kind === kind)
+        .map((item) => {
+          const extra = [
+            item.currency && item.currency !== "RUB" ? item.currency : "",
+            item.archived ? "архив" : "",
+          ].filter(Boolean);
+          return `${agent.itemAlias.get(item.id)}: ${item.name}${extra.length ? ` (${extra.join(", ")})` : ""}`;
+        }),
+    );
+  return [
+    `Источники дохода: ${line("income")}`,
+    `Счета: ${line("account")}`,
+    `Расходы (категории): ${line("expense")}`,
+    `Метки: ${list([...agent.tagAliases].map(([ref, tag]) => `${ref}: ${tag.name}`))}`,
+  ].join("\n");
+}
+
+const money = (agent: Agent, cents: number, currency = "RUB") => cash(cents, currency, agent.lang);
+const itemById = (agent: Agent, id: string) => agent.items.find((item) => item.id === id);
+const nameOf = (agent: Agent, id: string) => itemById(agent, id)?.name ?? "?";
+// Валюта операции — валюта счета: зачисления у дохода, списания у расхода и перевода
+const currencyOf = (agent: Agent, op: Pick<Operation, "kind" | "sourceId" | "targetId">) =>
+  itemById(agent, op.kind === "income" ? op.targetId : op.sourceId)?.currency ?? "RUB";
+
+// «5 000», 5000.5, «5000,50» → копейки; null — суммы нет или она неверная
+export function toCents(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const number = typeof value === "number" ? value : Number(String(value).replace(/\s/g, "").replace(",", "."));
+  if (!Number.isFinite(number) || number <= 0) return null;
+  const cents = Math.round(number * 100);
+  return Number.isSafeInteger(cents) && cents <= 1_000_000_000_000 ? cents : null;
+}
+
+// ---------- отбор операций ----------
+
+const Filter = z
+  .object({
+    from: z.string().nullish(),
+    to: z.string().nullish(),
+    kind: z.enum(["expense", "income", "transfer"]).nullish(),
+    items: z.array(z.string()).max(50).nullish(),
+    tags: z.array(z.string()).max(20).nullish(),
+    no_tags: z.boolean().nullish(),
+    text: z.string().max(100).nullish(),
+    min: z.union([z.number(), z.string()]).nullish(),
+    max: z.union([z.number(), z.string()]).nullish(),
+    repeat: z.boolean().nullish(),
+    ops: z.array(z.string()).max(500).nullish(),
+  })
+  .partial();
+type Filter = z.infer<typeof Filter>;
+
+const FILTER_SCHEMA = {
+  type: "object",
+  description: "Условие отбора операций. Все поля необязательны и складываются через «и»",
+  properties: {
+    from: { type: "string", description: "С даты ГГГГ-ММ-ДД" },
+    to: { type: "string", description: "По дату ГГГГ-ММ-ДД включительно" },
+    kind: { type: "string", enum: ["expense", "income", "transfer"] },
+    items: { type: "array", items: { type: "string" }, description: "Метки статей i…/a…/e…: операция идет из или в любую из них" },
+    tags: { type: "array", items: { type: "string" }, description: "Метки t…: есть любая из них" },
+    no_tags: { type: "boolean", description: "Только операции без меток" },
+    text: { type: "string", description: "Поиск по заметке, названиям статей и меток" },
+    min: { type: "number", description: "Сумма от, в рублях (единицах валюты)" },
+    max: { type: "number", description: "Сумма до" },
+    repeat: { type: "boolean", description: "true — только операции с повтором или созданные повтором" },
+    ops: { type: "array", items: { type: "string" }, description: "Конкретные операции o… из прошлых результатов" },
+  },
+};
+
+interface Found {
+  rows: Operation[];
+  truncated: boolean;
+  from?: string;
+  to?: string;
+}
+
+class ToolError extends Error {}
+
+async function findOps(agent: Agent, raw: unknown, limit = EXPORT_LIMIT): Promise<Found> {
+  const parsed = Filter.safeParse(raw ?? {});
+  if (!parsed.success) throw new ToolError("неверное условие отбора");
+  const filter = parsed.data;
+  const conds: (SQL | undefined)[] = [eq(operations.bookId, agent.book.id), isNull(operations.deletedAt)];
+  let from = filter.from && isDate(filter.from) ? filter.from : undefined;
+  let to = filter.to && isDate(filter.to) ? filter.to : undefined;
+  if (from && to && from > to) [from, to] = [to, from];
+  if (from) conds.push(gte(operations.date, from));
+  if (to) conds.push(lte(operations.date, to));
+  if (filter.kind) conds.push(eq(operations.kind, filter.kind));
+  if (filter.items?.length) {
+    const ids = filter.items.map((ref) => agent.aliases.get(ref.trim())?.id).filter((id): id is string => !!id);
+    if (!ids.length) throw new ToolError(`нет таких статей: ${filter.items.join(", ")}`);
+    conds.push(or(inArray(operations.sourceId, ids), inArray(operations.targetId, ids)));
+  }
+  if (filter.tags?.length) {
+    const ids = filter.tags.map((ref) => agent.tagAliases.get(ref.trim())?.id).filter((id): id is string => !!id);
+    if (!ids.length) throw new ToolError(`нет таких меток: ${filter.tags.join(", ")}`);
+    conds.push(
+      sql`exists (select 1 from operation_tags ot where ot.operation_id = ${operations.id} and ot.tag_id in (${sql.join(
+        ids.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )}))`,
+    );
+  }
+  if (filter.no_tags) conds.push(sql`not exists (select 1 from operation_tags ot where ot.operation_id = ${operations.id})`);
+  const min = toCents(filter.min);
+  const max = toCents(filter.max);
+  if (min) conds.push(gte(operations.amount, min));
+  if (max) conds.push(lte(operations.amount, max));
+  if (filter.repeat) conds.push(sql`${operations.repeatRuleId} is not null`);
+  if (filter.ops?.length) {
+    const ids = filter.ops.map((ref) => agent.ops.get(ref.trim())).filter((id): id is string => !!id);
+    if (!ids.length) throw new ToolError("эти o… из прошлого разговора — найдите операции заново по условию");
+    conds.push(inArray(operations.id, ids));
+  }
+  const source = alias(items, "source");
+  const target = alias(items, "target");
+  if (filter.text?.trim()) {
+    const pattern = `%${filter.text.trim().replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    conds.push(
+      sql`(${operations.note} ilike ${pattern} or ${source.name} ilike ${pattern} or ${target.name} ilike ${pattern}
+        or exists (select 1 from operation_tags ot join tags t on t.id = ot.tag_id
+                   where ot.operation_id = ${operations.id} and t.deleted_at is null and t.name ilike ${pattern}))`,
+    );
+  }
+  const rows = await agent.ctx.db
+    .select({ op: operations })
+    .from(operations)
+    .innerJoin(source, eq(source.id, operations.sourceId))
+    .innerJoin(target, eq(target.id, operations.targetId))
+    .where(and(...conds))
+    .orderBy(desc(operations.date), desc(operations.createdAt))
+    .limit(limit + 1);
+  return { rows: rows.slice(0, limit).map((row) => row.op), truncated: rows.length > limit, from, to };
+}
+
+// Есть ли в условии хоть что-то: «все операции» без условия не трогаем
+const hasCondition = (raw: unknown) => {
+  const parsed = Filter.safeParse(raw ?? {});
+  return (
+    parsed.success &&
+    Object.values(parsed.data).some(
+      (value) => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && !value.length),
+    )
+  );
+};
+
+function sumsByCurrency(agent: Agent, rows: Operation[], signed = true) {
+  const sums = new Map<string, number>();
+  for (const op of rows) {
+    const currency = currencyOf(agent, op);
+    const sign = !signed || op.kind === "transfer" ? 1 : op.kind === "income" ? 1 : -1;
+    sums.set(currency, (sums.get(currency) ?? 0) + sign * op.amount);
+  }
+  return [...sums].map(([currency, cents]) => `${cents < 0 ? "−" : signed && cents > 0 ? "+" : ""}${money(agent, Math.abs(cents), currency)}`);
+}
+
+async function opLines(agent: Agent, rows: Operation[]) {
+  const tagMap = await tagsOf(agent.ctx.db, rows.map((op) => op.id));
+  const tagName = new Map(agent.tags.map((tag) => [tag.id, tag.name]));
+  return rows.map((op) => ({
+    ref: opRef(agent, op.id),
+    date: op.date,
+    kind: op.kind,
+    amount: `${op.kind === "income" ? "+" : op.kind === "expense" ? "−" : ""}${money(agent, op.amount, currencyOf(agent, op))}`,
+    from: nameOf(agent, op.sourceId),
+    to: nameOf(agent, op.targetId),
+    ...(op.note ? { note: op.note } : {}),
+    ...(tagMap.get(op.id)?.length ? { tags: tagMap.get(op.id)!.map((id) => tagName.get(id) ?? "") } : {}),
+    ...(op.repeatRuleId ? { repeat: true } : {}),
+  }));
+}
+
+// Строки для карточки-списка в переписке
+export async function listRows(agent: Agent, refs: string[]) {
+  const ids = refs.map((ref) => agent.ops.get(ref.trim())).filter((id): id is string => !!id).slice(0, 30);
+  if (!ids.length) return [];
+  const rows = await agent.ctx.db
+    .select()
+    .from(operations)
+    .where(and(eq(operations.bookId, agent.book.id), inArray(operations.id, ids), isNull(operations.deletedAt)));
+  const byId = new Map(rows.map((op) => [op.id, op]));
+  return ids
+    .map((id) => byId.get(id))
+    .filter((op): op is Operation => !!op)
+    .map((op) => {
+      const main = op.kind === "income" ? op.sourceId : op.targetId;
+      const via = op.kind === "income" ? op.targetId : op.sourceId;
+      return {
+        id: op.id,
+        date: op.date,
+        title: nameOf(agent, main),
+        sub: [nameOf(agent, via), op.note].filter(Boolean).join(" · "),
+        amount: `${op.kind === "income" ? "+" : op.kind === "expense" ? "−" : ""}${money(agent, op.amount, currencyOf(agent, op))}`,
+        ...(op.kind === "income" ? { tone: "plus" as const } : op.kind === "expense" ? { tone: "minus" as const } : {}),
+      };
+    });
+}
+
+// ---------- снимки ----------
+
+async function snapshotOps(agent: Agent, ids: string[]): Promise<z.infer<typeof OpRow>[]> {
+  if (!ids.length) return [];
+  const rows = await agent.ctx.db
+    .select()
+    .from(operations)
+    .where(and(eq(operations.bookId, agent.book.id), inArray(operations.id, ids), isNull(operations.deletedAt)));
+  const tagMap = await tagsOf(agent.ctx.db, rows.map((op) => op.id));
+  return rows.map((op) => ({
+    id: op.id,
+    kind: op.kind,
+    sourceId: op.sourceId,
+    targetId: op.targetId,
+    amount: op.amount,
+    targetAmount: op.targetAmount,
+    date: op.date,
+    note: op.note,
+    tagIds: tagMap.get(op.id) ?? [],
+  }));
+}
+
+async function snapshotItem(agent: Agent, item: Item, withBudget: boolean): Promise<Step> {
+  const month = currentMonth(agent.book.timezone);
+  let budget: { month: string; amount: number | null } | undefined;
+  if (withBudget) {
+    const [row] = await agent.ctx.db
+      .select()
+      .from(budgets)
+      .where(and(eq(budgets.itemId, item.id), eq(budgets.month, month)))
+      .limit(1);
+    budget = { month, amount: row?.amount ?? null };
+  }
+  return {
+    t: "item.before",
+    row: { id: item.id, name: item.name, icon: item.icon, color: item.color, archived: item.archived, included: item.included },
+    ...(budget ? { budget } : {}),
+  };
+}
+
+// Метка по имени: есть — она, нет — новая (шаг для «Отменить»)
+async function tagIdFor(agent: Agent, name: string): Promise<string> {
+  const clean = name.trim().replace(/^#/, "").replace(/\s+/g, " ");
+  if (!clean) throw new ToolError("пустое имя метки");
+  const ref = agent.tagAliases.get(clean);
+  if (ref) return ref.id;
+  const found = agent.tags.find((tag) => tag.name.toLowerCase() === clean.toLowerCase());
+  if (found) return found.id;
+  const { tag } = await createTag(agent.ctx, agent.book, { name: clean.slice(0, 40) });
+  agent.steps.push({ t: "tag.created", id: tag.id });
+  const [row] = await agent.ctx.db.select().from(tags).where(eq(tags.id, tag.id)).limit(1);
+  if (row) addTag(agent, row);
+  return tag.id;
+}
+
+// ---------- инструменты ----------
+
+type Handler = (agent: Agent, args: Record<string, unknown>) => Promise<unknown>;
+
+const itemArg = (agent: Agent, value: unknown, kinds?: Item["kind"][]) => {
+  const item = typeof value === "string" ? agent.aliases.get(value.trim()) : undefined;
+  if (!item) throw new ToolError(`нет статьи ${String(value)}: используйте метки из списка`);
+  if (kinds && !kinds.includes(item.kind)) throw new ToolError(`${String(value)} — не ${kinds.join(" или ")}`);
+  return item;
+};
+const tagArg = (agent: Agent, value: unknown) => {
+  const tag = typeof value === "string" ? agent.tagAliases.get(value.trim()) : undefined;
+  if (!tag) throw new ToolError(`нет метки ${String(value)}`);
+  return tag;
+};
+const opArg = (agent: Agent, value: unknown) => {
+  const id = typeof value === "string" ? agent.ops.get(value.trim()) : undefined;
+  if (!id) throw new ToolError(`нет операции ${String(value)}: сначала найдите ее через find_operations`);
+  return id;
+};
+const dateArg = (agent: Agent, value: unknown) => {
+  if (value === undefined || value === null || value === "") return agent.today;
+  if (typeof value !== "string" || !isDate(value)) throw new ToolError("дата — ГГГГ-ММ-ДД");
+  if (value > addDays(agent.today, 366) || value < addDays(agent.today, -3660)) throw new ToolError("дата слишком далеко");
+  return value;
+};
+const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
+  find_operations: {
+    spec: {
+      name: "find_operations",
+      description:
+        "Найти операции по условию. Возвращает число, сумму и до limit строк (ссылки o… для следующих инструментов). Для подсчетов по группам — totals",
+      parameters: {
+        type: "object",
+        properties: {
+          filter: FILTER_SCHEMA,
+          sort: { type: "string", enum: ["new", "old", "big", "small"], description: "Порядок: новые, старые, крупные, мелкие" },
+          limit: { type: "integer", description: "Сколько строк вернуть, до 50 (по умолчанию 15)" },
+        },
+      },
+    },
+    async run(agent, args) {
+      const found = await findOps(agent, args.filter);
+      const sort = args.sort;
+      const rows = [...found.rows];
+      if (sort === "old") rows.reverse();
+      if (sort === "big") rows.sort((a, b) => b.amount - a.amount);
+      if (sort === "small") rows.sort((a, b) => a.amount - b.amount);
+      const limit = Math.min(50, Math.max(1, Number(args.limit) || 15));
+      return {
+        count: found.rows.length,
+        total: sumsByCurrency(agent, found.rows),
+        shown: Math.min(limit, rows.length),
+        operations: await opLines(agent, rows.slice(0, limit)),
+        ...(found.truncated ? { truncated: true } : {}),
+      };
+    },
+  },
+
+  totals: {
+    spec: {
+      name: "totals",
+      description:
+        "Суммы по условию с разбивкой: по статьям (item), счетам (account), меткам (tag), месяцам, неделям или дням. Сумма, число операций и средняя. Для сравнений, топа и средних",
+      parameters: {
+        type: "object",
+        properties: {
+          filter: FILTER_SCHEMA,
+          group: { type: "string", enum: ["none", "item", "account", "tag", "month", "week", "day"] },
+          top: { type: "integer", description: "Сколько групп вернуть, до 40 (по умолчанию 12)" },
+        },
+        required: ["group"],
+      },
+    },
+    async run(agent, args) {
+      const found = await findOps(agent, args.filter);
+      const group = String(args.group ?? "none");
+      const tagMap = group === "tag" ? await tagsOf(agent.ctx.db, found.rows.map((op) => op.id)) : new Map<string, string[]>();
+      const tagName = new Map(agent.tags.map((tag) => [tag.id, tag.name]));
+      const groups = new Map<string, { label: string; currency: string; cents: number; count: number; order: string }>();
+      const put = (key: string, label: string, order: string, op: Operation) => {
+        const currency = currencyOf(agent, op);
+        const id = `${key}|${currency}`;
+        const row = groups.get(id) ?? { label, currency, cents: 0, count: 0, order };
+        row.cents += op.amount;
+        row.count += 1;
+        groups.set(id, row);
+      };
+      for (const op of found.rows) {
+        if (group === "item") {
+          const id = op.kind === "income" ? op.sourceId : op.targetId;
+          put(id, nameOf(agent, id), "", op);
+        } else if (group === "account") {
+          const id = op.kind === "income" ? op.targetId : op.sourceId;
+          put(id, nameOf(agent, id), "", op);
+        } else if (group === "tag") {
+          const ids = tagMap.get(op.id) ?? [];
+          if (!ids.length) put("-", agent.lang === "en" ? "no tags" : "без меток", "", op);
+          for (const id of ids) put(id, tagName.get(id) ?? "?", "", op);
+        } else if (group === "month") put(op.date.slice(0, 7), op.date.slice(0, 7), op.date.slice(0, 7), op);
+        else if (group === "week") {
+          const weekday = (new Date(`${op.date}T12:00:00Z`).getUTCDay() + 6) % 7;
+          const monday = addDays(op.date, -weekday);
+          put(monday, `${monday} – ${addDays(monday, 6)}`, monday, op);
+        } else if (group === "day") put(op.date, op.date, op.date, op);
+        else put("all", agent.lang === "en" ? "total" : "всего", "", op);
+      }
+      const timeline = ["month", "week", "day"].includes(group);
+      const list = [...groups.values()].sort((a, b) => (timeline ? a.order.localeCompare(b.order) : b.cents - a.cents));
+      const top = Math.min(40, Math.max(1, Number(args.top) || 12));
+      const shown = timeline ? list.slice(-top) : list.slice(0, top);
+      return {
+        count: found.rows.length,
+        ...(found.from || found.to ? { period: { from: found.from ?? null, to: found.to ?? null } } : {}),
+        total: sumsByCurrency(agent, found.rows, false),
+        groups: shown.map((row) => ({
+          name: row.label,
+          sum: money(agent, row.cents, row.currency),
+          count: row.count,
+          average: money(agent, Math.round(row.cents / Math.max(1, row.count)), row.currency),
+        })),
+        ...(list.length > shown.length ? { more_groups: list.length - shown.length } : {}),
+      };
+    },
+  },
+
+  balances: {
+    spec: {
+      name: "balances",
+      description: "Остатки счетов на дату (по умолчанию сегодня) и общий баланс по валютам",
+      parameters: { type: "object", properties: { date: { type: "string", description: "ГГГГ-ММ-ДД" } } },
+    },
+    async run(agent, args) {
+      const date = typeof args.date === "string" && isDate(args.date) ? args.date : agent.today;
+      const data = await summary(agent.ctx, agent.book, date, date);
+      return {
+        date,
+        accounts: data.accounts.map((row) => {
+          const item = itemById(agent, row.itemId);
+          return {
+            ref: agent.itemAlias.get(row.itemId),
+            name: item?.name ?? "?",
+            balance: `${row.balance < 0 ? "−" : ""}${money(agent, Math.abs(row.balance), row.currency)}`,
+            ...(item && !item.included ? { in_total: false } : {}),
+            ...(item?.archived ? { archived: true } : {}),
+          };
+        }),
+        total: data.totals.map((row) => `${row.balance < 0 ? "−" : ""}${money(agent, Math.abs(row.balance), row.currency)}`),
+      };
+    },
+  },
+
+  plans: {
+    spec: {
+      name: "plans",
+      description:
+        "Планы месяца по расходам и доходам: план, факт, остаток или перерасход и прогноз на конец текущего месяца по темпу трат",
+      parameters: { type: "object", properties: { month: { type: "string", description: "ГГГГ-ММ, по умолчанию текущий" } } },
+    },
+    async run(agent, args) {
+      const month = typeof args.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month) ? `${args.month}-01` : monthStart(agent.today);
+      const end = monthEndOf(month);
+      const data = await summary(agent.ctx, agent.book, month, end);
+      const plans = await agent.ctx.db.execute<{ item_id: string; amount: string }>(sql`
+        select distinct on (b.item_id) b.item_id, b.amount from budgets b
+        where b.book_id = ${agent.book.id} and b.month <= ${month}
+        order by b.item_id, b.month desc`);
+      const planOf = new Map(plans.rows.map((row) => [row.item_id, Number(row.amount)]));
+      const current = month === monthStart(agent.today);
+      const elapsed = current ? Number(agent.today.slice(8, 10)) : 0;
+      const days = Number(end.slice(8, 10));
+      const rows = agent.items
+        .filter((item) => item.kind !== "account" && !item.archived)
+        .map((item) => {
+          const spent = data.categories.filter((row) => row.itemId === item.id).reduce((total, row) => total + row.amount, 0);
+          const plan = planOf.get(item.id) ?? 0;
+          if (!plan && !spent) return null;
+          const forecast = current && item.kind === "expense" && elapsed > 0 ? Math.round((spent / elapsed) * days) : null;
+          return {
+            ref: agent.itemAlias.get(item.id),
+            name: item.name,
+            kind: item.kind,
+            fact: money(agent, spent),
+            plan: plan ? money(agent, plan) : null,
+            ...(plan && item.kind === "expense"
+              ? spent > plan
+                ? { over: money(agent, spent - plan) }
+                : { left: money(agent, plan - spent) }
+              : {}),
+            ...(forecast !== null && plan ? { forecast: money(agent, forecast), forecast_over: forecast > plan } : {}),
+          };
+        })
+        .filter(Boolean);
+      return { month: month.slice(0, 7), current, ...(current ? { day: elapsed, days } : {}), items: rows };
+    },
+  },
+
+  list_repeats: {
+    spec: {
+      name: "list_repeats",
+      description: "Действующие повторы: с какой операции (o…), что, сколько, как часто и ближайшая дата",
+      parameters: { type: "object", properties: {} },
+    },
+    async run(agent) {
+      const rules = await agent.ctx.db
+        .select()
+        .from(repeatRules)
+        .where(and(eq(repeatRules.bookId, agent.book.id), isNull(repeatRules.deletedAt)));
+      const starts = rules.length
+        ? await agent.ctx.db
+            .select()
+            .from(operations)
+            .where(
+              and(
+                inArray(operations.repeatRuleId, rules.map((rule) => rule.id)),
+                isNull(operations.deletedAt),
+                sql`${operations.origin} <> 'repeat'`,
+              ),
+            )
+        : [];
+      return {
+        repeats: rules.map((rule) => {
+          const start = starts.find((op) => op.repeatRuleId === rule.id);
+          return {
+            ...(start ? { op: opRef(agent, start.id) } : {}),
+            from: nameOf(agent, rule.sourceId),
+            to: nameOf(agent, rule.targetId),
+            amount: money(agent, rule.amount, itemById(agent, rule.sourceId)?.currency ?? itemById(agent, rule.targetId)?.currency ?? "RUB"),
+            every: `${rule.every} ${rule.unit}`,
+            next: rule.nextDate,
+            ...(rule.until ? { until: rule.until } : {}),
+          };
+        }),
+      };
+    },
+  },
+
+  create_operation: {
+    spec: {
+      name: "create_operation",
+      description:
+        "Записать одну операцию сразу. expense: source — счет a…, target — расход e…; income: source — доход i…, target — счет a…; transfer: оба счета",
+      parameters: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["expense", "income", "transfer"] },
+          amount: { type: "number", description: "В рублях (единицах валюты счета)" },
+          source: { type: "string" },
+          target: { type: "string" },
+          date: { type: "string", description: "ГГГГ-ММ-ДД, по умолчанию сегодня" },
+          note: { type: "string" },
+          tags: { type: "array", items: { type: "string" }, description: "Имена меток: новые создаются" },
+        },
+        required: ["kind", "amount", "source", "target"],
+      },
+    },
+    async run(agent, args) {
+      const kind = args.kind === "income" || args.kind === "transfer" ? args.kind : "expense";
+      const amount = toCents(args.amount);
+      if (!amount) throw new ToolError("нет суммы: спросите ее");
+      const source = itemArg(agent, args.source, [kind === "income" ? "income" : "account"]);
+      const target = itemArg(agent, args.target, [kind === "expense" ? "expense" : "account"]);
+      if (source.id === target.id) throw new ToolError("счета совпадают");
+      if (kind === "transfer" && source.currency !== target.currency)
+        throw new ToolError("перевод между валютами записывается в окне операции: там поле «Зачислено»");
+      const tagIds: string[] = [];
+      for (const name of Array.isArray(args.tags) ? args.tags.slice(0, 10) : []) tagIds.push(await tagIdFor(agent, String(name)));
+      const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
+        sourceId: source.id,
+        targetId: target.id,
+        amount,
+        date: dateArg(agent, args.date),
+        note: text(args.note, 200),
+        tagIds,
+        origin: "assistant",
+      });
+      agent.steps.push({ t: "op.created", id: operation.id });
+      agent.recorded.push(operation.id);
+      return { done: true, op: opRef(agent, operation.id) };
+    },
+  },
+
+  change_operations: {
+    spec: {
+      name: "change_operations",
+      description:
+        "Изменить операции: сумму, дату, заметку, счет или статью, добавить или снять метки. Одна операция меняется сразу, несколько — после подтверждения пользователя (вызов вернет карточку)",
+      parameters: {
+        type: "object",
+        properties: {
+          filter: FILTER_SCHEMA,
+          set: {
+            type: "object",
+            properties: {
+              amount: { type: "number" },
+              date: { type: "string" },
+              note: { type: "string" },
+              source: { type: "string", description: "Новый источник: счет a… или доход i…" },
+              target: { type: "string", description: "Новое назначение: расход e… или счет a…" },
+              add_tags: { type: "array", items: { type: "string" }, description: "Имена меток" },
+              remove_tags: { type: "array", items: { type: "string" }, description: "Метки t…" },
+            },
+          },
+        },
+        required: ["filter", "set"],
+      },
+    },
+    async run(agent, args) {
+      if (!hasCondition(args.filter)) throw new ToolError("нужно условие отбора: какие операции менять");
+      const found = await findOps(agent, args.filter, BULK_LIMIT);
+      if (found.truncated) throw new ToolError(`больше ${BULK_LIMIT} операций — сузьте условие`);
+      const raw = (args.set ?? {}) as Record<string, unknown>;
+      const set: Extract<Plan, { tool: "change_operations" }>["set"] = { addTags: [], removeTagIds: [] };
+      if (raw.amount !== undefined) {
+        const cents = toCents(raw.amount);
+        if (!cents) throw new ToolError("неверная сумма");
+        set.amount = cents;
+      }
+      if (raw.date !== undefined) set.date = dateArg(agent, raw.date);
+      if (typeof raw.note === "string") set.note = text(raw.note, 200);
+      if (raw.source) set.sourceId = itemArg(agent, raw.source, ["account", "income"]).id;
+      if (raw.target) set.targetId = itemArg(agent, raw.target, ["account", "expense"]).id;
+      if (Array.isArray(raw.add_tags)) set.addTags = raw.add_tags.slice(0, 10).map((name) => String(name));
+      if (Array.isArray(raw.remove_tags)) set.removeTagIds = raw.remove_tags.map((ref) => tagArg(agent, ref).id);
+      if (Object.keys(set).length === 2 && !set.addTags.length && !set.removeTagIds.length) throw new ToolError("нечего менять");
+      const ids = found.rows.map((op) => op.id);
+      if (!ids.length) return { count: 0 };
+      const plan: Plan = { tool: "change_operations", ids, set };
+      if (ids.length === 1) {
+        const result = await execute(agent, plan);
+        return { done: true, ...result };
+      }
+      const say = T[agent.lang];
+      const facts: Fact[] = [
+        [say.action, say.changeOps],
+        [say.touches, say.ops(ids.length)],
+        ...changeFacts(agent, set),
+      ];
+      agent.confirm = { plan, title: say.confirmTitle, facts };
+      return { needs_confirmation: true, count: ids.length };
+    },
+  },
+
+  delete_operations: {
+    spec: {
+      name: "delete_operations",
+      description: "Удалить операции по условию. Всегда после подтверждения пользователя: вызов вернет карточку «Подтвердить»",
+      parameters: { type: "object", properties: { filter: FILTER_SCHEMA }, required: ["filter"] },
+    },
+    async run(agent, args) {
+      if (!hasCondition(args.filter)) throw new ToolError("нужно условие отбора: какие операции удалить");
+      const found = await findOps(agent, args.filter, BULK_LIMIT);
+      if (found.truncated) throw new ToolError(`больше ${BULK_LIMIT} операций — сузьте условие`);
+      if (!found.rows.length) return { count: 0 };
+      const say = T[agent.lang];
+      agent.confirm = {
+        plan: { tool: "delete_operations", ids: found.rows.map((op) => op.id) },
+        title: say.confirmTitle,
+        facts: [
+          [say.action, say.deleteOps],
+          [say.touches, say.ops(found.rows.length)],
+          ...sumsByCurrency(agent, found.rows).map((sum): Fact => [say.sum, sum]),
+        ],
+      };
+      return { needs_confirmation: true, count: found.rows.length };
+    },
+  },
+
+  create_item: {
+    spec: {
+      name: "create_item",
+      description: "Новый источник дохода, счет или категория расхода",
+      parameters: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["income", "account", "expense"] },
+          name: { type: "string" },
+          plan: { type: "number", description: "План в месяц для дохода или расхода" },
+          balance: { type: "number", description: "Остаток счета на начало учета" },
+          icon: { type: "string", description: ICON_HINT },
+          color: { type: "string", enum: COLORS },
+        },
+        required: ["kind", "name"],
+      },
+    },
+    async run(agent, args) {
+      const kind = args.kind === "income" || args.kind === "account" ? args.kind : "expense";
+      const name = text(args.name, 60);
+      if (!name) throw new ToolError("нужно название");
+      if (agent.items.some((item) => item.kind === kind && !item.archived && item.name.toLowerCase() === name.toLowerCase()))
+        throw new ToolError(`«${name}» уже есть`);
+      const icon = typeof args.icon === "string" && ICONS.includes(args.icon) ? args.icon : kind === "income" ? "money" : kind === "account" ? "card" : "cart";
+      const color = typeof args.color === "string" && COLORS.includes(args.color) ? args.color : null;
+      const plan = kind === "account" ? null : toCents(args.plan);
+      const balance = kind === "account" && args.balance !== undefined ? Math.round(Number(args.balance) * 100) : 0;
+      const position = agent.items.filter((item) => item.kind === kind).length;
+      const { item } = await createItem(agent.ctx, agent.book, agent.user.id, {
+        kind,
+        name,
+        icon,
+        color,
+        position,
+        ...(kind === "account" && Number.isSafeInteger(balance) ? { opening: balance } : {}),
+        ...(plan ? { budget: plan } : {}),
+      });
+      agent.steps.push({ t: "item.created", id: item.id });
+      const [row] = await agent.ctx.db.select().from(items).where(eq(items.id, item.id)).limit(1);
+      if (row) addItem(agent, row);
+      const say = T[agent.lang];
+      agent.done.push([say.itemCreated[kind], name]);
+      if (plan) agent.done.push([say.plan, money(agent, plan)]);
+      return { done: true, ref: agent.itemAlias.get(item.id) };
+    },
+  },
+
+  change_item: {
+    spec: {
+      name: "change_item",
+      description: "Переименовать статью, поменять план в месяц, значок, цвет; archived: true — в архив, false — вернуть",
+      parameters: {
+        type: "object",
+        properties: {
+          item: { type: "string", description: "Метка i…/a…/e…" },
+          name: { type: "string" },
+          plan: { type: "number", description: "План в месяц с текущего месяца, 0 — без плана" },
+          icon: { type: "string", description: ICON_HINT },
+          color: { type: "string", enum: COLORS },
+          archived: { type: "boolean" },
+        },
+        required: ["item"],
+      },
+    },
+    async run(agent, args) {
+      const item = itemArg(agent, args.item);
+      const say = T[agent.lang];
+      const plan = args.plan === undefined || args.plan === null ? null : args.plan === 0 ? 0 : toCents(args.plan);
+      if (args.plan !== undefined && args.plan !== null && plan === null) throw new ToolError("неверный план");
+      if (plan !== null && item.kind === "account") throw new ToolError("у счета нет плана");
+      agent.steps.push(await snapshotItem(agent, item, plan !== null));
+      const patch: Parameters<typeof updateItem>[3] = {};
+      if (typeof args.name === "string" && args.name.trim()) patch.name = text(args.name, 60);
+      if (typeof args.icon === "string" && ICONS.includes(args.icon)) patch.icon = args.icon;
+      if (typeof args.color === "string" && COLORS.includes(args.color)) patch.color = args.color;
+      if (typeof args.archived === "boolean") patch.archived = args.archived;
+      if (Object.keys(patch).length) await updateItem(agent.ctx, agent.book, item.id, patch);
+      if (plan !== null) await setBudget(agent.ctx, agent.book, item.id, currentMonth(agent.book.timezone), plan);
+      agent.done.push([say.itemChanged, patch.name && patch.name !== item.name ? `${item.name} → ${patch.name}` : item.name]);
+      if (plan !== null) agent.done.push([say.plan, plan ? money(agent, plan) : "—"]);
+      if (patch.archived !== undefined) agent.done.push([say.archived, patch.archived ? say.yes : say.no]);
+      if (patch.name) item.name = patch.name;
+      return { done: true };
+    },
+  },
+
+  delete_item: {
+    spec: {
+      name: "delete_item",
+      description: "Удалить статью. После подтверждения; если у нее есть операции, она уйдет в архив",
+      parameters: { type: "object", properties: { item: { type: "string" } }, required: ["item"] },
+    },
+    async run(agent, args) {
+      const item = itemArg(agent, args.item);
+      const say = T[agent.lang];
+      const [used] = await agent.ctx.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(operations)
+        .where(and(isNull(operations.deletedAt), or(eq(operations.sourceId, item.id), eq(operations.targetId, item.id))));
+      agent.confirm = {
+        plan: { tool: "delete_item", id: item.id },
+        title: say.confirmTitle,
+        facts: [[say.action, say.deleteItem(item.name)], ...(used?.count ? [[say.touches, say.ops(used.count)] as Fact] : [])],
+        ...(used?.count ? { text: say.deleteItemHint } : {}),
+      };
+      return { needs_confirmation: true };
+    },
+  },
+
+  create_tag: {
+    spec: {
+      name: "create_tag",
+      description: "Новая метка",
+      parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    },
+    async run(agent, args) {
+      const name = text(args.name, 40).replace(/^#/, "");
+      if (agent.tags.some((tag) => tag.name.toLowerCase() === name.toLowerCase())) throw new ToolError("такая метка уже есть");
+      await tagIdFor(agent, name);
+      agent.done.push([T[agent.lang].tagCreated, name]);
+      return { done: true };
+    },
+  },
+
+  rename_tag: {
+    spec: {
+      name: "rename_tag",
+      description: "Переименовать метку",
+      parameters: { type: "object", properties: { tag: { type: "string" }, name: { type: "string" } }, required: ["tag", "name"] },
+    },
+    async run(agent, args) {
+      const tag = tagArg(agent, args.tag);
+      const name = text(args.name, 40).replace(/^#/, "");
+      if (!name) throw new ToolError("нужно новое имя");
+      agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
+      try {
+        await renameTag(agent.ctx, agent.book, tag.id, { name });
+      } catch (error) {
+        agent.steps.pop();
+        if (error instanceof AppError && error.code === "ledger.tag_taken") throw new ToolError("такая метка уже есть: объедините их через merge_tags");
+        throw error;
+      }
+      agent.done.push([T[agent.lang].tagRenamed, `${tag.name} → ${name}`]);
+      tag.name = name;
+      return { done: true };
+    },
+  },
+
+  merge_tags: {
+    spec: {
+      name: "merge_tags",
+      description: "Объединить метки: операции с ними получают метку into, сами метки удаляются. После подтверждения",
+      parameters: {
+        type: "object",
+        properties: {
+          tags: { type: "array", items: { type: "string" }, description: "Метки t…, которые убрать" },
+          into: { type: "string", description: "Метка t… или имя новой метки, которая останется" },
+        },
+        required: ["tags", "into"],
+      },
+    },
+    async run(agent, args) {
+      const sources = (Array.isArray(args.tags) ? args.tags : []).map((ref) => tagArg(agent, ref));
+      if (!sources.length) throw new ToolError("какие метки объединить");
+      const intoRef = typeof args.into === "string" ? agent.tagAliases.get(args.into.trim()) : undefined;
+      const intoName = intoRef?.name ?? text(args.into, 40).replace(/^#/, "");
+      if (!intoName) throw new ToolError("в какую метку объединить");
+      const merged = sources.filter((tag) => tag.id !== intoRef?.id);
+      if (!merged.length) throw new ToolError("нечего объединять");
+      const say = T[agent.lang];
+      const [count] = await agent.ctx.db
+        .select({ count: sql<number>`count(distinct ${operationTags.operationId})::int` })
+        .from(operationTags)
+        .where(inArray(operationTags.tagId, merged.map((tag) => tag.id)));
+      agent.confirm = {
+        plan: { tool: "merge_tags", ids: merged.map((tag) => tag.id), into: intoRef?.id ?? `name:${intoName}` },
+        title: say.confirmTitle,
+        facts: [
+          [say.action, say.mergeTags(merged.map((tag) => `«${tag.name}»`).join(", "), intoName)],
+          [say.touches, say.ops(count?.count ?? 0)],
+        ],
+      };
+      return { needs_confirmation: true };
+    },
+  },
+
+  delete_tag: {
+    spec: {
+      name: "delete_tag",
+      description: "Удалить метку: она снимется со всех операций. После подтверждения",
+      parameters: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] },
+    },
+    async run(agent, args) {
+      const tag = tagArg(agent, args.tag);
+      const say = T[agent.lang];
+      const [count] = await agent.ctx.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(operationTags)
+        .where(eq(operationTags.tagId, tag.id));
+      agent.confirm = {
+        plan: { tool: "delete_tag", id: tag.id },
+        title: say.confirmTitle,
+        facts: [[say.action, say.deleteTag(tag.name)], [say.touches, say.ops(count?.count ?? 0)]],
+      };
+      return { needs_confirmation: true };
+    },
+  },
+
+  set_repeat: {
+    spec: {
+      name: "set_repeat",
+      description: "Повтор операции o…: каждые every дней, недель, месяцев или лет; stop: true — остановить повтор",
+      parameters: {
+        type: "object",
+        properties: {
+          op: { type: "string" },
+          unit: { type: "string", enum: ["day", "week", "month", "year"] },
+          every: { type: "integer" },
+          stop: { type: "boolean" },
+        },
+        required: ["op"],
+      },
+    },
+    async run(agent, args) {
+      const id = opArg(agent, args.op);
+      const before = await currentRepeat(agent, id);
+      const say = T[agent.lang];
+      const unit = ["day", "week", "month", "year"].includes(String(args.unit)) ? (String(args.unit) as RepeatInput["unit"]) : "month";
+      const every = Math.min(999, Math.max(1, Math.round(Number(args.every) || 1)));
+      const repeat: RepeatInput | null = args.stop ? null : { unit, every };
+      if (args.stop && !before) throw new ToolError("у операции нет повтора");
+      await updateOperation(agent.ctx, agent.book, agent.user.id, id, { repeat });
+      agent.steps.push({ t: "op.repeat", id, repeat: before });
+      agent.done.push(repeat ? [say.repeatSet, say.every(unit, every)] : [say.repeatStopped, ""]);
+      return { done: true };
+    },
+  },
+
+  change_settings: {
+    spec: {
+      name: "change_settings",
+      description:
+        "Настройки: валюта новых счетов (ISO), язык ru/en, период главной week/month/year, время операций по повторам ЧЧ:ММ, кнопка в центре меню assistant/add",
+      parameters: {
+        type: "object",
+        properties: {
+          currency: { type: "string" },
+          language: { type: "string", enum: ["ru", "en"] },
+          period: { type: "string", enum: ["week", "month", "year"] },
+          repeat_time: { type: "string" },
+          center: { type: "string", enum: ["assistant", "add"] },
+        },
+      },
+    },
+    async run(agent, args) {
+      const patch: Partial<Settings> = {};
+      if (typeof args.currency === "string" && /^[A-Z]{3}$/.test(args.currency.toUpperCase())) patch.currency = args.currency.toUpperCase();
+      if (args.language === "ru" || args.language === "en") patch.language = args.language;
+      if (args.period === "week" || args.period === "month" || args.period === "year") patch.period = args.period;
+      if (typeof args.repeat_time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(args.repeat_time)) patch.repeatTime = args.repeat_time;
+      if (args.center === "assistant" || args.center === "add") patch.center = args.center;
+      if (!Object.keys(patch).length) throw new ToolError("нечего менять");
+      const current = await getSettings(agent.ctx, agent.user.id);
+      const before = Object.fromEntries(Object.keys(patch).map((key) => [key, current[key as keyof Settings]]));
+      await updateSettings(agent.ctx, agent.user.id, patch);
+      agent.steps.push({ t: "settings.before", data: before });
+      agent.settingsChanged = true;
+      const say = T[agent.lang];
+      agent.done.push([say.settings, Object.entries(patch).map(([key, value]) => `${key}: ${String(value)}`).join(", ")]);
+      return { done: true };
+    },
+  },
+
+  apply_template: {
+    spec: {
+      name: "apply_template",
+      description: `Применить шаблон главного экрана — после подтверждения. Пустые статьи уйдут, из шаблона добавятся недостающие. Шаблоны: ${templatesIn("ru")
+        .map((template) => `${template.id} — ${template.name}`)
+        .join(", ")}`,
+      parameters: {
+        type: "object",
+        properties: { template: { type: "string", enum: templatesIn("ru").map((template) => template.id) } },
+        required: ["template"],
+      },
+    },
+    async run(agent, args) {
+      const template = templatesIn(agent.lang).find((entry) => entry.id === String(args.template));
+      if (!template) throw new ToolError(`нет шаблона ${String(args.template)}`);
+      const say = T[agent.lang];
+      // Что останется и что добавится — как в applyTemplate
+      const used = await usedItemIds(agent.ctx.db, agent.book.id);
+      const keep = agent.items.filter((item) => item.archived || used.has(item.id) || item.opening !== 0);
+      const drop = agent.items.filter((item) => !keep.includes(item));
+      const names = new Set(keep.filter((item) => !item.archived).map((item) => `${item.kind}:${item.name.toLowerCase()}`));
+      // Пустая статья с тем же названием уходит и приходит заново — на карточке ее нет
+      const same = new Set(drop.map((item) => `${item.kind}:${item.name.toLowerCase()}`));
+      const adds = (["income", "account", "expense"] as const).flatMap((kind) =>
+        template[kind]
+          .filter(([name]) => !names.has(`${kind}:${name.toLowerCase()}`) && !same.has(`${kind}:${name.toLowerCase()}`))
+          .map(([name]) => name),
+      );
+      const kept = new Set(
+        (["income", "account", "expense"] as const).flatMap((kind) => template[kind].map(([name]) => `${kind}:${name.toLowerCase()}`)),
+      );
+      const gone = drop.filter((item) => !kept.has(`${item.kind}:${item.name.toLowerCase()}`));
+      const short = (list: string[]) => (list.length > 8 ? `${list.slice(0, 8).join(", ")}…` : list.join(", ")) || "—";
+      agent.confirm = {
+        plan: { tool: "apply_template", id: template.id },
+        title: say.confirmTitle,
+        facts: [
+          [say.action, say.applyTemplate(template.name)],
+          [say.adds, short(adds)],
+          ...(gone.length ? [[say.removes, short(gone.map((item) => item.name))] as Fact] : []),
+        ],
+        text: say.templateHint,
+      };
+      return { needs_confirmation: true };
+    },
+  },
+
+  export_operations: {
+    spec: {
+      name: "export_operations",
+      description: "Выгрузка операций по условию в CSV-файл: в переписке появится кнопка скачать",
+      parameters: { type: "object", properties: { filter: FILTER_SCHEMA }, required: ["filter"] },
+    },
+    async run(agent, args) {
+      const found = await findOps(agent, args.filter);
+      agent.exportIds = found.rows.map((op) => op.id);
+      return { count: found.rows.length, ...(found.truncated ? { truncated: true } : {}) };
+    },
+  },
+};
+
+export const TOOL_SPECS: ToolSpec[] = Object.values(TOOLS).map((tool) => tool.spec);
+
+// Вызов инструмента: ошибка уходит модели текстом — она поправит аргументы или спросит
+export async function runTool(agent: Agent, name: string, rawArgs: string): Promise<unknown> {
+  const tool = TOOLS[name];
+  if (!tool) return { error: `нет инструмента ${name}` };
+  // После карточки «Подтвердить» больше ничего не меняем: человек сначала решит
+  if (agent.confirm && !["find_operations", "totals", "balances", "plans", "list_repeats"].includes(name))
+    return { error: "уже ждет подтверждения пользователя — закончите ответом" };
+  let args: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(rawArgs || "{}");
+    args = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return { error: "аргументы — JSON-объект" };
+  }
+  try {
+    return await tool.run(agent, args);
+  } catch (error) {
+    if (error instanceof ToolError) return { error: error.message };
+    if (error instanceof AppError) return { error: error.code };
+    throw error;
+  }
+}
+
+// ---------- исполнение плана ----------
+
+function changeFacts(agent: Agent, set: Extract<Plan, { tool: "change_operations" }>["set"]): Fact[] {
+  const say = T[agent.lang];
+  const facts: Fact[] = [];
+  if (set.amount !== undefined) facts.push([say.amount, money(agent, set.amount)]);
+  if (set.date !== undefined) facts.push([say.date, set.date]);
+  if (set.note !== undefined) facts.push([say.note, set.note || "—"]);
+  if (set.sourceId) facts.push([say.from, nameOf(agent, set.sourceId)]);
+  if (set.targetId) facts.push([say.to, nameOf(agent, set.targetId)]);
+  if (set.addTags.length) facts.push([say.tags, set.addTags.map((name) => `+${name}`).join(", ")]);
+  if (set.removeTagIds.length)
+    facts.push([say.tags, set.removeTagIds.map((id) => `−${agent.tags.find((tag) => tag.id === id)?.name ?? "?"}`).join(", ")]);
+  return facts;
+}
+
+async function currentRepeat(agent: Agent, opId: string): Promise<RepeatInput | null> {
+  const [op] = await agent.ctx.db.select().from(operations).where(eq(operations.id, opId)).limit(1);
+  if (!op?.repeatRuleId || op.origin === "repeat") return null;
+  const [rule] = await agent.ctx.db
+    .select()
+    .from(repeatRules)
+    .where(and(eq(repeatRules.id, op.repeatRuleId), isNull(repeatRules.deletedAt)))
+    .limit(1);
+  if (!rule) return null;
+  const out = await repeatOut(agent.ctx.db, rule);
+  return { unit: out.unit, every: out.every, days: out.days, anchor: out.anchor, until: out.until, time: out.time };
+}
+
+// Выполнить план — сразу или после «Подтвердить». Шаги для «Отменить» — в agent.steps
+export async function execute(agent: Agent, plan: Plan): Promise<{ count: number; failed: number }> {
+  const say = T[agent.lang];
+  let count = 0;
+  let failed = 0;
+  if (plan.tool === "change_operations") {
+    const snaps = await snapshotOps(agent, plan.ids);
+    const addIds: string[] = [];
+    for (const name of plan.set.addTags) addIds.push(await tagIdFor(agent, name));
+    for (const snap of snaps) {
+      const patch: Parameters<typeof updateOperation>[4] = {};
+      if (plan.set.amount !== undefined) patch.amount = plan.set.amount;
+      if (plan.set.date !== undefined) patch.date = plan.set.date;
+      if (plan.set.note !== undefined) patch.note = plan.set.note;
+      if (plan.set.sourceId) patch.sourceId = plan.set.sourceId;
+      if (plan.set.targetId) patch.targetId = plan.set.targetId;
+      if (addIds.length || plan.set.removeTagIds.length) {
+        const next = new Set([...snap.tagIds, ...addIds]);
+        for (const id of plan.set.removeTagIds) next.delete(id);
+        patch.tagIds = [...next].slice(0, 20);
+      }
+      try {
+        await updateOperation(agent.ctx, agent.book, agent.user.id, snap.id, patch);
+        agent.steps.push({ t: "op.before", row: snap });
+        count += 1;
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        failed += 1;
+      }
+    }
+    agent.done.push([say.done, say.changed(count)], ...changeFacts(agent, plan.set));
+  } else if (plan.tool === "delete_operations") {
+    const snaps = await snapshotOps(agent, plan.ids);
+    for (const snap of snaps) {
+      try {
+        await deleteOperation(agent.ctx, agent.book, snap.id);
+        agent.steps.push({ t: "op.before", row: snap });
+        count += 1;
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        failed += 1;
+      }
+    }
+    agent.done.push([say.done, say.deleted(count)]);
+  } else if (plan.tool === "delete_item") {
+    const item = itemById(agent, plan.id);
+    if (!item) throw new AppError(404, "common.not_found");
+    agent.steps.push(await snapshotItem(agent, item, false));
+    const result = await removeItem(agent.ctx, agent.book, item.id);
+    // Удаленная совсем — вернуть ее можно, сняв отметку удаления
+    agent.done.push([say.done, result.result === "deleted" ? say.itemDeleted(item.name) : say.itemArchived(item.name)]);
+    count = 1;
+  } else if (plan.tool === "merge_tags") {
+    const into = plan.into.startsWith("name:") ? await tagIdFor(agent, plan.into.slice(5)) : plan.into;
+    const links = await agent.ctx.db.select().from(operationTags).where(inArray(operationTags.tagId, plan.ids));
+    const opIds = [...new Set(links.map((link) => link.operationId))];
+    for (const snap of await snapshotOps(agent, opIds)) agent.steps.push({ t: "op.before", row: snap });
+    await agent.ctx.db.transaction(async (tx) => {
+      const rev = await bumpRev(tx, agent.book.id);
+      if (opIds.length) {
+        await tx
+          .insert(operationTags)
+          .values(opIds.map((operationId) => ({ operationId, tagId: into })))
+          .onConflictDoNothing();
+        await tx.update(operations).set({ rev, updatedAt: new Date() }).where(inArray(operations.id, opIds));
+      }
+    });
+    for (const id of plan.ids) {
+      const tag = agent.tags.find((row) => row.id === id);
+      if (tag) agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
+      await deleteTag(agent.ctx, agent.book, id);
+    }
+    count = opIds.length;
+    agent.done.push([say.done, say.tagsMerged(agent.tags.find((tag) => tag.id === into)?.name ?? "")], [T[agent.lang].touches, say.opsDone(count)]);
+  } else if (plan.tool === "apply_template") {
+    const live = () =>
+      agent.ctx.db
+        .select()
+        .from(items)
+        .where(and(eq(items.bookId, agent.book.id), isNull(items.deletedAt)));
+    const before = await live();
+    await applyTemplate(agent.ctx, agent.book, agent.user.id, plan.id);
+    const after = await live();
+    const afterIds = new Set(after.map((item) => item.id));
+    const beforeIds = new Set(before.map((item) => item.id));
+    // Для «Отменить»: убранные вернуть, добавленные убрать
+    for (const item of before) if (!afterIds.has(item.id)) agent.steps.push(await snapshotItem(agent, item, false));
+    for (const item of after) if (!beforeIds.has(item.id)) agent.steps.push({ t: "item.created", id: item.id });
+    count = agent.steps.length;
+    const name = templatesIn(agent.lang).find((entry) => entry.id === plan.id)?.name ?? plan.id;
+    agent.done.push([say.done, say.templateApplied(name)]);
+  } else if (plan.tool === "delete_tag") {
+    const tag = agent.tags.find((row) => row.id === plan.id);
+    const links = await agent.ctx.db.select().from(operationTags).where(eq(operationTags.tagId, plan.id));
+    for (const snap of await snapshotOps(agent, links.map((link) => link.operationId)))
+      agent.steps.push({ t: "op.before", row: snap });
+    if (tag) agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
+    await deleteTag(agent.ctx, agent.book, plan.id);
+    count = links.length;
+    agent.done.push([say.done, say.tagDeleted(tag?.name ?? "")]);
+  }
+  if (failed) agent.done.push([say.skipped(failed), ""]);
+  return { count, failed };
+}
+
+// ---------- «Отменить» ----------
+
+// Шаги в обратном порядке. Каждый — в своей транзакции с новым rev: устройства
+// получат прежние строки при следующей синхронизации
+export async function undoSteps(ctx: Ctx, user: User, book: BookAccess, steps: Step[]): Promise<number> {
+  let failed = 0;
+  for (const step of [...steps].reverse()) {
+    // Строку могли изменить после: что не вернулось, считаем и идем дальше
+    try {
+      await undoStep(ctx, user, book, step);
+    } catch {
+      failed += 1;
+    }
+  }
+  return failed;
+}
+
+async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
+  if (step.t === "settings.before") {
+    await updateSettings(ctx, user.id, step.data as Partial<Settings>);
+    return;
+  }
+  if (step.t === "op.repeat") {
+    await updateOperation(ctx, book, user.id, step.id, { repeat: step.repeat as RepeatInput | null });
+    return;
+  }
+  await ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const now = new Date();
+    if (step.t === "op.created") {
+      await tx
+        .update(operations)
+        .set({ deletedAt: now, rev, updatedAt: now })
+        .where(and(eq(operations.id, step.id), eq(operations.bookId, book.id)));
+    } else if (step.t === "op.before") {
+      const { id, tagIds, ...row } = step.row;
+      await tx
+        .update(operations)
+        .set({ ...row, deletedAt: null, rev, updatedAt: now })
+        .where(and(eq(operations.id, id), eq(operations.bookId, book.id)));
+      await tx.delete(operationTags).where(eq(operationTags.operationId, id));
+      if (tagIds.length) await tx.insert(operationTags).values(tagIds.map((tagId) => ({ operationId: id, tagId }))).onConflictDoNothing();
+    } else if (step.t === "item.created") {
+      await tx.update(items).set({ deletedAt: now, rev, updatedAt: now }).where(and(eq(items.id, step.id), eq(items.bookId, book.id)));
+    } else if (step.t === "item.before") {
+      const { id, ...row } = step.row;
+      await tx
+        .update(items)
+        .set({ ...row, deletedAt: null, rev, updatedAt: now })
+        .where(and(eq(items.id, id), eq(items.bookId, book.id)));
+      if (step.budget) {
+        if (step.budget.amount === null)
+          await tx.delete(budgets).where(and(eq(budgets.itemId, id), eq(budgets.month, step.budget.month)));
+        else
+          await tx
+            .insert(budgets)
+            .values({ itemId: id, bookId: book.id, month: step.budget.month, amount: step.budget.amount })
+            .onConflictDoUpdate({ target: [budgets.itemId, budgets.month], set: { amount: step.budget.amount, updatedAt: now } });
+      }
+    } else if (step.t === "tag.created") {
+      await tx.delete(operationTags).where(eq(operationTags.tagId, step.id));
+      await tx.update(tags).set({ deletedAt: now, rev, updatedAt: now }).where(and(eq(tags.id, step.id), eq(tags.bookId, book.id)));
+    } else if (step.t === "tag.before") {
+      await tx
+        .update(tags)
+        .set({ name: step.row.name, deletedAt: null, rev, updatedAt: now })
+        .where(and(eq(tags.id, step.row.id), eq(tags.bookId, book.id)));
+    }
+  });
+}
+
+// ---------- подсказка для модели ----------
+
+export const AGENT_RULES = `Ты можешь вызывать инструменты: они ищут и считают по базе и меняют учет. Числа о деньгах бери только из результатов инструментов, сам не считай и не выдумывай.
+Как работать:
+- Вопрос о деньгах — найди данные (totals, find_operations, balances, plans, list_repeats) и ответь карточкой answer. Сравнение периодов — два вызова totals.
+- Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз.
+- Удаления, объединение меток, изменения нескольких операций и шаблон инструмент не делает сразу: он вернет needs_confirmation — тогда коротко скажи, что ждешь подтверждения (reply).
+- Новая статья, переименование, план, метка, повтор, настройки — выполняются сразу; пользователь сможет нажать «Отменить».
+- Для правки и удаления сначала можно найти операции (find_operations) и передать их o… в filter.ops, или передать само условие.
+- Нельзя: пароль, вход, доступ участников, коды приглашения, ключи ИИ, удаление аккаунта — ответь, что это делается в настройках вручную.
+Ответ после инструментов — один JSON-объект:
+{"action":"answer","title":"короткий заголовок","facts":[["подпись","значение"],...],"text":"пояснение или пустая строка"} — значения копируй из результатов;
+{"action":"list","title":"заголовок","ops":["o1","o2"]} — показать найденные операции списком (до 30);
+{"action":"ask","text":"один вопрос"};
+{"action":"reply","text":"короткий ответ"}.`;
