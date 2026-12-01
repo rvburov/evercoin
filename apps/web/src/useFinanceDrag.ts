@@ -5,6 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { OperationDraft } from "./data";
+import { t } from "./i18n";
 export interface DragSource {
   kind: "income" | "account";
   id: string;
@@ -115,9 +116,7 @@ export function useFinanceDrag(
         onDraft({ sourceId: source.id, targetId: target.dataset.id });
       else
         notify(
-          source.kind === "income"
-            ? "Перенесите доход на счет"
-            : "Перенесите счет на расход",
+          source.kind === "income" ? t("home.dragIncome") : t("home.dragAccount"),
         );
     }
     window.addEventListener("pointermove", move, { passive: false });

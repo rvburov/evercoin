@@ -9,6 +9,7 @@ import { DEMO_TODAY, localDate, setToday } from "./data";
 import { clearBook, loadBook } from "./offline";
 import { resumePush } from "./pwa";
 import { ServerStore } from "./server";
+import { t } from "./i18n";
 
 const MOCKUP = import.meta.env.MODE === "mockup";
 const DEMO_KEY = "evercoin-demo";
@@ -57,7 +58,7 @@ export default function Root() {
         if (await openSaved(error, user.id)) return;
         setPhase({
           kind: "auth",
-          notice: error instanceof Error ? error.message : "Не удалось открыть учет",
+          notice: error instanceof Error ? error.message : t("root.openFailed"),
         });
       }
     },
@@ -97,7 +98,7 @@ export default function Root() {
   if (phase.kind === "loading")
     return (
       <div className="boot" role="status">
-        Загрузка…
+        {t("root.loading")}
       </div>
     );
   if (phase.kind === "auth")

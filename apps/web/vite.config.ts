@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -85,5 +86,7 @@ export default defineConfig(({ mode }) => {
     build: { outDir: mockup ? "dist-mockup" : "dist" },
     server: { host: "0.0.0.0", port: 3000, strictPort: true },
     preview: { host: "0.0.0.0", port: 3000, strictPort: true },
+    // Тесты считают по-русски: язык системы на них не влияет
+    test: { setupFiles: ["src/test-setup.ts"] },
   };
 });

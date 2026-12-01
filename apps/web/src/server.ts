@@ -30,6 +30,7 @@ import {
   type RepeatRule,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
+import { t } from "./i18n";
 
 export interface Snapshot {
   book: ApiBook;
@@ -515,7 +516,7 @@ export class ServerStore {
       this.events?.onSignedOut();
       return;
     }
-    const message = error instanceof Error ? error.message : "Не удалось сохранить";
-    this.events?.onError(write ? `Не сохранено: ${message}` : message);
+    const message = error instanceof Error ? error.message : t("sync.saveFailed");
+    this.events?.onError(write ? t("sync.notSaved", { message }) : message);
   }
 }

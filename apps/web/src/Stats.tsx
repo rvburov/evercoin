@@ -37,20 +37,18 @@ import {
 } from "./period";
 import "./feed.css";
 import "./stats.css";
+import { locale, t } from "./i18n";
 
 // Статистика: та же плашка периода, что на главной и в ленте, шаг
 // Неделя | Месяц | Год, категории кольцом и списком, ниже таблица
 // по частям периода с итогом.
 type Kind = ReportKind;
 type StatsStep = Exclude<Step, "day">;
-const steps: Array<[StatsStep, string]> = [
-  ["week", "Неделя"],
-  ["month", "Месяц"],
-  ["year", "Год"],
-];
-const kinds: Array<[Kind, string]> = [
-  ["expense", "Расход"],
-  ["income", "Доход"],
+const steps = (): Array<[StatsStep, string]> =>
+  (["week", "month", "year"] as const).map((step) => [step, t(`period.step.${step}`)]);
+const kinds = (): Array<[Kind, string]> => [
+  ["expense", t("plate.expense")],
+  ["income", t("plate.income")],
 ];
 // Цветных долей в кольце; остальные категории — одна серая доля.
 // Столько же строк видно до «Показать все», поэтому у всех видимых
@@ -58,21 +56,9 @@ const kinds: Array<[Kind, string]> = [
 const TOP = 7;
 const LIMIT = 7;
 // Подписи под столбиками графика.
-const MONTHS = [
-  "янв",
-  "фев",
-  "мар",
-  "апр",
-  "май",
-  "июн",
-  "июл",
-  "авг",
-  "сен",
-  "окт",
-  "ноя",
-  "дек",
-];
-const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const monthTicks = () => t("format.monthsShort").split(",");
+// С воскресенья, как Date.getDay()
+const weekdayTicks = () => t("format.weekdaysShort").split(",");
 
 // Дня и своего периода в статистике нет: день показываем его неделей,
 // свой период — месяцем, в котором он начинается.
@@ -82,27 +68,19 @@ export function statsSpan(span: Span): Span {
   return span.step === "day" ? { ...span, step: "week" } : span;
 }
 
-function plural(count: number, one: string, few: string, many: string) {
-  const last = count % 10;
-  const two = count % 100;
-  if (last === 1 && two !== 11) return one;
-  if (last >= 2 && last <= 4 && (two < 12 || two > 14)) return few;
-  return many;
-}
-const operations = (count: number) =>
-  `${count} ${plural(count, "операция", "операции", "операций")}`;
+const operations = (count: number) => t("stats.operations", { count });
 const rub = (kopeks: number, currency?: string) =>
   money(Math.round(kopeks / 100) * 100, currency);
 const dayMonth = (date: string) =>
-  new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(
+  new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" }).format(
     new Date(date + "T12:00:00"),
   );
 const monthName = (month: string) =>
-  new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(
+  new Intl.DateTimeFormat(locale(), { month: "long" }).format(
     new Date(month + "-15T12:00:00"),
   );
 const weekday = (date: string) =>
-  new Intl.DateTimeFormat("ru-RU", { weekday: "long" }).format(
+  new Intl.DateTimeFormat(locale(), { weekday: "long" }).format(
     new Date(date + "T12:00:00"),
   );
 // Номер недели в году по ISO: неделя с понедельника, ее номер — по четвергу.
@@ -120,9 +98,12 @@ function short(kopeks: number): string {
   const rubles = Math.abs(kopeks) / 100;
   if (rubles < 1000) return String(Math.round(rubles));
   const thousands = rubles / 1000;
-  if (thousands < 10)
-    return thousands.toFixed(1).replace(".", ",").replace(",0", "") + "к";
-  return new Intl.NumberFormat("ru-RU").format(Math.round(thousands)) + "к";
+  const digits = thousands < 10 ? 1 : 0;
+  return (
+    new Intl.NumberFormat(locale(), { maximumFractionDigits: digits }).format(
+      Number(thousands.toFixed(digits)),
+    ) + t("format.thousand")
+  );
 }
 
 interface Part {
@@ -150,7 +131,7 @@ function partsOf(span: Span): Part[] {
       parts.push({
         key: month,
         label: capital(monthName(month)),
-        tick: MONTHS[Number(month.slice(5)) - 1],
+        tick: monthTicks()[Number(month.slice(5)) - 1],
         range: monthRange(month),
       });
   } else if (span.step === "month") {
@@ -163,7 +144,7 @@ function partsOf(span: Span): Part[] {
           day === to
             ? dayMonth(day)
             : `${Number(day.slice(8))} – ${dayMonth(to)}`,
-        sub: `${weekNumber(day)}-я неделя`,
+        sub: t("stats.weekNumber", { number: weekNumber(day) }),
         tick:
           day === to
             ? String(Number(day.slice(8)))
@@ -178,7 +159,7 @@ function partsOf(span: Span): Part[] {
         key: day,
         label: dayMonth(day),
         sub: weekday(day),
-        tick: WEEKDAYS[new Date(day + "T12:00:00").getDay()],
+        tick: weekdayTicks()[new Date(day + "T12:00:00").getDay()],
         range: [day, day],
       });
   }
@@ -418,14 +399,10 @@ export default function Stats({
   }));
   const [partTitle, partColumn, totalLabel] =
     step === "year"
-      ? ["По месяцам", "Месяц", `Итог за ${view.anchor.slice(0, 4)} год`]
+      ? [t("stats.byMonths"), t("period.step.month"), t("stats.totalYear", { year: view.anchor.slice(0, 4) })]
       : step === "month"
-        ? [
-            "По неделям",
-            "Неделя",
-            `Итог за ${monthName(view.anchor.slice(0, 7))}`,
-          ]
-        : ["По дням", "День", "Итог за неделю"];
+        ? [t("stats.byWeeks"), t("period.step.week"), t("stats.totalMonth", { month: monthName(view.anchor.slice(0, 7)) })]
+        : [t("stats.byDays"), t("period.step.day"), t("stats.totalWeek")];
 
   return (
     <div className="feed-screen stats-screen">
@@ -442,17 +419,17 @@ export default function Stats({
       />
       <div className="stats-steps">
         <Seg
-          label="Листать по"
-          options={steps}
+          label={t("plate.browseBy")}
+          options={steps()}
           value={step}
           onChange={(value) => onSpan(withStep(view, value))}
         />
       </div>
 
-      <section className="stats-categories" aria-label="Категории">
+      <section className="stats-categories" aria-label={t("stats.categories")}>
         <Heading
-          title="Категории"
-          aside={`${rows.length} ${plural(rows.length, "категория", "категории", "категорий")}`}
+          title={t("stats.categories")}
+          aside={t("stats.categoriesCount", { count: rows.length })}
         />
         <div className="stats-ring">
           <div
@@ -483,7 +460,7 @@ export default function Stats({
             <div className="stats-ring-chart">
               <Donut slices={slices} />
               <div className="stats-ring-center">
-                <small>{kind === "expense" ? "Расходы" : "Доходы"}</small>
+                <small>{kind === "expense" ? t("home.expenses") : t("home.incomes")}</small>
                 <b className={total >= 100000000 ? "is-long" : ""}>
                   {rub(total, state.preferences.currency)}
                 </b>
@@ -498,8 +475,8 @@ export default function Stats({
             </button>
           </div>
           <Seg
-            label="Что показать"
-            options={kinds}
+            label={t("stats.whatToShow")}
+            options={kinds()}
             value={kind}
             onChange={(value) => {
               setKind(value);
@@ -529,13 +506,13 @@ export default function Stats({
                 </span>
                 <span className="stats-cat-values">
                   <strong>{rub(row.amount, state.preferences.currency)}</strong>
-                  {plan > 0 && <small>из {rub(plan, state.preferences.currency)}</small>}
+                  {plan > 0 && <small>{t("stats.ofPlan", { plan: rub(plan, state.preferences.currency) })}</small>}
                 </span>
               </div>
             );
           })}
           {!rows.length && (
-            <p className="stats-empty">Нет операций за этот период</p>
+            <p className="stats-empty">{t("stats.empty")}</p>
           )}
           {rows.length > LIMIT && (
             <button
@@ -543,9 +520,7 @@ export default function Stats({
               aria-expanded={allRows}
               onClick={() => setAllRows(!allRows)}
             >
-              {allRows
-                ? "Свернуть"
-                : `Показать все ${rows.length} ${plural(rows.length, "категорию", "категории", "категорий")}`}
+              {allRows ? t("stats.collapse") : t("stats.showAll", { count: rows.length })}
               {allRows ? (
                 <ChevronUp size={16} aria-hidden="true" />
               ) : (
@@ -562,9 +537,9 @@ export default function Stats({
           aside={
             <span className="stats-legend">
               <i className="stats-bar-in" />
-              доходы
+              {t("stats.legendIncome")}
               <i className="stats-bar-out" />
-              расходы
+              {t("stats.legendExpense")}
             </span>
           }
         />
@@ -572,9 +547,9 @@ export default function Stats({
         {/* Названия столбцов на сером поле вместо заголовка таблицы. */}
         <h2 className="stats-tr stats-head">
           <span>{partColumn}</span>
-          <span>Доход</span>
-          <span>Расход</span>
-          <span>Итог</span>
+          <span>{t("plate.income")}</span>
+          <span>{t("plate.expense")}</span>
+          <span>{t("plate.total")}</span>
         </h2>
         <div className="stats-table">
           {parts.map((part) => (

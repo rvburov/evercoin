@@ -1,4 +1,5 @@
 import { dateLabel, isValidDate, monthLabel, today } from "./data";
+import { locale, t } from "./i18n";
 
 // Период плашки на главной и в ленте: шаг листания и опорная дата
 // либо свой отрезок из календаря. Один период на все экраны.
@@ -38,12 +39,8 @@ export function calCells(month: string) {
   );
   return { days, offset, lead, trail };
 }
-export const steps: Array<[Step, string]> = [
-  ["day", "День"],
-  ["week", "Неделя"],
-  ["month", "Месяц"],
-  ["year", "Год"],
-];
+export const steps = (): Array<[Step, string]> =>
+  (["day", "week", "month", "year"] as const).map((step) => [step, t(`period.step.${step}`)]);
 
 const pad = (value: number) => String(value).padStart(2, "0");
 export const capital = (text: string) =>
@@ -85,7 +82,7 @@ export function monthRange(month: string): [string, string] {
 // «23 – 29 ноября», «10 ноября – 17 декабря»; год — если он не текущий.
 export function rangeLabel([start, end]: [string, string]): string {
   const format = (date: string, withYear: boolean) =>
-    new Intl.DateTimeFormat("ru-RU", {
+    new Intl.DateTimeFormat(locale(), {
       day: "numeric",
       month: "long",
       ...(withYear ? { year: "numeric" as const } : {}),
@@ -115,15 +112,12 @@ export function spanTitle(span: Span): string {
   if (span.custom) return rangeLabel(span.custom);
   if (span.step === "day") return dateLabel(span.anchor);
   if (span.step === "week") return rangeLabel(weekRange(span.anchor));
-  if (span.step === "year") return span.anchor.slice(0, 4) + " год";
+  if (span.step === "year") return t("period.yearTitle", { year: span.anchor.slice(0, 4) });
   return capital(monthLabel(span.anchor.slice(0, 7)));
 }
 export function arrowLabels(span: Span): [string, string] {
-  if (span.custom) return ["Предыдущий отрезок", "Следующий отрезок"];
-  if (span.step === "day") return ["Предыдущий день", "Следующий день"];
-  if (span.step === "week") return ["Предыдущая неделя", "Следующая неделя"];
-  if (span.step === "year") return ["Предыдущий год", "Следующий год"];
-  return ["Предыдущий месяц", "Следующий месяц"];
+  const step = span.custom ? "custom" : span.step;
+  return [t(`period.prev.${step}`), t(`period.next.${step}`)];
 }
 // Стрелки листают выбранный шаг, свой период сдвигается на свою длину.
 export function shiftSpan(span: Span, direction: 1 | -1): Span {
@@ -168,7 +162,7 @@ export function reveal(span: Span, date: string): Span {
 // Отрезок из календаря: целый день, неделя, месяц или год становится шагом.
 export function fromRange(span: Span, start: string, end: string): Span {
   const anchor = start <= today && today <= end ? today : start;
-  for (const [step] of steps) {
+  for (const [step] of steps()) {
     const range = spanRange({ step, anchor, custom: null });
     if (range[0] === start && range[1] === end)
       return { step, anchor, custom: null };
@@ -195,7 +189,7 @@ export function prorate(
 }
 
 // Поле даты по шаблону дд.мм.гггг: окно «Период» и дата операции.
-export const DATE_TEMPLATE = "дд.мм.гггг";
+export const dateTemplate = () => t("format.dateTemplate");
 export const dots = (date: string) =>
   `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`;
 export function parseDots(text: string): string | null {
@@ -211,3 +205,12 @@ export function maskDate(text: string): string {
     .filter(Boolean)
     .join(".");
 }
+// Короткие дни недели с понедельника: «Пн» или «Mon»
+export const weekdays = (width: "short" | "long" = "short") =>
+  Array.from({ length: 7 }, (_, index) =>
+    capital(
+      new Intl.DateTimeFormat(locale(), { weekday: width, timeZone: "UTC" }).format(
+        new Date(Date.UTC(2026, 10, 23 + index, 12)),
+      ),
+    ),
+  );

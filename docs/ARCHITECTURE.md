@@ -70,8 +70,10 @@
      SwiftUI и тема Compose для Android (Style Dictionary).
    - Шрифты Golos Text и Geologica встроены в каждое приложение.
 5. **Тексты — один источник.**
-   - `shared/strings/` (ru, en) генерируется в JSON для i18next,
-     String Catalog для iOS и `strings.xml` для Android.
+   - `shared/strings/` (ru, en) — JSON для i18next в вебе; для iOS
+     и Android из него будут String Catalog и `strings.xml`.
+   - Сервер пишет свои тексты (уведомления, ответы помощника, шаблоны, CSV)
+     на языке из настроек человека, ошибки отдает кодами — их переводит клиент.
    - Формулировки на всех платформах одинаковые, правятся в одном месте.
 6. **Нативные приложения повторяют макет.**
    - Календарь, окна снизу, плитки, степпер, окно операции — по согласованному
@@ -206,7 +208,7 @@ apps/api/src/
 | экраны `src/*.tsx` | `apps/web/src/features/…` |
 | `src/period.ts`, расчеты из `src/data.ts`, `nextDates` из `src/RepeatSheet.tsx` | `packages/domain` + примеры в `shared/fixtures` |
 | токены из `src/style.css` | `shared/design-tokens/tokens.json` |
-| тексты из компонентов | `shared/strings/` |
+| тексты из компонентов | `shared/strings/` (сделано) |
 | разбор фраз из `src/Assistant.tsx` | модуль `assistant` на сервере, с настоящим ИИ |
 | демоданные из `src/data.ts` | демо-режим веба, чтобы макет можно было показывать |
 

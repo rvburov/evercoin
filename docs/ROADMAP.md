@@ -80,7 +80,9 @@
 - [ ] Тестовые примеры расчетов в `shared/fixtures` — их потом проверяют
   Swift и Kotlin.
 - [ ] Токены дизайна в `shared/design-tokens/tokens.json`, генерация CSS.
-- [ ] Тексты в `shared/strings/` (ru, en), веб на i18next.
+- [x] Тексты в `shared/strings/` (ru, en), веб на i18next. Язык — в Настройках
+  и с языка браузера до входа; сервер пишет уведомления, ответы помощника,
+  шаблоны и CSV на языке человека. 01.12.2026.
 - [x] Шрифты внутри приложения через @fontsource вместо Google Fonts
   (`src/fonts.css`, только woff2; автономный макет по-прежнему берет их у Google).
 - [x] CI в GitHub Actions: типы, сборка, экраны на 4 ширинах (Playwright),

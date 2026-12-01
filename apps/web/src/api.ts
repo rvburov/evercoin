@@ -1,5 +1,6 @@
 // Запросы к серверу /api/v1: сессия в httpOnly-cookie, ответы и ошибки в JSON.
 // Типы повторяют shared/openapi.json.
+import { hasText, t, textOf } from "./i18n";
 
 export interface ApiUser {
   id: number;
@@ -116,7 +117,10 @@ export class ApiError extends Error {
 }
 
 // Сеть или сервер недоступны — та же ошибка, что и ответ сервера, с понятным текстом.
-const OFFLINE = "Нет связи с сервером. Проверьте интернет и повторите";
+const offline = () => t("errors.offline");
+// Текст ошибки на языке интерфейса по коду сервера; незнакомый код — текст сервера
+const messageOf = (code: string, fallback: string) =>
+  hasText(`errors.${code}`) ? textOf(`errors.${code}`) : fallback;
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -128,7 +132,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, "network", OFFLINE);
+    throw new ApiError(0, "network", offline());
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -143,7 +147,10 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     throw new ApiError(
       res.status,
       error.error || "http",
-      error.message || (res.status >= 500 || !data ? OFFLINE : `Ошибка ${res.status}`),
+      messageOf(
+        error.error || "http",
+        error.message || (res.status >= 500 || !data ? offline() : t("errors.http", { status: res.status })),
+      ),
     );
   }
   return data as T;
@@ -258,10 +265,11 @@ export const ai = {
         body: audio,
       });
     } catch {
-      throw new ApiError(0, "network", OFFLINE);
+      throw new ApiError(0, "network", offline());
     }
     const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string; message?: string };
-    if (!res.ok) throw new ApiError(res.status, data.error || "http", data.message || OFFLINE);
+    if (!res.ok)
+      throw new ApiError(res.status, data.error || "http", messageOf(data.error || "http", data.message || offline()));
     return data.text ?? "";
   },
 };

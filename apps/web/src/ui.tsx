@@ -9,6 +9,7 @@ import {
 import { ChevronLeft, X } from "lucide-react";
 import { iconMap } from "./data";
 import "./period.css";
+import { t } from "./i18n";
 
 export function Icon({ name, size = 24 }: { name: string; size?: number }) {
   const Component = iconMap[name] || iconMap.money;
@@ -57,7 +58,7 @@ export function ScreenHeader({
 }) {
   return (
     <header className="screen-topbar">
-      <button className="icon-button" aria-label="Назад" onClick={onBack}>
+      <button className="icon-button" aria-label={t("common.back")} onClick={onBack}>
         <ChevronLeft />
       </button>
       <h1>{title}</h1>
@@ -121,7 +122,7 @@ export function ActionSheet({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={title || "Выберите действие"}
+        aria-label={title || t("common.chooseAction")}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="sheet-group">
@@ -129,7 +130,7 @@ export function ActionSheet({
           {children}
         </div>
         <button className="sheet-option cancel" onClick={onClose}>
-          Отмена
+          {t("common.cancel")}
         </button>
       </section>
     </div>
@@ -138,7 +139,7 @@ export function ActionSheet({
 
 export function CloseButton({ onClick }: { onClick: () => void }) {
   return (
-    <button className="icon-button" aria-label="Закрыть" onClick={onClick}>
+    <button className="icon-button" aria-label={t("common.close")} onClick={onClick}>
       <X />
     </button>
   );

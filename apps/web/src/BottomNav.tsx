@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChartPie, LayoutGrid, Mic, Plus, ScrollText, Settings, Square } from "lucide-react";
+import { t } from "./i18n";
 
 export type NavTab = "home" | "feed" | "stats" | "settings" | "assistant";
 
@@ -84,7 +85,7 @@ export default function BottomNav({
     );
   }
   return (
-    <nav className="bottom-nav" ref={navRef} aria-label="Основное меню">
+    <nav className="bottom-nav" ref={navRef} aria-label={t("nav.label")}>
       <svg
         className="bottom-nav-shape"
         viewBox={`0 0 ${width} ${NAV_HEIGHT}`}
@@ -93,25 +94,21 @@ export default function BottomNav({
         <path d={islandPath(width)} />
       </svg>
       <div className="bottom-nav-items">
-        {item("home", "Главная", <LayoutGrid />)}
-        {item("feed", "Лента", <ScrollText />)}
+        {item("home", t("nav.home"), <LayoutGrid />)}
+        {item("feed", t("nav.feed"), <ScrollText />)}
         <span
           className={`bottom-nav-center-label ${recording ? "is-rec" : ""}`}
           aria-hidden="true"
         >
-          {add ? "Добавить" : recording ? "Отправить" : "Помощник"}
+          {add ? t("nav.add") : recording ? t("nav.send") : t("nav.assistant")}
         </span>
-        {item("stats", "Статистика", <ChartPie />)}
-        {item("settings", "Настройки", <Settings />)}
+        {item("stats", t("nav.stats"), <ChartPie />)}
+        {item("settings", t("nav.settings"), <Settings />)}
       </div>
       <button
         className={`bottom-nav-assistant ${recording ? "is-rec" : ""}`}
         aria-label={
-          add
-            ? "Добавить операцию"
-            : recording
-              ? "Остановить запись и отправить"
-              : "Помощник: начать запись"
+          add ? t("nav.addOperation") : recording ? t("nav.stopAndSend") : t("nav.startRecording")
         }
         aria-pressed={add ? undefined : recording}
         onClick={onAssistant}

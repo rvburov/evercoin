@@ -27,6 +27,7 @@ import { Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
 import { useFinanceDrag } from "./useFinanceDrag";
+import { t } from "./i18n";
 
 interface HomeProps {
   state: FinanceState;
@@ -188,14 +189,14 @@ export default function Home({
           <>
             <button
               className="tile-delete"
-              aria-label={`Удалить ${item.name}`}
+              aria-label={t("home.deleteItem", { name: item.name })}
               onClick={() => onRemove(item)}
             >
               <X size={15} />
             </button>
             <button
               className="tile-edit"
-              aria-label={`Изменить ${item.name}`}
+              aria-label={t("home.editItem", { name: item.name })}
               onClick={() => onEditor(item)}
             >
               <Pencil size={12} />
@@ -210,7 +211,7 @@ export default function Home({
       <div className="finance-tile add-tile">
         <button
           className="tile-button"
-          aria-label={`Добавить ${kind === "income" ? "доход" : kind === "account" ? "счет" : "расход"}`}
+          aria-label={t(`home.add.${kind}`)}
           onClick={() => onAdd(kind)}
         >
           <span className="tile-name">&nbsp;</span>
@@ -240,7 +241,7 @@ export default function Home({
       )}
       <section
         className="income-band"
-        aria-label="Доходы"
+        aria-label={t("home.incomes")}
         onPointerDown={(event) => {
           startTouch.current = { x: event.clientX, y: event.clientY };
         }}
@@ -270,7 +271,7 @@ export default function Home({
             {Array.from({ length: incomePages }, (_, page) => (
               <button
                 key={page}
-                aria-label={`Доходы, страница ${page + 1}`}
+                aria-label={t("home.incomePage", { page: page + 1 })}
                 aria-current={incomePage === page}
                 onClick={() => selectPage("income", page)}
               >
@@ -282,7 +283,7 @@ export default function Home({
       </section>
       <section
         className="account-band"
-        aria-label="Счета"
+        aria-label={t("home.accounts")}
         onPointerDown={(event) => {
           startTouch.current = { x: event.clientX, y: event.clientY };
         }}
@@ -307,11 +308,11 @@ export default function Home({
             </div>
           ))}
         </div>
-        <div className="account-page-control" aria-label="Страницы счетов">
+        <div className="account-page-control" aria-label={t("home.accountPages")}>
           {Array.from({ length: accountPages }, (_, page) => (
             <button
               key={page}
-              aria-label={`Счета, страница ${page + 1}`}
+              aria-label={t("home.accountPage", { page: page + 1 })}
               aria-current={accountPage === page}
               onClick={() => selectPage("account", page)}
             >
@@ -320,7 +321,7 @@ export default function Home({
           ))}
         </div>
       </section>
-      <section className="expense-band" aria-label="Расходы">
+      <section className="expense-band" aria-label={t("home.expenses")}>
         <div
           className={`expense-scroll ${drag?.kind === "account" ? "targets-active" : ""}`}
           data-autoscroll
@@ -334,7 +335,7 @@ export default function Home({
       {editing && (
         <footer className="home-footer">
           <button className="home-edit-done" onClick={onDone}>
-            Готово
+            {t("common.done")}
           </button>
         </footer>
       )}
@@ -349,9 +350,7 @@ export default function Home({
       {drag && (
         <>
           <div className="drag-instruction">
-            {drag.kind === "income"
-              ? "Перенесите на счет"
-              : "Перенесите на расход"}
+            {drag.kind === "income" ? t("home.dropOnAccount") : t("home.dropOnExpense")}
           </div>
           <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
             {drag.name}

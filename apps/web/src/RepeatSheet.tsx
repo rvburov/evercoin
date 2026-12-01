@@ -2,9 +2,10 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { RepeatRule } from "./data";
 import { BottomSheet } from "./ui";
-import { DateSheet, dayMonth, plural } from "./OperationSheets";
-import { capital } from "./period";
+import { DateSheet, dayMonth } from "./OperationSheets";
+import { capital, weekdays } from "./period";
 import "./repeat.css";
+import { t, textOf } from "./i18n";
 
 // Окно «Повтор»: вкладки Нет | День | Неделя | Месяц | Год. У недели —
 // периодичность и дни, у месяца и года — периодичность и дата, от которой
@@ -12,71 +13,19 @@ import "./repeat.css";
 // что значит число в «Периодичности».
 
 type Unit = RepeatRule["unit"];
-const WD_SHORT = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
-const WD_FULL = [
-  "понедельник",
-  "вторник",
-  "среда",
-  "четверг",
-  "пятница",
-  "суббота",
-  "воскресенье",
-];
-const WD_DAT = [
-  "понедельникам",
-  "вторникам",
-  "средам",
-  "четвергам",
-  "пятницам",
-  "субботам",
-  "воскресеньям",
-];
-const MONTHS = [
-  "января",
-  "февраля",
-  "марта",
-  "апреля",
-  "мая",
-  "июня",
-  "июля",
-  "августа",
-  "сентября",
-  "октября",
-  "ноября",
-  "декабря",
-];
-const MONTHS_SHORT = [
-  "Янв",
-  "Фев",
-  "Мар",
-  "Апр",
-  "Май",
-  "Июн",
-  "Июл",
-  "Авг",
-  "Сен",
-  "Окт",
-  "Ноя",
-  "Дек",
-];
-const UNIT_FORMS: Record<Unit, [string, string, string]> = {
-  day: ["день", "дня", "дней"],
-  week: ["неделю", "недели", "недель"],
-  month: ["месяц", "месяца", "месяцев"],
-  year: ["год", "года", "лет"],
-};
-const EVERY_ONE: Record<Unit, string> = {
-  day: "Каждый день",
-  week: "Каждую неделю",
-  month: "Каждый месяц",
-  year: "Каждый год",
-};
-const TABS: Array<[Unit | "none", string]> = [
-  ["none", "Нет"],
-  ["day", "День"],
-  ["week", "Неделя"],
-  ["month", "Месяц"],
-  ["year", "Год"],
+// Списки по языку: тексты в shared/strings, через запятую
+const list = (key: string) => textOf(key).split(",");
+const wdShort = () => list("format.weekdaysMon");
+const wdFull = () => weekdays("long");
+const monthsGen = () => list("format.monthsGen");
+const monthsShort = () => list("format.monthsShort").map(capital);
+const everyOne = (unit: Unit) => t(`repeat.everyOne.${unit}`);
+const tabs = (): Array<[Unit | "none", string]> => [
+  ["none", t("repeat.none")],
+  ["day", t("period.step.day")],
+  ["week", t("period.step.week")],
+  ["month", t("period.step.month")],
+  ["year", t("period.step.year")],
 ];
 
 const parse = (date: string) => new Date(date + "T00:00:00Z");
@@ -94,7 +43,7 @@ const fullDate = (date: string) => `${dayMonth(date)} ${date.slice(0, 4)}`;
 const andList = (items: string[]) =>
   items.length === 1
     ? items[0]
-    : `${items.slice(0, -1).join(", ")} и ${items[items.length - 1]}`;
+    : t("format.andList", { list: items.slice(0, -1).join(", "), last: items[items.length - 1] });
 
 // Даты повторов операции от даты base: позже after и не позже даты
 // окончания. 31-е в коротком месяце и 29 февраля в невисокосный год —
@@ -141,12 +90,12 @@ export function nextDates(
 
 function daysText(days: number[]) {
   const sorted = [...days].sort((left, right) => left - right);
-  if (sorted.length === 7) return "каждый день";
-  if (sorted.join() === "1,2,3,4,5") return "по будням";
-  if (sorted.join() === "6,7") return "по выходным";
-  if (sorted.length === 1) return "по " + WD_DAT[sorted[0] - 1];
-  const names = sorted.map((day) => WD_SHORT[day - 1]);
-  return `по ${names.slice(0, -1).join(", ")} и ${names[names.length - 1]}`;
+  if (sorted.length === 7) return t("repeat.everyDay");
+  if (sorted.join() === "1,2,3,4,5") return t("repeat.weekdays");
+  if (sorted.join() === "6,7") return t("repeat.weekends");
+  if (sorted.length === 1) return t("repeat.onDay", { day: list("repeat.weekdaysDat")[sorted[0] - 1] });
+  const names = sorted.map((day) => wdShort()[day - 1]);
+  return t("repeat.onDay", { day: andList(names) });
 }
 // «25, 26 и 27 ноября», «29 ноября, 6 и 13 декабря», «24 ноября 2028 и 2030».
 function datesText(dates: string[], baseYear: string) {
@@ -164,7 +113,7 @@ function datesText(dates: string[], baseYear: string) {
       const days: string[] = [];
       while (index < dates.length && dates[index].slice(0, 7) === month)
         days.push(String(Number(dates[index++].slice(8))));
-      groups.push(`${andList(days)} ${MONTHS[Number(month.slice(5)) - 1]}`);
+      groups.push(`${andList(days)} ${monthsGen()[Number(month.slice(5)) - 1]}`);
     }
     parts.push(groups.join(", ") + (year === baseYear ? "" : ` ${year}`));
   }
@@ -174,14 +123,14 @@ function datesText(dates: string[], baseYear: string) {
 // Подпись кнопки «Повтор» в окне операции.
 export function repeatLabel(rule: RepeatRule | null): string {
   if (!rule) return "";
-  if (rule.unit === "day") return EVERY_ONE.day;
+  if (rule.unit === "day") return everyOne("day");
   if (rule.every > 1)
     return rule.unit === "month" && rule.every === 6
-      ? "Раз в полгода"
-      : `Раз в ${rule.every} ${plural(rule.every, UNIT_FORMS[rule.unit])}`;
+      ? t("repeat.halfYear")
+      : t(`repeat.onceIn.${rule.unit}`, { count: rule.every });
   if (rule.unit === "week" && rule.days?.length)
     return capital(daysText(rule.days));
-  return EVERY_ONE[rule.unit];
+  return everyOne(rule.unit);
 }
 
 // Коротко о повторе для списка повторов и окна удаления:
@@ -189,14 +138,14 @@ export function repeatLabel(rule: RepeatRule | null): string {
 export function repeatSummary(rule: RepeatRule) {
   const head =
     rule.every === 1
-      ? EVERY_ONE[rule.unit]
-      : `Каждые ${rule.every} ${plural(rule.every, UNIT_FORMS[rule.unit])}`;
+      ? everyOne(rule.unit)
+      : t(`repeat.everyN.${rule.unit}`, { count: rule.every });
   const day = rule.anchor ? Number(rule.anchor.slice(8, 10)) : 0;
   if (rule.unit === "week" && rule.days?.length)
-    return `${head}, ${rule.days.map((item) => WD_SHORT[item - 1]).join(", ")}`;
-  if (rule.unit === "month" && day) return `${head}, ${day}-го`;
+    return `${head}, ${rule.days.map((item) => wdShort()[item - 1]).join(", ")}`;
+  if (rule.unit === "month" && day) return `${head}, ${t("repeat.monthDay", { day })}`;
   if (rule.unit === "year" && day)
-    return `${head}, ${day} ${MONTHS[Number(rule.anchor!.slice(5, 7)) - 1]}`;
+    return `${head}, ${day} ${monthsGen()[Number(rule.anchor!.slice(5, 7)) - 1]}`;
   return head;
 }
 
@@ -218,10 +167,10 @@ function Stepper({
   onChange: (value: number) => void;
 }) {
   return (
-    <span className="op-stepper" role="group" aria-label="Периодичность">
+    <span className="op-stepper" role="group" aria-label={t("repeat.frequency")}>
       <button
         type="button"
-        aria-label="Меньше"
+        aria-label={t("repeat.less")}
         disabled={value <= 1}
         onClick={() => onChange(value - 1)}
       >
@@ -230,7 +179,7 @@ function Stepper({
       <output aria-live="polite">{value}</output>
       <button
         type="button"
-        aria-label="Больше"
+        aria-label={t("repeat.more")}
         disabled={value >= 99}
         onClick={() => onChange(value + 1)}
       >
@@ -248,8 +197,8 @@ function Weekdays({
   onChange: (days: number[]) => void;
 }) {
   return (
-    <div className="rp-days" role="group" aria-label="Дни недели">
-      {WD_SHORT.map((label, index) => {
+    <div className="rp-days" role="group" aria-label={t("repeat.weekdaysLabel")}>
+      {list("repeat.weekdayButtons").map((label, index) => {
         const day = index + 1;
         const on = value.includes(day);
         return (
@@ -257,7 +206,7 @@ function Weekdays({
             type="button"
             key={day}
             aria-pressed={on}
-            aria-label={WD_FULL[index]}
+            aria-label={wdFull()[index]}
             className={on ? "is-on" : ""}
             onClick={() => {
               // Хотя бы один день остается отмеченным.
@@ -285,8 +234,8 @@ function MonthGrid({
   onChange: (month: number) => void;
 }) {
   return (
-    <div className="rp-months" role="group" aria-label="Месяц">
-      {MONTHS_SHORT.map((name, index) => (
+    <div className="rp-months" role="group" aria-label={t("repeat.month")}>
+      {monthsShort().map((name, index) => (
         <button
           type="button"
           key={name}
@@ -311,7 +260,7 @@ function DayGrid({
   onChange: (day: number) => void;
 }) {
   return (
-    <div className="rp-mdays" role="group" aria-label="Число">
+    <div className="rp-mdays" role="group" aria-label={t("repeat.dayOfMonth")}>
       {Array.from({ length: count }, (_, index) => index + 1).map((day) => (
         <button
           type="button"
@@ -349,22 +298,22 @@ export function RepeatSheet({
   const anchor = rule?.anchor || date;
   const tab = rule ? rule.unit : "none";
 
-  let summary = "Операция будет записана один раз.";
+  let summary = t("repeat.once");
   let error = false;
   if (rule && until && until <= date) {
-    summary = "Дата окончания должна быть позже даты операции.";
+    summary = t("repeat.untilEarly");
     error = true;
   } else if (rule) {
     // Три ближайшие даты: сразу видно, когда появятся операции.
     const next = nextDates(date, { ...rule, until }, 3);
     if (!next.length) {
-      summary = "До даты окончания повторов нет.";
+      summary = t("repeat.noneUntil");
       error = true;
     } else {
-      summary = `${next.length === 1 ? "Следующая" : "Следующие"}: ${datesText(next, date.slice(0, 4))}.`;
+      summary = t("repeat.next", { count: next.length, dates: datesText(next, date.slice(0, 4)) });
       if (until) {
         const count = nextDates(date, { ...rule, until }, 1000).length;
-        summary += ` Всего ${count} ${plural(count, ["повтор", "повтора", "повторов"])}.`;
+        summary += " " + t("repeat.total", { count });
       }
     }
   }
@@ -372,7 +321,7 @@ export function RepeatSheet({
   if (win === "until")
     return (
       <DateSheet
-        title="Повторять до"
+        title={t("repeat.until")}
         value={until}
         min={addDays(date, 1)}
         onPick={(picked) => {
@@ -396,7 +345,7 @@ export function RepeatSheet({
       setRule({ ...rule, anchor: ymd(y, m, Math.min(d, daysIn(y, m))) });
     return (
       <BottomSheet
-        title="Дата повтора"
+        title={t("repeat.date")}
         className="op-sheet rp rp-win"
         onClose={back}
       >
@@ -404,24 +353,24 @@ export function RepeatSheet({
           <div className="period-cal-nav rp-year-nav">
             <button
               type="button"
-              aria-label="Предыдущий год"
+              aria-label={t("period.prev.year")}
               onClick={() => setAnchor(year - 1, month, day)}
             >
               <ChevronLeft aria-hidden="true" />
             </button>
-            <strong>{year} год</strong>
+            <strong>{t("period.yearTitle", { year })}</strong>
             <button
               type="button"
-              aria-label="Следующий год"
+              aria-label={t("period.next.year")}
               onClick={() => setAnchor(year + 1, month, day)}
             >
               <ChevronRight aria-hidden="true" />
             </button>
           </div>
         )}
-        <p className="rp-cap">Месяц</p>
+        <p className="rp-cap">{t("repeat.month")}</p>
         <MonthGrid value={month} onChange={(next) => setAnchor(year, next, day)} />
-        <p className="rp-cap">Число</p>
+        <p className="rp-cap">{t("repeat.dayOfMonth")}</p>
         <DayGrid
           value={day}
           count={daysIn(year, month)}
@@ -429,23 +378,23 @@ export function RepeatSheet({
         />
         {!isYear && day >= 29 && (
           <p className="op-hint">
-            Если в месяце нет такого числа — в последний день.
+            {t("repeat.lastDay")}
           </p>
         )}
         {isYear && month === 2 && day === 29 && (
-          <p className="op-hint">В невисокосный год — 28 февраля.</p>
+          <p className="op-hint">{t("repeat.leap")}</p>
         )}
         <button type="button" className="period-sheet-primary" onClick={back}>
-          Готово
+          {t("common.done")}
         </button>
       </BottomSheet>
     );
   }
 
   return (
-    <BottomSheet title="Повтор" className="op-sheet op-repeat rp" onClose={onClose}>
-      <div className="op-seg rp-tabs" role="radiogroup" aria-label="Повтор">
-        {TABS.map(([id, label]) => (
+    <BottomSheet title={t("composer.repeat")} className="op-sheet op-repeat rp" onClose={onClose}>
+      <div className="op-seg rp-tabs" role="radiogroup" aria-label={t("composer.repeat")}>
+        {tabs().map(([id, label]) => (
           <button
             type="button"
             key={id}
@@ -464,14 +413,14 @@ export function RepeatSheet({
         <div className="rp-panel">
           {rule.unit === "day" ? (
             <div className="rp-note">
-              <b>Одна операция в день</b>
-              <span>Время по умолчанию — {time}</span>
+              <b>{t("repeat.oncePerDay")}</b>
+              <span>{t("repeat.defaultTime", { time })}</span>
             </div>
           ) : (
             // Число без единиц: что оно значит, видно по вкладке
             // и по строке «Следующие».
             <div className="rp-row rp-step">
-              <span>Периодичность</span>
+              <span>{t("repeat.frequency")}</span>
               <Stepper
                 value={rule.every}
                 onChange={(every) => setRule({ ...rule, every })}
@@ -480,7 +429,7 @@ export function RepeatSheet({
           )}
           {rule.unit === "week" && (
             <div className="rp-row rp-col">
-              <span className="rp-label">По дням</span>
+              <span className="rp-label">{t("repeat.byDays")}</span>
               <Weekdays
                 value={rule.days || [weekdayOf(date)]}
                 onChange={(days) => setRule({ ...rule, days })}
@@ -493,7 +442,7 @@ export function RepeatSheet({
               className="rp-row rp-line"
               onClick={() => setWin("date")}
             >
-              <span>Дата</span>
+              <span>{t("composer.date")}</span>
               <b>{rule.unit === "year" ? fullDate(anchor) : dayMonth(anchor)}</b>
               <ChevronRight aria-hidden="true" />
             </button>
@@ -501,12 +450,12 @@ export function RepeatSheet({
         </div>
       )}
       {rule?.unit === "month" && Number(anchor.slice(8)) >= 29 && (
-        <p className="op-hint">Если в месяце нет такого числа — в последний день.</p>
+        <p className="op-hint">{t("repeat.lastDay")}</p>
       )}
       {rule && (
         <button type="button" className="op-until" onClick={() => setWin("until")}>
-          <span>Повторять до</span>
-          <b>{until ? fullDate(until) : "Без окончания"}</b>
+          <span>{t("repeat.until")}</span>
+          <b>{until ? fullDate(until) : t("sheets.noEnd")}</b>
           <ChevronRight aria-hidden="true" />
         </button>
       )}
@@ -517,7 +466,7 @@ export function RepeatSheet({
         disabled={error}
         onClick={() => onSave(rule ? { ...rule, until } : null)}
       >
-        Готово
+        {t("common.done")}
       </button>
     </BottomSheet>
   );

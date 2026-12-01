@@ -21,6 +21,7 @@ import { Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { spanRange, type Span } from "./period";
 import "./feed.css";
+import { t } from "./i18n";
 
 // Лента: операции по дням за период плашки, поиск и фильтр.
 // Статистика — отдельный экран Stats.tsx.
@@ -38,14 +39,6 @@ interface FeedProps {
 const minus = (text: string) => text.replace("-", "−");
 function signed(value: number, currency?: string): string {
   return (value < 0 ? "−" : value > 0 ? "+" : "") + money(Math.abs(value), currency);
-}
-function operationsWord(count: number): string {
-  const last = count % 10;
-  const lastTwo = count % 100;
-  if (last === 1 && lastTwo !== 11) return "операция";
-  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14))
-    return "операции";
-  return "операций";
 }
 export default function Feed({
   state,
@@ -119,7 +112,7 @@ export default function Feed({
       money(entry.amount, entryCurrency(itemsById, entry)),
       String(entry.amount / 100),
       dateLabel(entry.date),
-      isIncome(entry) ? "доход" : isExpense(entry) ? "расход" : "",
+      isIncome(entry) ? t("feed.searchIncome") : isExpense(entry) ? t("feed.searchExpense") : "",
     ]
       .join(" ")
       .toLowerCase();
@@ -216,14 +209,14 @@ export default function Feed({
     const hidden = categories.length - shown.length;
     const found = visibleEntries.length;
     return (
-      <div className="feed-search" role="dialog" aria-label="Поиск и фильтр">
-        <p className="feed-search-label">Тип</p>
-        <div className="feed-search-types" role="radiogroup" aria-label="Тип">
+      <div className="feed-search" role="dialog" aria-label={t("feed.searchAndFilter")}>
+        <p className="feed-search-label">{t("feed.type")}</p>
+        <div className="feed-search-types" role="radiogroup" aria-label={t("feed.type")}>
           {(
             [
-              ["all", "Все"],
-              ["expense", "Расходы"],
-              ["income", "Доходы"],
+              ["all", t("feed.typeAll")],
+              ["expense", t("home.expenses")],
+              ["income", t("home.incomes")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -237,7 +230,7 @@ export default function Feed({
             </button>
           ))}
         </div>
-        <p className="feed-search-label">Категория</p>
+        <p className="feed-search-label">{t("feed.category")}</p>
         <div className="feed-search-chips">
           {shown.map(searchChip)}
           {hidden > 0 && (
@@ -245,35 +238,35 @@ export default function Feed({
               className="feed-search-chip is-more"
               onClick={() => setAllCategories(true)}
             >
-              Еще {hidden}
+              {t("feed.more", { count: hidden })}
             </button>
           )}
           {!categories.length && (
-            <span className="feed-search-empty">Нет таких категорий</span>
+            <span className="feed-search-empty">{t("feed.noCategories")}</span>
           )}
         </div>
         {accounts.length > 0 && (
           <>
-            <p className="feed-search-label">Счет</p>
+            <p className="feed-search-label">{t("feed.account")}</p>
             <div className="feed-search-chips">{accounts.map(searchChip)}</div>
           </>
         )}
-        <p className="feed-search-label">Сумма, ₽</p>
+        <p className="feed-search-label">{t("feed.amount")}</p>
         <div className="feed-search-amounts">
           <input
             id="amount-from"
-            aria-label="Сумма от"
+            aria-label={t("feed.amountFrom")}
             inputMode="decimal"
-            placeholder="от"
+            placeholder={t("feed.from")}
             value={amountFrom}
             onChange={(event) => setAmountFrom(event.target.value)}
           />
           <span aria-hidden="true">–</span>
           <input
             id="amount-to"
-            aria-label="Сумма до"
+            aria-label={t("feed.amountTo")}
             inputMode="decimal"
-            placeholder="до"
+            placeholder={t("feed.to")}
             value={amountTo}
             onChange={(event) => setAmountTo(event.target.value)}
           />
@@ -290,13 +283,13 @@ export default function Feed({
               onFilter(null);
             }}
           >
-            Сбросить
+            {t("common.reset")}
           </button>
           <button
             className="feed-search-apply"
             onClick={() => setFiltersOpen(false)}
           >
-            Показать {found} {operationsWord(found)}
+            {t("feed.show", { count: found })}
           </button>
         </div>
       </div>
@@ -330,7 +323,7 @@ export default function Feed({
               <span className="feed-chip-name">{selectedItem.name}</span>
               <X
                 size={14}
-                aria-label="Убрать фильтр"
+                aria-label={t("feed.removeFilter")}
                 onClick={(event) => {
                   event.stopPropagation();
                   clearFilter();
@@ -339,8 +332,8 @@ export default function Feed({
             </button>
           )}
           <input
-            aria-label="Поиск и фильтр"
-            placeholder={selectedItem ? "" : "Поиск и фильтр"}
+            aria-label={t("feed.searchAndFilter")}
+            placeholder={selectedItem ? "" : t("feed.searchAndFilter")}
             value={query}
             onFocus={() => setFiltersOpen(true)}
             onChange={(event) => {
@@ -351,7 +344,7 @@ export default function Feed({
           {query && (
             <button
               className="feed-clear"
-              aria-label="Очистить поиск"
+              aria-label={t("feed.clearSearch")}
               onClick={() => setQuery("")}
             >
               <X size={12} />
@@ -360,7 +353,7 @@ export default function Feed({
         </div>
         <button
           className="icon-button"
-          aria-label="Выбрать период"
+          aria-label={t("feed.choosePeriod")}
           onClick={() => setSheet("period")}
         >
           <CalendarDays size={28} />
@@ -408,8 +401,8 @@ export default function Feed({
                 : money(entry.amount, entryCurrency(itemsById, entry));
               const second = cross
                 ? fromSource
-                  ? `зачислено ${money(credited(entry), currencyOf(target))}`
-                  : `списано ${money(entry.amount, sourceCurrency)}`
+                  ? t("feed.credited", { sum: money(credited(entry), currencyOf(target)) })
+                  : t("feed.debited", { sum: money(entry.amount, sourceCurrency) })
                 : "";
               const meta = [
                 second,
@@ -454,25 +447,25 @@ export default function Feed({
             })}
             <div className="feed-day-total">
               <span>
-                <small>Баланс</small>
+                <small>{t("plate.balance")}</small>
                 <b className="balance-text">
                   {minus(compactMoney(balanceAt(date), currency))}
                 </b>
               </span>
               <span>
-                <small>Доход</small>
+                <small>{t("plate.income")}</small>
                 <b className={dayIncome ? "income-text" : "zero-text"}>
                   {signed(dayIncome, currency)}
                 </b>
               </span>
               <span>
-                <small>Расход</small>
+                <small>{t("plate.expense")}</small>
                 <b className={dayExpense ? "expense-text" : "zero-text"}>
                   {signed(-dayExpense, currency)}
                 </b>
               </span>
               <span>
-                <small>Итог дня</small>
+                <small>{t("feed.dayTotal")}</small>
                 <b
                   className={
                     net > 0
@@ -485,13 +478,13 @@ export default function Feed({
                   {signed(net, currency)}
                 </b>
               </span>
-              {dayOther && <small className="feed-day-other">Без пересчета: {dayOther}</small>}
+              {dayOther && <small className="feed-day-other">{t("plate.other", { text: dayOther })}</small>}
             </div>
           </section>
         );
       })}
       {!visibleEntries.length && (
-        <p className="feed-empty">За этот период операций нет</p>
+        <p className="feed-empty">{t("feed.empty")}</p>
       )}
       {sheet !== "none" && (
         <PeriodSheet

@@ -86,18 +86,22 @@ import {
   Star,
   Target,
 } from "lucide-react";
+import { hasText, language, locale, t, textIn, textOf, type Language } from "./i18n";
 
 export type ItemKind = "income" | "account" | "expense";
 // Валюта счета. Курсов нет: итоги считаются по каждой валюте отдельно,
 // главная, лента и статистика показывают основную валюту из настроек.
 export type Currency = "RUB" | "USD" | "EUR" | "GBP" | "CNY";
-export const CURRENCIES: { id: Currency; name: string; sign: string }[] = [
-  { id: "RUB", name: "Российский рубль", sign: "₽" },
-  { id: "USD", name: "Доллар США", sign: "$" },
-  { id: "EUR", name: "Евро", sign: "€" },
-  { id: "GBP", name: "Фунт стерлингов", sign: "£" },
-  { id: "CNY", name: "Китайский юань", sign: "¥" },
+export const CURRENCIES: { id: Currency; sign: string }[] = [
+  { id: "RUB", sign: "₽" },
+  { id: "USD", sign: "$" },
+  { id: "EUR", sign: "€" },
+  { id: "GBP", sign: "£" },
+  { id: "CNY", sign: "¥" },
 ];
+// Название валюты на языке интерфейса
+export const currencyName = (currency: string) =>
+  isCurrency(currency) ? t(`currency.${currency}`) : currency;
 export const isCurrency = (value: unknown): value is Currency =>
   CURRENCIES.some((entry) => entry.id === value);
 export const signOf = (currency: string = "RUB") =>
@@ -312,23 +316,25 @@ export const iconMap: Record<string, LucideIcon> = {
   luggage: Luggage,
 };
 export const iconChoices = Object.keys(iconMap);
+// Знак валюты: по-русски после числа («1 200 ₽»), по-английски перед ним («₽1,200»).
+function withSign(number: string, negative: boolean, currency: string) {
+  const minus = negative ? "-" : "";
+  return language() === "en"
+    ? `${minus}${signOf(currency)}${number}`
+    : `${minus}${number} ${signOf(currency)}`;
+}
 export function money(kopeks: number, currency: string = "RUB"): string {
-  return (
-    new Intl.NumberFormat("ru-RU", {
-      maximumFractionDigits: kopeks % 100 ? 2 : 0,
-    }).format(kopeks / 100) +
-    " " +
-    signOf(currency)
-  );
+  const number = new Intl.NumberFormat(locale(), {
+    maximumFractionDigits: kopeks % 100 ? 2 : 0,
+  }).format(Math.abs(kopeks) / 100);
+  return withSign(number, kopeks < 0, currency);
 }
 export function compactMoney(kopeks: number, currency: string = "RUB"): string {
-  return Math.abs(kopeks) >= 100000000
-    ? new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(
-        kopeks / 100000,
-      ) +
-        "к " +
-        signOf(currency)
-    : money(kopeks, currency);
+  if (Math.abs(kopeks) < 100000000) return money(kopeks, currency);
+  const thousands = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(
+    Math.abs(kopeks) / 100000,
+  );
+  return withSign(thousands + t("format.thousand"), kopeks < 0, currency);
 }
 export const currencyOf = (item?: FinanceItem): Currency => item?.currency ?? "RUB";
 // Валюта операции — валюта ее счета: у дохода счет-получатель, у расхода
@@ -355,11 +361,17 @@ export function entriesIn(
 // Перевод между счетами в разных валютах: на счет приходит targetAmount.
 export const credited = (entry: Entry) => entry.targetAmount ?? entry.amount;
 export const monthLabel = (period: string) =>
-  new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" })
+  new Intl.DateTimeFormat(locale(), { month: "long", year: "numeric" })
     .format(new Date(period + "-15T12:00:00"))
     .replace(" г.", "");
+// Название месяца без года: «ноябрь», «November»
+export const monthName = (period: string) =>
+  new Intl.DateTimeFormat(locale(), { month: "long" }).format(new Date(period.slice(0, 7) + "-15T12:00:00"));
+// Сумма без знака валюты: «1 200», «1,200»
+export const plainAmount = (kopeks: number) =>
+  new Intl.NumberFormat(locale(), { maximumFractionDigits: kopeks % 100 ? 2 : 0 }).format(kopeks / 100);
 export function dateLabel(date: string): string {
-  const label = new Intl.DateTimeFormat("ru-RU", {
+  const label = new Intl.DateTimeFormat(locale(), {
     day: "numeric",
     month: "long",
     ...(date.slice(0, 4) === today.slice(0, 4)
@@ -370,8 +382,8 @@ export function dateLabel(date: string): string {
     .replace(" г.", "");
   const yesterday = new Date(today + "T12:00:00Z");
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-  if (date === today) return "Сегодня, " + label;
-  if (date === yesterday.toISOString().slice(0, 10)) return "Вчера, " + label;
+  if (date === today) return t("format.todayDate", { date: label });
+  if (date === yesterday.toISOString().slice(0, 10)) return t("format.yesterdayDate", { date: label });
   return label;
 }
 export function isValidDate(value: string): boolean {
@@ -477,8 +489,8 @@ export function otherCurrenciesText(
     .map(({ currency, balance, income, expense }) =>
       [
         withBalance ? money(balance, currency).replace(/^-/, "−") : "",
-        income ? `доход +${money(income, currency)}` : "",
-        expense ? `расход −${money(expense, currency)}` : "",
+        income ? t("format.otherIncome", { sum: money(income, currency) }) : "",
+        expense ? t("format.otherExpense", { sum: money(expense, currency) }) : "",
       ]
         .filter(Boolean)
         .join(" · "),
@@ -498,44 +510,44 @@ export function defaultDraft(): OperationDraft {
   };
 }
 
-const incomeItems: Array<[string, string, string, number]> = [
-  ["salary", "Зарплата", "money", 150000],
-  ["bonus", "Премия", "money", 40000],
-  ["freelance", "Заработок", "money", 0],
-  ["loan-income", "Займы доходы", "money", 10000],
+const incomeItems: Array<[string, string, number]> = [
+  ["salary", "money", 150000],
+  ["bonus", "money", 40000],
+  ["freelance", "money", 0],
+  ["loan-income", "money", 10000],
 ];
-const accountItems: Array<[string, string, string, number]> = [
-  ["sber", "Сбер кредитка", "card", -1208000],
-  ["vtb", "ВТБ кредитка", "card", -76340],
-  ["tbank", "Тбанк кредитка", "card", -2950],
-  ["ozon", "Озон кредитка", "wallet", -5600],
-  ["loan", "Займ Михаил", "money", 500000],
-  ["macbook", "Кредит MacBook", "money", -130000],
-  ["mom-debt", "Долг мама", "person", -300000],
+const accountItems: Array<[string, string, number]> = [
+  ["sber", "card", -1208000],
+  ["vtb", "card", -76340],
+  ["tbank", "card", -2950],
+  ["ozon", "wallet", -5600],
+  ["loan", "money", 500000],
+  ["macbook", "money", -130000],
+  ["mom-debt", "person", -300000],
 ];
-const expenseItems: Array<[string, string, string, number, number]> = [
-  ["food", "Продукты", "cart", 24170, 14000],
-  ["cafe", "Кафе и рестораны", "cafe", 18880, 12000],
-  ["connection", "Связь", "radio", 0, 1920],
-  ["home", "ЖКХ", "home", 13100, 6500],
-  ["fuel", "Топливо", "fuel", 9570, 3000],
-  ["service", "Обслуживание", "car", 1980, 5425],
-  ["transport", "Транспорт", "transit", 0, 2400],
-  ["fun", "Развлечение", "film", 6800, 2000],
-  ["travel", "Путешествия", "globe", 0, 8333],
-  ["study", "Обучение", "study", 0, 100],
-  ["programs", "Программы", "monitor", 25270, 1934],
-  ["household", "Дом. хозяйство", "hammer", 5810, 1200],
-  ["tech", "Техника", "speaker", 2560, 1000],
-  ["clothes", "Одежда", "shirt", 0, 2000],
-  ["health", "Здоровье", "health", 3000, 2000],
-  ["cat", "Кошка", "paw", 1090, 2000],
-  ["polina", "Полина", "person", 42040, 8000],
-  ["mom", "Мама", "person", 0, 500],
-  ["dad", "Папа", "person", 0, 500],
-  ["gifts", "Подарки", "gift", 5000, 1000],
-  ["credit", "Кредит %", "calculator", 13900, 3100],
-  ["tax", "Налоги", "percent", 820, 0],
+const expenseItems: Array<[string, string, number, number]> = [
+  ["food", "cart", 24170, 14000],
+  ["cafe", "cafe", 18880, 12000],
+  ["connection", "radio", 0, 1920],
+  ["home", "home", 13100, 6500],
+  ["fuel", "fuel", 9570, 3000],
+  ["service", "car", 1980, 5425],
+  ["transport", "transit", 0, 2400],
+  ["fun", "film", 6800, 2000],
+  ["travel", "globe", 0, 8333],
+  ["study", "study", 0, 100],
+  ["programs", "monitor", 25270, 1934],
+  ["household", "hammer", 5810, 1200],
+  ["tech", "speaker", 2560, 1000],
+  ["clothes", "shirt", 0, 2000],
+  ["health", "health", 3000, 2000],
+  ["cat", "paw", 1090, 2000],
+  ["polina", "person", 42040, 8000],
+  ["mom", "person", 0, 500],
+  ["dad", "person", 0, 500],
+  ["gifts", "gift", 5000, 1000],
+  ["credit", "calculator", 13900, 3100],
+  ["tax", "percent", 820, 0],
 ];
 // Палитра цветов категорий. Выбор цвета появится в настройках категории.
 // Голубой sky вместо розового s5: розовый при дальтонизме сливался
@@ -687,7 +699,7 @@ function demoHistory(explicit: Entry[]): Entry[] {
   const november = new Map<string, number>();
   for (const entry of explicit)
     if (expenseIds.has(entry.targetId)) november.set(entry.targetId, 0);
-  for (const [id, , , amount] of expenseItems)
+  for (const [id, , amount] of expenseItems)
     if (amount > 0) november.set(id, amount * 100);
   const novemberDays = Array.from({ length: 21 }, (_, index) => index + 1).filter(
     (day) => day !== 6 && day !== 16,
@@ -736,9 +748,9 @@ function demoHistory(explicit: Entry[]): Entry[] {
 }
 export function createInitialState(): FinanceState {
   const items: FinanceItem[] = [
-    ...incomeItems.map(([id, name, icon, budget]) => ({
+    ...incomeItems.map(([id, icon, budget]) => ({
       id,
-      name,
+      name: textOf(`demo.item.${id}`),
       icon,
       budget: budget * 100,
       kind: "income" as const,
@@ -747,9 +759,9 @@ export function createInitialState(): FinanceState {
       goal: false,
       color: demoColors[id] || defaultColor("income", 0),
     })),
-    ...accountItems.map(([id, name, icon, balance]) => ({
+    ...accountItems.map(([id, icon, balance]) => ({
       id,
-      name,
+      name: textOf(`demo.item.${id}`),
       icon,
       budget: 0,
       kind: "account" as const,
@@ -758,9 +770,9 @@ export function createInitialState(): FinanceState {
       goal: false,
       color: defaultColor("account", 0),
     })),
-    ...expenseItems.map(([id, name, icon, , budget], index) => ({
+    ...expenseItems.map(([id, icon, , budget], index) => ({
       id,
-      name,
+      name: textOf(`demo.item.${id}`),
       icon,
       budget: budget * 100,
       kind: "expense" as const,
@@ -900,7 +912,8 @@ export function defaultPreferences(): Preferences {
     center: "assistant",
     aiProvider: "openai",
     currency: "RUB",
-    language: "ru",
+    // Новое демо — на языке браузера или последнем выбранном
+    language: language(),
     period: "month",
     startDate: "2025-01-01",
     repeatTime: "09:00",
@@ -923,6 +936,7 @@ export function defaultPreferences(): Preferences {
 
 // Демо: переписка за вчера и сегодня. Записи помощника — настоящие
 // операции из демоданных, «Изменить» открывает их.
+const item = (id: string) => textOf(`demo.item.${id}`);
 function demoChat(entries: Entry[]): ChatMessage[] {
   const yesterday = "2026-11-24";
   const cafe = entries
@@ -941,19 +955,19 @@ function demoChat(entries: Entry[]): ChatMessage[] {
       date: yesterday,
       time: "19:40",
       voice: "0:04",
-      text: "Заправка 2940 со Сбера",
+      text: t("demo.chat.fuel"),
     },
     {
       id: "h2",
       who: "bot",
       date: yesterday,
       time: "19:40",
-      title: "Записал расход",
+      title: t("assistant.recorded.expense"),
       facts: [
-        ["Сумма", "−" + money(294000), "minus"],
-        ["Расход", "Топливо"],
-        ["Со счета", "Сбер кредитка"],
-        ["Дата", "24 ноября"],
+        [t("fact.amount"), "−" + money(294000), "minus"],
+        [t("fact.expense"), item("fuel")],
+        [t("fact.fromAccount"), item("sber")],
+        [t("fact.date"), new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" }).format(new Date(2026, 10, 24))],
       ],
       entryId: "e5",
     },
@@ -962,20 +976,20 @@ function demoChat(entries: Entry[]): ChatMessage[] {
       who: "me",
       date: yesterday,
       time: "21:12",
-      text: "Сколько ушло на кафе в ноябре?",
+      text: t("demo.chat.cafeQuestion"),
     },
     {
       id: "h4",
       who: "bot",
       date: yesterday,
       time: "21:12",
-      title: "Кафе и рестораны, ноябрь",
+      title: t("demo.chat.cafeTitle", { name: item("cafe") }),
       facts: [
-        ["Потрачено", money(cafe)],
-        ["План", money(plan)],
+        [t("fact.spent"), money(cafe)],
+        [t("fact.plan"), money(plan)],
         cafe > plan
-          ? ["Больше плана", money(cafe - plan), "minus"]
-          : ["Осталось", money(plan - cafe), "plus"],
+          ? [t("fact.overPlan"), money(cafe - plan), "minus"]
+          : [t("fact.left"), money(plan - cafe), "plus"],
       ],
     },
     {
@@ -984,23 +998,34 @@ function demoChat(entries: Entry[]): ChatMessage[] {
       date: today,
       time: "09:15",
       voice: "0:03",
-      text: "Премия 25 000 на Сбер",
+      text: t("demo.chat.bonus"),
     },
     {
       id: "h6",
       who: "bot",
       date: today,
       time: "09:15",
-      title: "Записал доход",
+      title: t("assistant.recorded.income"),
       facts: [
-        ["Сумма", "+" + money(2500000), "plus"],
-        ["Доход", "Премия"],
-        ["На счет", "Сбер кредитка"],
-        ["Дата", dateLabel(today)],
+        [t("fact.amount"), "+" + money(2500000), "plus"],
+        [t("fact.income"), item("bonus")],
+        [t("fact.toAccount"), item("sber")],
+        [t("fact.date"), dateLabel(today)],
       ],
       entryId: "income2",
     },
   ];
+}
+// Демо на другом языке: названия статей и переписка-пример переводятся,
+// если пользователь их не менял. Язык интерфейса уже переключен
+export function relabelDemo(state: FinanceState, from: Language): FinanceState {
+  const items = state.items.map((entry) => {
+    const key = `demo.item.${entry.id}`;
+    return hasText(key) && entry.name === textIn(from, key) ? { ...entry, name: textOf(key) } : entry;
+  });
+  const fresh = new Map(demoChat(state.entries).map((message) => [message.id, message]));
+  const chat = state.chat.map((message) => fresh.get(message.id) ?? message);
+  return { ...state, items, chat };
 }
 const storageKey = "evercoin-screenshot-mockup-v6";
 export function loadState(): FinanceState {

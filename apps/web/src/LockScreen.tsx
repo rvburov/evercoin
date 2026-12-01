@@ -5,10 +5,9 @@ import { Delete, ScanFace } from "lucide-react";
 import { checkPin, pauseLeft, unlockBiometric } from "./lock";
 import { AppIcon } from "./ui";
 import "./lock.css";
+import { t } from "./i18n";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "bio", "0", "back"];
-const triesWord = (count: number) =>
-  count === 1 ? "попытка" : count >= 2 && count <= 4 ? "попытки" : "попыток";
 
 export default function LockScreen({
   scope,
@@ -71,7 +70,7 @@ export default function LockScreen({
     if (result.pause) {
       setPause(result.pause);
       setMessage("");
-    } else setMessage(`Неверный код. Еще ${result.left} ${triesWord(result.left)} до паузы`);
+    } else setMessage(t("lock.wrong", { count: result.left }));
   }
 
   // Цифры с клавиатуры компьютера
@@ -90,23 +89,23 @@ export default function LockScreen({
 
   const seconds = Math.ceil(pause / 1000);
   return (
-    <section className="settings-screen st st-pin lock-screen" aria-label="Код-пароль">
+    <section className="settings-screen st st-pin lock-screen" aria-label={t("settings.passcode.title")}>
       <div className="st-pin-body">
         <AppIcon size={56} />
-        <strong>{name ? `${name}, введите код` : "Введите код-пароль"}</strong>
-        <small>Evercoin закрыт на этом устройстве</small>
+        <strong>{name ? t("lock.enterNamed", { name }) : t("lock.enter")}</strong>
+        <small>{t("lock.closed")}</small>
         <div
           key={wrong}
           className={`st-dots ${wrong ? "is-wrong" : ""}`}
           role="status"
-          aria-label={`Введено ${code.length} из 4`}
+          aria-label={t("lock.entered", { count: code.length })}
         >
           {[0, 1, 2, 3].map((index) => (
             <i key={index} className={index < code.length ? "is-on" : ""} />
           ))}
         </div>
         <p className="lock-message" role="alert">
-          {pause > 0 ? `Слишком много попыток. Подождите ${seconds} с` : message}
+          {pause > 0 ? t("lock.pause", { seconds }) : message}
         </p>
       </div>
       <div className="op-keys st-keys">
@@ -116,7 +115,7 @@ export default function LockScreen({
               <button
                 type="button"
                 key={key}
-                aria-label="Открыть по Face ID или отпечатку"
+                aria-label={t("lock.faceId")}
                 onClick={() => void face()}
               >
                 <ScanFace aria-hidden="true" />
@@ -129,7 +128,7 @@ export default function LockScreen({
               type="button"
               key={key}
               disabled={pause > 0}
-              aria-label={key === "back" ? "Стереть" : key}
+              aria-label={key === "back" ? t("common.erase") : key}
               onClick={() => void press(key)}
             >
               {key === "back" ? <Delete aria-hidden="true" /> : key}
@@ -138,7 +137,7 @@ export default function LockScreen({
         )}
       </div>
       <button type="button" className="lock-forgot" onClick={onForgot}>
-        Забыли код? {forgotLabel}
+        {t("lock.forgot")} {forgotLabel}
       </button>
     </section>
   );

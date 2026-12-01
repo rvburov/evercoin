@@ -60,6 +60,9 @@ import {
 } from "lucide-react";
 import {
   CURRENCIES,
+  currencyName,
+  monthName,
+  money,
   today,
   type AlertKey,
   type Entry,
@@ -67,9 +70,9 @@ import {
   type Preferences,
 } from "./data";
 import { AppIcon, BottomSheet, Icon, ScreenHeader } from "./ui";
-import { DateSheet, dayMonth, plural, rub } from "./OperationSheets";
+import { DateSheet, dayMonth, rub } from "./OperationSheets";
 import { nextDates, repeatSummary } from "./RepeatSheet";
-import { capital, monthRange, shiftDays, shiftMonth } from "./period";
+import { capital, monthRange, shiftDays, shiftMonth, spanFor, spanTitle } from "./period";
 import {
   biometricAvailable,
   clearPin,
@@ -92,6 +95,7 @@ import {
   type PushState,
 } from "./pwa";
 import "./settings.css";
+import { language, locale, t, textOf } from "./i18n";
 
 export type Page =
   | "main"
@@ -129,20 +133,6 @@ type Sheet =
   | "template";
 
 // В каком месяце: «Доходы в декабре».
-const MONTHS_IN = [
-  "январе",
-  "феврале",
-  "марте",
-  "апреле",
-  "мае",
-  "июне",
-  "июле",
-  "августе",
-  "сентябре",
-  "октябре",
-  "ноябре",
-  "декабре",
-];
 
 // Дата в этом году — «10 декабря», в другом — цифрами, как на кнопке «Дата».
 function nextText(date: string) {
@@ -153,13 +143,14 @@ function nextText(date: string) {
 
 const LANGUAGES = [
   { id: "ru", name: "Русский", hint: "Russian" },
-  { id: "en", name: "English", hint: "Английский" },
+  { id: "en", name: "English", hint: "English" },
 ];
-const PERIODS = [
-  { id: "week", name: "Неделя", hint: "23 – 29 ноября" },
-  { id: "month", name: "Месяц", hint: "Ноябрь 2026" },
-  { id: "year", name: "Год", hint: "2026 год" },
-];
+const periods = () =>
+  (["week", "month", "year"] as const).map((id) => ({
+    id,
+    name: t(`period.step.${id}`),
+    hint: spanTitle(spanFor(id)),
+  }));
 const pad = (value: number) => String(value).padStart(2, "0");
 
 // Демо: участники и приглашения. Аккаунт создается только по коду
@@ -180,38 +171,39 @@ export interface Person {
   // Имя в родительном падеже: «помощник Дмитрия».
   gen?: string;
 }
-const ME: Person = {
+// Демо-участники на языке интерфейса
+const demoMe = (): Person => ({
   id: "me",
-  name: "Роман Буров",
+  name: t("people.roman"),
   login: "roman",
   tone: "accent",
   admin: true,
-  since: "1 ноября",
-};
-const MEMBERS: Person[] = [
-  ME,
+  since: dayMonth("2026-11-01"),
+});
+const demoMembers = (): Person[] => [
+  demoMe(),
   {
     id: "maria",
-    name: "Мария Соколова",
+    name: t("people.maria"),
     login: "maria",
     tone: "s7",
-    gen: "Марии",
-    since: "12 ноября",
+    gen: t("people.mariaGen"),
+    since: dayMonth("2026-11-12"),
   },
   {
     id: "dmitry",
-    name: "Дмитрий Орлов",
+    name: t("people.dmitry"),
     login: "dmitry",
     tone: "brown",
-    gen: "Дмитрия",
-    since: "20 ноября",
+    gen: t("people.dmitryGen"),
+    since: dayMonth("2026-11-20"),
   },
   {
     id: "olga",
-    name: "Ольга Ковалева",
+    name: t("people.olga"),
     login: "olga",
     tone: "s2",
-    invited: "до 5 декабря",
+    invited: t("people.until", { date: dayMonth("2026-12-05") }),
   },
 ];
 
@@ -235,7 +227,7 @@ function inviteePerson(invite: ApiInvite): Person {
     name: invite.name,
     login: invite.login,
     tone: "s1",
-    invited: `до ${untilText(invite.expiresAt)}`,
+    invited: t("people.until", { date: untilText(invite.expiresAt) }),
   };
 }
 const apiId = (person: Person) => Number(person.id.replace(/^\D+/, ""));
@@ -386,7 +378,7 @@ function DevicePush({
     try {
       await action();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Не получилось, повторите");
+      notify(error instanceof Error ? error.message : t("common.tryAgain"));
     } finally {
       setBusy(false);
     }
@@ -396,24 +388,24 @@ function DevicePush({
     state === "on" || state === "off" ? (
       <Row
         icon={<Smartphone />}
-        label="Это устройство"
-        sub={state === "on" ? "Уведомления приходят сюда" : "Включите, чтобы получать уведомления здесь"}
+        label={t("push.thisDevice")}
+        sub={state === "on" ? t("push.comesHere") : t("push.turnOnHere")}
         toggle={state === "on"}
         onClick={() =>
           void act(async () => {
             if (state === "on") {
               await disablePush();
               setState("off");
-              return notify("На этом устройстве уведомления выключены");
+              return notify(t("push.offHere"));
             }
             const next = await enablePush(userId);
             setState(next);
             notify(
               next === "on"
-                ? "Уведомления включены на этом устройстве"
+                ? t("push.onHere")
                 : next === "denied"
-                  ? "Браузер запретил уведомления — разрешите их в настройках сайта"
-                  : "Уведомления не включены",
+                  ? t("push.browserDenied")
+                  : t("push.notEnabled"),
             );
           })
         }
@@ -421,48 +413,48 @@ function DevicePush({
     ) : state === "install" ? (
       <Row
         icon={<Smartphone />}
-        label="Это устройство"
-        sub="На iPhone уведомления приходят только в приложение на экране «Домой»"
-        action="Установить"
+        label={t("push.thisDevice")}
+        sub={t("push.iphoneOnly")}
+        action={t("settings.install")}
         onClick={onInstall}
       />
     ) : (
       <Row
         icon={<Smartphone />}
-        label="Это устройство"
+        label={t("push.thisDevice")}
         sub={
           state === "denied"
-            ? "Уведомления запрещены в настройках браузера для этого сайта"
-            : "Этот браузер не умеет присылать уведомления"
+            ? t("push.deniedInBrowser")
+            : t("push.unsupported")
         }
-        value={state === "denied" ? "Запрещено" : "Нет"}
+        value={state === "denied" ? t("push.denied") : t("common.no")}
         onClick={() =>
           notify(
             state === "denied"
-              ? "Откройте настройки сайта в браузере и разрешите уведомления"
-              : "Откройте сайт в Chrome, Safari, Edge или Firefox",
+              ? t("push.allowHint")
+              : t("push.otherBrowser"),
           )
         }
       />
     );
   return (
     <>
-      <Caption>Где приходят</Caption>
+      <Caption>{t("push.where")}</Caption>
       <div className="st-group">
         {device}
         {state === "on" && (
           <Row
             icon={<Send />}
-            label="Проверить"
-            sub="Пробное уведомление на все ваши устройства"
-            action={busy ? "Отправляем…" : "Отправить"}
+            label={t("push.test")}
+            sub={t("push.testHint")}
+            action={busy ? t("push.sending") : t("nav.send")}
             onClick={() =>
               void act(async () => {
                 const { sent, failed } = await testPush();
                 notify(
                   sent > 0
-                    ? `Отправлено на ${sent} ${plural(sent, ["устройство", "устройства", "устройств"])}`
-                    : `Не дошло до ${failed} ${plural(failed, ["устройства", "устройств", "устройств"])}, повторите позже`,
+                    ? t("push.sent", { count: sent })
+                    : t("push.failed", { count: failed }),
                 );
               })
             }
@@ -596,18 +588,17 @@ export function AuthShell({ children }: { children: ReactNode }) {
           <BrandIcon inverse />
           <span>
             <strong>Evercoin</strong>
-            <small>учет личных финансов</small>
+            <small>{t("about.tagline")}</small>
           </span>
         </div>
         <p>
-          Доходы, счета и расходы на одном экране. Операции можно записывать
-          голосом.
+          {t("about.text")}
         </p>
       </header>
       <main className="au-card">{children}</main>
       <footer className="au-foot">
-        <span>© 2026 Evercoin · личный сервис</span>
-        <span>Соединение только по HTTPS</span>
+        <span>{t("about.copyright")}</span>
+        <span>{t("about.https")}</span>
       </footer>
     </section>
   );
@@ -619,11 +610,11 @@ export function AuthAccount({ person, onNotYou }: { person: Person; onNotYou: ()
     <div className="au-acct">
       <Avatar person={person} />
       <span className="au-acct-text">
-        <small>Входите как</small>
+        <small>{t("auth.signedInAs")}</small>
         <b>{person.login}</b>
       </span>
       <button type="button" className="au-link" onClick={onNotYou}>
-        Не вы?
+        {t("auth.notYou")}
       </button>
     </div>
   );
@@ -682,7 +673,7 @@ export function Field({
 
 // Новый пароль дважды: требования под первым полем, совпадение — под вторым.
 export function PasswordFields({
-  label = "Пароль",
+  label = t("auth.password"),
   value,
   repeat,
   onChange,
@@ -703,16 +694,16 @@ export function PasswordFields({
         autoComplete="new-password"
         value={value}
         onChange={onChange}
-        hint={`Не короче ${PASSWORD_MIN} знаков, буквы и цифры. Пароль из утечек не подойдет.`}
-        error={weak ? "Нужны и буквы, и цифры" : undefined}
+        hint={t("password.hint", { min: PASSWORD_MIN })}
+        error={weak ? t("password.weak") : undefined}
       />
       <Field
-        label="Повторите пароль"
+        label={t("password.repeat")}
         type="password"
         autoComplete="new-password"
         value={repeat}
         onChange={onRepeat}
-        error={repeat && repeat !== value ? "Пароли не совпадают" : undefined}
+        error={repeat && repeat !== value ? t("password.mismatch") : undefined}
       />
     </>
   );
@@ -723,7 +714,7 @@ export function PasswordFields({
 export function OtpInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <label className="au-otp">
-      <span className="sr-only">Код из приложения-аутентификатора</span>
+      <span className="sr-only">{t("auth.totpLabel")}</span>
       <input
         inputMode="numeric"
         autoComplete="one-time-code"
@@ -770,7 +761,7 @@ function QrSample() {
       if (on) cells.push(<rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />);
     }
   return (
-    <svg className="au-qr" viewBox={`-2 -2 ${size + 4} ${size + 4}`} role="img" aria-label="QR-код для приложения-аутентификатора">
+    <svg className="au-qr" viewBox={`-2 -2 ${size + 4} ${size + 4}`} role="img" aria-label={t("auth.qrAlt")}>
       {cells}
     </svg>
   );
@@ -781,7 +772,7 @@ export async function copyText(text: string, notify: (message: string) => void, 
     await navigator.clipboard.writeText(text);
     notify(done);
   } catch {
-    notify("Не удалось скопировать — выделите и скопируйте вручную");
+    notify(t("settings.copyFailed"));
   }
 }
 
@@ -805,40 +796,40 @@ function CodeSheet({
 }) {
   const invite = issued.kind === "invite";
   const message = invite
-    ? `Приглашение в Evercoin\nhttps://evercoin.duckdns.org → «Регистрация»\nЛогин: ${issued.person.login}\nКод: ${issued.code}\nКод действует 7 дней.`
-    : `Сброс пароля в Evercoin\nhttps://evercoin.duckdns.org → «Забыли пароль?»\nЛогин: ${issued.person.login}\nКод: ${issued.code}\nКод действует 24 часа.`;
+    ? t("access.inviteMessage", { login: issued.person.login, code: issued.code })
+    : t("access.resetMessage", { login: issued.person.login, code: issued.code });
   return (
     <BottomSheet
-      title={invite ? "Код приглашения" : "Код сброса пароля"}
+      title={invite ? t("auth.inviteCode") : t("access.resetCode")}
       className="st-sheet"
       onClose={onClose}
     >
       <div className="st-code">
         <small>
-          {issued.person.name} · логин <b>{issued.person.login}</b>
+          {issued.person.name} · {t("access.loginWord")} <b>{issued.person.login}</b>
         </small>
         <strong>{issued.code}</strong>
         <span>
-          {invite ? `Действует 7 дней, до ${issued.until || "7 декабря"}` : "Действует 24 часа"}
+          {invite ? t("access.valid7Until", { date: issued.until || dayMonth("2026-12-07") }) : t("access.valid24")}
         </span>
       </div>
       <button
         type="button"
         className="st-copy"
-        onClick={() => void copyText(message, notify, "Логин и код скопированы")}
+        onClick={() => void copyText(message, notify, t("access.copied"))}
       >
         <Copy aria-hidden="true" />
-        Скопировать логин и код
+        {t("access.copy")}
       </button>
       <p className="st-sheet-note">
         {invite
-          ? "Передайте код и логин человеку. Он откроет «Регистрация» на странице входа и сам задаст пароль."
-          : "Передайте код человеку. Он откроет «Забыли пароль?» и задаст новый пароль. Все его сеансы завершатся."}{" "}
-        Код показывается один раз и срабатывает один раз.
+          ? t("access.passInvite")
+          : t("access.passReset")}{" "}
+        {t("access.once")}
       </p>
       <div className="op-sheet-actions is-single">
         <button type="button" className="op-add" onClick={onClose}>
-          Готово
+          {t("common.done")}
         </button>
       </div>
     </BottomSheet>
@@ -861,8 +852,8 @@ interface Provider {
   mark: string;
   models: [string, string][];
 }
-const CHEAP = "Быстрая и дешевая — для записи хватает";
-const SMART = "Умнее, дороже";
+const CHEAP = t("ai.cheap");
+const SMART = t("ai.smart");
 const PROVIDERS: Provider[] = [
   {
     id: "openai",
@@ -891,7 +882,7 @@ const PROVIDERS: Provider[] = [
     mark: "D",
     models: [
       ["deepseek-chat", CHEAP],
-      ["deepseek-reasoner", "Думает дольше, дороже"],
+      ["deepseek-reasoner", t("ai.reasoner")],
     ],
   },
   {
@@ -906,8 +897,8 @@ const PROVIDERS: Provider[] = [
   },
   {
     id: "other",
-    name: "Другой сервис",
-    company: "Любой с API как у OpenAI",
+    name: t("ai.other"),
+    company: t("ai.otherCompany"),
     mark: "",
     models: [],
   },
@@ -986,7 +977,7 @@ export interface Team {
   keySource: "admin" | "own";
 }
 export const initialTeam = (): Team => ({
-  members: MEMBERS,
+  members: demoMembers(),
   spend: SPEND,
   keys: MY_KEYS,
   keySource: "admin",
@@ -999,19 +990,19 @@ const USD_RUB = 91;
 export const centsOf = (micro: number) => Math.round(micro / 10_000);
 export function usd(cents: number, short = false) {
   const digits = short && cents % 100 === 0 ? 0 : 2;
-  const value = (cents / 100).toLocaleString("ru-RU", {
+  const value = (cents / 100).toLocaleString(locale(), {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
-  return `${value} $`;
+  return language() === "en" ? `$${value}` : `${value} $`;
 }
 function tokensText(count: number) {
   return count >= 1000
-    ? `${Math.round(count / 1000)} тыс. токенов`
-    : `${count} ${plural(count, ["токен", "токена", "токенов"])}`;
+    ? t("ai.thousandTokens", { count: Math.round(count / 1000) })
+    : t("ai.tokensCount", { count });
 }
 const callsText = (count: number) =>
-  `${count} ${plural(count, ["запрос", "запроса", "запросов"])}`;
+  t("ai.requestsCount", { count });
 
 // Строка выбора: значок, название и пояснение, радио справа.
 function Option({
@@ -1060,16 +1051,16 @@ function SpendRow({
   const share = spend.limit ? Math.min(1, spend.cost / spend.limit) : 0;
   const status = !spend.open
     ? person.invited
-      ? "Приглашена, ключи закрыты"
-      : "Ключи закрыты"
-    : `${tokensText(spend.tokens)} · ${spend.limit ? `лимит ${usd(spend.limit, true)}` : "без лимита"}`;
+      ? t("ai.invitedClosed")
+      : t("ai.keysClosed")
+    : `${tokensText(spend.tokens)} · ${spend.limit ? t("ai.limitValue", { sum: usd(spend.limit, true) }) : t("ai.noLimitLower")}`;
   const body = (
     <>
       <Avatar person={person} />
       <span className="st-spend-body">
         <strong>
           {person.name}
-          {!onOpen && <span className="st-chip">вы</span>}
+          {!onOpen && <span className="st-chip">{t("ai.you")}</span>}
         </strong>
         <b className={spend.open ? "" : "is-none"}>
           {spend.open ? usd(spend.cost) : "—"}
@@ -1086,7 +1077,7 @@ function SpendRow({
         {full && (
           <small className="is-full">
             <CircleAlert aria-hidden="true" />
-            Лимит исчерпан
+            {t("ai.limitReached")}
           </small>
         )}
       </span>
@@ -1113,24 +1104,30 @@ interface Months {
   prev: string;
   next: string;
 }
-const DEMO_MONTHS: Months = { now: "Ноябрь", prev: "Октябрь", next: "1 декабря" };
+const demoMonths = (): Months => ({
+  now: capital(monthName("2026-11")),
+  prev: capital(monthName("2026-10")),
+  next: dayMonth("2026-12-01"),
+});
+// Месяц внутри фразы: по-русски со строчной, по-английски с заглавной
+const inPhrase = (month: string) => (language() === "en" ? month : month.toLowerCase());
 function currentMonths(date = new Date()): Months {
-  const name = (value: Date) => capital(new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(value));
+  const name = (value: Date) => capital(new Intl.DateTimeFormat(locale(), { month: "long" }).format(value));
   const next = new Date(date.getFullYear(), date.getMonth() + 1, 1);
   return {
     now: name(date),
     prev: name(new Date(date.getFullYear(), date.getMonth() - 1, 1)),
-    next: new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(next),
+    next: new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" }).format(next),
   };
 }
 // «за декабрь»
-const monthLower = () => new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(new Date());
+const monthLower = () => inPhrase(new Intl.DateTimeFormat(locale(), { month: "long" }).format(new Date()));
 
 // ---------- Помощник с учетом на сервере: ключи ИИ, расход и лимиты ----------
 
 const SERVER_PROVIDERS: { id: AiProvider; name: string; company: string; where: string }[] = [
-  { id: "deepseek", name: "DeepSeek", company: "DeepSeek", where: "platform.deepseek.com → API keys. Счет пополняется заранее." },
-  { id: "openai", name: "ChatGPT", company: "OpenAI", where: "platform.openai.com → API keys. ChatGPT еще и распознает голос." },
+  { id: "deepseek", name: "DeepSeek", company: "DeepSeek", where: t("ai.whereDeepseek") },
+  { id: "openai", name: "ChatGPT", company: "OpenAI", where: t("ai.whereOpenai") },
 ];
 
 // Расход человека для строки и окна: сервер считает в микродолларах, экран — в центах
@@ -1178,7 +1175,7 @@ function AccountAi({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!status) return <p className="st-hint">Загружаю…</p>;
+  if (!status) return <p className="st-hint">{t("ai.loading")}</p>;
   const key = status.keys.find((entry) => entry.provider === picked);
   const person = team?.find((entry) => entry.userId === who);
   const total = (team ?? []).reduce(
@@ -1194,14 +1191,14 @@ function AccountAi({
 
   return (
     <>
-      <Caption>{isAdmin ? "ИИ для помощника" : "Ваши ключи ИИ"}</Caption>
-      <div className={`st-group ${off}`} role="radiogroup" aria-label="ИИ для помощника">
+      <Caption>{isAdmin ? t("ai.forAssistant") : t("ai.yourKeys")}</Caption>
+      <div className={`st-group ${off}`} role="radiogroup" aria-label={t("ai.forAssistant")}>
         {status.keys.map((entry) => (
           <Option
             key={entry.provider}
             mark={<ProviderMark id={entry.provider} />}
             label={entry.name}
-            sub={`${entry.model} · ключ …${entry.tail}`}
+            sub={t("ai.modelKey", { model: entry.model, tail: entry.tail })}
             on={status.source === "own" && status.active?.provider === entry.provider}
             onClick={() => {
               if (status.active?.provider === entry.provider) {
@@ -1211,25 +1208,25 @@ function AccountAi({
             }}
           />
         ))}
-        <Row icon={<Plus />} label={status.keys.length ? "Подключить сервис" : "Подключить ключ"} accent onClick={() => onPage("connect")} />
+        <Row icon={<Plus />} label={status.keys.length ? t("ai.connectService") : t("ai.connectKey")} accent onClick={() => onPage("connect")} />
       </div>
       {!isAdmin && shared && (
         <>
-          <Caption>Ключи администратора</Caption>
+          <Caption>{t("ai.adminKeys")}</Caption>
           <div className="st-group">
             <div className="st-total">
               <small>
                 {shared.open
                   ? shared.available
-                    ? `Открыты · ${months.now.toLowerCase()}`
-                    : "Открыты, но администратор еще не подключил ИИ"
-                  : "Закрыты — помощник работает только на вашем ключе"}
+                    ? t("ai.openMonth", { month: inPhrase(months.now) })
+                    : t("ai.openNoAi")
+                  : t("ai.closedOwnOnly")}
               </small>
               {shared.open && (
                 <>
                   <b>
                     {usd(centsOf(shared.spent.costMicro))}{" "}
-                    <span>{shared.limitMicro ? `из ${usd(centsOf(shared.limitMicro), true)}` : "без лимита"}</span>
+                    <span>{shared.limitMicro ? t("stats.ofPlan", { plan: usd(centsOf(shared.limitMicro), true) }) : t("ai.noLimitLower")}</span>
                   </b>
                   {shared.limitMicro > 0 && (
                     <span className="st-meter" aria-hidden="true">
@@ -1244,17 +1241,16 @@ function AccountAi({
             </div>
           </div>
           <p className="st-hint">
-            Свой ключ важнее: пока он подключен, помощник работает на нем. Лимит на ключах
-            администратора задает администратор, после него помощник ждет {months.next}.
+            {t("ai.ownKeyFirst", { date: months.next })}
           </p>
         </>
       )}
       {isAdmin && (
         <>
-          <Caption>Расход на ваших ключах</Caption>
+          <Caption>{t("ai.spendOnYourKeys")}</Caption>
           <div className="st-group">
             <div className="st-total">
-              <small>{months.now}, все участники</small>
+              <small>{t("ai.allMembers", { month: months.now })}</small>
               <b>{usd(centsOf(total.cost))}</b>
               <span>
                 {tokensText(total.tokens)} · {callsText(total.requests)}
@@ -1277,21 +1273,20 @@ function AccountAi({
             ))}
           </div>
           <p className="st-hint">
-            Сумма — по ценам сервиса за токены, точный счет — в кабинете сервиса. Новым
-            участникам ключи закрыты, пока вы их не откроете.
+            {t("ai.priceNote")}
           </p>
         </>
       )}
       {status.keys.length > 0 && !status.voice && (
-        <p className="st-hint">Голос сейчас распознает браузер. Точнее распознает ChatGPT — подключите и его ключ.</p>
+        <p className="st-hint">{t("ai.voiceBrowser")}</p>
       )}
       {sheet === "key" && key && (
         <BottomSheet title={key.name} className="st-sheet" onClose={() => setSheet("")}>
           <div className="st-group">
-            <Row icon={<KeyRound />} label={`Ключ …${key.tail}`} sub={`Модель ${key.model}`} />
+            <Row icon={<KeyRound />} label={t("ai.keyTail", { tail: key.tail })} sub={t("ai.modelName", { model: key.model })} />
             <Row
               icon={<RefreshCw />}
-              label="Сменить ключ или модель"
+              label={t("ai.changeKey")}
               chevron
               onClick={() => {
                 setSheet("");
@@ -1299,7 +1294,7 @@ function AccountAi({
               }}
             />
             <Row
-              label={`Отключить ${key.name}`}
+              label={t("ai.disconnect", { name: key.name })}
               danger
               center
               onClick={() => {
@@ -1309,9 +1304,9 @@ function AccountAi({
                   .then(() => {
                     setSheet("");
                     account.refreshAi();
-                    notify(`${key.name} отключен, ключ удален`);
+                    notify(t("ai.disconnected", { name: key.name }));
                   })
-                  .catch((error: unknown) => notify(error instanceof Error ? error.message : "Не получилось"))
+                  .catch((error: unknown) => notify(error instanceof Error ? error.message : t("common.failed")))
                   .finally(() => setBusy(false));
               }}
             />
@@ -1329,9 +1324,9 @@ function AccountAi({
               .then(() => {
                 setSheet("");
                 loadTeam();
-                notify(next.open ? "Сохранено" : `Ключи закрыты: ${person.name}`);
+                notify(next.open ? t("common.saved") : t("ai.closedFor", { name: person.name }));
               })
-              .catch((error: unknown) => notify(error instanceof Error ? error.message : "Не получилось"));
+              .catch((error: unknown) => notify(error instanceof Error ? error.message : t("common.failed")));
           }}
         />
       )}
@@ -1374,7 +1369,7 @@ function AccountConnect({
     try {
       await action();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Не получилось, повторите");
+      notify(error instanceof Error ? error.message : t("common.tryAgain"));
     } finally {
       setBusy(false);
     }
@@ -1386,8 +1381,8 @@ function AccountConnect({
 
   return (
     <>
-      <Caption>Сервис</Caption>
-      <div className="st-group" role="radiogroup" aria-label="Сервис">
+      <Caption>{t("ai.service")}</Caption>
+      <div className="st-group" role="radiogroup" aria-label={t("ai.service")}>
         {SERVER_PROVIDERS.map((entry) => (
           <Option
             key={entry.id}
@@ -1402,13 +1397,13 @@ function AccountConnect({
           />
         ))}
       </div>
-      <Caption>Ключ API</Caption>
+      <Caption>{t("ai.apiKey")}</Caption>
       <div className="st-field st-key-field">
         <input
           type="password"
           autoComplete="off"
-          aria-label="Ключ API"
-          placeholder="Вставьте ключ"
+          aria-label={t("ai.apiKey")}
+          placeholder={t("ai.pasteKey")}
           value={key}
           onChange={(event) => {
             setKey(event.target.value);
@@ -1425,18 +1420,18 @@ function AccountConnect({
                 setKey(text.trim());
                 reset();
               })
-              .catch(() => notify("Браузер не дал прочитать буфер — вставьте ключ долгим нажатием"));
+              .catch(() => notify(t("ai.clipboardDenied")));
           }}
         >
           <ClipboardPaste aria-hidden="true" />
-          Вставить
+          {t("ai.paste")}
         </button>
       </div>
-      <p className="st-field-hint">Где взять: {info.where}</p>
+      <p className="st-field-hint">{t("ai.where", { where: info.where })}</p>
       {models && (
         <>
-          <Caption>Модель</Caption>
-          <div className="st-group" role="radiogroup" aria-label="Модель">
+          <Caption>{t("ai.model")}</Caption>
+          <div className="st-group" role="radiogroup" aria-label={t("ai.model")}>
             {models.map((id) => (
               <Option key={id} label={id} on={model === id} onClick={() => setModel(id)} />
             ))}
@@ -1451,7 +1446,7 @@ function AccountConnect({
           void run(async () => {
             if (!models) {
               const found = await ai.check(provider, key.trim());
-              if (!found.models.length) return notify("У сервиса нет подходящих моделей для этого ключа");
+              if (!found.models.length) return notify(t("ai.noModels"));
               setModels(found.models);
               setModel(found.suggested ?? found.models[0]!);
               return;
@@ -1460,17 +1455,15 @@ function AccountConnect({
             onProvider(provider);
             setKey("");
             account.refreshAi();
-            notify(`${info.name}: ключ работает, сервис подключен`);
+            notify(t("ai.works", { name: info.name }));
             onDone();
           })
         }
       >
-        {busy ? "Проверяю…" : models ? "Подключить" : "Проверить ключ"}
+        {busy ? t("ai.checking") : models ? t("ai.connect") : t("ai.checkKey")}
       </button>
       <p className="st-hint">
-        Проверим ключ у сервиса и покажем его модели. Ключ хранится на сервере зашифрованным,
-        целиком его больше не покажем — только последние 4 знака. Фразы для разбора уходят
-        в выбранный сервис: DeepSeek — в Китае, OpenAI — в США.
+        {t("ai.checkNote")}
       </p>
     </>
   );
@@ -1481,7 +1474,7 @@ function PersonSheet({
   spend,
   onSave,
   onClose,
-  months = DEMO_MONTHS,
+  months = demoMonths(),
 }: {
   person: Person;
   spend: Spend;
@@ -1492,14 +1485,14 @@ function PersonSheet({
   const [open, setOpen] = useState(spend.open);
   const [limit, setLimit] = useState(spend.limit);
   const full = open && limit > 0 && spend.cost >= limit;
-  const whose = person.gen ? `помощник ${person.gen}` : "помощник";
+  const whose = person.gen ? t("ai.whose", { gen: person.gen }) : t("ai.theAssistant");
   const note = !open
-    ? `Ключи закрыты: ${whose} будет работать только на своем ключе.`
+    ? t("ai.noteClosed", { whose })
     : full
-      ? `Лимит исчерпан: ${whose} стоит до ${months.next}. Поднимите лимит — заработает сразу.`
+      ? t("ai.noteFull", { whose, date: months.next })
       : limit
-        ? `Когда лимит кончится, ${whose} остановится до ${months.next}.`
-        : "Без лимита: расход ничем не ограничен.";
+        ? t("ai.noteLimit", { whose, date: months.next })
+        : t("ai.noLimitHint");
   return (
     <BottomSheet
       title={person.name}
@@ -1509,17 +1502,17 @@ function PersonSheet({
       <div className="st-group">
         <Row
           icon={<KeyRound />}
-          label="Ваши ключи ИИ"
-          sub={open ? "Помощник на ваших ключах" : "Закрыты"}
+          label={t("ai.yourKeys")}
+          sub={open ? t("ai.onYourKeys") : t("ai.closed")}
           toggle={open}
           onClick={() => setOpen(!open)}
         />
       </div>
-      <p className="rp-cap st-field-cap">Лимит в месяц</p>
+      <p className="rp-cap st-field-cap">{t("ai.monthlyLimit")}</p>
       <div
         className={`st-limits ${open ? "" : "is-off"}`}
         role="radiogroup"
-        aria-label="Лимит в месяц"
+        aria-label={t("ai.monthlyLimit")}
       >
         {LIMITS.map((value) => (
           <button
@@ -1531,25 +1524,25 @@ function PersonSheet({
             disabled={!open}
             onClick={() => setLimit(value)}
           >
-            {value ? usd(value, true) : "Без лимита"}
+            {value ? usd(value, true) : t("ai.noLimit")}
           </button>
         ))}
       </div>
       <p className="rp-cap st-field-cap">{months.now}</p>
       <dl className="st-stats">
         <div>
-          <dt>Потрачено</dt>
+          <dt>{t("fact.spent")}</dt>
           <dd className={full ? "is-full" : ""}>
             {usd(spend.cost)}
-            {limit ? ` из ${usd(limit, true)}` : ""}
+            {limit ? " " + t("stats.ofPlan", { plan: usd(limit, true) }) : ""}
           </dd>
         </div>
         <div>
-          <dt>Токены</dt>
+          <dt>{t("ai.tokens")}</dt>
           <dd>{tokensText(spend.tokens)}</dd>
         </div>
         <div>
-          <dt>Запросы</dt>
+          <dt>{t("ai.requests")}</dt>
           <dd>{spend.requests}</dd>
         </div>
         {spend.october && (
@@ -1564,14 +1557,14 @@ function PersonSheet({
       <p className="st-sheet-note">{note}</p>
       <div className="op-sheet-actions">
         <button type="button" className="op-cancel" onClick={onClose}>
-          Отмена
+          {t("common.cancel")}
         </button>
         <button
           type="button"
           className="op-add"
           onClick={() => onSave({ ...spend, open, limit })}
         >
-          Сохранить
+          {t("common.save")}
         </button>
       </div>
     </BottomSheet>
@@ -1590,163 +1583,156 @@ export interface Template {
   account: TemplateItem[];
   expense: TemplateItem[];
 }
-const TEMPLATES: Template[] = [
+// Наборы шаблонов: названия — ключи текстов (templates.item.*), на языке интерфейса
+const TEMPLATE_DATA: Omit<Template, "name" | "hint">[] = [
   {
     id: "base",
-    name: "Базовый",
-    hint: "Самое нужное, чтобы начать",
     income: [
-      ["Зарплата", "money"],
-      ["Другие доходы", "coins"],
+      ["salary", "money"],
+      ["otherIncome", "coins"],
     ],
     account: [
-      ["Карта", "card"],
-      ["Наличные", "wallet"],
+      ["card", "card"],
+      ["cash", "wallet"],
     ],
     expense: [
-      ["Продукты", "cart"],
-      ["Кафе", "cafe"],
-      ["Транспорт", "transit"],
-      ["Дом и ЖКХ", "home"],
-      ["Связь", "phone"],
-      ["Другое", "star"],
+      ["groceries", "cart"],
+      ["cafe", "cafe"],
+      ["transport", "transit"],
+      ["homeBills", "home"],
+      ["phone", "phone"],
+      ["other", "star"],
     ],
   },
   {
     id: "family",
-    name: "Семья",
-    hint: "Дети, дом, машина и общие покупки",
     income: [
-      ["Зарплата", "money"],
-      ["Вторая зарплата", "work"],
-      ["Пособия", "baby"],
+      ["salary", "money"],
+      ["secondSalary", "work"],
+      ["benefits", "baby"],
     ],
     account: [
-      ["Общая карта", "card"],
-      ["Своя карта", "card"],
-      ["Наличные", "wallet"],
-      ["Накопления", "piggy"],
+      ["sharedCard", "card"],
+      ["ownCard", "card"],
+      ["cash", "wallet"],
+      ["savings", "piggy"],
     ],
     expense: [
-      ["Продукты", "cart"],
-      ["Дети", "baby"],
-      ["ЖКХ", "home"],
-      ["Машина", "car"],
-      ["Здоровье", "health"],
-      ["Одежда", "shirt"],
-      ["Кафе", "cafe"],
-      ["Подарки", "gift"],
-      ["Отдых", "plane"],
-      ["Связь", "phone"],
-      ["Кредит", "calculator"],
-      ["Другое", "star"],
+      ["groceries", "cart"],
+      ["kids", "baby"],
+      ["utilities", "home"],
+      ["car", "car"],
+      ["health", "health"],
+      ["clothes", "shirt"],
+      ["cafe", "cafe"],
+      ["gifts", "gift"],
+      ["vacation", "plane"],
+      ["phone", "phone"],
+      ["loan", "calculator"],
+      ["other", "star"],
     ],
   },
   {
     id: "student",
-    name: "Студент",
-    hint: "Стипендия, подработка и учеба",
     income: [
-      ["Стипендия", "study"],
-      ["Подработка", "work"],
-      ["От родителей", "heart"],
+      ["scholarship", "study"],
+      ["sideJob", "work"],
+      ["parents", "heart"],
     ],
     account: [
-      ["Карта", "card"],
-      ["Наличные", "wallet"],
+      ["card", "card"],
+      ["cash", "wallet"],
     ],
     expense: [
-      ["Еда", "food"],
-      ["Транспорт", "transit"],
-      ["Учеба", "book"],
-      ["Связь", "phone"],
-      ["Развлечения", "game"],
-      ["Одежда", "shirt"],
-      ["Подписки", "monitor"],
+      ["food", "food"],
+      ["transport", "transit"],
+      ["study", "book"],
+      ["phone", "phone"],
+      ["entertainment", "game"],
+      ["clothes", "shirt"],
+      ["subscriptions", "monitor"],
     ],
   },
   {
     id: "business",
-    name: "Свое дело",
-    hint: "Заказы, налоги и рабочие траты",
     income: [
-      ["Заказы", "work"],
-      ["Проценты", "percent"],
-      ["Другие доходы", "coins"],
+      ["orders", "work"],
+      ["interest", "percent"],
+      ["otherIncome", "coins"],
     ],
     account: [
-      ["Карта", "card"],
-      ["Счет ИП", "bank"],
-      ["Наличные", "wallet"],
-      ["На налоги", "piggy"],
+      ["card", "card"],
+      ["businessAccount", "bank"],
+      ["cash", "wallet"],
+      ["taxSavings", "piggy"],
     ],
     expense: [
-      ["Налоги", "percent"],
-      ["Сервисы", "monitor"],
-      ["Техника", "speaker"],
-      ["Реклама", "presentation"],
-      ["Коворкинг", "building"],
-      ["Продукты", "cart"],
-      ["Транспорт", "transit"],
-      ["Кафе", "cafe"],
-      ["Здоровье", "health"],
-      ["Другое", "star"],
+      ["taxes", "percent"],
+      ["services", "monitor"],
+      ["electronics", "speaker"],
+      ["ads", "presentation"],
+      ["coworking", "building"],
+      ["groceries", "cart"],
+      ["transport", "transit"],
+      ["cafe", "cafe"],
+      ["health", "health"],
+      ["other", "star"],
     ],
   },
   {
     id: "full",
-    name: "Подробный",
-    hint: "Все виды трат, как в демоданных",
     income: [
-      ["Зарплата", "money"],
-      ["Премия", "money"],
-      ["Подработка", "work"],
-      ["Проценты", "percent"],
+      ["salary", "money"],
+      ["bonus", "money"],
+      ["sideJob", "work"],
+      ["interest", "percent"],
     ],
     account: [
-      ["Основная карта", "card"],
-      ["Кредитка", "card"],
-      ["Наличные", "wallet"],
-      ["Накопления", "piggy"],
-      ["Долги", "person"],
+      ["mainCard", "card"],
+      ["creditCard", "card"],
+      ["cash", "wallet"],
+      ["savings", "piggy"],
+      ["debts", "person"],
     ],
     expense: [
-      ["Продукты", "cart"],
-      ["Кафе и рестораны", "cafe"],
-      ["Связь", "radio"],
-      ["ЖКХ", "home"],
-      ["Топливо", "fuel"],
-      ["Обслуживание", "car"],
-      ["Транспорт", "transit"],
-      ["Развлечения", "film"],
-      ["Путешествия", "globe"],
-      ["Обучение", "study"],
-      ["Программы", "monitor"],
-      ["Дом. хозяйство", "hammer"],
-      ["Техника", "speaker"],
-      ["Одежда", "shirt"],
-      ["Здоровье", "health"],
-      ["Подарки", "gift"],
+      ["groceries", "cart"],
+      ["cafes", "cafe"],
+      ["phone", "radio"],
+      ["utilities", "home"],
+      ["fuel", "fuel"],
+      ["service", "car"],
+      ["transport", "transit"],
+      ["entertainment", "film"],
+      ["travel", "globe"],
+      ["education", "study"],
+      ["software", "monitor"],
+      ["household", "hammer"],
+      ["electronics", "speaker"],
+      ["clothes", "shirt"],
+      ["health", "health"],
+      ["gifts", "gift"],
     ],
   },
 ];
+const templates = (): Template[] =>
+  TEMPLATE_DATA.map((template) => {
+    const names = (list: TemplateItem[]): TemplateItem[] =>
+      list.map(([slug, icon]) => [textOf(`templates.item.${slug}`), icon]);
+    return {
+      ...template,
+      name: textOf(`templates.${template.id}.name`),
+      hint: textOf(`templates.${template.id}.hint`),
+      income: names(template.income),
+      account: names(template.account),
+      expense: names(template.expense),
+    };
+  });
 const KINDS = ["income", "account", "expense"] as const;
 type TemplateKind = (typeof KINDS)[number];
-const KIND_TITLE: Record<TemplateKind, string> = {
-  income: "Доходы",
-  account: "Счета",
-  expense: "Расходы",
-};
-const KIND_FORMS: Record<TemplateKind, [string, string, string]> = {
-  income: ["доход", "дохода", "доходов"],
-  account: ["счет", "счета", "счетов"],
-  expense: ["расход", "расхода", "расходов"],
-};
+const kindTitle = (kind: TemplateKind) =>
+  kind === "income" ? t("home.incomes") : kind === "account" ? t("home.accounts") : t("home.expenses");
 function countsText(template: Template) {
-  return KINDS.map(
-    (kind) =>
-      `${template[kind].length} ${plural(template[kind].length, KIND_FORMS[kind])}`,
-  ).join(" · ");
+  return KINDS.map((kind) => t(`templates.count.${kind}`, { count: template[kind].length })).join(" · ");
 }
 
 // Карточка шаблона: для примера два дохода, два счета и четыре расхода,
@@ -1770,7 +1756,7 @@ function TemplateCard({
       <span className="st-tpl-head">
         <strong>{template.name}</strong>
         {template.id === "base" && (
-          <span className="st-chip is-accent">По умолчанию</span>
+          <span className="st-chip is-accent">{t("templates.default")}</span>
         )}
         <ChevronRight className="st-chev" aria-hidden="true" />
       </span>
@@ -1799,7 +1785,7 @@ function TemplateSheet({
 }) {
   return (
     <BottomSheet
-      title={`Шаблон «${template.name}»`}
+      title={t("templates.sheetTitle", { name: template.name })}
       className="st-sheet st-tpl-sheet"
       onClose={onClose}
     >
@@ -1808,7 +1794,7 @@ function TemplateSheet({
       {KINDS.map((kind) => (
         <section key={kind}>
           <p className="rp-cap st-tpl-cap">
-            {KIND_TITLE[kind]} · {template[kind].length}
+            {kindTitle(kind)} · {template[kind].length}
           </p>
           <div className="st-tpl-items">
             {template[kind].map(([name, icon]) => (
@@ -1824,15 +1810,14 @@ function TemplateSheet({
       ))}
       </div>
       <p className="st-sheet-note">
-        Операции и остатки не пропадут: доходы, счета и расходы
-        с операциями или остатком останутся. Пустые заменятся шаблоном.
+        {t("templates.applyNote")}
       </p>
       <div className="op-sheet-actions">
         <button type="button" className="op-cancel" onClick={onClose}>
-          Отмена
+          {t("common.cancel")}
         </button>
         <button type="button" className="op-add" onClick={onApply}>
-          Применить
+          {t("templates.apply")}
         </button>
       </div>
     </BottomSheet>
@@ -1901,7 +1886,7 @@ export default function Settings({
   useEffect(() => {
     if (serverAdmin && (page === "access" || page === "profile"))
       loadPeople().catch((error: unknown) =>
-        notify(error instanceof Error ? error.message : "Не удалось загрузить участников"),
+        notify(error instanceof Error ? error.message : t("access.loadFailed")),
       );
     // Список обновляется при входе на страницу
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1914,7 +1899,7 @@ export default function Settings({
     try {
       await action();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Не получилось, повторите");
+      notify(error instanceof Error ? error.message : t("common.tryAgain"));
     } finally {
       setBusy(false);
     }
@@ -1975,12 +1960,12 @@ export default function Settings({
   }
   const newPasswordOk = passwordOk(secret) && secret === secret2;
   // Демо участника: свой профиль без раздела администратора.
-  const self = account?.person ?? (member ? MEMBERS[1] : ME);
+  const self = account?.person ?? (member ? demoMembers()[1] : demoMe());
   function centerTo(next: Center) {
     if (next === center) return;
     set({ center: next });
     notify(
-      next === "add" ? "В центре меню — «Добавить»" : "В центре меню — «Помощник»",
+      next === "add" ? t("app.centerAdd") : t("settings.centerAssistant"),
     );
   }
 
@@ -2009,7 +1994,7 @@ export default function Settings({
     else if (item(entry.targetId)?.kind === "expense")
       ahead.expense += count * entry.amount;
   }
-  const inMonth = MONTHS_IN[Number(nextMonth.slice(5)) - 1];
+  const inMonth = textOf("format.monthsIn").split(",")[Number(nextMonth.slice(5)) - 1];
 
   if (page === "login") {
     const submit = (event: FormEvent) => {
@@ -2024,36 +2009,35 @@ export default function Settings({
     };
     return (
       <AuthShell>
-        <p className="au-eyebrow">Закрытый доступ</p>
-        <h1 className="au-title">Вход в Evercoin</h1>
+        <p className="au-eyebrow">{t("auth.closedAccess")}</p>
+        <h1 className="au-title">{t("auth.title")}</h1>
         <p className="au-sub">
-          По логину и паролю. Аккаунт создается только по приглашению
-          администратора.
+          {t("auth.loginHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
-          <Field label="Логин" autoComplete="username" value={login} onChange={setLogin} />
+          <Field label={t("auth.login")} autoComplete="username" value={login} onChange={setLogin} />
           <Field
-            label="Пароль"
+            label={t("auth.password")}
             type="password"
             autoComplete="current-password"
             value={secret}
             onChange={setSecret}
           />
           <button type="button" className="au-link au-forgot" onClick={() => authTo("reset")}>
-            Забыли пароль?
+            {t("auth.forgot")}
           </button>
           <button
             type="submit"
             className="st-primary"
             disabled={!login.trim() || !secret}
           >
-            Войти
+            {t("auth.signIn")}
           </button>
         </form>
         <p className="au-alt">
-          Есть код приглашения?
+          {t("auth.haveInvite")}
           <button type="button" className="au-link" onClick={() => authTo("register")}>
-            Регистрация
+            {t("auth.register")}
           </button>
         </p>
       </AuthShell>
@@ -2067,59 +2051,58 @@ export default function Settings({
       setOtp("");
       setSecret("");
       onSignIn();
-      if (setup) notify("Код из приложения включен");
+      if (setup) notify(t("auth.totpEnabled"));
     };
     return (
       <AuthShell>
-        <AuthAccount person={ME} onNotYou={() => authTo("login")} />
+        <AuthAccount person={demoMe()} onNotYou={() => authTo("login")} />
         <p className="au-eyebrow">
-          {setup ? "Обязательно для администратора" : "Шаг 2 из 2"}
+          {setup ? t("auth.adminRequired") : t("auth.step2")}
         </p>
         <h1 className="au-title">
-          {setup ? "Подключите приложение-аутентификатор" : "Код из приложения"}
+          {setup ? t("auth.connectTotp") : t("auth.totpCode")}
         </h1>
         <p className="au-sub">
           {setup
-            ? "Даже если пароль узнают, без кода с вашего телефона в аккаунт администратора не войти."
-            : "Откройте приложение-аутентификатор — там 6 цифр для Evercoin. Код меняется каждые 30 секунд."}
+            ? t("auth.totpWhy")
+            : t("auth.totpHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
           {setup && (
             <>
               <p className="au-step">
                 <b>1</b>
-                Отсканируйте QR-код в Google Authenticator, Microsoft
-                Authenticator или 1Password
+                {t("auth.scanQr")}
               </p>
               <QrSample />
               <p className="au-key">
-                <small>Не сканируется? Ключ вручную:</small>
+                <small>{t("auth.manualKey")}</small>
                 <code>JBSW Y3DP EHPK 3PXP K4ZQ</code>
                 <button
                   type="button"
                   className="au-link"
                   onClick={() =>
-                    void copyText("JBSWY3DPEHPK3PXPK4ZQ", notify, "Ключ скопирован")
+                    void copyText("JBSWY3DPEHPK3PXPK4ZQ", notify, t("auth.keyCopied"))
                   }
                 >
-                  Копировать
+                  {t("common.copy")}
                 </button>
               </p>
               <p className="au-step">
                 <b>2</b>
-                Введите 6 цифр из приложения
+                {t("auth.enterSix")}
               </p>
             </>
           )}
           <OtpInput value={otp} onChange={setOtp} />
           <button type="submit" className="st-primary" disabled={otp.length < 6}>
-            {setup ? "Включить и войти" : "Подтвердить и войти"}
+            {setup ? t("auth.enableAndSignIn") : t("auth.confirmAndSignIn")}
           </button>
         </form>
         <p className="au-note">
           {setup
-            ? "Потеряете телефон — код сбрасывается только командой на сервере:"
-            : "Нет телефона? Код сбрасывается только командой на сервере:"}
+            ? t("auth.totpLostSetup")
+            : t("auth.totpLost")}
           <code>reset-2fa --login roman</code>
         </p>
       </AuthShell>
@@ -2133,32 +2116,31 @@ export default function Settings({
       event.preventDefault();
       authTo("main");
       onSignIn();
-      notify("Аккаунт создан");
+      notify(t("auth.accountCreated"));
     };
     return (
       <AuthShell>
-        <p className="au-eyebrow">Закрытый доступ</p>
-        <h1 className="au-title">Регистрация по приглашению</h1>
+        <p className="au-eyebrow">{t("auth.closedAccess")}</p>
+        <h1 className="au-title">{t("auth.registerTitle")}</h1>
         <p className="au-sub">
-          Открытой регистрации нет: код приглашения и логин выдает
-          администратор. Пароль вы задаете сами.
+          {t("auth.registerHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
           <Field
-            label="Код приглашения"
+            label={t("auth.inviteCode")}
             autoComplete="off"
             placeholder="EVC-XXXX-XXXX"
             mono
             value={code}
             onChange={(value) => setCode(formatCode("EVC", value))}
-            hint="Действует 7 дней"
+            hint={t("auth.inviteValid")}
           />
           <Field
-            label="Логин"
+            label={t("auth.login")}
             autoComplete="username"
             value={login}
             onChange={setLogin}
-            hint="Тот, что назвал администратор"
+            hint={t("auth.loginFromAdmin")}
           />
           <PasswordFields
             value={secret}
@@ -2171,13 +2153,13 @@ export default function Settings({
             className="st-primary"
             disabled={!codeOk || !loginOk || !newPasswordOk}
           >
-            Создать аккаунт
+            {t("auth.createAccount")}
           </button>
         </form>
         <p className="au-alt">
-          Уже есть аккаунт?
+          {t("auth.haveAccount")}
           <button type="button" className="au-link" onClick={() => authTo("login")}>
-            Войти
+            {t("auth.signIn")}
           </button>
         </p>
       </AuthShell>
@@ -2189,20 +2171,19 @@ export default function Settings({
     const submit = (event: FormEvent) => {
       event.preventDefault();
       authTo("login");
-      notify("Пароль изменен. Войдите с новым паролем");
+      notify(t("auth.passwordChanged"));
     };
     return (
       <AuthShell>
-        <p className="au-eyebrow">Восстановление доступа</p>
-        <h1 className="au-title">Сброс пароля</h1>
+        <p className="au-eyebrow">{t("auth.recovery")}</p>
+        <h1 className="au-title">{t("auth.resetTitle")}</h1>
         <p className="au-sub">
-          <b>Напишите администратору</b> — он выдаст одноразовый код сброса
-          на 24 часа. Введите его вместе с новым паролем.
+          <b>{t("auth.writeAdmin")}</b> {t("auth.resetHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
-          <Field label="Логин" autoComplete="username" value={login} onChange={setLogin} />
+          <Field label={t("auth.login")} autoComplete="username" value={login} onChange={setLogin} />
           <Field
-            label="Код сброса"
+            label={t("auth.resetCode")}
             autoComplete="off"
             placeholder="RST-XXXX-XXXX"
             mono
@@ -2210,7 +2191,7 @@ export default function Settings({
             onChange={(value) => setCode(formatCode("RST", value))}
           />
           <PasswordFields
-            label="Новый пароль"
+            label={t("auth.newPassword")}
             value={secret}
             repeat={secret2}
             onChange={setSecret}
@@ -2221,15 +2202,14 @@ export default function Settings({
             className="st-primary"
             disabled={!login.trim() || !codeOk || !newPasswordOk}
           >
-            Сменить пароль
+            {t("auth.changePassword")}
           </button>
         </form>
         <p className="au-note">
-          Все ваши сеансы завершатся. Пароль администратора меняется только
-          командой на сервере.
+          {t("auth.resetNote")}
         </p>
         <button type="button" className="au-text" onClick={() => authTo("login")}>
-          Вернуться ко входу
+          {t("auth.backToSignIn")}
         </button>
       </AuthShell>
     );
@@ -2238,17 +2218,16 @@ export default function Settings({
   if (page === "closed")
     return (
       <AuthShell>
-        <AuthAccount person={MEMBERS[2]} onNotYou={() => authTo("login")} />
+        <AuthAccount person={demoMembers()[2]} onNotYou={() => authTo("login")} />
         <span className="au-state is-closed" aria-hidden="true">
           <LockKeyhole />
         </span>
-        <h1 className="au-title">Доступ закрыт</h1>
+        <h1 className="au-title">{t("auth.closedTitle")}</h1>
         <p className="au-sub">
-          Администратор закрыл вход этому аккаунту. Операции сохранены. Если
-          это ошибка, напишите ему.
+          {t("auth.closedHint")}
         </p>
         <button type="button" className="st-primary" onClick={() => authTo("login")}>
-          Войти с другим логином
+          {t("auth.otherLogin")}
         </button>
       </AuthShell>
     );
@@ -2257,31 +2236,31 @@ export default function Settings({
   if (page === "profile")
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Профиль" onBack={() => onPage("main")} />
+        <ScreenHeader title={t("profile.title")} onBack={() => onPage("main")} />
         <div className="st-scroll">
           <div className="st-me">
             <Avatar person={self} large />
             <strong>{self.name}</strong>
-            <small>Логин {self.login}</small>
+            <small>{t("auth.login")} {self.login}</small>
             <span className="st-chips">
               {self.admin ? (
                 <>
-                  <span className="st-chip is-accent">Администратор</span>
+                  <span className="st-chip is-accent">{t("access.admin")}</span>
                   <span className="st-chip">
                     <ShieldCheck aria-hidden="true" />
-                    Код из приложения
+                    {t("auth.totpCode")}
                   </span>
                 </>
               ) : (
-                <span className="st-chip">Участник с {self.since}</span>
+                <span className="st-chip">{t("profile.memberSince", { date: self.since })}</span>
               )}
             </span>
           </div>
-          <Caption>Вход</Caption>
+          <Caption>{t("profile.signIn")}</Caption>
           <div className="st-group">
             <Row
               icon={<KeyRound />}
-              label="Сменить пароль"
+              label={t("auth.changePassword")}
               chevron
               onClick={() => {
                 setSecret("");
@@ -2293,26 +2272,26 @@ export default function Settings({
             {self.admin && (account?.totp ?? true) && (
               <Row
                 icon={<ShieldCheck />}
-                label="Код из приложения"
-                sub="Спрашиваем при каждом входе"
-                value="Включен"
+                label={t("auth.totpCode")}
+                sub={t("profile.askEachTime")}
+                value={t("common.onOne")}
                 onClick={() =>
-                  notify("Новый телефон — сбросьте код командой reset-2fa на сервере")
+                  notify(t("profile.newPhone"))
                 }
               />
             )}
           </div>
           {self.admin && (
             <>
-              <Caption>Администратор</Caption>
+              <Caption>{t("access.admin")}</Caption>
               <div className="st-group">
                 <Row
                   icon={<Users />}
-                  label="Доступ"
+                  label={t("access.title")}
                   sub={
                     account && !people
-                      ? "Участники, приглашения, коды"
-                      : `${joined} ${plural(joined, ["участник", "участника", "участников"])}, приглашения, коды`
+                      ? t("access.summary")
+                      : t("access.summaryCount", { count: joined })
                   }
                   chevron
                   onClick={() => onPage("access")}
@@ -2322,18 +2301,18 @@ export default function Settings({
           )}
           <div className="st-group st-gap">
             <Row
-              label="Выйти из аккаунта"
+              label={t("lock.signOut")}
               center
               onClick={() =>
                 account ? account.onLogout() : onExitDemo ? onExitDemo() : authTo("login")
               }
             />
             <Row
-              label="Удалить аккаунт"
+              label={t("profile.delete")}
               danger
               onClick={() => {
                 if (self.admin)
-                  return notify("Аккаунт администратора удаляется командой на сервере");
+                  return notify(t("profile.adminDeleteTerminal"));
                 setCode("");
                 setSheet("delete-account");
               }}
@@ -2341,20 +2320,19 @@ export default function Settings({
           </div>
           <p className="st-hint">
             {self.admin
-              ? "Операции хранятся на сервере и видны только вам."
-              : "Логин меняет администратор, он же выдает код, если забудете пароль. Операции хранятся на сервере и видны только вам."}
+              ? t("profile.storedAdmin")
+              : t("profile.storedMember")}
           </p>
         </div>
         {sheet === "delete-account" && (
-          <BottomSheet title="Удалить аккаунт?" className="st-sheet" onClose={() => setSheet("")}>
+          <BottomSheet title={t("profile.deleteQ")} className="st-sheet" onClose={() => setSheet("")}>
             <p className="op-del-text">
-              Удалятся все операции, доходы, счета, расходы и настройки. Вернуть их не получится —
-              сначала можно сохранить «Экспорт».
+              {t("profile.deleteHint")}
             </p>
             {account && (
               <div className="au-form st-del-form">
                 <Field
-                  label="Пароль для подтверждения"
+                  label={t("profile.confirmPassword")}
                   type="password"
                   autoComplete="current-password"
                   value={code}
@@ -2364,7 +2342,7 @@ export default function Settings({
             )}
             <div className="op-sheet-actions">
               <button type="button" className="op-cancel" onClick={() => setSheet("")}>
-                Отмена
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -2373,32 +2351,32 @@ export default function Settings({
                 onClick={() => {
                   if (!account) {
                     setSheet("");
-                    return notify("В демо ничего не удаляется");
+                    return notify(t("settings.demoNoDelete"));
                   }
                   void remote(() => account.deleteAccount(code));
                 }}
               >
-                Удалить
+                {t("common.delete")}
               </button>
             </div>
           </BottomSheet>
         )}
         {sheet === "password" && (
           <BottomSheet
-            title="Сменить пароль"
+            title={t("auth.changePassword")}
             className="st-sheet"
             onClose={() => setSheet("")}
           >
             <div className="au-form">
               <Field
-                label="Текущий пароль"
+                label={t("profile.currentPassword")}
                 type="password"
                 autoComplete="current-password"
                 value={code}
                 onChange={setCode}
               />
               <PasswordFields
-                label="Новый пароль"
+                label={t("auth.newPassword")}
                 value={secret}
                 repeat={secret2}
                 onChange={setSecret}
@@ -2406,11 +2384,11 @@ export default function Settings({
               />
             </div>
             <p className="st-sheet-note">
-              Другие ваши сеансы на телефонах и компьютерах завершатся.
+              {t("profile.otherSessions")}
             </p>
             <div className="op-sheet-actions">
               <button type="button" className="op-cancel" onClick={() => setSheet("")}>
-                Отмена
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -2419,17 +2397,17 @@ export default function Settings({
                 onClick={() => {
                   if (!account) {
                     setSheet("");
-                    notify("Пароль изменен");
+                    notify(t("profile.passwordChanged"));
                     return;
                   }
                   void remote(async () => {
                     await account.changePassword(code, secret);
                     setSheet("");
-                    notify("Пароль изменен. Другие сеансы завершены");
+                    notify(t("profile.passwordChangedOthers"));
                   });
                 }}
               >
-                Сохранить
+                {t("common.save")}
               </button>
             </div>
           </BottomSheet>
@@ -2470,9 +2448,9 @@ export default function Settings({
       });
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Доступ" onBack={() => onPage("profile")} />
+        <ScreenHeader title={t("access.title")} onBack={() => onPage("profile")} />
         <div className="st-scroll">
-          <Caption>Участники</Caption>
+          <Caption>{t("access.members")}</Caption>
           <div className="st-group">
             {people.map((person) => (
               <button
@@ -2481,7 +2459,7 @@ export default function Settings({
                 className="st-person st-member"
                 onClick={() => {
                   if (person.id === self.id)
-                    return notify("Свой пароль — в «Профиль» → «Сменить пароль»");
+                    return notify(t("access.ownPassword"));
                   setMemberId(person.id);
                   setSheet("member");
                 }}
@@ -2490,10 +2468,10 @@ export default function Settings({
                 <span className="st-person-text">
                   <strong>
                     {person.name}
-                    {person.admin && <span className="st-chip is-accent">Администратор</span>}
+                    {person.admin && <span className="st-chip is-accent">{t("access.admin")}</span>}
                   </strong>
                   <small className={person.blocked ? "is-blocked" : ""}>
-                    {person.blocked ? `${person.login} · доступ закрыт` : person.login}
+                    {person.blocked ? t("access.loginClosed", { login: person.login }) : person.login}
                   </small>
                 </span>
                 {person.id !== self.id && (
@@ -2504,7 +2482,7 @@ export default function Settings({
           </div>
           {invites.length > 0 && (
             <>
-              <Caption>Приглашения</Caption>
+              <Caption>{t("access.invites")}</Caption>
               <div className="st-group">
                 {invites.map((person) => (
                   <button
@@ -2520,7 +2498,7 @@ export default function Settings({
                     <span className="st-person-text">
                       <strong>{person.name}</strong>
                       <small>
-                        {person.login} · код {person.invited}
+                        {t("access.loginCode", { login: person.login, until: person.invited })}
                       </small>
                     </span>
                     <ChevronRight className="st-chev" aria-hidden="true" />
@@ -2532,7 +2510,7 @@ export default function Settings({
           <div className="st-group st-gap">
             <Row
               icon={<UserPlus />}
-              label="Пригласить"
+              label={t("access.invite")}
               accent
               onClick={() => {
                 setInviteName("");
@@ -2542,38 +2520,35 @@ export default function Settings({
             />
           </div>
           <p className="st-hint">
-            Аккаунт создается только по коду приглашения. Забытый пароль
-            восстанавливается кодом сброса — его выдаете вы. У каждого свой
-            учет.
+            {t("access.note")}
           </p>
         </div>
         {sheet === "invite" && (
-          <BottomSheet title="Пригласить" className="st-sheet" onClose={() => setSheet("")}>
+          <BottomSheet title={t("access.invite")} className="st-sheet" onClose={() => setSheet("")}>
             <div className="au-form">
               <Field
-                label="Имя"
+                label={t("access.name")}
                 autoComplete="off"
-                placeholder="Как подписать в списке"
+                placeholder={t("access.namePlaceholder")}
                 value={inviteName}
                 onChange={setInviteName}
               />
               <Field
-                label="Логин"
+                label={t("auth.login")}
                 autoComplete="off"
-                placeholder="например, maria"
+                placeholder={t("access.loginPlaceholder")}
                 value={inviteLogin}
                 onChange={setInviteLogin}
-                hint="Латиница, цифры, точка, дефис — от 3 знаков"
-                error={taken ? "Такой логин уже есть" : undefined}
+                hint={t("access.loginHint")}
+                error={taken ? t("errors.admin.login_taken") : undefined}
               />
             </div>
             <p className="st-sheet-note">
-              Будет код на 7 дней. По нему человек зарегистрируется
-              с этим логином и сам задаст пароль.
+              {t("access.inviteNote")}
             </p>
             <div className="op-sheet-actions">
               <button type="button" className="op-cancel" onClick={() => setSheet("")}>
-                Отмена
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -2600,7 +2575,7 @@ export default function Settings({
                     name: inviteName.trim(),
                     login: newLogin,
                     tone: "s1",
-                    invited: "до 7 декабря",
+                    invited: t("people.until", { date: dayMonth("2026-12-07") }),
                   };
                   setTeam({
                     members: [...members, person],
@@ -2612,7 +2587,7 @@ export default function Settings({
                   issue("invite", person);
                 }}
               >
-                Создать код
+                {t("access.createCode")}
               </button>
             </div>
           </BottomSheet>
@@ -2620,22 +2595,22 @@ export default function Settings({
         {sheet === "member" && chosen && (
           <BottomSheet title={chosen.name} className="st-sheet" onClose={() => setSheet("")}>
             <p className="st-member-meta">
-              Логин <b>{chosen.login}</b> ·{" "}
+              {t("auth.login")} <b>{chosen.login}</b> ·{" "}
               {chosen.invited
-                ? `приглашение ${chosen.invited}`
-                : `с ${chosen.since}`}
+                ? t("access.invitation", { until: chosen.invited })
+                : t("access.since", { date: chosen.since })}
             </p>
             <div className="st-group">
               {chosen.invited ? (
                 <>
                   <Row
                     icon={<RotateCcw />}
-                    label="Новый код приглашения"
-                    sub="Прежний перестанет работать"
+                    label={t("access.newInviteCode")}
+                    sub={t("access.oldStops")}
                     onClick={() => issue("invite", chosen)}
                   />
                   <Row
-                    label="Отозвать приглашение"
+                    label={t("access.revoke")}
                     danger
                     onClick={() => {
                       if (account)
@@ -2643,14 +2618,14 @@ export default function Settings({
                           await admin.revoke(apiId(chosen));
                           await loadPeople();
                           setSheet("");
-                          notify(`Приглашение отозвано: ${chosen.name}`);
+                          notify(t("access.revoked", { name: chosen.name }));
                         });
                       setTeam({
                         members: members.filter((entry) => entry.id !== chosen.id),
                         spend: spend.filter((entry) => entry.id !== chosen.id),
                       });
                       setSheet("");
-                      notify(`Приглашение отозвано: ${chosen.name}`);
+                      notify(t("access.revoked", { name: chosen.name }));
                     }}
                   />
                 </>
@@ -2658,17 +2633,17 @@ export default function Settings({
                 <>
                   <Row
                     icon={<KeyRound />}
-                    label="Код сброса пароля"
-                    sub="Если забыл пароль. Действует 24 часа"
+                    label={t("access.resetCode")}
+                    sub={t("access.resetHint")}
                     onClick={() => issue("reset", chosen)}
                   />
                   <Row
                     icon={chosen.blocked ? <LockKeyholeOpen /> : <LockKeyhole />}
-                    label={chosen.blocked ? "Открыть доступ" : "Закрыть доступ"}
+                    label={chosen.blocked ? t("access.open") : t("access.close")}
                     sub={
                       chosen.blocked
-                        ? "Снова сможет войти"
-                        : "Сеансы завершатся, операции сохранятся"
+                        ? t("access.canSignIn")
+                        : t("access.closeHint")
                     }
                     onClick={() => {
                       if (account)
@@ -2678,21 +2653,21 @@ export default function Settings({
                           setSheet("");
                           notify(
                             chosen.blocked
-                              ? `Доступ открыт: ${chosen.name}`
-                              : `Доступ закрыт: ${chosen.name}`,
+                              ? t("access.opened", { name: chosen.name })
+                              : t("access.closed", { name: chosen.name }),
                           );
                         });
                       update(chosen, { blocked: !chosen.blocked });
                       setSheet("");
                       notify(
                         chosen.blocked
-                          ? `Доступ открыт: ${chosen.name}`
-                          : `Доступ закрыт: ${chosen.name}`,
+                          ? t("access.opened", { name: chosen.name })
+                          : t("access.closed", { name: chosen.name }),
                       );
                     }}
                   />
                   <Row
-                    label="Удалить участника"
+                    label={t("access.deleteMember")}
                     danger
                     onClick={() => setSheet("delete-member")}
                   />
@@ -2702,14 +2677,13 @@ export default function Settings({
           </BottomSheet>
         )}
         {sheet === "delete-member" && chosen && (
-          <BottomSheet title={`Удалить: ${chosen.name}?`} className="st-sheet" onClose={() => setSheet("")}>
+          <BottomSheet title={t("access.deleteQ", { name: chosen.name })} className="st-sheet" onClose={() => setSheet("")}>
             <p className="op-del-text">
-              Удалятся аккаунт <b>{chosen.login}</b> и весь его учет: операции, счета и настройки.
-              Вернуть не получится. Чтобы только запретить вход, есть «Закрыть доступ».
+              {t("access.deleteLead")} <b>{chosen.login}</b> {t("access.deleteRest")}
             </p>
             <div className="op-sheet-actions">
               <button type="button" className="op-cancel" onClick={() => setSheet("")}>
-                Отмена
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -2718,17 +2692,17 @@ export default function Settings({
                 onClick={() => {
                   if (!account) {
                     setSheet("");
-                    return notify("В демо ничего не удаляется");
+                    return notify(t("settings.demoNoDelete"));
                   }
                   void remote(async () => {
                     await admin.remove(apiId(chosen));
                     await loadPeople();
                     setSheet("");
-                    notify(`Удален: ${chosen.name}`);
+                    notify(t("access.deleted", { name: chosen.name }));
                   });
                 }}
               >
-                Удалить
+                {t("common.delete")}
               </button>
             </div>
           </BottomSheet>
@@ -2749,13 +2723,13 @@ export default function Settings({
     const personSpend = spend.find((entry) => entry.id === who);
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Помощник" onBack={() => onPage("main")} />
+        <ScreenHeader title={t("nav.assistant")} onBack={() => onPage("main")} />
         <div className="st-scroll">
-          <Caption>Кнопка в центре меню</Caption>
+          <Caption>{t("settings.centerButton")}</Caption>
           <div
             className="st-group"
             role="radiogroup"
-            aria-label="Кнопка в центре меню"
+            aria-label={t("settings.centerButton")}
           >
             <Option
               mark={
@@ -2763,8 +2737,8 @@ export default function Settings({
                   <Mic />
                 </span>
               }
-              label="Помощник"
-              sub="Голос или текст — запишет ИИ"
+              label={t("nav.assistant")}
+              sub={t("settings.centerAssistantHint")}
               on={center === "assistant"}
               onClick={() => centerTo("assistant")}
             />
@@ -2774,8 +2748,8 @@ export default function Settings({
                   <Plus />
                 </span>
               }
-              label="Добавить"
-              sub="Сразу окно новой операции, без ИИ"
+              label={t("nav.add")}
+              sub={t("settings.centerAddHint")}
               on={center === "add"}
               onClick={() => centerTo("add")}
             />
@@ -2790,18 +2764,18 @@ export default function Settings({
             />
           ) : (
           <>
-          <Caption>ИИ для помощника</Caption>
+          <Caption>{t("ai.forAssistant")}</Caption>
           <div
             className={`st-group ${center === "add" ? "is-off" : ""}`}
             role="radiogroup"
-            aria-label="ИИ для помощника"
+            aria-label={t("ai.forAssistant")}
           >
             {member ? (
               <>
                 <Option
-                  mark={<Avatar person={ME} />}
-                  label="Ключ администратора"
-                  sub={`ChatGPT · открыл ${ME.name}`}
+                  mark={<Avatar person={demoMe()} />}
+                  label={t("ai.adminKey")}
+                  sub={t("ai.openedBy", { name: demoMe().name })}
                   on={keySource === "admin"}
                   onClick={() => setTeam({ keySource: "admin" })}
                 />
@@ -2811,8 +2785,8 @@ export default function Settings({
                       <KeyRound />
                     </span>
                   }
-                  label="Свой ключ"
-                  sub="ChatGPT, Claude, DeepSeek и другие"
+                  label={t("ai.ownKey")}
+                  sub={t("ai.ownKeyHint")}
                   on={keySource === "own"}
                   onClick={() => onPage("connect")}
                 />
@@ -2824,14 +2798,14 @@ export default function Settings({
                     key={key.provider}
                     mark={<ProviderMark id={key.provider} />}
                     label={providerOf(key.provider).name}
-                    sub={`${key.model} · ключ …${key.tail}`}
+                    sub={t("ai.modelKey", { model: key.model, tail: key.tail })}
                     on={active === key.provider}
                     onClick={() => set({ aiProvider: key.provider })}
                   />
                 ))}
                 <Row
                   icon={<Plus />}
-                  label="Подключить сервис"
+                  label={t("ai.connectService")}
                   accent
                   onClick={() => onPage("connect")}
                 />
@@ -2840,12 +2814,12 @@ export default function Settings({
           </div>
           {member ? (
             <>
-              <Caption>Расход за ноябрь</Caption>
+              <Caption>{t("ai.spendFor", { month: inPhrase(demoMonths().now) })}</Caption>
               <div className="st-group">
                 <div className="st-total">
-                  <small>На ключах администратора</small>
+                  <small>{t("ai.onAdminKeys")}</small>
                   <b>
-                    {usd(mine.cost)} <span>из {usd(mine.limit, true)}</span>
+                    {usd(mine.cost)} <span>{t("stats.ofPlan", { plan: usd(mine.limit, true) })}</span>
                   </b>
                   <span className="st-meter" aria-hidden="true">
                     <i
@@ -2860,18 +2834,17 @@ export default function Settings({
                 </div>
               </div>
               <p className="st-hint">
-                Лимит задает администратор. Когда он кончится, помощник
-                остановится до 1 декабря — можно подключить свой ключ.
+                {t("ai.demoLimitNote")}
               </p>
             </>
           ) : (
             <>
-              <Caption>Расход на ваших ключах</Caption>
+              <Caption>{t("ai.spendOnYourKeys")}</Caption>
               <div className="st-group">
                 <div className="st-total">
-                  <small>Ноябрь, все участники</small>
+                  <small>{t("ai.allMembers", { month: demoMonths().now })}</small>
                   <b>
-                    {usd(totalCost)} <span>≈ {rubles} ₽</span>
+                    {usd(totalCost)} <span>≈ {money(rubles * 100)}</span>
                   </b>
                   <span>
                     {tokensText(tokens)} · {callsText(calls)}
@@ -2886,7 +2859,7 @@ export default function Settings({
                       person={owner}
                       spend={entry}
                       onOpen={
-                        entry.id === ME.id
+                        entry.id === "me"
                           ? undefined
                           : () => {
                               setWho(entry.id);
@@ -2898,9 +2871,7 @@ export default function Settings({
                 })}
               </div>
               <p className="st-hint">
-                Сумма — по ценам сервиса за токены, точный счет — в кабинете
-                сервиса. Новым участникам ключи закрыты, пока вы их не
-                откроете.
+                {t("ai.priceNote")}
               </p>
             </>
           )}
@@ -2919,8 +2890,8 @@ export default function Settings({
               setSheet("");
               notify(
                 next.open
-                  ? "Сохранено"
-                  : `Ключи закрыты: ${person.name}`,
+                  ? t("common.saved")
+                  : t("ai.closedFor", { name: person.name }),
               );
             }}
           />
@@ -2932,7 +2903,7 @@ export default function Settings({
   if (page === "connect" && account) {
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Подключить ИИ" onBack={() => onPage("assistant")} />
+        <ScreenHeader title={t("ai.connectTitle")} onBack={() => onPage("assistant")} />
         <div className="st-scroll">
           <AccountConnect
             account={account}
@@ -2949,10 +2920,10 @@ export default function Settings({
     const current = providerOf(aiPick);
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Подключить ИИ" onBack={() => onPage("assistant")} />
+        <ScreenHeader title={t("ai.connectTitle")} onBack={() => onPage("assistant")} />
         <div className="st-scroll">
-          <Caption>Сервис</Caption>
-          <div className="st-group" role="radiogroup" aria-label="Сервис">
+          <Caption>{t("ai.service")}</Caption>
+          <div className="st-group" role="radiogroup" aria-label={t("ai.service")}>
             {PROVIDERS.map((entry) => (
               <Option
                 key={entry.id}
@@ -2969,24 +2940,24 @@ export default function Settings({
           </div>
           {aiPick === "other" && (
             <>
-              <Caption>Адрес API</Caption>
+              <Caption>{t("ai.apiUrl")}</Caption>
               <label className="st-field">
                 <input
                   type="url"
                   inputMode="url"
-                  aria-label="Адрес API"
+                  aria-label={t("ai.apiUrl")}
                   placeholder="https://…/v1"
                 />
               </label>
             </>
           )}
-          <Caption>Ключ API</Caption>
+          <Caption>{t("ai.apiKey")}</Caption>
           <div className="st-field st-key-field">
             <input
               type="password"
               autoComplete="off"
-              aria-label="Ключ API"
-              placeholder="Вставьте ключ"
+              aria-label={t("ai.apiKey")}
+              placeholder={t("ai.pasteKey")}
               value={aiKey}
               onChange={(event) => setAiKey(event.target.value)}
             />
@@ -2996,17 +2967,17 @@ export default function Settings({
               onClick={() => setAiKey("sk-demo-demo-demo-3c9d")}
             >
               <ClipboardPaste aria-hidden="true" />
-              Вставить
+              {t("ai.paste")}
             </button>
           </div>
           <p className="st-field-hint">
             {aiPick === "other"
-              ? "Адрес и ключ — в кабинете сервиса."
-              : `Где взять: кабинет ${current.name} → API keys.`}
+              ? t("ai.urlHint")
+              : t("ai.whereCabinet", { name: current.name })}
           </p>
-          <Caption>Модель</Caption>
+          <Caption>{t("ai.model")}</Caption>
           {current.models.length ? (
-            <div className="st-group" role="radiogroup" aria-label="Модель">
+            <div className="st-group" role="radiogroup" aria-label={t("ai.model")}>
               {current.models.map(([id, hint]) => (
                 <Option
                   key={id}
@@ -3019,7 +2990,7 @@ export default function Settings({
             </div>
           ) : (
             <label className="st-field">
-              <input aria-label="Модель" placeholder="Название модели у сервиса" />
+              <input aria-label={t("ai.model")} placeholder={t("ai.modelPlaceholder")} />
             </label>
           )}
           <button
@@ -3029,7 +3000,7 @@ export default function Settings({
             onClick={() => {
               const connection: Connection = {
                 provider: current.id,
-                model: model || "своя модель",
+                model: model || t("ai.customModel"),
                 tail: aiKey.trim().slice(-4),
               };
               setTeam({
@@ -3042,15 +3013,13 @@ export default function Settings({
               set({ aiProvider: current.id });
               setAiKey("");
               onPage("assistant");
-              notify(`${current.name}: ключ работает, сервис подключен`);
+              notify(t("ai.works", { name: current.name }));
             }}
           >
-            Проверить и подключить
+            {t("ai.checkAndConnect")}
           </button>
           <p className="st-hint">
-            Проверим ключ коротким запросом. Ключ хранится на сервере
-            зашифрованным, целиком его больше не покажем — только последние
-            4 знака.
+            {t("ai.checkShort")}
           </p>
         </div>
       </section>
@@ -3058,17 +3027,17 @@ export default function Settings({
   }
 
   if (page === "templates") {
-    const chosen = TEMPLATES.find((entry) => entry.id === tpl) || TEMPLATES[0];
+    const list = templates();
+    const chosen = list.find((entry) => entry.id === tpl) || list[0];
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Шаблоны" onBack={() => onPage("main")} />
+        <ScreenHeader title={t("settings.templates")} onBack={() => onPage("main")} />
         <div className="st-scroll">
           <p className="st-lead">
-            Готовые наборы доходов, счетов и расходов для главной. Нажмите
-            на шаблон — покажем, что внутри.
+            {t("templates.intro")}
           </p>
           <div className="st-tpls">
-            {TEMPLATES.map((entry) => (
+            {list.map((entry) => (
               <TemplateCard
                 key={entry.id}
                 template={entry}
@@ -3080,8 +3049,7 @@ export default function Settings({
             ))}
           </div>
           <p className="st-hint">
-            Новым участникам ставится «Базовый». Свои доходы, счета и расходы
-            добавляются на главной — «Изменить главный экран».
+            {t("templates.note")}
           </p>
         </div>
         {sheet === "template" && (
@@ -3091,7 +3059,7 @@ export default function Settings({
             onApply={() => {
               setSheet("");
               onTemplate(chosen);
-              notify(`Шаблон «${chosen.name}» на главной`);
+              notify(t("templates.applied", { name: chosen.name }));
             }}
           />
         )}
@@ -3102,21 +3070,21 @@ export default function Settings({
   if (page === "recurring")
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Повторные операции" onBack={() => onPage("main")} />
+        <ScreenHeader title={t("settings.recurring")} onBack={() => onPage("main")} />
         <div className="st-scroll">
           {recurring.length > 0 && (
             <div className="st-sum">
               <div>
-                <small>Доходы в {inMonth}</small>
+                <small>{t("settings.incomeIn", { month: inMonth })}</small>
                 <b className="is-plus">+{rub(ahead.income)}</b>
               </div>
               <div>
-                <small>Расходы в {inMonth}</small>
+                <small>{t("settings.expenseIn", { month: inMonth })}</small>
                 <b className="is-minus">−{rub(ahead.expense)}</b>
               </div>
             </div>
           )}
-          {recurring.length > 0 && <Caption>Ближайшие</Caption>}
+          {recurring.length > 0 && <Caption>{t("settings.upcoming")}</Caption>}
           {recurring.length > 0 && (
             <div className="st-group">
               {recurring.map(({ entry, next }) => {
@@ -3155,8 +3123,8 @@ export default function Settings({
           )}
           <p className="st-hint">
             {recurring.length
-              ? "Новый повтор задается кнопкой «Повтор» в окне операции."
-              : "Повторов пока нет. Повтор задается кнопкой «Повтор» в окне операции."}
+              ? t("settings.repeatHint")
+              : t("settings.noRepeats")}
           </p>
         </div>
       </section>
@@ -3165,13 +3133,13 @@ export default function Settings({
   if (page === "notify")
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Уведомления" onBack={() => onPage("main")} />
+        <ScreenHeader title={t("settings.notifications")} onBack={() => onPage("main")} />
         <div className="st-scroll">
           <div className="st-group">
             <Row
               icon={<Bell />}
-              label="Присылать уведомления"
-              sub={account ? "На всех устройствах, где они включены" : undefined}
+              label={t("push.send")}
+              sub={account ? t("push.allDevices") : undefined}
               toggle={alerts.all}
               onClick={() => flip("all")}
             />
@@ -3179,64 +3147,64 @@ export default function Settings({
           {account && (
             <DevicePush userId={account.userId} notify={notify} onInstall={openInstall} />
           )}
-          <Caption>Что и когда приходит</Caption>
+          <Caption>{t("push.what")}</Caption>
           <div className={`st-group ${alerts.all ? "" : "is-off"}`}>
             <Row
               icon={<Repeat2 />}
-              label="Повторные операции"
-              sub={`В ${time}, в день операции`}
+              label={t("settings.recurring")}
+              sub={t("push.repeatHint", { time })}
               toggle={alerts.repeat}
               onClick={() => flip("repeat")}
             />
             <Row
               icon={<TriangleAlert />}
-              label="Перерасход"
-              sub="Когда расход больше плана"
+              label={t("push.over")}
+              sub={t("push.overHint")}
               toggle={alerts.over}
               onClick={() => flip("over")}
             />
             <Row
               icon={<ScrollText />}
-              label="Итоги дня"
-              sub="Каждый день в 21:00"
+              label={t("push.day")}
+              sub={t("push.dayHint")}
               toggle={alerts.day}
               onClick={() => flip("day")}
             />
             <Row
               icon={<CalendarDays />}
-              label="Итоги недели"
-              sub="В воскресенье в 21:00"
+              label={t("push.week")}
+              sub={t("push.weekHint")}
               toggle={alerts.week}
               onClick={() => flip("week")}
             />
             <Row
               icon={<CalendarRange />}
-              label="Итоги месяца"
-              sub="В последний день месяца в 21:00"
+              label={t("push.month")}
+              sub={t("push.monthHint")}
               toggle={alerts.month}
               onClick={() => flip("month")}
             />
             <Row
               icon={<PencilLine />}
-              label="Напоминание"
-              sub="В 21:00, если не было операций"
+              label={t("push.remind")}
+              sub={t("push.remindHint")}
               toggle={alerts.remind}
               onClick={() => flip("remind")}
             />
           </div>
-          <Caption>Время</Caption>
+          <Caption>{t("push.time")}</Caption>
           <div className="st-group">
             <Row
               icon={<Clock3 />}
-              label="Итоги и напоминание"
-              sub={account ? "По времени вашего часового пояса" : undefined}
+              label={t("push.summaryTime")}
+              sub={account ? t("push.timezone") : undefined}
               value="21:00"
               chevron={!account}
               onClick={() =>
                 notify(
                   account
-                    ? "Итоги и напоминание приходят в 21:00"
-                    : "Время выбирается так же, как время повторов",
+                    ? t("push.at21")
+                    : t("push.timeLikeRepeats"),
                 )
               }
             />
@@ -3248,7 +3216,7 @@ export default function Settings({
   if (page === "password")
     return (
       <section className="settings-screen st">
-        <ScreenHeader title="Код-пароль" onBack={() => onPage("main")} />
+        <ScreenHeader title={t("settings.passcode.title")} onBack={() => onPage("main")} />
         <div className="st-scroll">
           {password ? (
             <>
@@ -3256,27 +3224,27 @@ export default function Settings({
                 <span className="st-hero-icon" aria-hidden="true">
                   <LockKeyhole />
                 </span>
-                <strong>Код-пароль включен</strong>
-                <small>Приложение спрашивает 4 цифры при открытии.</small>
+                <strong>{t("passcode.on")}</strong>
+                <small>{t("passcode.onHint")}</small>
               </div>
               <div className="st-group">
                 <Row
                   icon={<KeyRound />}
-                  label="Изменить код-пароль"
+                  label={t("passcode.change")}
                   chevron
                   onClick={() => onPage("pin")}
                 />
                 <Row
                   icon={<Timer />}
-                  label="3 минуты без кода"
-                  sub="Если выйти ненадолго"
+                  label={t("passcode.grace")}
+                  sub={t("passcode.graceHint")}
                   toggle={preferences.gracePeriod}
                   onClick={() => set({ gracePeriod: !preferences.gracePeriod })}
                 />
                 <Row
                   icon={<Fingerprint />}
-                  label="Отпечаток или Face ID"
-                  sub={bioReady ? "Вместо кода" : "Недоступно на этом устройстве"}
+                  label={t("passcode.bio")}
+                  sub={bioReady ? t("passcode.bioHint") : t("passcode.bioUnavailable")}
                   toggle={bioOn}
                   onClick={() => {
                     if (bioOn) {
@@ -3285,24 +3253,24 @@ export default function Settings({
                       return;
                     }
                     if (!bioReady)
-                      return notify("Браузер не дает сайту Face ID или отпечаток на этом устройстве");
+                      return notify(t("passcode.bioDenied"));
                     enableBiometric(lockScope, account?.person.name ?? "")
                       .then(() => {
                         set({ biometric: true });
-                        notify("Face ID или отпечаток подключен");
+                        notify(t("passcode.bioOn"));
                       })
-                      .catch(() => notify("Не получилось подключить — попробуйте еще раз"));
+                      .catch(() => notify(t("passcode.bioFailed")));
                   }}
                 />
               </div>
               <div className="st-group">
                 <Row
-                  label="Выключить код-пароль"
+                  label={t("passcode.off")}
                   danger
                   onClick={() => {
                     clearPin(lockScope);
                     set({ password: false, biometric: false });
-                    notify("Код-пароль выключен");
+                    notify(t("passcode.turnedOff"));
                   }}
                 />
               </div>
@@ -3313,10 +3281,9 @@ export default function Settings({
                 <span className="st-hero-icon is-off" aria-hidden="true">
                   <LockKeyholeOpen />
                 </span>
-                <strong>Код-пароль не задан</strong>
+                <strong>{t("passcode.notSetTitle")}</strong>
                 <small>
-                  4 цифры закроют ваши финансы от чужих глаз на этом
-                  устройстве. Приложение спросит их при открытии.
+                  {t("passcode.notSetHint")}
                 </small>
               </div>
               <button
@@ -3324,7 +3291,7 @@ export default function Settings({
                 className="st-primary"
                 onClick={() => onPage("pin")}
               >
-                Задать код-пароль
+                {t("passcode.setButton")}
               </button>
             </>
           )}
@@ -3336,7 +3303,7 @@ export default function Settings({
     return (
       <section className="settings-screen st st-pin">
         <ScreenHeader
-          title={password ? "Изменить код-пароль" : "Новый код-пароль"}
+          title={password ? t("passcode.change") : t("passcode.new")}
           onBack={() => {
             setPin("");
             setPinFirst("");
@@ -3347,12 +3314,12 @@ export default function Settings({
           <span className="st-hero-icon" aria-hidden="true">
             <LockKeyhole />
           </span>
-          <strong>{pinFirst ? "Повторите код" : "Придумайте код"}</strong>
-          <small>{pinFirst ? "Те же 4 цифры еще раз" : "4 цифры, их спросят при открытии"}</small>
+          <strong>{pinFirst ? t("passcode.repeat") : t("passcode.create")}</strong>
+          <small>{pinFirst ? t("passcode.repeatHint") : t("passcode.createHint")}</small>
           <div
             className="st-dots"
             role="status"
-            aria-label={`Введено ${pin.length} ${plural(pin.length, ["цифра", "цифры", "цифр"])} из 4`}
+            aria-label={t("lock.entered", { count: pin.length })}
           >
             {[0, 1, 2, 3].map((index) => (
               <i key={index} className={index < pin.length ? "is-on" : ""} />
@@ -3366,7 +3333,7 @@ export default function Settings({
                 <button
                   type="button"
                   key={key}
-                  aria-label={key === "back" ? "Стереть" : key}
+                  aria-label={key === "back" ? t("common.erase") : key}
                   onClick={() => {
                     if (key === "back") return setPin(pin.slice(0, -1));
                     const next = pin + key;
@@ -3374,12 +3341,12 @@ export default function Settings({
                     setPin("");
                     if (!pinFirst) return setPinFirst(next);
                     setPinFirst("");
-                    if (next !== pinFirst) return notify("Коды не совпали — придумайте заново");
+                    if (next !== pinFirst) return notify(t("passcode.mismatch"));
                     const changed = password;
                     void savePin(lockScope, next).then(() => {
                       set({ password: true });
                       onPage("password");
-                      notify(changed ? "Код-пароль изменен" : "Код-пароль задан");
+                      notify(changed ? t("passcode.changed") : t("passcode.set"));
                     });
                   }}
                 >
@@ -3395,7 +3362,7 @@ export default function Settings({
 
   return (
     <section className="settings-screen st">
-      <ScreenHeader title="Настройки" onBack={onBack} />
+      <ScreenHeader title={t("nav.settings")} onBack={onBack} />
       <div className="st-scroll">
         <div className="st-group">
           <button
@@ -3406,210 +3373,209 @@ export default function Settings({
             <Avatar person={self} />
             <span className="st-profile-text">
               <strong>{self.name}</strong>
-              <small>Логин {self.login}</small>
+              <small>{t("auth.login")} {self.login}</small>
             </span>
             <ChevronRight className="st-chev" aria-hidden="true" />
           </button>
           <Row
             icon={<MonitorSmartphone />}
-            label="Приложение"
-            sub={installed ? "Открыто с экрана устройства" : "Телефон или компьютер"}
-            value={installed ? "Установлено" : undefined}
-            action={installed ? undefined : "Установить"}
+            label={t("settings.app")}
+            sub={installed ? t("settings.appInstalledHint") : t("settings.appHint")}
+            value={installed ? t("settings.installed") : undefined}
+            action={installed ? undefined : t("settings.install")}
             onClick={() =>
-              installed ? notify("Evercoin уже установлен на этом устройстве") : openInstall()
+              installed ? notify(t("settings.alreadyInstalled")) : openInstall()
             }
           />
         </div>
         <div className="st-group">
           <Row
             icon={<Mic />}
-            label="Помощник"
+            label={t("nav.assistant")}
             sub={
               center === "add"
-                ? "Выключен, в меню «Добавить»"
+                ? t("settings.assistantOff")
                 : account
                   ? account.ai?.active
-                    ? `${account.ai.active.name} · ${usd(centsOf(account.ai.usage.costMicro))} за ${monthLower()}`
+                    ? t("settings.aiSpend", { name: account.ai.active.name, sum: usd(centsOf(account.ai.usage.costMicro)), month: monthLower() })
                     : account.ai?.source === "admin"
-                      ? "Лимит на этот месяц исчерпан"
-                      : "Нужен ключ ИИ"
-                  : `${providerOf(active).name} · ${usd(totalCost)} за ноябрь`
+                      ? t("assistant.limitThisMonth")
+                      : t("settings.needKey")
+                  : t("settings.aiSpend", { name: providerOf(active).name, sum: usd(totalCost), month: inPhrase(demoMonths().now) })
             }
             chevron
             onClick={() => onPage("assistant")}
           />
           <Row
             icon={<Pencil />}
-            label="Изменить главный экран"
+            label={t("settings.editHome")}
             chevron
             onClick={onEditHome}
           />
           <Row
             icon={<LayoutTemplate />}
-            label="Шаблоны"
-            sub="Готовые доходы, счета и расходы"
+            label={t("settings.templates")}
+            sub={t("settings.templatesHint")}
             chevron
             onClick={() => onPage("templates")}
           />
         </div>
-        <Caption>Повторные операции</Caption>
+        <Caption>{t("settings.recurring")}</Caption>
         <div className="st-group">
           <Row
             icon={<Repeat2 />}
-            label="Все повторы"
+            label={t("settings.allRepeats")}
             value={String(recurring.length)}
             chevron
             onClick={() => onPage("recurring")}
           />
           <Row
             icon={<Clock3 />}
-            label="Время по умолчанию"
+            label={t("settings.defaultTime")}
             value={time}
             chevron
             onClick={() => setSheet("time")}
           />
         </div>
-        <Caption>Основное</Caption>
+        <Caption>{t("settings.main")}</Caption>
         <div className="st-group">
           <Row
             icon={<Coins />}
-            label="Основная валюта"
+            label={t("settings.mainCurrency")}
             value={preferences.currency}
             chevron
             onClick={() => setSheet("currency")}
           />
           <Row
             icon={<Globe />}
-            label="Язык"
+            label={t("settings.language")}
             value={LANGUAGES.find((entry) => entry.id === preferences.language)!.name}
             chevron
             onClick={() => setSheet("lang")}
           />
           <Row
             icon={<Bell />}
-            label="Уведомления"
-            value={alerts.all ? "Включены" : "Выключены"}
+            label={t("settings.notifications")}
+            value={alerts.all ? t("common.onMany") : t("common.offMany")}
             chevron
             onClick={() => onPage("notify")}
           />
           <Row
             icon={<KeyRound />}
-            label="Код-пароль"
-            value={password ? "Включен" : "Не задан"}
+            label={t("settings.passcode.title")}
+            value={password ? t("common.onOne") : t("passcode.notSet")}
             chevron
             onClick={() => onPage("password")}
           />
           <Row
             icon={<ArrowDownToLine />}
-            label="Экспорт"
+            label={t("app.export")}
             chevron
             onClick={onExport}
           />
         </div>
-        <Caption>Отчетный период</Caption>
+        <Caption>{t("settings.period")}</Caption>
         <div className="st-group">
           <Row
             icon={<CalendarDays />}
-            label="Период"
-            value={PERIODS.find((entry) => entry.id === preferences.period)!.name}
+            label={t("plate.period")}
+            value={periods().find((entry) => entry.id === preferences.period)!.name}
             chevron
             onClick={() => setSheet("period")}
           />
           <Row
             icon={<CalendarRange />}
-            label="Начало учета"
+            label={t("settings.start")}
             value={`${dayMonth(preferences.startDate)} ${preferences.startDate.slice(0, 4)}`}
             chevron
             onClick={() => setSheet("start")}
           />
         </div>
-        <Caption>Оформление</Caption>
+        <Caption>{t("settings.look")}</Caption>
         <div className="st-group">
           <Row
             icon={<Palette />}
-            label="Цветные перерасходы"
-            sub="Красным, если больше плана"
+            label={t("settings.colorOver")}
+            sub={t("settings.colorOverHint")}
             toggle={preferences.colorOverspend}
             onClick={() => set({ colorOverspend: !preferences.colorOverspend })}
           />
           <Row
             icon={<Volume2 />}
-            label="Звуки"
-            sub="При записи операции"
+            label={t("settings.sounds")}
+            sub={t("settings.soundsHint")}
             toggle={preferences.sounds}
             onClick={() => set({ sounds: !preferences.sounds })}
           />
         </div>
-        <Caption>Поддержка</Caption>
+        <Caption>{t("settings.support")}</Caption>
         <div className="st-group">
           <Row
             icon={<CircleHelp />}
-            label="Помощь"
-            value="Как пользоваться"
+            label={t("help.title")}
+            value={t("settings.howTo")}
             chevron
             onClick={onHelp}
           />
           <Row
             icon={<Cloud />}
-            label="Синхронизация"
-            value={account ? account.syncLabel : "Сегодня, 19:56"}
+            label={t("settings.sync")}
+            value={account ? account.syncLabel : t("format.todayDate", { date: "19:56" })}
             onClick={() =>
-              account ? account.onSync() : notify("Демоданные сохранены в этом браузере")
+              account ? account.onSync() : notify(t("settings.demoSaved"))
             }
           />
         </div>
         {onReset && (
           <button type="button" className="settings-reset" onClick={onReset}>
             <RotateCcw size={15} />
-            Восстановить демоданные
+            {t("settings.restoreDemo")}
           </button>
         )}
         {onExitDemo && (
           <button type="button" className="settings-reset" onClick={onExitDemo}>
             <LogOut size={15} />
-            Выйти из демо
+            {t("settings.exitDemo")}
           </button>
         )}
       </div>
       {sheet === "currency" && (
         <Choice
-          title="Основная валюта"
+          title={t("settings.mainCurrency")}
           value={preferences.currency}
-          note="В ней итоги главной, ленты и статистики, планы и новые счета. Курсов нет: счета в других валютах считаются отдельно."
+          note={t("settings.currencyNote")}
           options={CURRENCIES.map((entry) => ({
             id: entry.id,
-            name: entry.name,
+            name: currencyName(entry.id),
             hint: entry.id,
             sign: entry.sign,
           }))}
           onPick={(id) => {
             set({ currency: id as Preferences["currency"] });
             setSheet("");
-            notify("Итоги — в этой валюте, счета в других валютах — строкой «Без пересчета»");
+            notify(t("settings.currencySet"));
           }}
           onClose={() => setSheet("")}
         />
       )}
       {sheet === "lang" && (
         <Choice
-          title="Язык"
+          title={t("settings.language")}
           value={preferences.language}
           options={LANGUAGES}
           onPick={(id) => {
             set({ language: id as Preferences["language"] });
             setSheet("");
-            if (id === "en") notify("Английский появится после согласования макета");
           }}
           onClose={() => setSheet("")}
         />
       )}
       {sheet === "period" && (
         <Choice
-          title="Отчетный период"
+          title={t("settings.period")}
           value={preferences.period}
-          options={PERIODS}
-          note="С этим периодом открываются главная, лента и статистика."
+          options={periods()}
+          note={t("settings.periodNote")}
           onPick={(id) => {
             set({ period: id as Preferences["period"] });
             setSheet("");
@@ -3619,10 +3585,10 @@ export default function Settings({
       )}
       {sheet === "start" && (
         <DateSheet
-          title="Начало учета"
+          title={t("settings.start")}
           value={preferences.startDate}
-          caption="С этой даты идут расчеты: балансы, лента и статистика."
-          hint="Нажмите на число — окно закроется. Дату можно ввести цифрами: дд.мм.гггг."
+          caption={t("settings.startCaption")}
+          hint={t("settings.startHint")}
           onPick={(date) => {
             set({ startDate: date });
             setSheet("");
@@ -3632,13 +3598,13 @@ export default function Settings({
       )}
       {sheet === "time" && (
         <BottomSheet
-          title="Время повторных операций"
+          title={t("settings.repeatTime")}
           className="st-sheet"
           onClose={() => setSheet("")}
         >
           <div className="st-time">
             <Wheel
-              label="Часы"
+              label={t("settings.hours")}
               count={24}
               value={hour}
               onChange={(value) => setTime(value, minute)}
@@ -3647,27 +3613,27 @@ export default function Settings({
               :
             </span>
             <Wheel
-              label="Минуты"
+              label={t("settings.minutes")}
               count={60}
               value={minute}
               onChange={(value) => setTime(hour, value)}
             />
           </div>
           <p className="st-sheet-note">
-            Повторные операции появятся в ленте в {time}.
+            {t("settings.repeatsAt", { time })}
           </p>
           <button
             type="button"
             className="period-sheet-primary"
             onClick={() => setSheet("")}
           >
-            Готово
+            {t("common.done")}
           </button>
         </BottomSheet>
       )}
       {(sheet === "install" || sheet === "install-ios") && (
         <BottomSheet
-          title={sheet === "install" ? "Установить приложение" : "Установить на iPhone"}
+          title={sheet === "install" ? t("install.title") : t("install.iphone")}
           className="st-sheet st-install"
           onClose={() => setSheet("")}
         >
@@ -3675,16 +3641,16 @@ export default function Settings({
             <BrandIcon />
             <span>
               <strong>Evercoin</strong>
-              <small>Приложение с этого сайта, без магазина приложений</small>
+              <small>{t("install.fromSite")}</small>
             </span>
           </div>
           {sheet === "install" ? (
             <>
               <ul className="st-pros">
                 {[
-                  "Открывается с иконки на весь экран, без адресной строки",
-                  "Уведомления приходят, даже когда приложение закрыто",
-                  "Обновляется само, данные хранятся на сервере",
+                  t("install.point1"),
+                  t("install.point2"),
+                  t("install.point3"),
                 ].map((text) => (
                   <li key={text}>
                     <Check aria-hidden="true" />
@@ -3694,8 +3660,8 @@ export default function Settings({
               </ul>
               <p className="st-sheet-note">
                 {installHelp
-                  ? "Браузер не предложил установку. Откройте меню браузера ⋮ и выберите «Установить приложение» или «Добавить на главный экран». Нет такого пункта — приложение уже установлено или браузер его не поддерживает."
-                  : "Нажмите «Установить» и подтвердите в окне браузера. Значок появится на экране телефона, на компьютере — в «Пуске» или Dock."}
+                  ? t("install.noPrompt")
+                  : t("install.prompt")}
               </p>
               <div className="op-sheet-actions">
                 <button
@@ -3703,7 +3669,7 @@ export default function Settings({
                   className="op-cancel"
                   onClick={() => setSheet("")}
                 >
-                  Закрыть
+                  {t("common.close")}
                 </button>
                 <button
                   type="button"
@@ -3711,18 +3677,18 @@ export default function Settings({
                   onClick={() => {
                     if (MOCKUP) {
                       setSheet("");
-                      return notify("Evercoin на главном экране");
+                      return notify(t("install.done"));
                     }
                     if (!canInstall) return setInstallHelp(true);
                     void promptInstall().then((result) => {
                       if (result === "unavailable") return setInstallHelp(true);
                       setSheet("");
-                      if (result === "accepted") notify("Evercoin на главном экране");
+                      if (result === "accepted") notify(t("install.done"));
                     });
                   }}
                 >
                   <Download aria-hidden="true" />
-                  Установить
+                  {t("settings.install")}
                 </button>
               </div>
             </>
@@ -3730,38 +3696,36 @@ export default function Settings({
             <>
               <ol className="st-steps">
                 <li>
-                  Откройте этот сайт в <b>Safari</b>.
+                  {t("install.openIn")} <b>Safari</b>.
                 </li>
                 <li>
-                  Нажмите{" "}
+                  {t("install.tap")}{" "}
                   <span className="st-key">
                     <Share aria-hidden="true" />
-                    Поделиться
+                    {t("install.share")}
                   </span>{" "}
-                  внизу экрана.
+                  {t("install.bottom")}
                 </li>
                 <li>
-                  Выберите{" "}
+                  {t("install.choose")}{" "}
                   <span className="st-key">
                     <SquarePlus aria-hidden="true" />
-                    На экран «Домой»
+                    {t("install.homeScreen")}
                   </span>
                 </li>
                 <li>
-                  Нажмите <span className="st-key">Добавить</span> справа
-                  вверху.
+                  {t("install.tap")} <span className="st-key">{t("nav.add")}</span> {t("install.topRight")}
                 </li>
               </ol>
               <p className="st-sheet-note">
-                На iPhone уведомления приходят только в установленное
-                приложение, iOS 16.4 и новее.
+                {t("install.iosNote")}
               </p>
               <button
                 type="button"
                 className="period-sheet-primary"
                 onClick={() => setSheet("")}
               >
-                Понятно
+                {t("install.ok")}
               </button>
             </>
           )}

@@ -12,6 +12,7 @@ import {
   accountBalance,
   applyTemplate,
   createInitialState,
+  relabelDemo,
   defaultColor,
   defaultDraft,
   loadState,
@@ -31,6 +32,7 @@ import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
 import { ApiError, ai, auth, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
+import { language, locale, setLanguage, t } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
 import type { ServerStore } from "./server";
@@ -42,10 +44,10 @@ import type { ServerStore } from "./server";
 const demo = new URLSearchParams(location.search).get("demo") || "";
 
 // Кнопка «Добавить» в центре меню: сначала вид операции.
-const ADD_KINDS: { id: Intent; name: string; hint: string; icon: ReactNode }[] = [
-  { id: "expense", name: "Расход", hint: "Со счета на расход", icon: <ShoppingCart /> },
-  { id: "income", name: "Доход", hint: "Из дохода на счет", icon: <Banknote /> },
-  { id: "transfer", name: "Перевод", hint: "Между своими счетами", icon: <ArrowLeftRight /> },
+const ADD_KINDS: { id: Intent; icon: ReactNode }[] = [
+  { id: "expense", icon: <ShoppingCart /> },
+  { id: "income", icon: <Banknote /> },
+  { id: "transfer", icon: <ArrowLeftRight /> },
 ];
 
 type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help";
@@ -68,6 +70,9 @@ export default function App({
   onExitDemo?: () => void;
 }) {
   const [state, setState] = useState<FinanceState>(() => (store ? store.state() : loadState()));
+  // Язык интерфейса — из настроек: свои у демо и у аккаунта, меняется и с другого
+  // устройства. Переключаем до отрисовки экранов, чтобы они сразу были на нем
+  if (language() !== state.preferences.language) setLanguage(state.preferences.language);
   const [lastSync, setLastSync] = useState(() => store?.lastSync ?? new Date());
   const [offline, setOffline] = useState(() => store?.offline ?? false);
   const [exportSheet, setExportSheet] = useState(false);
@@ -157,7 +162,7 @@ export default function App({
         setLastSync(store.lastSync);
       },
       onError: notify,
-      onSignedOut: () => signedOut.current?.("Сессия закончилась, войдите снова"),
+      onSignedOut: () => signedOut.current?.(t("app.sessionEnded")),
       onOffline: (value) => {
         setOffline(value);
         setLastSync(store.lastSync);
@@ -224,7 +229,7 @@ export default function App({
     setState(next);
     if (store) store.commit(prev, next);
     else if (!saveState(next))
-      notify("Изменения сохранены до закрытия этой вкладки");
+      notify(t("app.savedInTab"));
   }
   function updateWith(change: (current: FinanceState) => FinanceState) {
     updateState(change(stateRef.current));
@@ -232,6 +237,12 @@ export default function App({
   function setPreferences(preferences: Preferences) {
     if (preferences.period !== state.preferences.period)
       setSpan(spanFor(preferences.period));
+    const from = language();
+    if (preferences.language !== from) {
+      setLanguage(preferences.language);
+      // В демо названия и переписка-пример переходят на новый язык
+      if (!store) return updateState({ ...relabelDemo(state, from), preferences });
+    }
     updateState({ ...state, preferences });
   }
   function navigate(next: Screen) {
@@ -292,7 +303,7 @@ export default function App({
       ...values,
     };
     if (!initial.sourceId || !initial.targetId) {
-      notify("Сначала добавьте счет и категорию расхода");
+      notify(t("app.addAccountFirst"));
       return;
     }
     setOperation(initial);
@@ -304,7 +315,7 @@ export default function App({
   function editEntry(id: string) {
     const entry = state.entries.find((item) => item.id === id);
     if (!entry) {
-      notify("Эта операция уже удалена");
+      notify(t("app.alreadyDeleted"));
       return;
     }
     const { targetAmount, ...rest } = entry;
@@ -351,7 +362,7 @@ export default function App({
     });
     setOperation(null);
     setEditingEntryId(null);
-    notify(repeatOnly ? "Повтор удален" : "Операция удалена");
+    notify(repeatOnly ? t("app.repeatDeleted") : t("app.operationDeleted"));
   }
   function saveOperation(draft: OperationDraft) {
     if (saveLock.current) return;
@@ -373,7 +384,7 @@ export default function App({
     setSpan(reveal(span, entry.date));
     setOperation(null);
     setEditingEntryId(null);
-    notify(editingEntryId ? "Операция изменена" : "Операция записана");
+    notify(editingEntryId ? t("app.operationChanged") : t("app.operationSaved"));
   }
   function addItem(kind: ItemKind) {
     setEditor({
@@ -408,7 +419,7 @@ export default function App({
         : [...state.items, saved],
     });
     setEditor(null);
-    notify("Изменения сохранены");
+    notify(t("app.changesSaved"));
   }
   function deleteItem(item: FinanceItem) {
     if (!state.items.some((previous) => previous.id === item.id)) {
@@ -429,7 +440,7 @@ export default function App({
     });
     setPendingDelete(null);
     setEditor(null);
-    notify("Удалено с главного экрана");
+    notify(t("app.removedFromHome"));
   }
   function download(href: string, name: string) {
     const anchor = document.createElement("a");
@@ -448,7 +459,7 @@ export default function App({
     const url = URL.createObjectURL(blob);
     download(url, "evercoin-finances.json");
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify("Данные экспортированы");
+    notify(t("app.exported"));
   }
 
   // Переписка с помощником пока в браузере: на чужом устройстве не оставляем
@@ -464,15 +475,15 @@ export default function App({
     person: personOf(store.user),
     totp: store.user.totpEnabled,
     syncLabel: offline
-      ? `Нет связи, данные на ${whenOf(lastSync)}`
+      ? t("app.offlineSync", { when: whenOf(lastSync) })
       : localDate(lastSync) === localDate()
-        ? `Сегодня, ${clockOf(lastSync)}`
+        ? t("format.todayDate", { date: clockOf(lastSync) })
         : whenOf(lastSync),
     onSync: () => {
       void store.sync().then((ok) => {
-        if (!ok) return notify(store.offline ? "Нет связи с сервером" : "");
+        if (!ok) return notify(store.offline ? t("app.noServer") : "");
         setLastSync(store.lastSync);
-        notify("Данные обновлены");
+        notify(t("app.updated"));
       });
     },
     onLogout: () => {
@@ -496,7 +507,7 @@ export default function App({
       await disablePush().catch(() => undefined);
       forgetChat(store.user.id);
       clearPin(lockScope);
-      onSignedOut?.("Аккаунт удален");
+      onSignedOut?.(t("app.accountDeleted"));
     },
   };
 
@@ -508,22 +519,19 @@ export default function App({
       const limit = centsOf(aiInfo.admin?.limitMicro ?? 0);
       const now = new Date();
       const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      const month = new Intl.DateTimeFormat("ru-RU", { month: "long" }).format(now);
-      const from = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(next);
+      const month = new Intl.DateTimeFormat(locale(), { month: "long" }).format(now);
+      const from = new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" }).format(next);
       return {
         kind: "limit",
-        title: `Лимит на ${month} исчерпан`,
-        text: `На ключах администратора потрачено ${usd(spent)} из ${usd(limit, true)}. Помощник снова заработает ${from} или когда администратор поднимет лимит.`,
+        title: t("app.limitTitle", { month }),
+        text: t("app.limitText", { spent: usd(spent), limit: usd(limit, true), from }),
         actions: ["manual", "connect"],
       };
     }
     return {
       kind: "key",
-      title: "Помощнику нужен ИИ",
-      text:
-        store?.user.role === "admin"
-          ? "Подключите ключ DeepSeek или ChatGPT — помощник начнет понимать фразы и записывать операции. Или включите кнопку «Добавить» и записывайте без ИИ."
-          : "Администратор еще не открыл вам свои ключи ИИ. Подключите свой ключ DeepSeek или ChatGPT. Или включите кнопку «Добавить» и записывайте без ИИ.",
+      title: t("app.needAiTitle"),
+      text: store?.user.role === "admin" ? t("app.needAiAdmin") : t("app.needAiMember"),
       actions: ["connect", "add"],
     };
   }
@@ -542,7 +550,7 @@ export default function App({
         return true;
       }
       if (error.code === "ai.no_voice") {
-        notify("Голос распознает ChatGPT — подключите его ключ или напишите текстом");
+        notify(t("app.voiceNeedsKey"));
         refreshAi();
         return true;
       }
@@ -635,7 +643,7 @@ export default function App({
           onSignIn={() => {
             setSettingsPage("main");
             navigate("home");
-            notify("Вход выполнен");
+            notify(t("app.signedIn"));
           }}
           onEditHome={() => {
             setEditing(true);
@@ -664,7 +672,7 @@ export default function App({
           onChange={updateWith}
           onCancel={() => {
             setRecording(false);
-            notify("Запись отменена");
+            notify(t("app.recordingCancelled"));
           }}
           onEdit={editEntry}
           onConnect={() => {
@@ -677,7 +685,7 @@ export default function App({
               preferences: { ...state.preferences, center: "add" },
             });
             navigate("home");
-            notify("В центре меню — «Добавить»");
+            notify(t("app.centerAdd"));
           }}
           onManual={() => setAddSheet(true)}
           notify={notify}
@@ -685,46 +693,36 @@ export default function App({
       )}
       {screen === "help" && (
         <div className="help-screen">
-          <ScreenHeader title="Помощь" onBack={() => navigate("settings")} />
+          <ScreenHeader title={t("help.title")} onBack={() => navigate("settings")} />
           <section>
-            <h2>Как записать операцию</h2>
+            <h2>{t("help.howRecord")}</h2>
             <p>
-              Зажмите источник дохода и перенесите на счет. Чтобы записать
-              расход, перенесите счет на расход. Наберите сумму и нажмите
-              «Добавить».
+              {t("help.howRecordText")}
             </p>
             <button className="full-button" onClick={() => openOperation()}>
-              Добавить операцию
+              {t("nav.addOperation")}
             </button>
-            <h2>Как изменить доходы, счета и расходы</h2>
+            <h2>{t("help.howEdit")}</h2>
             <p>
-              В настройках выберите «Изменить главный экран» и нажмите
-              карандаш у дохода, счета или расхода. Доходы и счета листаются
-              смахиванием влево и вправо, категории расходов прокручиваются
-              вниз.
+              {t("help.howEditText")}
             </p>
-            <h2>Финансовый помощник</h2>
+            <h2>{t("help.assistant")}</h2>
             <p>
-              Круглая кнопка «Помощник» в центре нижнего меню сразу начинает
-              запись, второе нажатие отправляет ее. Помощник записывает
-              операцию и отвечает, что записал; «Изменить» открывает ее.
-              Можно и написать текстом или спросить, например «Сколько ушло
-              на кафе?».
+              {t("help.assistantText")}
             </p>
             <p>
               {store
-                ? "ИИ пока не подключен: помощник разбирает фразы простыми правилами — сумма, расход или доход, счет. Переписка хранится в этом браузере. Если браузер не распознает речь, отправляется пример фразы."
-                : "В демо ИИ не подключен: фразы разбираются простыми правилами, ключи, участники и расход в настройках — демоданные. Если браузер не распознает речь, отправляется пример фразы."}
+                ? t("help.aiApp")
+                : t("help.aiDemo")}
             </p>
             <p>
-              Вместо помощника в центре меню можно поставить кнопку
-              «Добавить» — «Настройки» → «Помощник».
+              {t("help.centerAdd")}
             </p>
             <button
               className="full-button"
               onClick={() => navigate("assistant")}
             >
-              Открыть помощника
+              {t("help.openAssistant")}
             </button>
           </section>
         </div>
@@ -749,7 +747,7 @@ export default function App({
           scope={lockScope}
           name={store ? store.user.name.split(" ")[0] ?? "" : ""}
           biometric={state.preferences.biometric && hasBiometric(lockScope)}
-          forgotLabel={store ? "Выйти из аккаунта" : "Сбросить код"}
+          forgotLabel={store ? t("lock.signOut") : t("lock.resetCode")}
           onUnlock={() => setLocked(false)}
           onForgot={() => {
             if (account) return account.onLogout();
@@ -766,7 +764,7 @@ export default function App({
       {offline && (
         <p className="offline-bar" role="status">
           <CloudOff aria-hidden="true" />
-          Нет связи — только просмотр. Данные на {whenOf(lastSync)}
+          {t("app.offlineBar", { when: whenOf(lastSync) })}
         </p>
       )}
       <div className="app-content">{activeScreen}</div>
@@ -781,7 +779,7 @@ export default function App({
       )}
       {addSheet && (
         <BottomSheet
-          title="Добавить"
+          title={t("nav.add")}
           className="st-sheet as-add"
           onClose={() => setAddSheet(false)}
         >
@@ -792,8 +790,8 @@ export default function App({
                   {kind.icon}
                 </span>
                 <span className="as-add-text">
-                  <strong>{kind.name}</strong>
-                  <small>{kind.hint}</small>
+                  <strong>{t(`addKind.${kind.id}.name`)}</strong>
+                  <small>{t(`addKind.${kind.id}.hint`)}</small>
                 </span>
                 <ChevronRight className="as-add-chev" aria-hidden="true" />
               </button>
@@ -801,31 +799,31 @@ export default function App({
           </div>
           <p className="st-sheet-note">
             {state.preferences.center === "add"
-              ? "Помощник выключен. Включить — «Настройки» → «Помощник»."
-              : "Помощник сейчас недоступен — запишите операцию сами."}
+              ? t("app.assistantOff")
+              : t("app.assistantUnavailable")}
           </p>
         </BottomSheet>
       )}
       {pendingDelete && (
         <ActionSheet
-          title={`Удалить «${pendingDelete.name}»?`}
+          title={t("app.deleteItemQ", { name: pendingDelete.name })}
           onClose={() => setPendingDelete(null)}
         >
           <p className="sheet-description">
-            Значок будет убран с главного экрана. История операций сохранится.
+            {t("app.deleteItemHint")}
           </p>
           <button className="sheet-option danger" onClick={confirmDelete}>
-            Удалить
+            {t("common.delete")}
           </button>
         </ActionSheet>
       )}
       {resetConfirm && (
         <ActionSheet
-          title="Вернуть исходные данные?"
+          title={t("app.resetQ")}
           onClose={() => setResetConfirm(false)}
         >
           <p className="sheet-description">
-            Добавленные операции и настройки этого макета будут сброшены.
+            {t("app.resetHint")}
           </p>
           <button
             className="sheet-option danger"
@@ -835,17 +833,17 @@ export default function App({
               setSpan(spanFor(fresh.preferences.period));
               setTeam(initialTeam());
               setResetConfirm(false);
-              notify("Исходные данные восстановлены");
+              notify(t("app.restored"));
             }}
           >
-            Сбросить
+            {t("common.reset")}
           </button>
         </ActionSheet>
       )}
       {exportSheet && store && (
-        <ActionSheet title="Экспорт" onClose={() => setExportSheet(false)}>
+        <ActionSheet title={t("app.export")} onClose={() => setExportSheet(false)}>
           <p className="sheet-description">
-            Все операции книги. Файл сохранится в загрузки.
+            {t("app.exportHint")}
           </p>
           <button
             className="sheet-option"
@@ -854,7 +852,7 @@ export default function App({
               setExportSheet(false);
             }}
           >
-            Таблица для Excel (CSV)
+            {t("app.exportCsv")}
           </button>
           <button
             className="sheet-option"
@@ -863,7 +861,7 @@ export default function App({
               setExportSheet(false);
             }}
           >
-            Все данные (JSON)
+            {t("app.exportJson")}
           </button>
         </ActionSheet>
       )}

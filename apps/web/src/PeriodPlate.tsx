@@ -9,7 +9,7 @@ import {
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { compactMoney, monthLabel, today } from "./data";
 import {
-  DATE_TEMPLATE,
+  dateTemplate,
   arrowLabels,
   calCells,
   capital,
@@ -23,11 +23,13 @@ import {
   spanRange,
   spanTitle,
   steps,
+  weekdays,
   withStep,
   type CalCell,
   type Span,
 } from "./period";
 import "./period.css";
+import { t } from "./i18n";
 
 // День соседнего месяца в календаре: серый и без нажатия.
 export const otherDay = (cell: CalCell) => (
@@ -73,10 +75,10 @@ export function PeriodPlate({
   const signed = (value: number) =>
     (value < 0 ? "−" : value > 0 ? "+" : "") + rubles(Math.abs(value));
   const sums: Array<[SumKind, string, string]> = [
-    ["balance", "Баланс", rubles(balance).replace("-", "−")],
-    ["income", "Доход", signed(income)],
-    ["expense", "Расход", signed(-expense)],
-    ["total", "Итог", signed(income - expense)],
+    ["balance", t("plate.balance"), rubles(balance).replace("-", "−")],
+    ["income", t("plate.income"), signed(income)],
+    ["expense", t("plate.expense"), signed(-expense)],
+    ["total", t("plate.total"), signed(income - expense)],
   ];
   return (
     <div className="period-plate">
@@ -114,7 +116,7 @@ export function PeriodPlate({
           ),
         )}
       </div>
-      {other && <p className="period-plate-more">Без пересчета: {other}</p>}
+      {other && <p className="period-plate-more">{t("plate.other", { text: other })}</p>}
     </div>
   );
 }
@@ -176,7 +178,7 @@ export function PeriodSheet({
       setShift(0);
     },
   };
-  const title = kind === "period" ? "Период" : "Листать по";
+  const title = kind === "period" ? t("plate.period") : t("plate.browseBy");
   // Серым под шагом — то, что появится в плашке.
   const options: Array<{
     id: string;
@@ -185,7 +187,7 @@ export function PeriodSheet({
     on: boolean;
     pick: () => void;
   }> = [
-    ...steps.map(([step, label]) => ({
+    ...steps().map(([step, label]) => ({
       id: step,
       label,
       hint: spanTitle(withStep(span, step)),
@@ -197,8 +199,8 @@ export function PeriodSheet({
     })),
     {
       id: "custom",
-      label: "Свой период",
-      hint: span.custom ? rangeLabel(span.custom) : "Даты в календаре",
+      label: t("plate.custom"),
+      hint: span.custom ? rangeLabel(span.custom) : t("plate.customHint"),
       on: !!span.custom,
       pick: () => onKind("period"),
     },
@@ -313,7 +315,7 @@ function RangePicker({
           </span>
           <span className="period-date-ghost" aria-hidden="true">
             <span>{text}</span>
-            {DATE_TEMPLATE.slice(text.length)}
+            {dateTemplate().slice(text.length)}
           </span>
           <input
             id={id}
@@ -362,21 +364,21 @@ function RangePicker({
     <>
       <div className="period-cal-nav">
         <button
-          aria-label="Предыдущий месяц"
+          aria-label={t("period.prev.month")}
           onClick={() => setCalMonth(shiftMonth(calMonth, -1))}
         >
           <ChevronLeft size={22} />
         </button>
         <strong>{capital(monthLabel(calMonth))}</strong>
         <button
-          aria-label="Следующий месяц"
+          aria-label={t("period.next.month")}
           onClick={() => setCalMonth(shiftMonth(calMonth, 1))}
         >
           <ChevronRight size={22} />
         </button>
       </div>
       <div className="period-cal-grid">
-        {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((label) => (
+        {weekdays().map((label) => (
           <span key={label} className="period-cal-weekday">
             {label}
           </span>
@@ -384,11 +386,11 @@ function RangePicker({
         {cells}
       </div>
       <div className="period-dates">
-        {dateField("period-from", "Начало периода", fromText, typeFrom, false)}
+        {dateField("period-from", t("plate.from"), fromText, typeFrom, false)}
         <span aria-hidden="true">–</span>
         {dateField(
           "period-to",
-          "Конец периода",
+          t("plate.to"),
           toText,
           typeTo,
           !!pick.start && !pick.end,
@@ -400,8 +402,8 @@ function RangePicker({
         onClick={() => pick.end && onApply(pick.start, pick.end)}
       >
         {pick.end
-          ? "Показать " + rangeLabel([pick.start, pick.end])
-          : "Выберите конец периода"}
+          ? t("plate.showRange", { range: rangeLabel([pick.start, pick.end]) })
+          : t("plate.pickEnd")}
       </button>
     </>
   );

@@ -15,6 +15,7 @@ import {
   entriesIn,
   itemTotal,
   money,
+  monthName,
   newId,
   today,
   totalBalance,
@@ -29,6 +30,7 @@ import {
 import { dayMonth } from "./OperationSheets";
 import { capital, monthRange, shiftDays } from "./period";
 import "./assistant.css";
+import { language, locale, t } from "./i18n";
 
 type Action = "connect" | "add" | "manual";
 type Reply = Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "ask">;
@@ -53,65 +55,53 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 // Если браузер не распознает речь, отправляется пример — с подсказкой.
-const DEMO_PHRASE = "Потратил 5000 на продукты в Пятерочке, карта Сбер";
+const demoPhrase = () => t("assistant.demoPhrase");
 
 // Месяц в вопросе: «в ноябре», «за март». Май — отдельно, чтобы
 // «маме» и «магазин» не стали маем.
+// Демо понимает и английские фразы: язык переписки может смениться.
 const MONTH_PATTERNS = [
-  /январ/,
-  /феврал/,
-  /(^|[^а-я])март/,
-  /апрел/,
-  /(^|[^а-я])ма[йяе](?![а-я])/,
-  /июн/,
-  /июл/,
-  /август/,
-  /сентябр/,
-  /октябр/,
-  /ноябр/,
-  /декабр/,
-];
-const MONTH_NAMES = [
-  "январь",
-  "февраль",
-  "март",
-  "апрель",
-  "май",
-  "июнь",
-  "июль",
-  "август",
-  "сентябрь",
-  "октябрь",
-  "ноябрь",
-  "декабрь",
+  /январ|january|\bjan\b/,
+  /феврал|february|\bfeb\b/,
+  /(^|[^а-я])март|march|\bmar\b/,
+  /апрел|april|\bapr\b/,
+  /(^|[^а-я])ма[йяе](?![а-я])|\bin may\b/,
+  /июн|june|\bjun\b/,
+  /июл|july|\bjul\b/,
+  /август|august|\baug\b/,
+  /сентябр|september|\bsep\b/,
+  /октябр|october|\boct\b/,
+  /ноябр|november|\bnov\b/,
+  /декабр|december|\bdec\b/,
 ];
 // Буква U+0451 во вводе приравнивается к «е».
 const normalize = (text: string) =>
   text.toLowerCase().replaceAll("ё", "е");
-const INCOME = /получил|поступил|пришл|зарплат|преми|заработ|доход|аванс|стипенд/;
-const TRANSFER = /перевел|перевод|перекин/;
+const INCOME =
+  /получил|поступил|пришл|зарплат|преми|заработ|доход|аванс|стипенд|received|got paid|salary|bonus|income|earned/;
+const TRANSFER = /перевел|перевод|перекин|transfer|moved/;
 // Без \b: для кириллицы он не работает.
 const QUESTION =
-  /^(сколько|какой|какая|какие|каков|покажи|что|где|как|на что|куда)(?![а-я])|\?\s*$/;
+  /^(сколько|какой|какая|какие|каков|покажи|что|где|как|на что|куда)(?![а-я])|^(how|what|which|show|where)\b|\?\s*$/;
 const KEYWORDS: Record<string, RegExp> = {
-  food: /продукт|вкусвилл|пятерочк|перекрест|магазин/,
-  cafe: /кафе|кофе|круассан|ресторан|обед|ужин/,
-  transport: /транспорт|такси|метро|автобус|проезд/,
-  fuel: /топлив|бензин|заправ/,
-  home: /жкх|квартир|коммунал/,
-  programs: /программ|подписк|хостинг|хранилищ/,
-  clothes: /одежд|обувь/,
-  health: /здоров|аптек|лекарств|врач/,
-  salary: /зарплат|аванс/,
-  bonus: /преми/,
-  freelance: /фриланс|подработ/,
-  sber: /сбер/,
-  vtb: /втб/,
-  tbank: /т-?банк|тинькоф/,
-  ozon: /озон/,
-  loan: /михаил/,
+  food: /продукт|вкусвилл|пятерочк|перекрест|магазин|grocer|supermarket/,
+  cafe: /кафе|кофе|круассан|ресторан|обед|ужин|cafe|coffee|restaurant|lunch|dinner/,
+  transport: /транспорт|такси|метро|автобус|проезд|taxi|metro|subway|bus/,
+  fuel: /топлив|бензин|заправ|fuel|petrol|gas station/,
+  home: /жкх|квартир|коммунал|rent|utilit/,
+  programs: /программ|подписк|хостинг|хранилищ|software|subscription|hosting/,
+  clothes: /одежд|обувь|clothes|shoes/,
+  health: /здоров|аптек|лекарств|врач|pharmacy|medicine|doctor/,
+  salary: /зарплат|аванс|salary|paycheck/,
+  bonus: /преми|bonus/,
+  freelance: /фриланс|подработ|freelance/,
+  sber: /сбер|sber/,
+  vtb: /втб|vtb/,
+  tbank: /т-?банк|тинькоф|t-?bank|tinkoff/,
+  ozon: /озон|ozon/,
+  loan: /михаил|mikhail/,
   macbook: /макбук|macbook/,
-  "mom-debt": /долг мам/,
+  "mom-debt": /долг мам|mom.s debt|debt to mom/,
 };
 // Где в тексте упомянут доход, счет или расход: название, слово-подсказка
 // или начало названия («кошке» — «Кошка»). -1 — не упомянут.
@@ -136,7 +126,7 @@ function parseAmount(text: string): number {
   const match = text.match(/\d[\d\s]*(?:[.,]\d{1,2})?/);
   if (!match) return 0;
   let rubles = Number(match[0].replace(/\s/g, "").replace(",", "."));
-  if (/^\s*тыс/.test(text.slice((match.index || 0) + match[0].length)))
+  if (/^\s*(тыс|k\b|thousand)/.test(text.slice((match.index || 0) + match[0].length)))
     rubles *= 1000;
   const kopeks = Math.round(rubles * 100);
   return Number.isSafeInteger(kopeks) && kopeks > 0 && kopeks <= 99999999999
@@ -150,9 +140,9 @@ const live = (state: FinanceState, kind: FinanceItem["kind"]) =>
 function parse(text: string, state: FinanceState): ChatDraft {
   const lower = normalize(text);
   const amount = parseAmount(lower);
-  const date = /позавчера/.test(lower)
+  const date = /позавчера|day before yesterday/.test(lower)
     ? shiftDays(today, -2)
-    : /вчера/.test(lower)
+    : /вчера|yesterday/.test(lower)
       ? shiftDays(today, -1)
       : today;
   const accounts = findItems(live(state, "account"), lower);
@@ -214,25 +204,25 @@ function respond(
   if (!draft.amount)
     return ask(
       draft.kind === "income"
-        ? "Сколько пришло?"
+        ? t("assistant.askIncome")
         : draft.kind === "transfer"
-          ? "Сколько перевели?"
-          : "Сколько потратили?",
+          ? t("assistant.askTransfer")
+          : t("assistant.askExpense"),
     );
   if (draft.kind === "expense" && !draft.targetId)
-    return ask(`На какой расход записать ${sum}?`);
-  if (draft.kind === "income" && !draft.sourceId) return ask("Какой это доход?");
+    return ask(t("assistant.askCategory", { sum }));
+  if (draft.kind === "income" && !draft.sourceId) return ask(t("assistant.askSource"));
   if (!draft.sourceId)
     return ask(
       draft.kind === "transfer"
-        ? `С какого счета перевести ${sum}?`
-        : `С какого счета списать ${sum}?`,
+        ? t("assistant.askFromTransfer", { sum })
+        : t("assistant.askFrom", { sum }),
     );
   if (!draft.targetId)
     return ask(
       draft.kind === "transfer"
-        ? `На какой счет перевести ${sum}?`
-        : `На какой счет зачислить ${sum}?`,
+        ? t("assistant.askToTransfer", { sum })
+        : t("assistant.askTo", { sum }),
     );
   const name = (id: string) =>
     state.items.find((item) => item.id === id)?.name || "";
@@ -247,50 +237,45 @@ function respond(
     repeat: null,
     origin: "assistant",
   };
-  const date: ChatFact = ["Дата", dateLabel(draft.date)];
+  const date: ChatFact = [t("fact.date"), dateLabel(draft.date)];
   const facts: ChatFact[] =
     draft.kind === "income"
       ? [
-          ["Сумма", "+" + sum, "plus"],
-          ["Доход", name(draft.sourceId)],
-          ["На счет", name(draft.targetId)],
+          [t("fact.amount"), "+" + sum, "plus"],
+          [t("fact.income"), name(draft.sourceId)],
+          [t("fact.toAccount"), name(draft.targetId)],
           date,
         ]
       : draft.kind === "transfer"
         ? [
-            ["Сумма", sum],
-            ["Со счета", name(draft.sourceId)],
-            ["На счет", name(draft.targetId)],
+            [t("fact.amount"), sum],
+            [t("fact.fromAccount"), name(draft.sourceId)],
+            [t("fact.toAccount"), name(draft.targetId)],
             date,
           ]
         : [
-            ["Сумма", "−" + sum, "minus"],
-            ["Расход", name(draft.targetId)],
-            ["Со счета", name(draft.sourceId)],
+            [t("fact.amount"), "−" + sum, "minus"],
+            [t("fact.expense"), name(draft.targetId)],
+            [t("fact.fromAccount"), name(draft.sourceId)],
             date,
           ];
-  const title =
-    draft.kind === "income"
-      ? "Записал доход"
-      : draft.kind === "transfer"
-        ? "Записал перевод"
-        : "Записал расход";
+  const title = t(`assistant.recorded.${draft.kind}`);
   return { reply: { title, facts, entryId: entry.id }, entry };
 }
 
 // Вопрос о деньгах: за месяц из вопроса или за текущий.
 function answer(text: string, state: FinanceState): Reply {
   const lower = normalize(text);
-  if (/баланс|остат|осталось на|на счете|на карте/.test(lower)) {
+  if (/баланс|остат|осталось на|на счете|на карте|balance|left on|on (the |my )?card/.test(lower)) {
     const account = findItems(live(state, "account"), lower)[0];
     return account
       ? {
           title: account.name,
-          facts: [["Остаток", money(accountBalance(account, state.entries), currencyOf(account))]],
+          facts: [[t("fact.balance"), money(accountBalance(account, state.entries), currencyOf(account))]],
         }
       : {
-          title: "Баланс счетов",
-          facts: [["Все счета", money(totalBalance(state), state.preferences.currency)]],
+          title: t("assistant.accountsBalance"),
+          facts: [[t("fact.allAccounts"), money(totalBalance(state), state.preferences.currency)]],
         };
   }
   const found = MONTH_PATTERNS.findIndex((pattern) => pattern.test(lower));
@@ -310,27 +295,27 @@ function answer(text: string, state: FinanceState): Reply {
             .reduce((total, entry) => total + entry.amount, 0)
         : itemTotal(item.id, entries);
     const facts: ChatFact[] = [
-      [item.kind === "income" ? "Получено" : "Потрачено", money(spent)],
+      [item.kind === "income" ? t("fact.received") : t("fact.spent"), money(spent)],
     ];
     if (item.budget) {
-      facts.push(["План", money(item.budget)]);
+      facts.push([t("fact.plan"), money(item.budget)]);
       if (item.kind === "expense")
         facts.push(
           spent > item.budget
-            ? ["Больше плана", money(spent - item.budget), "minus"]
-            : ["Осталось", money(item.budget - spent), "plus"],
+            ? [t("fact.overPlan"), money(spent - item.budget), "minus"]
+            : [t("fact.left"), money(item.budget - spent), "plus"],
         );
     }
-    return { title: `${item.name}, ${MONTH_NAMES[index]}`, facts };
+    return { title: `${item.name}, ${monthName(month)}`, facts };
   }
   const { income, expense } = totals(state, entries);
   const net = income - expense;
   return {
-    title: capital(`${MONTH_NAMES[index]} ${year}`),
+    title: capital(`${monthName(month)} ${year}`),
     facts: [
-      ["Доходы", "+" + money(income), "plus"],
-      ["Расходы", "−" + money(expense), "minus"],
-      ["Итог", (net < 0 ? "−" : "+") + money(Math.abs(net)), net < 0 ? "minus" : "plus"],
+      [t("home.incomes"), "+" + money(income), "plus"],
+      [t("home.expenses"), "−" + money(expense), "minus"],
+      [t("plate.total"), (net < 0 ? "−" : "+") + money(Math.abs(net)), net < 0 ? "minus" : "plus"],
     ],
   };
 }
@@ -349,20 +334,20 @@ function reply(state: FinanceState, text: string): { reply: Reply; entry?: Entry
   if (!draft.amount && !draft.sourceId && !draft.targetId)
     return {
       reply: {
-        text: "Не понял. Напишите, например: «Кофе 350 со Сбера» или «Сколько ушло на кафе?»",
+        text: t("assistant.notUnderstood"),
       },
     };
   return respond(draft, state);
 }
 
 const clock = () =>
-  new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(
+  new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }).format(
     new Date(),
   );
 const duration = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 const dayName = (date: string) =>
-  date === today ? "Сегодня" : date === shiftDays(today, -1) ? "Вчера" : dayMonth(date);
+  date === today ? t("composer.today") : date === shiftDays(today, -1) ? t("composer.yesterday") : dayMonth(date);
 
 // Высоты столбиков волны записи.
 const WAVE = [
@@ -378,25 +363,20 @@ interface Alert {
   text: string;
   actions: Action[];
 }
-const ALERTS: Record<"nokey" | "limit", Alert> = {
+const alerts = (): Record<"nokey" | "limit", Alert> => ({
   nokey: {
     kind: "key",
-    title: "Помощнику нужен ИИ",
-    text: "Администратор еще не открыл вам свои ключи ИИ. Подключите свой ключ — ChatGPT, Claude, DeepSeek или другой. Или включите кнопку «Добавить» и записывайте без ИИ.",
+    title: t("app.needAiTitle"),
+    text: t("assistant.demoNoKey"),
     actions: ["connect", "add"],
   },
   limit: {
     kind: "limit",
-    title: "Лимит на ноябрь исчерпан",
-    text: "На ключах администратора потрачено 1,00 $ из 1 $. Помощник снова заработает 1 декабря или когда администратор поднимет лимит.",
+    title: t("assistant.demoLimitTitle"),
+    text: t("assistant.demoLimitText"),
     actions: ["manual", "connect"],
   },
-};
-const ACTION_TEXT: Record<Action, string> = {
-  connect: "Подключить свой ключ",
-  add: "Включить кнопку «Добавить»",
-  manual: "Записать вручную",
-};
+});
 
 function Bubble({
   msg,
@@ -412,7 +392,7 @@ function Bubble({
         <span className="as-meta">
           {msg.voice && (
             <>
-              <Mic aria-label="Голосом" />
+              <Mic aria-label={t("assistant.byVoice")} />
               {msg.voice} ·
             </>
           )}{" "}
@@ -451,7 +431,7 @@ function Bubble({
             onClick={() => onEdit(msg.entryId!)}
           >
             <Pencil aria-hidden="true" />
-            Изменить
+            {t("assistant.edit")}
           </button>
         )}
         <span className="as-time">{msg.time}</span>
@@ -575,7 +555,7 @@ export default function Assistant({
               who: "bot",
               date: today,
               time: clock(),
-              text: error instanceof Error ? error.message : "Не получилось, повторите",
+              text: error instanceof Error ? error.message : t("common.tryAgain"),
             },
           ],
         }));
@@ -648,7 +628,7 @@ export default function Assistant({
         })
         .catch(() => {
           failed.current = true;
-          notify("Нет доступа к микрофону — напишите текстом");
+          notify(t("assistant.noMic"));
         });
       return () => {
         cancelled = true;
@@ -660,7 +640,7 @@ export default function Assistant({
     if (Speech)
       try {
         const listener = new Speech();
-        listener.lang = "ru-RU";
+        listener.lang = language() === "en" ? "en-GB" : "ru-RU";
         listener.continuous = true;
         listener.interimResults = false;
         listener.onresult = (event) => {
@@ -694,18 +674,18 @@ export default function Assistant({
         stopStream();
         const audio = new Blob(chunks.current, { type: rec.mimeType.split(";")[0] });
         chunks.current = [];
-        if (audio.size < 500) return notify("Не расслышал. Скажите еще раз или напишите текстом");
+        if (audio.size < 500) return notify(t("assistant.notHeard"));
         setWaiting(true);
         api
           .transcribe(audio, seconds)
           .then((text) => {
             setWaiting(false);
             if (text.trim()) send(text, voice);
-            else notify("Не расслышал. Скажите еще раз или напишите текстом");
+            else notify(t("assistant.notHeard"));
           })
           .catch((error: unknown) => {
             setWaiting(false);
-            if (!api.onBlocked(error)) notify(error instanceof ApiError ? error.message : "Не получилось распознать запись");
+            if (!api.onBlocked(error)) notify(error instanceof ApiError ? error.message : t("assistant.voiceFailed"));
           });
       };
       rec.stop();
@@ -719,11 +699,11 @@ export default function Assistant({
       done = true;
       if (heard.current) send(heard.current, voice);
       else if (failed.current && server)
-        notify("Браузер не распознает речь. Напишите текстом или подключите ChatGPT — он распознает голос");
+        notify(t("assistant.noSpeech"));
       else if (failed.current) {
-        notify("Браузер не распознал речь — отправил пример фразы");
-        send(DEMO_PHRASE, voice);
-      } else notify("Не расслышал. Скажите еще раз или напишите текстом");
+        notify(t("assistant.sentSample"));
+        send(demoPhrase(), voice);
+      } else notify(t("assistant.notHeard"));
     };
     if (listener) {
       listener.onend = finish;
@@ -775,11 +755,11 @@ export default function Assistant({
     lines.push(<Bubble key={msg.id} msg={msg} onEdit={onEdit} />);
   }
   if (blocked) {
-    const alert = server?.alert ?? ALERTS[blocked];
+    const alert = server?.alert ?? alerts()[blocked];
     if (day !== today)
       lines.push(
         <p key="day-alert" className="as-day">
-          Сегодня
+          {t("composer.today")}
         </p>,
       );
     lines.push(
@@ -805,7 +785,7 @@ export default function Assistant({
                     : onManual()
               }
             >
-              {ACTION_TEXT[action]}
+              {t(`assistant.action.${action}`)}
             </button>
           ))}
         </div>
@@ -823,7 +803,7 @@ export default function Assistant({
           <i />
           <i />
         </span>
-        Записываю…
+        {t("assistant.recording")}
       </div>,
     );
 
@@ -831,7 +811,7 @@ export default function Assistant({
     <section className="as">
       <header className="screen-topbar as-top">
         <span />
-        <h1>Помощник</h1>
+        <h1>{t("nav.assistant")}</h1>
         <span />
       </header>
       <div className="as-chat" aria-live="polite">
@@ -862,7 +842,7 @@ export default function Assistant({
                 onCancel();
               }}
             >
-              Отмена
+              {t("common.cancel")}
             </button>
           </div>
         ) : (
@@ -876,15 +856,15 @@ export default function Assistant({
             }}
           >
             <input
-              aria-label="Сообщение помощнику"
+              aria-label={t("assistant.messageLabel")}
               placeholder={
                 blocked === "nokey"
-                  ? "Сначала подключите ИИ"
+                  ? t("assistant.connectFirst")
                   : blocked === "limit"
                     ? server
-                      ? "Лимит на этот месяц исчерпан"
-                      : "Помощник ждет 1 декабря"
-                    : "Напишите сообщение"
+                      ? t("assistant.limitThisMonth")
+                      : t("assistant.waitsDemo")
+                    : t("assistant.writeMessage")
               }
               disabled={Boolean(blocked)}
               enterKeyHint="send"
@@ -894,7 +874,7 @@ export default function Assistant({
             <button
               type="submit"
               className={`as-send ${text.trim() ? "is-on" : ""}`}
-              aria-label="Отправить"
+              aria-label={t("nav.send")}
               disabled={!text.trim()}
             >
               <ArrowUp aria-hidden="true" />

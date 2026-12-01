@@ -33,6 +33,7 @@ import {
 import { RepeatSheet, repeatLabel, repeatSummary } from "./RepeatSheet";
 import { BottomSheet, Icon } from "./ui";
 import "./operation.css";
+import { language, locale, t } from "./i18n";
 
 // Окно операции: откуда → куда со стрелкой между кругами, метки строкой
 // под расходом, сумма, дата, заметка и повтор, цифры и внизу
@@ -62,39 +63,27 @@ export type Panel =
   | "delete"
   | null;
 
-const IN_MONTH = [
-  "январе",
-  "феврале",
-  "марте",
-  "апреле",
-  "мае",
-  "июне",
-  "июле",
-  "августе",
-  "сентябре",
-  "октябре",
-  "ноябре",
-  "декабре",
-];
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"];
+// Разделители по языку: «1 200,50» и «1,200.50». Черновик хранит запятую
+const decimalMark = () => (language() === "en" ? "." : ",");
 const groupDigits = (value: string) =>
-  value.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  value.replace(/\B(?=(\d{3})+(?!\d))/g, language() === "en" ? "," : " ");
 // Курс для проверки: сколько более дешевой валюты за 1 более дорогую.
 function rateText(spent: number, got: number, from: string, to: string) {
   if (!spent || !got) return "";
   const forward = spent / got >= 1;
   const rate = forward ? spent / got : got / spent;
-  const value = new Intl.NumberFormat("ru-RU", {
+  const value = new Intl.NumberFormat(locale(), {
     maximumFractionDigits: rate >= 10 ? 2 : 4,
   }).format(rate);
   return forward
-    ? `Курс ${value} ${signOf(from)} за 1 ${signOf(to)}`
-    : `Курс ${value} ${signOf(to)} за 1 ${signOf(from)}`;
+    ? t("composer.rate", { value, cheap: signOf(from), dear: signOf(to) })
+    : t("composer.rate", { value, cheap: signOf(to), dear: signOf(from) });
 }
 const toKopeks = (value = "") => Math.round(Number(value.replace(",", ".") || "0") * 100);
 function prettyAmount(amount: string) {
   const [whole, cents] = amount.replace(".", ",").split(",");
-  return groupDigits(whole || "0") + (cents !== undefined ? "," + cents : "");
+  return groupDigits(whole || "0") + (cents !== undefined ? decimalMark() + cents : "");
 }
 
 // Метки в одну строку: те, что не влезли целиком, прячутся
@@ -168,15 +157,11 @@ export default function OperationComposer({
   const month = draft.date.slice(0, 7);
   const kind =
     source?.kind === "income" || (!source && intent === "income")
-      ? "доход"
+      ? "income"
       : target?.kind === "account" || (!target && intent === "transfer")
-        ? "перевод"
-        : "расход";
-  const title = entryId
-    ? `Изменить ${kind}`
-    : kind === "перевод"
-      ? "Новый перевод"
-      : `Новый ${kind}`;
+        ? "transfer"
+        : "expense";
+  const title = entryId ? t(`composer.edit.${kind}`) : t(`composer.new.${kind}`);
   const kopeks = toKopeks(draft.amount);
   const targetKopeks = toKopeks(draft.targetAmount);
   const { listRef, hidden } = useHiddenCount(draft.tags);
@@ -224,12 +209,12 @@ export default function OperationComposer({
 
   function save() {
     if (!Number.isSafeInteger(kopeks) || kopeks <= 0 || kopeks > 99999999999) {
-      setError(`Наберите сумму больше нуля, до 999 999 999,99 ${signOf(currency)}`);
+      setError(t("composer.amountError", { max: rub(99999999999, currency) }));
       setField("amount");
       return;
     }
     if (cross && (!Number.isSafeInteger(targetKopeks) || targetKopeks <= 0 || targetKopeks > 99999999999)) {
-      setError(`Наберите, сколько зачислено в ${signOf(targetCurrency)}`);
+      setError(t("composer.creditedError", { sign: signOf(targetCurrency) }));
       setField("targetAmount");
       return;
     }
@@ -241,11 +226,11 @@ export default function OperationComposer({
       target.kind === "income" ||
       (source.kind === "income" && target.kind !== "account")
     ) {
-      setError("Выберите счет и назначение операции");
+      setError(t("composer.pickAccount"));
       return;
     }
     if (!isValidDate(draft.date)) {
-      setError("Выберите дату");
+      setError(t("composer.pickDate"));
       return;
     }
     onSave({
@@ -258,15 +243,18 @@ export default function OperationComposer({
   function partyNote(item: FinanceItem, role: "source" | "target") {
     if (item.kind === "account")
       return {
-        text: `${role === "source" ? "Со счета" : "На счет"} · остаток ${rub(accountBalance(item, state.entries), currencyOf(item))}`,
+        text: t("composer.accountNote", {
+          role: role === "source" ? t("sheets.fromAccount") : t("sheets.toAccount"),
+          sum: rub(accountBalance(item, state.entries), currencyOf(item)),
+        }),
         over: false,
       };
     const spent = monthTotal(state, item, month, entryId);
-    const inMonth = `В ${IN_MONTH[Number(month.slice(5, 7)) - 1]}`;
+    const inMonth = t("format.monthsIn").split(",")[Number(month.slice(5, 7)) - 1];
     return {
       text: item.budget
-        ? `${inMonth} ${rub(spent)} из ${rub(item.budget)}`
-        : `${inMonth} ${rub(spent)}`,
+        ? t("composer.inMonthOf", { month: inMonth, spent: rub(spent), plan: rub(item.budget) })
+        : t("composer.inMonth", { month: inMonth, spent: rub(spent) }),
       // Перерасход плохой только у расхода; доход сверх плана — хорошо.
       over:
         item.kind === "expense" &&
@@ -283,14 +271,14 @@ export default function OperationComposer({
   const dateChoice =
     draft.date === today ? "today" : draft.date === yesterday ? "yesterday" : "other";
   const dates: Array<[string, ReactNode]> = [
-    ["yesterday", "Вчера"],
-    ["today", "Сегодня"],
+    ["yesterday", t("composer.yesterday")],
+    ["today", t("composer.today")],
     [
       "other",
       <>
         <CalendarDays aria-hidden="true" />
         {dateChoice !== "other"
-          ? "Дата"
+          ? t("composer.date")
           : draft.date.slice(0, 4) === today.slice(0, 4)
             ? dayMonth(draft.date)
             : // Другой год — цифрами, иначе не помещается.
@@ -308,7 +296,7 @@ export default function OperationComposer({
           <button
             type="button"
             className="op-trash"
-            aria-label={draft.repeat ? "Удалить повтор" : "Удалить операцию"}
+            aria-label={draft.repeat ? t("composer.deleteRepeat") : t("composer.deleteOperation")}
             onClick={() => setPanel("delete")}
           >
             <Trash2 aria-hidden="true" />
@@ -329,8 +317,8 @@ export default function OperationComposer({
                 >
                   <span className="op-circle" />
                   <span>
-                    <strong>{role === "source" ? "Откуда" : "Куда"}</strong>
-                    <small>Выберите</small>
+                    <strong>{role === "source" ? t("composer.from") : t("sheets.where")}</strong>
+                    <small>{t("composer.choose")}</small>
                   </span>
                   <ChevronRight aria-hidden="true" />
                 </button>
@@ -341,7 +329,7 @@ export default function OperationComposer({
                 type="button"
                 key={role}
                 className="op-party"
-                aria-label={`${role === "source" ? "Откуда" : "Куда"}: ${item.name}. ${note.text}`}
+                aria-label={`${role === "source" ? t("composer.from") : t("sheets.where")}: ${item.name}. ${note.text}`}
                 onClick={() => setPanel(role)}
               >
                 <ItemCircle item={item} />
@@ -361,7 +349,7 @@ export default function OperationComposer({
           type="button"
           className="op-tags"
           aria-label={
-            draft.tags.length ? `Метки: ${draft.tags.join(", ")}` : "Добавить метку"
+            draft.tags.length ? t("composer.tagsLabel", { tags: draft.tags.join(", ") }) : t("composer.addTag")
           }
           onClick={() => setPanel("tags")}
         >
@@ -375,7 +363,7 @@ export default function OperationComposer({
               ))}
             </span>
           ) : (
-            <span className="op-tags-empty">Добавить метку</span>
+            <span className="op-tags-empty">{t("composer.addTag")}</span>
           )}
           <b className="op-tags-more">{hidden ? `+${hidden}` : ""}</b>
           <ChevronRight aria-hidden="true" />
@@ -391,8 +379,8 @@ export default function OperationComposer({
               aria-pressed={active === key}
               onClick={() => setField(key)}
             >
-              <small>{key === "amount" ? "Списано" : "Зачислено"}</small>
-              <output aria-label={key === "amount" ? "Списано" : "Зачислено"} aria-live="polite">
+              <small>{key === "amount" ? t("composer.debited") : t("composer.credited")}</small>
+              <output aria-label={key === "amount" ? t("composer.debited") : t("composer.credited")} aria-live="polite">
                 {prettyAmount(draft[key] ?? "")}{" "}
                 <span>{signOf(key === "amount" ? currency : targetCurrency)}</span>
               </output>
@@ -401,12 +389,12 @@ export default function OperationComposer({
           <small className={error ? "is-error" : ""} role={error ? "alert" : undefined}>
             {error ||
               rateText(kopeks, targetKopeks, currency, targetCurrency) ||
-              `Сколько пришло на счет в ${signOf(targetCurrency)}`}
+              t("composer.creditedHint", { sign: signOf(targetCurrency) })}
           </small>
         </div>
       ) : (
       <div className="op-amount">
-        <output aria-label="Сумма операции" aria-live="polite">
+        <output aria-label={t("composer.amountLabel")} aria-live="polite">
           {prettyAmount(draft.amount)} <span>{signOf(currency)}</span>
         </output>
         {error ? (
@@ -415,12 +403,12 @@ export default function OperationComposer({
           </small>
         ) : (
           draft.origin === "assistant" && (
-            <small>Черновик помощника · проверьте данные</small>
+            <small>{t("composer.draft")}</small>
           )
         )}
       </div>
       )}
-      <div className="op-seg op-dates" role="radiogroup" aria-label="Дата операции">
+      <div className="op-seg op-dates" role="radiogroup" aria-label={t("composer.dateLabel")}>
         {dates.map(([id, label]) => (
           <button
             type="button"
@@ -442,20 +430,20 @@ export default function OperationComposer({
         <button
           type="button"
           className={`op-tool ${draft.note ? "is-on" : ""}`}
-          aria-label={draft.note ? `Заметка: ${draft.note}` : "Заметка"}
+          aria-label={draft.note ? t("composer.noteLabel", { note: draft.note }) : t("sheets.note")}
           onClick={() => setPanel("note")}
         >
           <MessageCircle aria-hidden="true" />
-          <span>{draft.note || "Заметка"}</span>
+          <span>{draft.note || t("sheets.note")}</span>
         </button>
         <button
           type="button"
           className={`op-tool ${repeatText ? "is-on" : ""}`}
-          aria-label={repeatText ? `Повтор: ${repeatText}` : "Повтор"}
+          aria-label={repeatText ? t("composer.repeatLabel", { repeat: repeatText }) : t("composer.repeat")}
           onClick={() => setPanel("repeat")}
         >
           <Repeat2 aria-hidden="true" />
-          <span>{repeatText || "Повтор"}</span>
+          <span>{repeatText || t("composer.repeat")}</span>
         </button>
       </div>
       <div className="op-keys">
@@ -463,19 +451,19 @@ export default function OperationComposer({
           <button
             type="button"
             key={value}
-            aria-label={value === "back" ? "Стереть" : value === "," ? "Запятая" : value}
+            aria-label={value === "back" ? t("common.erase") : value === "," ? t("composer.decimal") : value}
             onClick={() => press(value)}
           >
-            {value === "back" ? <Delete aria-hidden="true" /> : value}
+            {value === "back" ? <Delete aria-hidden="true" /> : value === "," ? decimalMark() : value}
           </button>
         ))}
       </div>
       <footer className="op-actions">
         <button type="button" className="op-cancel" onClick={onClose}>
-          Отмена
+          {t("common.cancel")}
         </button>
         <button type="button" className="op-add" onClick={save}>
-          {entryId ? "Сохранить" : "Добавить"}
+          {entryId ? t("common.save") : t("common.add")}
         </button>
       </footer>
       {(panel === "source" || panel === "target") && (source || target) && (
@@ -495,7 +483,7 @@ export default function OperationComposer({
       )}
       {panel === "date" && (
         <DateSheet
-          title="Дата операции"
+          title={t("composer.dateLabel")}
           value={draft.date}
           onPick={(date) => {
             update({ date });
@@ -571,7 +559,7 @@ function DeleteSheet({
 }) {
   return (
     <BottomSheet
-      title={repeat ? "Удалить повтор?" : "Удалить операцию?"}
+      title={repeat ? t("composer.deleteRepeatQ") : t("composer.deleteOperationQ")}
       className="op-sheet op-del"
       onClose={onClose}
     >
@@ -590,15 +578,15 @@ function DeleteSheet({
       </div>
       <p className="op-del-text">
         {repeat
-          ? "Операции, которые уже были, останутся в ленте. Новых по этому повтору больше не будет."
-          : "Операция пропадет из ленты, итоги пересчитаются."}
+          ? t("composer.deleteRepeatHint")
+          : t("composer.deleteOperationHint")}
       </p>
       <div className="op-sheet-actions">
         <button type="button" className="op-cancel" onClick={onClose}>
-          Отмена
+          {t("common.cancel")}
         </button>
         <button type="button" className="op-danger" onClick={onDelete}>
-          Удалить
+          {t("common.delete")}
         </button>
       </div>
     </BottomSheet>

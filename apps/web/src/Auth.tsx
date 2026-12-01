@@ -3,7 +3,7 @@
 // Вид — как в макете (Settings.tsx), под формой — кнопка «Посмотреть демо».
 import { useState, type FormEvent, type ReactNode } from "react";
 import { LockKeyhole } from "lucide-react";
-import { ApiError, auth, type ApiUser } from "./api";
+import { ApiError, api, auth, type ApiUser } from "./api";
 import {
   AuthAccount,
   AuthShell,
@@ -16,6 +16,7 @@ import {
   passwordOk,
   type Person,
 } from "./Settings";
+import { language, t } from "./i18n";
 
 type Step =
   | { kind: "login" }
@@ -32,7 +33,7 @@ const personOf = (login: string): Person => ({
   tone: "accent",
 });
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Что-то пошло не так, повторите";
+  error instanceof Error ? error.message : t("auth.genericError");
 
 export default function Auth({
   notice,
@@ -98,9 +99,9 @@ export default function Auth({
   const demo = (
     <div className="au-demo">
       <button type="button" className="au-demo-button" onClick={onDemo}>
-        Посмотреть демо
+        {t("auth.viewDemo")}
       </button>
-      <small>Пример с готовыми операциями, без входа. Ничего не сохраняется на сервере.</small>
+      <small>{t("auth.demoHint")}</small>
     </div>
   );
   const shell = (children: ReactNode) => <AuthShell>{children}</AuthShell>;
@@ -120,33 +121,32 @@ export default function Auth({
     };
     return shell(
       <>
-        <p className="au-eyebrow">Закрытый доступ</p>
-        <h1 className="au-title">Вход в Evercoin</h1>
+        <p className="au-eyebrow">{t("auth.closedAccess")}</p>
+        <h1 className="au-title">{t("auth.title")}</h1>
         <p className="au-sub">
-          По логину и паролю. Аккаунт создается только по приглашению
-          администратора.
+          {t("auth.loginHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
-          <Field label="Логин" autoComplete="username" value={login} onChange={setLogin} />
+          <Field label={t("auth.login")} autoComplete="username" value={login} onChange={setLogin} />
           <Field
-            label="Пароль"
+            label={t("auth.password")}
             type="password"
             autoComplete="current-password"
             value={secret}
             onChange={setSecret}
           />
           <button type="button" className="au-link au-forgot" onClick={() => go({ kind: "reset" })}>
-            Забыли пароль?
+            {t("auth.forgot")}
           </button>
           {status}
           <button type="submit" className="st-primary" disabled={busy || !login.trim() || !secret}>
-            {busy ? "Входим…" : "Войти"}
+            {busy ? t("auth.signingIn") : t("auth.signIn")}
           </button>
         </form>
         <p className="au-alt">
-          Есть код приглашения?
+          {t("auth.haveInvite")}
           <button type="button" className="au-link" onClick={() => go({ kind: "register" })}>
-            Регистрация
+            {t("auth.register")}
           </button>
         </p>
         {demo}
@@ -168,55 +168,52 @@ export default function Auth({
     return shell(
       <>
         <AuthAccount person={personOf(step.login)} onNotYou={() => go({ kind: "login" })} />
-        <p className="au-eyebrow">{setup ? "Обязательно для администратора" : "Шаг 2 из 2"}</p>
+        <p className="au-eyebrow">{setup ? t("auth.adminRequired") : t("auth.step2")}</p>
         <h1 className="au-title">
-          {setup ? "Подключите приложение-аутентификатор" : "Код из приложения"}
+          {setup ? t("auth.connectTotp") : t("auth.totpCode")}
         </h1>
         <p className="au-sub">
           {setup
-            ? "Даже если пароль узнают, без кода с вашего телефона в аккаунт администратора не войти."
-            : "Откройте приложение-аутентификатор — там 6 цифр для Evercoin. Код меняется каждые 30 секунд."}
+            ? t("auth.totpWhy")
+            : t("auth.totpHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
           {step.kind === "setup" && (
             <>
               <p className="au-step">
                 <b>1</b>
-                Отсканируйте QR-код в Google Authenticator, Microsoft
-                Authenticator или 1Password
+                {t("auth.scanQr")}
               </p>
               <img
                 className="au-qr"
                 src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(step.qrSvg)}`}
-                alt="QR-код для приложения-аутентификатора"
+                alt={t("auth.qrAlt")}
               />
               <p className="au-key">
-                <small>Не сканируется? Ключ вручную:</small>
+                <small>{t("auth.manualKey")}</small>
                 <code>{step.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
                 <button
                   type="button"
                   className="au-link"
-                  onClick={() => void copyText(step.secret, setInfo, "Ключ скопирован")}
+                  onClick={() => void copyText(step.secret, setInfo, t("auth.keyCopied"))}
                 >
-                  Копировать
+                  {t("common.copy")}
                 </button>
               </p>
               <p className="au-step">
                 <b>2</b>
-                Введите 6 цифр из приложения
+                {t("auth.enterSix")}
               </p>
             </>
           )}
           <OtpInput value={otp} onChange={setOtp} />
           {status}
           <button type="submit" className="st-primary" disabled={busy || otp.length < 6}>
-            {setup ? "Включить и войти" : "Подтвердить и войти"}
+            {setup ? t("auth.enableAndSignIn") : t("auth.confirmAndSignIn")}
           </button>
         </form>
         <p className="au-note">
-          {setup
-            ? "Потеряете телефон — код сбрасывается только командой на сервере:"
-            : "Нет телефона? Код сбрасывается только командой на сервере:"}
+          {setup ? t("auth.totpLostSetup") : t("auth.totpLost")}
           <code>reset-2fa --login {step.login}</code>
         </p>
       </>,
@@ -229,33 +226,35 @@ export default function Auth({
       event.preventDefault();
       void attempt(async () => {
         const result = await auth.register(code, name, secret);
+        // Новый аккаунт — на языке, на котором прошла регистрация
+        if (language() !== "ru")
+          await api.patch("/me/settings", { language: language() }).catch(() => undefined);
         onSignedIn(result.user);
       });
     };
     return shell(
       <>
-        <p className="au-eyebrow">Закрытый доступ</p>
-        <h1 className="au-title">Регистрация по приглашению</h1>
+        <p className="au-eyebrow">{t("auth.closedAccess")}</p>
+        <h1 className="au-title">{t("auth.registerTitle")}</h1>
         <p className="au-sub">
-          Открытой регистрации нет: код приглашения и логин выдает
-          администратор. Пароль вы задаете сами.
+          {t("auth.registerHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
           <Field
-            label="Код приглашения"
+            label={t("auth.inviteCode")}
             autoComplete="off"
             placeholder="EVC-XXXX-XXXX"
             mono
             value={code}
             onChange={(value) => setCode(formatCode("EVC", value))}
-            hint="Действует 7 дней"
+            hint={t("auth.inviteValid")}
           />
           <Field
-            label="Логин"
+            label={t("auth.login")}
             autoComplete="username"
             value={login}
             onChange={setLogin}
-            hint="Тот, что назвал администратор"
+            hint={t("auth.loginFromAdmin")}
           />
           <PasswordFields value={secret} repeat={secret2} onChange={setSecret} onRepeat={setSecret2} />
           {status}
@@ -264,13 +263,13 @@ export default function Auth({
             className="st-primary"
             disabled={busy || code.length !== 13 || !LOGIN_RE.test(name) || !newPasswordOk}
           >
-            Создать аккаунт
+            {t("auth.createAccount")}
           </button>
         </form>
         <p className="au-alt">
-          Уже есть аккаунт?
+          {t("auth.haveAccount")}
           <button type="button" className="au-link" onClick={() => go({ kind: "login" })}>
-            Войти
+            {t("auth.signIn")}
           </button>
         </p>
       </>,
@@ -282,21 +281,20 @@ export default function Auth({
       event.preventDefault();
       void attempt(async () => {
         await auth.reset(login.trim().toLowerCase(), code, secret);
-        go({ kind: "login" }, "Пароль изменен. Войдите с новым паролем");
+        go({ kind: "login" }, t("auth.passwordChanged"));
       });
     };
     return shell(
       <>
-        <p className="au-eyebrow">Восстановление доступа</p>
-        <h1 className="au-title">Сброс пароля</h1>
+        <p className="au-eyebrow">{t("auth.recovery")}</p>
+        <h1 className="au-title">{t("auth.resetTitle")}</h1>
         <p className="au-sub">
-          <b>Напишите администратору</b> — он выдаст одноразовый код сброса
-          на 24 часа. Введите его вместе с новым паролем.
+          <b>{t("auth.writeAdmin")}</b> {t("auth.resetHint")}
         </p>
         <form className="au-form" onSubmit={submit}>
-          <Field label="Логин" autoComplete="username" value={login} onChange={setLogin} />
+          <Field label={t("auth.login")} autoComplete="username" value={login} onChange={setLogin} />
           <Field
-            label="Код сброса"
+            label={t("auth.resetCode")}
             autoComplete="off"
             placeholder="RST-XXXX-XXXX"
             mono
@@ -304,7 +302,7 @@ export default function Auth({
             onChange={(value) => setCode(formatCode("RST", value))}
           />
           <PasswordFields
-            label="Новый пароль"
+            label={t("auth.newPassword")}
             value={secret}
             repeat={secret2}
             onChange={setSecret}
@@ -316,15 +314,14 @@ export default function Auth({
             className="st-primary"
             disabled={busy || !login.trim() || code.length !== 13 || !newPasswordOk}
           >
-            Сменить пароль
+            {t("auth.changePassword")}
           </button>
         </form>
         <p className="au-note">
-          Все ваши сеансы завершатся. Пароль администратора меняется только
-          командой на сервере.
+          {t("auth.resetNote")}
         </p>
         <button type="button" className="au-text" onClick={() => go({ kind: "login" })}>
-          Вернуться ко входу
+          {t("auth.backToSignIn")}
         </button>
       </>,
     );
@@ -336,13 +333,12 @@ export default function Auth({
       <span className="au-state is-closed" aria-hidden="true">
         <LockKeyhole />
       </span>
-      <h1 className="au-title">Доступ закрыт</h1>
+      <h1 className="au-title">{t("auth.closedTitle")}</h1>
       <p className="au-sub">
-        Администратор закрыл вход этому аккаунту. Операции сохранены. Если
-        это ошибка, напишите ему.
+        {t("auth.closedHint")}
       </p>
       <button type="button" className="st-primary" onClick={() => go({ kind: "login" })}>
-        Войти с другим логином
+        {t("auth.otherLogin")}
       </button>
     </>,
   );

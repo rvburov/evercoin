@@ -7,22 +7,26 @@ import {
   colorCss,
   iconMap,
   monthLabel,
+  monthName,
+  plainAmount,
   money,
   today,
   type FinanceItem,
   type FinanceState,
 } from "./data";
 import {
-  DATE_TEMPLATE,
+  dateTemplate,
   calCells,
   capital,
   dots,
   maskDate,
   parseDots,
   shiftMonth,
+  weekdays,
 } from "./period";
 import { BottomSheet } from "./ui";
 import { otherDay } from "./PeriodPlate";
+import { locale, t } from "./i18n";
 
 // Окна, которые открываются с экрана операции: счет или расход, дата,
 // заметка, повтор и метки.
@@ -30,18 +34,11 @@ import { otherDay } from "./PeriodPlate";
 export const rub = (kopeks: number, currency?: string) =>
   money(kopeks, currency).replace(/^-/, "−");
 export const dayMonth = (date: string) =>
-  new Intl.DateTimeFormat("ru-RU", {
+  new Intl.DateTimeFormat(locale(), {
     day: "numeric",
     month: "long",
     timeZone: "UTC",
   }).format(new Date(date + "T00:00:00Z"));
-export function plural(count: number, forms: [string, string, string]) {
-  const tens = count % 100;
-  const ones = count % 10;
-  if (tens > 10 && tens < 20) return forms[2];
-  if (ones === 1) return forms[0];
-  return ones >= 2 && ones <= 4 ? forms[1] : forms[2];
-}
 
 export function ItemCircle({ item }: { item: FinanceItem }) {
   const ItemIcon = iconMap[item.icon] || iconMap.money;
@@ -105,19 +102,19 @@ export function PartySheet({
   let groups: Array<[string, FinanceItem[]]>;
   let title: string;
   if (role === "source" && income) {
-    title = "Источник дохода";
+    title = t("sheets.incomeSource");
     groups = [["", live.filter((item) => item.kind === "income")]];
   } else if (role === "source") {
-    title = "Со счета";
+    title = t("sheets.fromAccount");
     groups = [["", live.filter((item) => item.kind === "account" && item.id !== other.id)]];
   } else if (income) {
-    title = "На счет";
+    title = t("sheets.toAccount");
     groups = [["", live.filter((item) => item.kind === "account")]];
   } else {
-    title = current.kind === "account" ? "Куда" : "На расход";
+    title = current.kind === "account" ? t("sheets.where") : t("sheets.toExpense");
     groups = [
-      [`${capital(monthLabel(month).split(" ")[0])}: потрачено из плана`, live.filter((item) => item.kind === "expense")],
-      ["Перевод на свой счет", live.filter((item) => item.kind === "account" && item.id !== other.id)],
+      [t("sheets.spentOfPlan", { month: capital(monthName(month)) }), live.filter((item) => item.kind === "expense")],
+      [t("sheets.toOwnAccount"), live.filter((item) => item.kind === "account" && item.id !== other.id)],
     ];
   }
   const search = query.trim().toLowerCase();
@@ -133,8 +130,8 @@ export function PartySheet({
         <label className="op-search">
           <Search aria-hidden="true" />
           <input
-            aria-label="Найти по названию"
-            placeholder="Найти по названию"
+            aria-label={t("sheets.findByName")}
+            placeholder={t("sheets.findByName")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -152,9 +149,9 @@ export function PartySheet({
                   item.kind === "expense" && item.budget > 0 && spent > item.budget;
                 const note =
                   item.kind === "account"
-                    ? `остаток ${rub(accountBalance(item, state.entries), currencyOf(item))}`
+                    ? t("sheets.left", { sum: rub(accountBalance(item, state.entries), currencyOf(item)) })
                     : item.budget
-                      ? `${rub(spent).replace(" ₽", "")} из ${rub(item.budget)}`
+                      ? t("sheets.of", { spent: plainAmount(spent), plan: rub(item.budget) })
                       : rub(spent);
                 return (
                   <button
@@ -176,7 +173,7 @@ export function PartySheet({
           ) : null,
         )}
         {search && groups.every(([, items]) => !items.length) && (
-          <p className="op-empty">Ничего не найдено</p>
+          <p className="op-empty">{t("sheets.nothingFound")}</p>
         )}
       </div>
     </BottomSheet>
@@ -244,7 +241,7 @@ export function DateSheet({
       <div className="period-cal-nav">
         <button
           type="button"
-          aria-label="Предыдущий месяц"
+          aria-label={t("period.prev.month")}
           onClick={() => setMonth(shiftMonth(month, -1))}
         >
           <ChevronLeft size={22} />
@@ -252,14 +249,14 @@ export function DateSheet({
         <strong>{capital(monthLabel(month))}</strong>
         <button
           type="button"
-          aria-label="Следующий месяц"
+          aria-label={t("period.next.month")}
           onClick={() => setMonth(shiftMonth(month, 1))}
         >
           <ChevronRight size={22} />
         </button>
       </div>
       <div className="period-cal-grid">
-        {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((label) => (
+        {weekdays().map((label) => (
           <span key={label} className="period-cal-weekday">
             {label}
           </span>
@@ -274,7 +271,7 @@ export function DateSheet({
             </span>
             <span className="period-date-ghost" aria-hidden="true">
               <span>{text}</span>
-              {DATE_TEMPLATE.slice(text.length)}
+              {dateTemplate().slice(text.length)}
             </span>
             <input
               aria-label={title}
@@ -289,7 +286,7 @@ export function DateSheet({
       {hint && <p className="op-date-hint">{hint}</p>}
       {onClear && (
         <button type="button" className="op-text-button" onClick={onClear}>
-          Без окончания
+          {t("sheets.noEnd")}
         </button>
       )}
     </BottomSheet>
@@ -310,10 +307,10 @@ export function NoteSheet({
 }) {
   const [text, setText] = useState(value);
   return (
-    <BottomSheet title="Заметка" className="op-sheet op-note" onClose={onClose}>
+    <BottomSheet title={t("sheets.note")} className="op-sheet op-note" onClose={onClose}>
       <textarea
-        aria-label="Заметка"
-        placeholder="Например: обед с командой"
+        aria-label={t("sheets.note")}
+        placeholder={t("sheets.notePlaceholder")}
         rows={4}
         maxLength={Math.max(NOTE_MAX, value.length)}
         value={text}
@@ -321,7 +318,7 @@ export function NoteSheet({
         onChange={(event) => setText(event.target.value)}
       />
       <p className="op-note-meta">
-        <span>Видна в ленте под операцией, по ней работает поиск.</span>
+        <span>{t("sheets.noteHint")}</span>
         <span>
           {text.length} / {NOTE_MAX}
         </span>
@@ -329,11 +326,11 @@ export function NoteSheet({
       <div className="op-sheet-actions">
         {value ? (
           <button type="button" className="op-cancel" onClick={() => onSave("")}>
-            Удалить
+            {t("common.delete")}
           </button>
         ) : (
           <button type="button" className="op-cancel" onClick={onClose}>
-            Отмена
+            {t("common.cancel")}
           </button>
         )}
         <button
@@ -341,7 +338,7 @@ export function NoteSheet({
           className="op-add"
           onClick={() => onSave(text.trim())}
         >
-          Готово
+          {t("common.done")}
         </button>
       </div>
     </BottomSheet>
@@ -367,7 +364,7 @@ export function TagSheet({
     for (const tag of entry.tags) counts.set(tag, (counts.get(tag) || 0) + 1);
   for (const tag of tags) if (!counts.has(tag)) counts.set(tag, 0);
   const all = [...counts.entries()].sort(
-    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ru"),
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], locale()),
   );
   const typed = query.trim().replace(/\s+/g, " ").slice(0, 30);
   const search = typed.toLowerCase();
@@ -390,7 +387,7 @@ export function TagSheet({
     setQuery("");
   }
   return (
-    <BottomSheet title="Метки" className="op-sheet op-tagsheet" onClose={() => onSave(tags)}>
+    <BottomSheet title={t("sheets.tags")} className="op-sheet op-tagsheet" onClose={() => onSave(tags)}>
       <form
         className="op-search"
         onSubmit={(event) => {
@@ -400,8 +397,8 @@ export function TagSheet({
       >
         <Search aria-hidden="true" />
         <input
-          aria-label="Найти или создать метку"
-          placeholder="Найти или создать метку"
+          aria-label={t("sheets.findOrCreateTag")}
+          placeholder={t("sheets.findOrCreateTag")}
           value={query}
           maxLength={40}
           onChange={(event) => setQuery(event.target.value)}
@@ -412,7 +409,7 @@ export function TagSheet({
           <li>
             <button type="button" onClick={create}>
               <Plus aria-hidden="true" />
-              <span>Создать «{typed}»</span>
+              <span>{t("sheets.createTag", { tag: typed })}</span>
             </button>
           </li>
         )}
@@ -432,7 +429,7 @@ export function TagSheet({
           );
         })}
         {!typed && !all.length && (
-          <li className="op-empty">Меток пока нет — введите первую в поле поиска.</li>
+          <li className="op-empty">{t("sheets.noTags")}</li>
         )}
       </ul>
       <button
@@ -440,7 +437,7 @@ export function TagSheet({
         className="period-sheet-primary"
         onClick={() => onSave(tags)}
       >
-        {tags.length ? `Готово · выбрано ${tags.length}` : "Готово"}
+        {tags.length ? t("sheets.doneSelected", { count: tags.length }) : t("common.done")}
       </button>
     </BottomSheet>
   );

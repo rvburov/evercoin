@@ -3,9 +3,11 @@ import { Check, ChevronRight, Pencil } from "lucide-react";
 import {
   CATEGORY_COLORS,
   CURRENCIES,
+  currencyName,
   colorCss,
   currencyOf,
   iconMap,
+  money,
   signOf,
   type Currency,
   type FinanceItem,
@@ -13,72 +15,56 @@ import {
 } from "./data";
 import { BottomSheet } from "./ui";
 import "./item-editor.css";
+import { language, t } from "./i18n";
 
 // Карточка дохода, счета или расхода: цветной экран в цвете вида,
 // значок в белом кольце, поля-карточки и внизу Отмена | Добавить.
-const KIND_NAME: Record<ItemKind, string> = {
-  income: "доход",
-  account: "счет",
-  expense: "расход",
-};
-const NEW_TITLE: Record<ItemKind, string> = {
-  income: "Новый доход",
-  account: "Новый счет",
-  expense: "Новый расход",
-};
-const AMOUNT_LABEL: Record<ItemKind, string> = {
-  income: "План в месяц",
-  account: "Баланс",
-  expense: "План в месяц",
-};
-const COLOR_NAMES: Record<string, string> = {
-  s1: "Синий",
-  s2: "Оранжевый",
-  s3: "Изумрудный",
-  s4: "Желтый",
-  sky: "Голубой",
-  s6: "Зеленый",
-  s7: "Фиолетовый",
-  s8: "Красный",
-  brown: "Коричневый",
-  graphite: "Графитовый",
-};
+const COLORS = ["s1", "s2", "s3", "s4", "sky", "s6", "s7", "s8", "brown", "graphite"] as const;
+const colorName = (color: string) =>
+  (COLORS as readonly string[]).includes(color) ? t(`item.color.${color as (typeof COLORS)[number]}`) : color;
 // Группы окна выбора иконки. Иконки вне групп попадают в «Разное».
-const ICON_GROUPS: Array<[string, string[]]> = [
-  ["Деньги и работа", ["money", "wallet", "card", "bank", "coins", "dollar", "piggy", "percent", "calculator", "chart", "presentation", "work", "gem", "scale", "target"]],
-  ["Еда и покупки", ["cart", "food", "cafe", "coffee", "croissant", "cookie", "pizza", "cocktail", "beer", "fridge", "gift", "shirt"]],
-  ["Дом", ["home", "building", "sofa", "bed", "bath", "lamp", "electricity", "wrench", "hammer", "spray", "scissors", "key", "umbrella"]],
-  ["Транспорт и поездки", ["car", "fuel", "transit", "bike", "truck", "plane", "boat", "luggage", "compass", "globe", "tent", "mountain"]],
-  ["Здоровье и спорт", ["health", "hospital", "bandage", "heart", "dumbbell", "baby"]],
-  ["Досуг и учеба", ["film", "music", "headphones", "game", "dice", "drama", "ticket", "camera", "palette", "book", "notebook", "study", "trees", "flower"]],
+const ICON_GROUPS: Array<[IconGroup, string[]]> = [
+  ["money", ["money", "wallet", "card", "bank", "coins", "dollar", "piggy", "percent", "calculator", "chart", "presentation", "work", "gem", "scale", "target"]],
+  ["shopping", ["cart", "food", "cafe", "coffee", "croissant", "cookie", "pizza", "cocktail", "beer", "fridge", "gift", "shirt"]],
+  ["home", ["home", "building", "sofa", "bed", "bath", "lamp", "electricity", "wrench", "hammer", "spray", "scissors", "key", "umbrella"]],
+  ["travel", ["car", "fuel", "transit", "bike", "truck", "plane", "boat", "luggage", "compass", "globe", "tent", "mountain"]],
+  ["health", ["health", "hospital", "bandage", "heart", "dumbbell", "baby"]],
+  ["leisure", ["film", "music", "headphones", "game", "dice", "drama", "ticket", "camera", "palette", "book", "notebook", "study", "trees", "flower"]],
 ];
 function iconGroups(kind: ItemKind): Array<[string, string[]]> {
   const used = new Set(ICON_GROUPS.flatMap(([, keys]) => keys));
-  const groups = ICON_GROUPS.map(([title, keys]): [string, string[]] => [
-    title,
+  const groups = ICON_GROUPS.map(([group, keys]): [string, string[]] => [
+    t(`item.iconGroup.${group}`),
     keys.filter((key) => iconMap[key]),
   ]);
   groups.push([
-    "Разное",
+    t("item.iconGroup.other"),
     Object.keys(iconMap).filter((key) => !used.has(key)),
   ]);
   // У расходов деньги в конце: сверху то, на что чаще тратят.
   return kind === "expense" ? [...groups.slice(1), groups[0]] : groups;
 }
 
+type IconGroup = "money" | "shopping" | "home" | "travel" | "health" | "leisure";
+// Разделители по языку: «1 200,50» и «1,200.50»
+const decimalMark = () => (language() === "en" ? "." : ",");
 const groupDigits = (value: string) =>
-  value.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  value.replace(/\B(?=(\d{3})+(?!\d))/g, language() === "en" ? "," : " ");
 // Сумма в поле: группы по три цифры, копейки после запятой,
 // минус только у баланса счета (кредитки и долги).
 function formatAmount(text: string, allowNegative: boolean): string {
   const negative = allowNegative && /^\s*[-−]/.test(text);
-  const [whole, ...rest] = text.replace(/[^\d,.]/g, "").replace(".", ",").split(",");
+  const mark = decimalMark();
+  const cleaned =
+    mark === "." ? text.replace(/[^\d.]/g, "") : text.replace(/[^\d,.]/g, "").replace(".", ",");
+  const [whole, ...rest] = cleaned.split(mark);
   const digits = whole.replace(/^0+(?=\d)/, "").slice(0, 11);
-  const cents = rest.length ? "," + rest.join("").slice(0, 2) : "";
+  const cents = rest.length ? mark + rest.join("").slice(0, 2) : "";
   return (negative ? "−" : "") + groupDigits(digits) + (digits || !cents ? "" : "0") + cents;
 }
 function parseAmount(text: string): number | null {
-  const normalized = text.replace(/\s/g, "").replace("−", "-").replace(",", ".");
+  const compact = text.replace(/\s/g, "").replace("−", "-");
+  const normalized = decimalMark() === "." ? compact.replace(/,/g, "") : compact.replace(",", ".");
   if (!normalized || normalized === "-") return 0;
   if (!/^-?\d+(\.\d{0,2})?$/.test(normalized)) return null;
   const amount = Math.round(Number(normalized) * 100);
@@ -90,7 +76,7 @@ const amountText = (kopeks: number, allowNegative: boolean) =>
   kopeks
     ? formatAmount(
         (kopeks < 0 ? "-" : "") +
-          (Math.abs(kopeks) / 100).toFixed(kopeks % 100 ? 2 : 0).replace(".", ","),
+          (Math.abs(kopeks) / 100).toFixed(kopeks % 100 ? 2 : 0).replace(".", decimalMark()),
         allowNegative,
       )
     : "";
@@ -136,12 +122,12 @@ export default function ItemEditor({
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) {
-      setError("Введите название");
+      setError(t("item.enterName"));
       return;
     }
     const parsed = parseAmount(amount);
     if (parsed === null || (!isAccount && parsed < 0)) {
-      setError(`Введите сумму до 999 999 999,99 ${signOf(isAccount ? currency : "RUB")}`);
+      setError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : "RUB") }));
       return;
     }
     onSave(
@@ -162,12 +148,12 @@ export default function ItemEditor({
     <div className={`item-editor kind-${kind}`} style={vars}>
       <form className="item-editor-form" onSubmit={save} noValidate>
         <h1 className="item-editor-title">
-          {isNew ? NEW_TITLE[kind] : `Изменить ${KIND_NAME[kind]}`}
+          {isNew ? t(`item.new.${kind}`) : t(`item.edit.${kind}`)}
         </h1>
         <button
           type="button"
           className="item-editor-icon"
-          aria-label="Выбрать иконку"
+          aria-label={t("item.chooseIcon")}
           onClick={() => setPicker(true)}
         >
           <span>
@@ -179,11 +165,11 @@ export default function ItemEditor({
         </button>
         <div className="item-editor-fields">
           <label className="item-editor-card">
-            <small>Название</small>
+            <small>{t("item.name")}</small>
             <input
               value={name}
               maxLength={60}
-              placeholder="Введите название"
+              placeholder={t("item.enterName")}
               autoComplete="off"
               onChange={(event) => {
                 setName(event.target.value);
@@ -192,7 +178,7 @@ export default function ItemEditor({
             />
           </label>
           <label className="item-editor-card">
-            <small>{AMOUNT_LABEL[kind]}</small>
+            <small>{isAccount ? t("plate.balance") : t("item.monthlyPlan")}</small>
             <span className="item-editor-amount">
               <input
                 inputMode={isAccount ? "text" : "decimal"}
@@ -214,13 +200,13 @@ export default function ItemEditor({
               aria-disabled={used}
               onClick={() =>
                 used
-                  ? setError("У счета есть операции — валюту уже не сменить")
+                  ? setError(t("item.currencyLocked"))
                   : setCurrencySheet(true)
               }
             >
               <span>
-                <small>Валюта</small>
-                <b>{CURRENCIES.find((entry) => entry.id === currency)?.name ?? currency}</b>
+                <small>{t("item.currency")}</small>
+                <b>{currencyName(currency)}</b>
               </span>
               <em>{signOf(currency)}</em>
               {!used && <ChevronRight aria-hidden="true" />}
@@ -235,8 +221,8 @@ export default function ItemEditor({
               onClick={() => setIncluded(!included)}
             >
               <span>
-                <b>Учитывать в общем балансе</b>
-                <small>Выключите для займов и долгов</small>
+                <b>{t("item.includeInTotal")}</b>
+                <small>{t("item.includeHint")}</small>
               </span>
               <span
                 className={`item-editor-switch ${included ? "is-on" : ""}`}
@@ -247,7 +233,7 @@ export default function ItemEditor({
             </button>
           ) : (
             <div className="item-editor-card item-editor-colors">
-              <small id="item-color-label">Цвет</small>
+              <small id="item-color-label">{t("item.color.label")}</small>
               <div
                 className="item-editor-swatches"
                 role="radiogroup"
@@ -259,7 +245,7 @@ export default function ItemEditor({
                     key={choice}
                     role="radio"
                     aria-checked={choice === color}
-                    aria-label={COLOR_NAMES[choice] || choice}
+                    aria-label={colorName(choice)}
                     className={choice === color ? "is-on" : ""}
                     style={{ "--sw": colorCss(choice) } as CSSProperties}
                     onClick={() => setColor(choice)}
@@ -283,20 +269,20 @@ export default function ItemEditor({
               className="item-editor-delete"
               onClick={onDelete}
             >
-              Удалить {KIND_NAME[kind]}
+              {t(`item.delete.${kind}`)}
             </button>
           )}
           <button type="button" className="item-editor-cancel" onClick={onCancel}>
-            Отмена
+            {t("common.cancel")}
           </button>
           <button type="submit" className="item-editor-save">
-            {isNew ? "Добавить" : "Сохранить"}
+            {isNew ? t("common.add") : t("common.save")}
           </button>
         </footer>
       </form>
       {currencySheet && (
-        <BottomSheet title="Валюта счета" className="st-sheet" onClose={() => setCurrencySheet(false)}>
-          <div className="period-steps" role="radiogroup" aria-label="Валюта счета">
+        <BottomSheet title={t("item.accountCurrency")} className="st-sheet" onClose={() => setCurrencySheet(false)}>
+          <div className="period-steps" role="radiogroup" aria-label={t("item.accountCurrency")}>
             {CURRENCIES.map((option) => (
               <button
                 type="button"
@@ -312,7 +298,7 @@ export default function ItemEditor({
               >
                 <span className="period-step-radio" />
                 <span>
-                  <strong>{option.name}</strong>
+                  <strong>{currencyName(option.id)}</strong>
                   <small>{option.id}</small>
                 </span>
                 <b className="st-cur">{option.sign}</b>
@@ -320,14 +306,13 @@ export default function ItemEditor({
             ))}
           </div>
           <p className="st-sheet-note">
-            Валюту меняем, пока у счета нет операций. Курсов нет: итоги
-            по этому счету идут отдельной строкой «Без пересчета».
+            {t("item.currencyNote")}
           </p>
         </BottomSheet>
       )}
       {picker && (
         <BottomSheet
-          title="Выберите иконку"
+          title={t("item.pickIcon")}
           className="icon-sheet"
           onClose={() => setPicker(false)}
         >
@@ -342,7 +327,7 @@ export default function ItemEditor({
                       <button
                         type="button"
                         key={key}
-                        aria-label={`Иконка ${key}`}
+                        aria-label={t("item.icon", { name: key })}
                         aria-pressed={key === icon}
                         className={key === icon ? "is-on" : ""}
                         onClick={() => {

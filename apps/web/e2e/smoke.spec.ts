@@ -323,3 +323,73 @@ test("счет в долларах и перевод с «Зачислено»: 
   expect(list.operations).toContainEqual(expect.objectContaining({ amount: 900_000, targetAmount: 10_000 }));
   expect(errors).toEqual([]);
 });
+
+// Английский: переключение в настройках, все экраны без бокового скролла
+test("демо по-английски: язык в настройках, экраны на 360–430 px", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+  await page.getByRole("button", { name: /^Язык/ }).click();
+  await page.getByRole("radio", { name: /English/ }).click();
+
+  const nav = page.getByRole("navigation", { name: "Main menu" });
+  await expect(nav).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 760 });
+    for (const tab of ["Home", "Feed", "Statistics", "Settings"]) {
+      await nav.getByRole("button", { name: tab }).click();
+      await expect(nav.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `${tab} ${width}`).toBeLessThanOrEqual(0);
+    }
+  }
+  // Демоданные и тексты — на английском, язык остается после перезагрузки
+  await nav.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByText("Groceries").first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main menu" })).toBeVisible();
+  const russian = await page.evaluate(() => (document.body.innerText.match(/[А-Яа-я]+/g) || []).join(" "));
+  expect(russian).toBe("");
+  expect(errors).toEqual([]);
+});
+
+test("браузер на английском: вход по-английски", async ({ browser }) => {
+  test.skip(!stand, "нужен стенд с сервером");
+  const context = await browser.newContext({ locale: "en-US" });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "View demo" })).toBeVisible();
+  await context.close();
+});
+
+test("участник переключает язык: он хранится на сервере, ответы сервера — на нем", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+  await page.getByRole("button", { name: /^Язык/ }).click();
+  await page.getByRole("radio", { name: /English/ }).click();
+  const nav = page.getByRole("navigation", { name: "Main menu" });
+  await expect(nav).toBeVisible();
+  // Сохранилось на сервере: после перезагрузки снова английский
+  await expect
+    .poll(async () => (await page.request.get("/api/v1/me/settings")).json().then((body) => body.language))
+    .toBe("en");
+  await page.reload();
+  await expect(nav).toBeVisible();
+  const templates = await (await page.request.get("/api/v1/templates")).json();
+  expect(templates[0].name).toBe("Basic");
+  // Обратно на русский — остальные тесты ждут его
+  await nav.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Language/ }).click();
+  await page.getByRole("radio", { name: /Русский/ }).click();
+  await expect(page.getByRole("navigation", { name: "Основное меню" })).toBeVisible();
+  await expect
+    .poll(async () => (await page.request.get("/api/v1/me/settings")).json().then((body) => body.language))
+    .toBe("ru");
+  expect(errors).toEqual([]);
+});
