@@ -31,7 +31,8 @@ describe("шифрование и подпись", () => {
     const body = encryptPayload(
       {
         p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
-        auth: "BTBZMqHH6r4Tts7J_aSIgg",
+        // Открытый пример из RFC 8291, не секрет
+        auth: "BTBZMqHH6r4Tts7J_aSIgg", // gitleaks:allow
       },
       Buffer.from("When I grow up, I want to be a watermelon"),
       sender,
