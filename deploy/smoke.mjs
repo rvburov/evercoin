@@ -92,8 +92,9 @@ for (let attempt = 0; attempt < 40 && made === 0; attempt++) {
 if (made === 0) throw new Error("worker не создал операцию по повтору");
 
 step("итоги и экспорт");
-const today = new Date().toISOString().slice(0, 10);
-const summary = (await api("GET", path(`/summary?from=2000-01-01&to=${today}`), { cookie: member })).json;
+// Книга живет по Москве: с 21:00 UTC там уже завтра, итоги — с запасом
+const until = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+const summary = (await api("GET", path(`/summary?from=2000-01-01&to=${until}`), { cookie: member })).json;
 const balance = summary.accounts.find((row) => row.itemId === card).balance;
 if (balance !== 100_000 - 12_345 * (1 + made)) throw new Error(`неверный остаток: ${balance}`);
 const csv = await fetch(base + path("/export.csv"), { headers: { cookie: `evercoin_session=${member}` } });
