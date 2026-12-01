@@ -2,10 +2,11 @@
 // останавливает ее и отправляет текстом. Помощник сразу записывает
 // операцию и отвечает в чате «ключ: значение», «Изменить» открывает ее.
 // Если данных не хватает — спрашивает. Переписка хранится в браузере.
-// С учетом на сервере фразу разбирает ИИ на сервере (props.server),
-// в демо и макете — простые правила разбора, об этом сказано в «Помощи».
+// С учетом на сервере фразу разбирает ИИ-агент на сервере (props.server):
+// ищет и считает, меняет учет с «Отменить», удаление и правку пачкой —
+// после «Подтвердить». В демо и макете — простые правила разбора.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Check, CircleAlert, KeyRound, Mic, Pencil } from "lucide-react";
+import { ArrowUp, Check, CircleAlert, CircleHelp, Download, KeyRound, Mic, Pencil, Undo2 } from "lucide-react";
 import { ApiError, type AssistantAnswer } from "./api";
 import {
   accountBalance,
@@ -20,6 +21,7 @@ import {
   today,
   totalBalance,
   totals,
+  type ChatAction,
   type ChatDraft,
   type ChatFact,
   type ChatMessage,
@@ -31,6 +33,7 @@ import { dayMonth } from "./OperationSheets";
 import { capital, monthRange, shiftDays } from "./period";
 import "./assistant.css";
 import { language, locale, t } from "./i18n";
+import { BottomSheet } from "./ui";
 
 type Action = "connect" | "add" | "manual";
 type Reply = Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "ask">;
@@ -94,14 +97,15 @@ const KEYWORDS: Record<string, RegExp> = {
   health: /здоров|аптек|лекарств|врач|pharmacy|medicine|doctor/,
   salary: /зарплат|аванс|salary|paycheck/,
   bonus: /преми|bonus/,
-  freelance: /фриланс|подработ|freelance/,
-  sber: /сбер|sber/,
-  vtb: /втб|vtb/,
-  tbank: /т-?банк|тинькоф|t-?bank|tinkoff/,
-  ozon: /озон|ozon/,
-  loan: /михаил|mikhail/,
-  macbook: /макбук|macbook/,
-  "mom-debt": /долг мам|mom.s debt|debt to mom/,
+  freelance: /фриланс|подработ|freelance|side job/,
+  cashback: /к[эе]шб[эе]к|cashback/,
+  sport: /спорт|спортзал|фитнес|трениров|бассейн|gym|fitness|workout/,
+  beauty: /красот|салон|стрижк|маникюр|парикмахер|beauty|haircut|salon/,
+  card: /с карты|на карту|картой|дебетов|(from|to|by) (my )?card|debit/,
+  "credit-card": /кредитк|кредитн|credit card/,
+  cash: /налич|cash(?!back)/,
+  savings: /накоплен|копилк|savings/,
+  deposit: /вклад|deposit/,
 };
 // Где в тексте упомянут доход, счет или расход: название, слово-подсказка
 // или начало названия («кошке» — «Кошка»). -1 — не упомянут.
@@ -381,9 +385,14 @@ const alerts = (): Record<"nokey" | "limit", Alert> => ({
 function Bubble({
   msg,
   onEdit,
+  onAct,
+  fileUrl,
 }: {
   msg: ChatMessage;
   onEdit: (entryId: string) => void;
+  // Кнопки агента: «Подтвердить», «Отмена», «Отменить»
+  onAct?: (msg: ChatMessage, what: "confirm" | "cancel" | "undo") => void;
+  fileUrl?: (actionId: string) => string;
 }) {
   if (msg.who === "me")
     return (
@@ -400,11 +409,13 @@ function Bubble({
         </span>
       </div>
     );
+  const action = msg.action;
+  const open = action && !action.state;
   return (
-    <div className={`as-bot ${msg.facts ? "has-facts" : ""}`}>
+    <div className={`as-bot ${msg.facts || msg.rows ? "has-facts" : ""} ${action?.kind === "confirm" ? "is-confirm" : ""}`}>
       {msg.title && (
         <p className="as-bot-title">
-          {msg.entryId && (
+          {(msg.entryId || action?.kind === "undo") && (
             <span className="as-ok" aria-hidden="true">
               <Check />
             </span>
@@ -423,8 +434,47 @@ function Bubble({
           ))}
         </dl>
       )}
-      <div className={`as-bot-foot ${msg.entryId ? "has-edit" : ""}`}>
-        {msg.entryId && (
+      {msg.rows && (
+        <ul className="as-rows">
+          {msg.rows.map((row) => (
+            <li key={row.id}>
+              <button type="button" onClick={() => onEdit(row.id)}>
+                <span className="as-row-main">
+                  <b>{row.title}</b>
+                  <small>
+                    {dayMonth(row.date)}
+                    {row.sub ? ` · ${row.sub}` : ""}
+                  </small>
+                </span>
+                <span className={`as-row-sum ${row.tone ? "is-" + row.tone : ""}`}>{row.amount}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && action.kind === "confirm" && onAct && (
+        <div className="as-actions">
+          <button type="button" className="as-act is-main" onClick={() => onAct(msg, "confirm")}>
+            {t("assistant.confirm")}
+          </button>
+          <button type="button" className="as-act" onClick={() => onAct(msg, "cancel")}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      )}
+      {action?.kind === "file" && fileUrl && (
+        <div className="as-actions">
+          <a className="as-act is-main" href={fileUrl(action.id)} download>
+            <Download aria-hidden="true" />
+            {t("assistant.download")}
+          </a>
+        </div>
+      )}
+      {action?.kind === "confirm" && action.state && (
+        <p className="as-act-state">{t(action.state === "cancelled" ? "assistant.stateCancelled" : "assistant.stateConfirmed")}</p>
+      )}
+      <div className={`as-bot-foot ${msg.entryId || (open && action.kind === "undo") ? "has-edit" : ""}`}>
+        {msg.entryId && action?.state !== "undone" && (
           <button
             type="button"
             className="as-edit"
@@ -434,9 +484,77 @@ function Bubble({
             {t("assistant.edit")}
           </button>
         )}
+        {open && action.kind === "undo" && onAct && (
+          <button type="button" className="as-edit as-undo" onClick={() => onAct(msg, "undo")}>
+            <Undo2 aria-hidden="true" />
+            {t("assistant.undo")}
+          </button>
+        )}
+        {action?.state === "undone" && <span className="as-act-state">{t("assistant.stateUndone")}</span>}
         <span className="as-time">{msg.time}</span>
       </div>
     </div>
+  );
+}
+
+// Ответ агента — сообщение в переписке с кнопками
+function fromAnswer(answer: AssistantAnswer): ChatMessage {
+  const action: ChatAction | undefined = !answer.actionId
+    ? undefined
+    : answer.kind === "confirm"
+      ? { id: answer.actionId, kind: "confirm" }
+      : answer.kind === "file"
+        ? { id: answer.actionId, kind: "file" }
+        : answer.undo
+          ? { id: answer.actionId, kind: "undo" }
+          : undefined;
+  return {
+    id: newId(),
+    who: "bot",
+    date: today,
+    time: clock(),
+    ...(answer.title ? { title: answer.title } : {}),
+    ...(answer.text ? { text: answer.text } : {}),
+    ...(answer.facts?.length ? { facts: answer.facts } : {}),
+    ...(answer.operationId ? { entryId: answer.operationId } : {}),
+    ...(action ? { action } : {}),
+    ...(answer.rows?.length ? { rows: answer.rows } : {}),
+  };
+}
+
+// Что умеет помощник: примеры по группам, нажатие подставляет фразу в поле
+const SKILL_GROUPS = ["record", "ask", "items", "bulk", "repeat", "export"] as const;
+
+function SkillsSheet({
+  server,
+  onPick,
+  onClose,
+}: {
+  server: boolean;
+  onPick: (text: string) => void;
+  onClose: () => void;
+}) {
+  // В демо работают только запись и вопросы о суммах
+  const groups = server ? SKILL_GROUPS : (["record", "askDemo"] as const);
+  return (
+    <BottomSheet title={t("assistant.skills.title")} className="as-skills" onClose={onClose}>
+      <div className="as-skills-list" data-scroll>
+        {groups.map((group) => (
+          <section key={group}>
+            <h3>{t(`assistant.skills.${group}`)}</h3>
+            {([1, 2, 3] as const).map((number, index) => {
+              const example = t(`assistant.skills.${group}${number}`);
+              return (
+                <button type="button" key={index} onClick={() => onPick(example)}>
+                  «{example}»
+                </button>
+              );
+            })}
+          </section>
+        ))}
+        <p className="as-skills-note">{t(server ? "assistant.skills.never" : "assistant.skills.demo")}</p>
+      </div>
+    </BottomSheet>
   );
 }
 
@@ -451,11 +569,14 @@ function asText(msg: ChatMessage): string {
 
 export interface AssistantServer {
   ask: (text: string, history: History) => Promise<AssistantAnswer>;
+  // Кнопки под ответом агента и файл выгрузки
+  act: (actionId: string, what: "confirm" | "cancel" | "undo") => Promise<AssistantAnswer>;
+  fileUrl: (actionId: string) => string;
+  // Агент изменил учет: подтянуть с сервера; settings — и настройки
+  onChanged: (settings: boolean) => Promise<void>;
   // Голос распознает сервер (есть ключ ChatGPT), иначе — браузер
   voice: boolean;
   transcribe: (audio: Blob, seconds: number) => Promise<string>;
-  // Операция записана: подтянуть ее с сервера, чтобы «Изменить» ее нашло
-  onRecorded: () => Promise<void>;
   // Нет ключа или лимит: true — ошибку показали карточкой
   onBlocked: (error: unknown) => boolean;
   // Карточка вместо демо-текста: свой для администратора, участника и лимита
@@ -505,6 +626,8 @@ export default function Assistant({
   const [seconds, setSeconds] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [openedAt] = useState(clock);
+  const [skills, setSkills] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   const recognition = useRef<Recognition | null>(null);
   const heard = useRef("");
   const failed = useRef(false);
@@ -527,23 +650,8 @@ export default function Assistant({
     );
     try {
       const answer = await api.ask(message, history);
-      if (answer.operationId) await api.onRecorded().catch(() => undefined);
-      onChange((current) => ({
-        ...current,
-        chat: [
-          ...current.chat,
-          {
-            id: newId(),
-            who: "bot",
-            date: today,
-            time: clock(),
-            ...(answer.title ? { title: answer.title } : {}),
-            ...(answer.text ? { text: answer.text } : {}),
-            ...(answer.facts ? { facts: answer.facts } : {}),
-            ...(answer.operationId ? { entryId: answer.operationId } : {}),
-          },
-        ],
-      }));
+      if (answer.undo || answer.operationId) await api.onChanged(Boolean(answer.settings)).catch(() => undefined);
+      onChange((current) => ({ ...current, chat: [...current.chat, fromAnswer(answer)] }));
     } catch (error) {
       if (!api.onBlocked(error))
         onChange((current) => ({
@@ -560,6 +668,36 @@ export default function Assistant({
           ],
         }));
     } finally {
+      setWaiting(false);
+    }
+  }
+
+  // «Подтвердить», «Отмена» и «Отменить»: кнопки гаснут сразу, ответ —
+  // новым сообщением
+  const acting = useRef(false);
+  async function act(msg: ChatMessage, what: "confirm" | "cancel" | "undo") {
+    if (!server || !msg.action || acting.current) return;
+    acting.current = true;
+    const state: ChatAction["state"] = what === "confirm" ? "done" : what === "cancel" ? "cancelled" : "undone";
+    const mark = (current: FinanceState) => ({
+      ...current,
+      chat: current.chat.map((item) => (item.id === msg.id && item.action ? { ...item, action: { ...item.action, state } } : item)),
+    });
+    onChange(mark);
+    setWaiting(what !== "cancel");
+    try {
+      const answer = await server.act(msg.action.id, what);
+      if (what !== "cancel") await server.onChanged(Boolean(answer.settings)).catch(() => undefined);
+      onChange((current) => ({ ...current, chat: [...current.chat, fromAnswer(answer)] }));
+    } catch (error) {
+      // Не получилось — кнопки возвращаются
+      onChange((current) => ({
+        ...current,
+        chat: current.chat.map((item) => (item.id === msg.id && item.action ? { ...item, action: { id: item.action.id, kind: item.action.kind } } : item)),
+      }));
+      notify(error instanceof Error ? error.message : t("common.tryAgain"));
+    } finally {
+      acting.current = false;
       setWaiting(false);
     }
   }
@@ -752,7 +890,15 @@ export default function Assistant({
         </p>,
       );
     }
-    lines.push(<Bubble key={msg.id} msg={msg} onEdit={onEdit} />);
+    lines.push(
+      <Bubble
+        key={msg.id}
+        msg={msg}
+        onEdit={onEdit}
+        onAct={server ? act : undefined}
+        fileUrl={server?.fileUrl}
+      />,
+    );
   }
   if (blocked) {
     const alert = server?.alert ?? alerts()[blocked];
@@ -812,8 +958,27 @@ export default function Assistant({
       <header className="screen-topbar as-top">
         <span />
         <h1>{t("nav.assistant")}</h1>
-        <span />
+        <button
+          type="button"
+          className="icon-button as-help"
+          aria-label={t("assistant.skills.title")}
+          onClick={() => setSkills(true)}
+        >
+          <CircleHelp aria-hidden="true" />
+        </button>
       </header>
+      {skills && (
+        <SkillsSheet
+          server={Boolean(server)}
+          onClose={() => setSkills(false)}
+          onPick={(example) => {
+            setSkills(false);
+            if (blocked) return;
+            setText(example);
+            window.setTimeout(() => field.current?.focus(), 0);
+          }}
+        />
+      )}
       <div className="as-chat" aria-live="polite">
         {lines}
       </div>
@@ -856,6 +1021,7 @@ export default function Assistant({
             }}
           >
             <input
+              ref={field}
               aria-label={t("assistant.messageLabel")}
               placeholder={
                 blocked === "nokey"

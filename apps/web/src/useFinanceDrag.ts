@@ -10,6 +10,7 @@ export interface DragSource {
   kind: "income" | "account";
   id: string;
   name: string;
+  icon: string;
 }
 export interface DragState extends DragSource {
   x: number;
@@ -17,27 +18,73 @@ export interface DragState extends DragSource {
 }
 // Зона у края списка расходов, в которой он сам прокручивается при переносе.
 const SCROLL_EDGE = 56;
+// Нажатие держат: через ARM_MS плитка приподнимается — дальше движение
+// пальца переносит ее. Держат не двигая до EDIT_MS — режим изменения
+// главного экрана, как на iPhone.
+const ARM_MS = 230;
+const EDIT_MS = 650;
+const MOVE_PX = 8;
+
+// Круг под пальцем: чуть выше пальца, чтобы его было видно
+export const ghostTransform = (x: number, y: number) =>
+  `translate3d(${x}px, ${y}px, 0) translate(-50%, -72%) scale(1.18)`;
+
 export function useFinanceDrag(
   onDraft: (draft: Partial<OperationDraft>) => void,
   notify: (message: string) => void,
+  onEditMode: () => void,
 ) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const active = useRef<DragState | null>(null);
+  const ghost = useRef<HTMLDivElement | null>(null);
   const suppressedUntil = useRef(0);
+  // Плитка поднята или едет: Home гасит прокрутку и листание пальцем.
+  // Слушатель touchmove стоит на экране заранее — иначе Chrome начнет
+  // прокрутку раньше, чем его спросят
+  const holding = useRef(false);
   const cleanupRef = useRef<() => void>(() => {});
   useEffect(() => () => cleanupRef.current(), []);
-  function beginDrag(event: ReactPointerEvent, source: DragSource) {
+
+  // source — что можно перенести; без него (расходы) нажатие только
+  // включает режим изменения
+  function beginHold(event: ReactPointerEvent<HTMLElement>, source?: DragSource) {
     if (event.button !== 0) return;
     cleanupRef.current();
+    const tileElement = event.currentTarget;
+    const start = { x: event.clientX, y: event.clientY };
+    let armed = false;
+    let moveFrame = 0;
     let scrollFrame = 0;
-    const timer = setTimeout(() => {
-      active.current = { ...source, x: event.clientX, y: event.clientY };
+    let last = start;
+    const armTimer = source
+      ? setTimeout(() => {
+          armed = true;
+          holding.current = true;
+          tileElement.classList.add("is-lifted");
+          navigator.vibrate?.(10);
+        }, ARM_MS)
+      : 0;
+    const editTimer = setTimeout(() => {
+      if (active.current) return;
+      cleanup();
+      suppressedUntil.current = Date.now() + 450;
+      navigator.vibrate?.(20);
+      onEditMode();
+    }, EDIT_MS);
+
+    function startDrag(x: number, y: number) {
+      if (!source) return;
+      clearTimeout(editTimer);
+      active.current = { ...source, x, y };
       setDrag(active.current);
-      navigator.vibrate?.(15);
-    }, 230);
+    }
     function cleanup() {
-      clearTimeout(timer);
+      clearTimeout(armTimer);
+      clearTimeout(editTimer);
       cancelAnimationFrame(scrollFrame);
+      cancelAnimationFrame(moveFrame);
+      tileElement.classList.remove("is-lifted");
+      holding.current = false;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", cancel);
@@ -53,8 +100,9 @@ export function useFinanceDrag(
         .elementFromPoint(x, y)
         ?.closest<HTMLElement>("[data-drop]");
       if (
+        source &&
         target?.dataset.drop ===
-        (source.kind === "income" ? "account" : "expense")
+          (source.kind === "income" ? "account" : "expense")
       )
         target.classList.add("drop-hover");
     }
@@ -64,7 +112,7 @@ export function useFinanceDrag(
       scrollFrame = 0;
       const point = active.current;
       const area = document.querySelector<HTMLElement>("[data-autoscroll]");
-      if (!point || source.kind !== "account" || !area) return;
+      if (!point || source?.kind !== "account" || !area) return;
       const box = area.getBoundingClientRect();
       const visibleBottom =
         box.bottom - (parseFloat(getComputedStyle(area).paddingBottom) || 0);
@@ -80,22 +128,27 @@ export function useFinanceDrag(
       highlight(point.x, point.y);
       scrollFrame = requestAnimationFrame(autoScroll);
     }
+    // Круг едет за пальцем без перерисовки экрана: раз в кадр
+    function paint() {
+      moveFrame = 0;
+      const point = active.current;
+      if (!point) return;
+      if (ghost.current) ghost.current.style.transform = ghostTransform(point.x, point.y);
+      highlight(point.x, point.y);
+      if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
+    }
     function move(pointer: PointerEvent) {
+      last = { x: pointer.clientX, y: pointer.clientY };
+      const moved = Math.hypot(last.x - start.x, last.y - start.y) > MOVE_PX;
       if (!active.current) {
-        if (
-          Math.hypot(
-            pointer.clientX - event.clientX,
-            pointer.clientY - event.clientY,
-          ) > 8
-        )
-          clearTimeout(timer);
-        return;
+        if (!moved) return;
+        // Повели сразу — это листание или прокрутка, не перенос
+        if (!armed) return cancel();
+        startDrag(last.x, last.y);
       }
       pointer.preventDefault();
-      active.current = { ...source, x: pointer.clientX, y: pointer.clientY };
-      setDrag(active.current);
-      highlight(pointer.clientX, pointer.clientY);
-      if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
+      active.current = { ...active.current!, x: last.x, y: last.y };
+      if (!moveFrame) moveFrame = requestAnimationFrame(paint);
     }
     function cancel() {
       cleanup();
@@ -103,12 +156,15 @@ export function useFinanceDrag(
       setDrag(null);
     }
     function end(pointer: PointerEvent) {
-      const isActive = active.current;
+      const wasActive = active.current;
+      const wasArmed = armed;
       const target = document
         .elementFromPoint(pointer.clientX, pointer.clientY)
         ?.closest<HTMLElement>("[data-drop]");
       cancel();
-      if (!isActive) return;
+      // Подержали и отпустили, не сдвинув, — это не нажатие на плитку
+      if (wasArmed && !wasActive) suppressedUntil.current = Date.now() + 450;
+      if (!wasActive || !source) return;
       suppressedUntil.current = Date.now() + 450;
       if (source.kind === "income" && target?.dataset.drop === "account")
         onDraft({ sourceId: source.id, targetId: target.dataset.id });
@@ -127,5 +183,5 @@ export function useFinanceDrag(
   function allowClick() {
     return Date.now() > suppressedUntil.current;
   }
-  return { drag, beginDrag, allowClick };
+  return { drag, ghost, holding, beginHold, allowClick };
 }

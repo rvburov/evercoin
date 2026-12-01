@@ -10,6 +10,7 @@ import { clearBook, loadBook } from "./offline";
 import { resumePush } from "./pwa";
 import { ServerStore } from "./server";
 import { t } from "./i18n";
+import { AppIcon } from "./ui";
 
 const MOCKUP = import.meta.env.MODE === "mockup";
 const DEMO_KEY = "evercoin-demo";
@@ -95,12 +96,7 @@ export default function Root() {
     if (phase.kind === "demo") setToday(DEMO_TODAY);
   }, [phase.kind]);
 
-  if (phase.kind === "loading")
-    return (
-      <div className="boot" role="status">
-        {t("root.loading")}
-      </div>
-    );
+  if (phase.kind === "loading") return <Splash />;
   if (phase.kind === "auth")
     return (
       <Auth
@@ -145,5 +141,17 @@ export default function Root() {
         setPhase({ kind: "auth", notice });
       }}
     />
+  );
+}
+
+// Экран загрузки: зеленый фон и значок, кольцо медленно крутится.
+// Тот же рисунок — в index.html до загрузки скриптов и в заставке iPhone
+// (public/splash), поэтому при открытии ничего не прыгает
+function Splash() {
+  return (
+    <div className="boot" role="status">
+      <AppIcon size={112} />
+      <span className="sr-only">{t("root.loading")}</span>
+    </div>
   );
 }

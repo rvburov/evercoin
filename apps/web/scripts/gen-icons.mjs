@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
+import { SPLASH, splashFile } from "../splash.mjs";
+
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = join(web, "icons");
 const out = join(web, "public/icons");
@@ -40,6 +42,23 @@ try {
       omitBackground: !icon.opaque,
     });
     console.log(`${icon.file}: ${icon.size}×${icon.size} из ${icon.svg}`);
+  }
+  // Заставки iPhone при запуске с экрана «Домой» — как экран загрузки:
+  // зеленый фон, значок 112 px по центру. Размеры — в splash.json
+  const splashOut = join(web, "public/splash");
+  mkdirSync(splashOut, { recursive: true });
+  const icon = readFileSync(join(source, "icon.svg"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  for (const screen of SPLASH) {
+    const shot = await browser.newPage({
+      viewport: { width: screen.width, height: screen.height },
+      deviceScaleFactor: screen.ratio,
+    });
+    await shot.setContent(
+      `<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#14684a}body{display:grid;place-items:center}svg{display:block;width:112px;height:112px}</style></head><body>${icon}</body></html>`,
+    );
+    await shot.screenshot({ path: join(splashOut, splashFile(screen)) });
+    await shot.close();
+    console.log(`splash/${splashFile(screen)}`);
   }
 } finally {
   await browser.close();

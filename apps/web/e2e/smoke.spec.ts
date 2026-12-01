@@ -36,6 +36,103 @@ for (const width of widths) {
   });
 }
 
+// Настоящие касания (CDP): Pixel 7 в конфиге — Chromium
+async function touches(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  return {
+    async swipe(from: { x: number; y: number }, to: { x: number; y: number }, hold = 0) {
+      await send("touchStart", from.x, from.y);
+      if (hold) await page.waitForTimeout(hold);
+      for (let step = 1; step <= 12; step++)
+        await send("touchMove", from.x + ((to.x - from.x) * step) / 12, from.y + ((to.y - from.y) * step) / 12);
+      await send("touchEnd");
+    },
+    async hold(at: { x: number; y: number }, ms: number) {
+      await send("touchStart", at.x, at.y);
+      await page.waitForTimeout(ms);
+      await send("touchEnd");
+    },
+  };
+}
+const middle = (box: { x: number; y: number; width: number; height: number } | null) => ({
+  x: box!.x + box!.width / 2,
+  y: box!.y + box!.height / 2,
+});
+
+test("демо: выдуманные данные, экран загрузки и зеленый верх", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Дебетовая карта", exact: true })).toBeVisible();
+  // Ничего личного: ни банков владельца, ни родных, ни его имени
+  await expect(page.locator("body")).not.toContainText(/Сбер|ВТБ|Тбанк|Озон|Михаил|MacBook|Полина|Мама|Папа|Кошка/);
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#14684a");
+  // Масштаб зафиксирован
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1/);
+  // Экран загрузки до скриптов — зеленый со значком
+  const html = await (await page.request.get("/")).text();
+  expect(html).toContain('class="boot"');
+  expect(html).toMatch(/apple-touch-startup-image/);
+  expect(errors).toEqual([]);
+});
+
+test("демо: перенос счета на расход кругом, долгое нажатие — изменение главного экрана", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const touch = await touches(page);
+  const card = middle(await page.getByRole("button", { name: "Дебетовая карта", exact: true }).boundingBox());
+  const food = middle(await page.getByRole("button", { name: "Продукты", exact: true }).boundingBox());
+  await touch.swipe(card, food, 320);
+  // Окно операции: с карты на продукты
+  await expect(page.getByText("Новый расход")).toBeVisible();
+  await page.getByRole("button", { name: "Отмена" }).click();
+
+  // Долгое нажатие на расход — режим изменения, верх экрана голубой
+  const cafe = middle(await page.getByRole("button", { name: "Кафе и рестораны", exact: true }).boundingBox());
+  await touch.hold(cafe, 800);
+  await expect(page.locator(".home-editing")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Удалить Кафе и рестораны" })).toBeVisible();
+  await expect(page.locator('meta[name="theme-color"]')).not.toHaveAttribute("content", "#14684a");
+  await page.getByRole("button", { name: "Готово" }).click();
+  await expect(page.locator(".home-editing")).toHaveCount(0);
+
+  // Листание счетов — ровно на страницу
+  const pages = page.locator(".account-pages");
+  const band = await pages.boundingBox();
+  await touch.swipe({ x: band!.x + band!.width - 30, y: band!.y + 50 }, { x: band!.x + 30, y: band!.y + 52 });
+  await expect.poll(() => pages.evaluate((element) => element.scrollLeft / element.clientWidth)).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test("демо: лента — свайп влево, корзина и «Отменить»", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Лента" }).click();
+  const rows = page.locator(".feed-operation");
+  const count = await rows.count();
+  const touch = await touches(page);
+  // Вторая строка — кафе без повтора
+  const row = await rows.nth(1).boundingBox();
+  await touch.swipe({ x: row!.x + row!.width - 40, y: row!.y + 30 }, { x: row!.x + row!.width - 160, y: row!.y + 32 });
+  await page.getByRole("button", { name: "Удалить операцию" }).click();
+  await expect(page.getByRole("status")).toContainText("Операция удалена");
+  await expect(rows).toHaveCount(count - 1);
+  await page.getByRole("button", { name: "Отменить" }).click();
+  await expect(rows).toHaveCount(count);
+  // Операция с повтором — сначала вопрос
+  const first = await rows.first().boundingBox();
+  await touch.swipe({ x: first!.x + first!.width - 40, y: first!.y + 30 }, { x: first!.x + first!.width - 160, y: first!.y + 32 });
+  await page.getByRole("button", { name: "Удалить операцию" }).click();
+  await expect(page.getByRole("button", { name: "Удалить только повтор" })).toBeVisible();
+  await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(rows).toHaveCount(count);
+  expect(errors).toEqual([]);
+});
+
 test("демо: код-пароль закрывает приложение при открытии и при возврате", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
@@ -277,6 +374,88 @@ test("помощник без ключа: карточка с действиям
   await expect(page.getByRole("heading", { name: "Подключить ИИ" })).toBeVisible();
   // Ответ 409 «нет ключа» браузер пишет в консоль — это ожидаемо
   expect(errors.filter((error) => !/status of 409/.test(error))).toEqual([]);
+});
+
+test("помощник-агент: «Подтвердить», «Отменить», файл, список и «Что умеет помощник»", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  // Ключа ИИ на стенде нет: статус и ответы агента подменяем, остальное — настоящий сервер
+  await page.route(/\/api\/v1\/ai$/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...json, source: "admin", active: { provider: "deepseek", name: "DeepSeek", model: "deepseek-flash" } },
+    });
+  });
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const answers = [
+    {
+      kind: "confirm",
+      title: "Что сделаю",
+      facts: [
+        ["Действие", "Удалить операции"],
+        ["Затронет", "1 операцию"],
+      ],
+      actionId: id(1),
+    },
+    { kind: "file", title: "Выгрузка: 2 операции", actionId: id(2) },
+    {
+      kind: "list",
+      title: "Расходы больше 3000",
+      rows: [{ id: id(3), date: "2026-11-28", title: "Продукты", sub: "Карта · рынок", amount: "−3 500 ₽", tone: "minus" }],
+    },
+  ];
+  await page.route("**/api/v1/books/*/assistant", (route) => route.fulfill({ json: answers.shift() }));
+  const acted: string[] = [];
+  await page.route("**/api/v1/ai/actions/*/*", async (route) => {
+    const what = route.request().url().split("/").pop()!;
+    acted.push(what);
+    await route.fulfill({
+      json:
+        what === "confirm"
+          ? { kind: "done", title: "Удалил 1 операцию", actionId: id(1), undo: true }
+          : { kind: "text", text: "Отменил: все как было." },
+    });
+  });
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // К помощнику — из «Помощи», чтобы не начать запись голоса
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+  const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
+  await expect(field).toBeEnabled();
+
+  // «Что умеет помощник»: пример подставляется в поле
+  await page.getByRole("button", { name: "Что умеет помощник" }).click();
+  const sheet = page.getByRole("dialog", { name: "Что умеет помощник" });
+  await expect(sheet.getByText("Пачкой — после «Подтвердить»")).toBeVisible();
+  await sheet.getByRole("button", { name: "«Удали все операции с меткой тест»" }).click();
+  await expect(field).toHaveValue("Удали все операции с меткой тест");
+  await page.getByRole("button", { name: "Отправить" }).click();
+
+  // Карточка «Что сделаю»: «Подтвердить» гаснет, ниже «Готово» с «Отменить»
+  await expect(page.getByText("Затронет:")).toBeVisible();
+  await page.getByRole("button", { name: "Подтвердить" }).click();
+  await expect(page.getByText("Удалил 1 операцию")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Подтвердить" })).toHaveCount(0);
+  await expect(page.getByText("Подтверждено")).toBeVisible();
+  await page.getByRole("button", { name: "Отменить" }).click();
+  await expect(page.getByText("Отменил: все как было.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Отменить" })).toHaveCount(0);
+  expect(acted).toEqual(["confirm", "undo"]);
+
+  // Выгрузка — ссылка на файл, найденные операции — списком
+  await field.fill("выгрузи расходы");
+  await field.press("Enter");
+  await expect(page.getByRole("link", { name: "Скачать файл" })).toHaveAttribute("href", `/api/v1/ai/actions/${id(2)}/file`);
+  await field.fill("покажи расходы больше 3000");
+  await field.press("Enter");
+  await expect(page.getByRole("button", { name: /Продукты.*−3 500 ₽/ })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  expect(errors).toEqual([]);
 });
 
 test("счет в долларах и перевод с «Зачислено»: сервер хранит обе суммы", async ({ page }) => {

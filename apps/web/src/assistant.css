@@ -403,3 +403,126 @@
   height: 18px;
   color: var(--fg-3);
 }
+
+/* ---------- Ответы агента ----------
+   Список найденных операций, кнопки «Подтвердить» и «Отменить»,
+   окно «Что умеет помощник». */
+.as-top .as-help {
+  margin-right: 8px;
+}
+.as-top .as-help svg {
+  width: 24px;
+  height: 24px;
+  color: var(--fg-2);
+}
+.as-bot.is-confirm {
+  border-color: var(--accent);
+}
+.as-rows {
+  display: grid;
+  margin: 8px -6px 0;
+  padding: 0;
+  list-style: none;
+}
+.as-rows button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  text-align: left;
+}
+.as-rows li + li button {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.as-row-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.as-row-main b,
+.as-row-main small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.as-row-main b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.as-row-main small {
+  font-size: var(--fs-2xs);
+  color: var(--fg-3);
+}
+.as-row-sum {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.as-row-sum.is-minus {
+  color: var(--bad-ink);
+}
+.as-row-sum.is-plus {
+  color: var(--good-ink);
+}
+.as-bot .as-actions {
+  grid-template-columns: 1fr 1fr;
+}
+.as-bot a.as-act {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+}
+.as-act svg {
+  width: 18px;
+  height: 18px;
+}
+.as-act-state {
+  margin: 10px 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg-3);
+}
+.as-bot-foot .as-act-state {
+  margin: 0;
+}
+.as-edit.as-undo {
+  color: var(--fg-2);
+}
+.as-skills-list section + section {
+  margin-top: 14px;
+}
+.as-skills-list h3 {
+  margin: 0 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-3);
+}
+.as-skills-list button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: var(--fs-md);
+  text-align: left;
+  color: var(--fg);
+}
+.as-skills-note {
+  margin: 16px 0 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}

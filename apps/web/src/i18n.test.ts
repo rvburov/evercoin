@@ -57,9 +57,9 @@ describe("перевод", () => {
     const next = relabelDemo(renamed, "ru");
     const name = (id: string) => next.items.find((item) => item.id === id)!.name;
     expect(name("food")).toBe("Groceries");
-    expect(name("sber")).toBe("Sber credit card");
+    expect(name("credit-card")).toBe("Credit card");
     expect(name("cafe")).toBe("Кофейни");
-    expect(next.chat.find((message) => message.id === "h1")!.text).toBe("Fuel 2940 from Sber");
+    expect(next.chat.find((message) => message.id === "h1")!.text).toBe("Fuel 2900 from my card");
     expect(JSON.stringify(next)).not.toMatch(/Записал|Продукты/);
     setLanguage("ru");
   });

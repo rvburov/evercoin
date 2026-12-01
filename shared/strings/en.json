@@ -308,7 +308,8 @@
     "show_one": "Show {{count}} operation",
     "show_other": "Show {{count}} operations",
     "credited": "credited {{sum}}",
-    "debited": "debited {{sum}}"
+    "debited": "debited {{sum}}",
+    "deleteOperation": "Delete operation"
   },
   "plate": {
     "balance": "Balance",
@@ -462,7 +463,9 @@
     "deleteRepeatQ": "Delete repeat?",
     "deleteOperationQ": "Delete operation?",
     "deleteRepeatHint": "Past operations stay in the feed. No new ones will be created by this repeat.",
-    "deleteOperationHint": "The operation will disappear from the feed, totals will be recalculated."
+    "deleteOperationHint": "The operation will disappear from the feed, totals will be recalculated.",
+    "deleteWithRepeatHint": "This operation repeats — the repeat will be deleted with it. Past operations stay in the feed.",
+    "deleteRepeatOnly": "Delete only the repeat"
   },
   "repeat": {
     "frequency": "Frequency",
@@ -557,7 +560,9 @@
     "offlineBar": "Offline — view only. Data as of {{when}}",
     "assistantOff": "The assistant is off. Turn it on in Settings → Assistant.",
     "assistantUnavailable": "The assistant is unavailable right now — record the operation yourself.",
-    "deleteItemQ": "Delete “{{name}}”?"
+    "deleteItemQ": "Delete “{{name}}”?",
+    "undo": "Undo",
+    "operationRestored": "Operation restored"
   },
   "help": {
     "title": "Help",
@@ -569,7 +574,7 @@
     "assistantText": "The round “Assistant” button in the middle of the bottom menu starts recording right away; tap again to send. The assistant records the operation and replies with what it recorded; “Edit” opens it. You can also type or ask, for example “How much went on cafes?”.",
     "centerAdd": "Instead of the assistant, you can put the “Add” button in the middle of the menu — Settings → Assistant.",
     "openAssistant": "Open assistant",
-    "aiApp": "AI isn't connected yet: the assistant parses phrases with simple rules — amount, expense or income, account. The chat is kept in this browser. If the browser can't recognize speech, a sample phrase is sent.",
+    "aiApp": "In the app, AI on the server reads your phrases. It records operations and answers from your data, adds items and tags, changes plans, repeats and settings — every change can be undone. Deleting or editing several operations is first shown as a “What I'll do” card with a “Confirm” button. Examples are behind the “?” button at the top of the assistant.",
     "aiDemo": "The demo has no AI: phrases are parsed with simple rules; keys, members and spending in Settings are demo data. If the browser can't recognize speech, a sample phrase is sent."
   },
   "addKind": {
@@ -596,7 +601,7 @@
     "sentSample": "The browser didn't recognize speech — sent a sample phrase",
     "recording": "Recording…",
     "messageLabel": "Message to the assistant",
-    "demoPhrase": "Spent 5000 on groceries at the supermarket, Sber card",
+    "demoPhrase": "Spent 1500 on groceries at the supermarket, from my card",
     "askIncome": "How much came in?",
     "askTransfer": "How much did you transfer?",
     "askExpense": "How much did you spend?",
@@ -612,7 +617,7 @@
       "expense": "Recorded expense"
     },
     "accountsBalance": "Accounts balance",
-    "notUnderstood": "I didn't get that. Try, for example: “Coffee 350 from Sber” or “How much went on cafes?”",
+    "notUnderstood": "I didn't get that. Try, for example: “Coffee 350 from my card” or “How much went on cafes?”",
     "demoNoKey": "The administrator hasn't shared their AI keys with you yet. Connect your own key — ChatGPT, Claude, DeepSeek or another. Or turn on the “Add” button and record without AI.",
     "demoLimitTitle": "The limit for November is used up",
     "demoLimitText": "$1.00 of $1 has been spent on the administrator's keys. The assistant will work again on 1 December or when the administrator raises the limit.",
@@ -624,7 +629,46 @@
     "connectFirst": "Connect AI first",
     "limitThisMonth": "This month's limit is used up",
     "waitsDemo": "The assistant is waiting for 1 December",
-    "writeMessage": "Write a message"
+    "writeMessage": "Write a message",
+    "confirm": "Confirm",
+    "download": "Download file",
+    "undo": "Undo",
+    "stateConfirmed": "Confirmed",
+    "stateCancelled": "Not done",
+    "stateUndone": "Undone",
+    "skills": {
+      "title": "What the assistant can do",
+      "record": "Record",
+      "record1": "Coffee 350 from my card",
+      "record2": "Salary 120,000 to my card",
+      "record3": "Moved 10,000 to savings",
+      "ask": "Find and count",
+      "ask1": "What do I spend the most on?",
+      "ask2": "Show expenses over 3000 this week",
+      "ask3": "Compare cafes in October and November",
+      "askDemo": "Ask",
+      "askDemo1": "How much went on cafes this month?",
+      "askDemo2": "How much is on my card?",
+      "askDemo3": "How much went on groceries in November?",
+      "items": "Items, plans and tags",
+      "items1": "Add expense Sport with a 3000 plan",
+      "items2": "Set the groceries plan to 25,000",
+      "items3": "Rename tag coffee to coffee shop",
+      "bulk": "In bulk — after “Confirm”",
+      "bulk1": "Delete all operations tagged test",
+      "bulk2": "Tag all November cafes as vacation",
+      "bulk3": "Merge tags taxi and transport",
+      "repeat": "Repeats, templates and settings",
+      "repeat1": "Make the rent repeat every month",
+      "repeat2": "Apply the Family template",
+      "repeat3": "Home period — week",
+      "export": "Export to a file",
+      "export1": "Export November expenses to a file",
+      "export2": "Export operations tagged vacation",
+      "export3": "Export this year's income",
+      "never": "Every change can be undone. The assistant doesn't change your password, sign-in, members' access, invite codes, AI keys or account deletion — that's in Settings.",
+      "demo": "In the demo the assistant uses simple rules: it records operations and answers about amounts. Search, edits, deletes and exports are in the app with AI."
+    }
   },
   "fact": {
     "date": "Date",
@@ -981,7 +1025,7 @@
     "https": "HTTPS-only connection"
   },
   "people": {
-    "roman": "Roman Burov",
+    "alexey": "Alexey Smirnov",
     "maria": "Maria Sokolova",
     "mariaGen": "Maria's",
     "dmitry": "Dmitry Orlov",
@@ -997,15 +1041,13 @@
     "item": {
       "salary": "Salary",
       "bonus": "Bonus",
-      "freelance": "Earnings",
-      "loan-income": "Loans in",
-      "sber": "Sber credit card",
-      "vtb": "VTB credit card",
-      "tbank": "T-Bank credit card",
-      "ozon": "Ozon credit card",
-      "loan": "Loan from Mikhail",
-      "macbook": "MacBook loan",
-      "mom-debt": "Debt to Mom",
+      "freelance": "Side job",
+      "cashback": "Cashback",
+      "card": "Debit card",
+      "cash": "Cash",
+      "savings": "Savings",
+      "credit-card": "Credit card",
+      "deposit": "Deposit",
       "food": "Groceries",
       "cafe": "Cafes and restaurants",
       "connection": "Phone and internet",
@@ -1015,25 +1057,22 @@
       "transport": "Transport",
       "fun": "Entertainment",
       "travel": "Travel",
-      "study": "Education",
-      "programs": "Software",
+      "study": "Learning",
+      "programs": "Subscriptions",
       "household": "Household",
       "tech": "Electronics",
       "clothes": "Clothes",
       "health": "Health",
-      "cat": "Cat",
-      "polina": "Polina",
-      "mom": "Mom",
-      "dad": "Dad",
+      "sport": "Sport",
+      "beauty": "Beauty",
       "gifts": "Gifts",
-      "credit": "Loan interest",
       "tax": "Taxes"
     },
     "chat": {
-      "fuel": "Fuel 2940 from Sber",
+      "fuel": "Fuel 2900 from my card",
       "cafeQuestion": "How much went on cafes in November?",
       "cafeTitle": "{{name}}, November",
-      "bonus": "Bonus 25,000 to Sber"
+      "bonus": "Bonus 15,000 to my card"
     }
   }
 }

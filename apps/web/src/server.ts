@@ -451,6 +451,18 @@ export class ServerStore {
     return true;
   }
 
+  // Дождаться записей из очереди: после них догрузка увидит все
+  async settle() {
+    await this.queue;
+  }
+
+  // Настройки поменял помощник: перечитать с сервера
+  async reloadSettings() {
+    const settings = await api.get<ApiSettings>("/me/settings");
+    this.snap = { ...this.snap, settings };
+    this.events?.onState(this.state());
+  }
+
   exportUrl(format: "csv" | "json") {
     return `/api/v1/books/${this.snap.book.id}/export.${format}`;
   }

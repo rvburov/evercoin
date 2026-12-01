@@ -174,8 +174,8 @@ export interface Person {
 // Демо-участники на языке интерфейса
 const demoMe = (): Person => ({
   id: "me",
-  name: t("people.roman"),
-  login: "roman",
+  name: t("people.alexey"),
+  login: "alexey",
   tone: "accent",
   admin: true,
   since: dayMonth("2026-11-01"),

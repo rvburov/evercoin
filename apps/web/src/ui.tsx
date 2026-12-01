@@ -30,19 +30,30 @@ export function AppIcon({ size = 48, className }: { size?: number; className?: s
       focusable="false"
     >
       <rect width={512} height={512} rx={112} fill="var(--app-icon-bg)" />
-      <g stroke="var(--app-icon-fg)" strokeWidth={24} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={0.9}>
-        <path d="M256 86A170 170 0 1 1 108.8 171" />
-        <path d="M68 186L108.8 171L117 214" />
-      </g>
-      <circle cx={256} cy={256} r={112} fill="var(--app-icon-coin)" />
-      <path
-        d="M298 198h-72v116h72M226 256h58"
-        stroke="var(--app-icon-bg)"
-        strokeWidth={30}
+      {/* Кольцо-стрелка и монета — отдельно: на экране загрузки кольцо крутится */}
+      <g
+        className="app-icon-ring"
+        stroke="var(--app-icon-fg)"
+        strokeWidth={24}
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
-      />
+        opacity={0.9}
+      >
+        <path d="M256 86A170 170 0 1 1 108.8 171" />
+        <path d="M68 186L108.8 171L117 214" />
+      </g>
+      <g className="app-icon-coin">
+        <circle cx={256} cy={256} r={112} fill="var(--app-icon-coin)" />
+        <path
+          d="M298 198h-72v116h72M226 256h58"
+          stroke="var(--app-icon-bg)"
+          strokeWidth={30}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </g>
     </svg>
   );
 }

@@ -234,12 +234,18 @@ export interface AiPerson {
   month: AiUsage;
   previous: AiUsage;
 }
+// Ответ помощника-агента. actionId — для кнопок: confirm — «Подтвердить»,
+// undo — «Отменить», file — «Скачать»; settings — поменялись настройки
 export interface AssistantAnswer {
-  kind: "record" | "ask" | "answer" | "text";
+  kind: "record" | "ask" | "answer" | "text" | "confirm" | "done" | "list" | "file";
   title?: string;
   text?: string;
   facts?: ([string, string] | [string, string, "plus" | "minus"])[];
   operationId?: string;
+  actionId?: string;
+  undo?: boolean;
+  rows?: { id: string; date: string; title: string; sub: string; amount: string; tone?: "plus" | "minus" }[];
+  settings?: boolean;
 }
 
 export const ai = {
@@ -251,6 +257,10 @@ export const ai = {
   remove: (provider: AiProvider) => api.delete(`/ai/keys/${provider}`),
   ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[]) =>
     api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history }),
+  // Кнопки под ответом: «Подтвердить», «Отмена», «Отменить»
+  act: (actionId: string, what: "confirm" | "cancel" | "undo") =>
+    api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/${what}`),
+  fileUrl: (actionId: string) => `/api/v1/ai/actions/${encodeURIComponent(actionId)}/file`,
   team: () => api.get<{ people: AiPerson[] }>("/admin/ai"),
   access: (userId: number, open: boolean, limitMicro: number) =>
     api.put<void>(`/admin/ai/users/${userId}`, { open, limitMicro }),

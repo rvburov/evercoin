@@ -7,7 +7,8 @@ import Stats from "./Stats";
 import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
-import OperationComposer, { type Intent } from "./OperationComposer";
+import OperationComposer, { DeleteSheet, type Intent } from "./OperationComposer";
+import { repeatSummary } from "./RepeatSheet";
 import {
   accountBalance,
   applyTemplate,
@@ -139,13 +140,19 @@ export default function App({
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FinanceItem | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
-  const [toast, setToast] = useState("");
+  // Сообщение снизу; undo — кнопка «Отменить» рядом с ним
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  // Операция с повтором, удаляемая свайпом в ленте: сначала вопрос
+  const [feedDelete, setFeedDelete] = useState<Entry | null>(null);
   const saveLock = useRef(false);
-  const notify = useCallback((message: string) => setToast(message), []);
+  const notify = useCallback(
+    (message: string, undo?: () => void) => setToast(message ? { text: message, undo } : null),
+    [],
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 3200);
+    const timer = setTimeout(() => setToast(null), toast.undo ? 5000 : 3200);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
@@ -364,6 +371,19 @@ export default function App({
     setEditingEntryId(null);
     notify(repeatOnly ? t("app.repeatDeleted") : t("app.operationDeleted"));
   }
+  // Свайп в ленте: удалить сразу, «Отменить» возвращает операцию.
+  // Вернувшаяся получает новый номер — сервер удаленный не восстанавливает
+  function removeEntry(entry: Entry) {
+    updateWith((current) => ({
+      ...current,
+      entries: current.entries.filter((item) => item.id !== entry.id),
+    }));
+    setFeedDelete(null);
+    notify(t("app.operationDeleted"), () => {
+      updateWith((current) => ({ ...current, entries: [...current.entries, { ...entry, id: newId() }] }));
+      notify(t("app.operationRestored"));
+    });
+  }
   function saveOperation(draft: OperationDraft) {
     if (saveLock.current) return;
     saveLock.current = true;
@@ -539,8 +559,14 @@ export default function App({
     ask: (text, history) => ai.ask(store.bookId, text, history),
     voice: aiInfo?.voice ?? false,
     transcribe: (audio, seconds) => ai.transcribe(audio, seconds),
-    onRecorded: async () => {
+    act: (actionId, what) => ai.act(actionId, what),
+    fileUrl: (actionId) => ai.fileUrl(actionId),
+    // Операцию записали или учет изменили: подтянуть с сервера, чтобы
+    // «Изменить» ее нашло; настройки — отдельным запросом
+    onChanged: async (settings) => {
+      await store.settle();
       await store.sync();
+      if (settings) await store.reloadSettings();
     },
     onBlocked: (error) => {
       if (!(error instanceof ApiError)) return false;
@@ -598,6 +624,7 @@ export default function App({
           onAdd={addItem}
           onRemove={deleteItem}
           onDone={() => setEditing(false)}
+          onEditMode={() => setEditing(true)}
           onDraft={openOperation}
           notify={notify}
         />
@@ -621,6 +648,7 @@ export default function App({
           onFilter={setFilterId}
           onSpan={setSpan}
           onSelectEntry={(entry) => editEntry(entry.id)}
+          onDeleteEntry={(entry) => (entry.repeat ? setFeedDelete(entry) : removeEntry(entry))}
         />
       )}
       {screen === "settings" && (
@@ -865,9 +893,48 @@ export default function App({
           </button>
         </ActionSheet>
       )}
+      {feedDelete && (() => {
+        const source = state.items.find((item) => item.id === feedDelete.sourceId);
+        const target = state.items.find((item) => item.id === feedDelete.targetId);
+        if (!source || !target) return null;
+        return (
+          <DeleteSheet
+            main={source.kind === "income" ? source : target}
+            amount={feedDelete.amount}
+            sign={source.kind === "income" ? "+" : target.kind === "expense" ? "−" : ""}
+            when={feedDelete.repeat ? repeatSummary(feedDelete.repeat) : ""}
+            repeat
+            onClose={() => setFeedDelete(null)}
+            onDelete={() => removeEntry(feedDelete)}
+            onRepeatOnly={() => {
+              updateWith((current) => ({
+                ...current,
+                entries: current.entries.map((item) =>
+                  item.id === feedDelete.id ? { ...item, repeat: null } : item,
+                ),
+              }));
+              setFeedDelete(null);
+              notify(t("app.repeatDeleted"));
+            }}
+          />
+        );
+      })()}
       {toast && (
-        <div className="toast" role="status">
-          {toast}
+        <div className={`toast ${toast.undo ? "has-action" : ""}`} role="status">
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                const undo = toast.undo!;
+                setToast(null);
+                undo();
+              }}
+            >
+              {t("app.undo")}
+            </button>
+          )}
         </div>
       )}
     </div>

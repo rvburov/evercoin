@@ -1,8 +1,4 @@
-import {
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import {
   accountBalance,
@@ -26,7 +22,7 @@ import {
 import { Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
-import { useFinanceDrag } from "./useFinanceDrag";
+import { ghostTransform, useFinanceDrag } from "./useFinanceDrag";
 import { t } from "./i18n";
 
 interface HomeProps {
@@ -41,6 +37,8 @@ interface HomeProps {
   onAdd: (kind: ItemKind) => void;
   onRemove: (item: FinanceItem) => void;
   onDone: () => void;
+  // Долгое нажатие на плитку — режим изменения главного экрана
+  onEditMode: () => void;
   onDraft: (draft: Partial<OperationDraft>) => void;
   notify: (message: string) => void;
 }
@@ -55,6 +53,7 @@ export default function Home({
   onAdd,
   onRemove,
   onDone,
+  onEditMode,
   onDraft,
   notify,
 }: HomeProps) {
@@ -63,8 +62,19 @@ export default function Home({
   const [sheet, setSheet] = useState<SheetKind>("none");
   const incomeRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
-  const startTouch = useRef<{ x: number; y: number } | null>(null);
-  const { drag, beginDrag, allowClick } = useFinanceDrag(onDraft, notify);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode);
+  // Поднятая плитка: палец не листает страницы и не прокручивает расходы.
+  // Слушатель стоит заранее и не пассивный — иначе браузер начнет прокрутку сам
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const block = (event: TouchEvent) => {
+      if (holding.current) event.preventDefault();
+    };
+    root.addEventListener("touchmove", block, { passive: false });
+    return () => root.removeEventListener("touchmove", block);
+  }, [holding]);
   // Доходы и расходы — за период, счета — остаток на его конец,
   // месячный план пересчитан на длину периода.
   const range = spanRange(span);
@@ -95,21 +105,6 @@ export default function Home({
     if (kind === "income") setIncomePage(index);
     else setAccountPage(index);
   }
-  // Доходы и счета листаются влево и вправо, расходы прокручиваются вниз.
-  function swipeEnd(event: ReactPointerEvent, kind: "account" | "income") {
-    const start = startTouch.current;
-    startTouch.current = null;
-    if (!start || drag) return;
-    const distance = start.x - event.clientX;
-    if (Math.abs(distance) < 45 || Math.abs(event.clientY - start.y) > 60)
-      return;
-    const current = kind === "income" ? incomePage : accountPage;
-    const count = kind === "income" ? incomePages : accountPages;
-    selectPage(
-      kind,
-      Math.max(0, Math.min(count - 1, current + (distance > 0 ? 1 : -1))),
-    );
-  }
   function tile(item: FinanceItem) {
     const amount =
       item.kind === "account"
@@ -137,7 +132,7 @@ export default function Home({
     return (
       <div className="finance-tile" key={item.id}>
         <button
-          className={`tile-button ${item.kind !== "expense" && !editing ? "draggable" : ""}`}
+          className={`tile-button ${item.kind !== "expense" ? "draggable" : ""}`}
           aria-label={item.name}
           data-drop={
             item.kind === "account"
@@ -148,12 +143,13 @@ export default function Home({
           }
           data-id={item.id}
           onPointerDown={(event) => {
-            if (item.kind !== "expense" && !editing)
-              beginDrag(event, {
-                kind: item.kind,
-                id: item.id,
-                name: item.name,
-              });
+            if (editing) return;
+            beginHold(
+              event,
+              item.kind !== "expense"
+                ? { kind: item.kind, id: item.id, name: item.name, icon: item.icon }
+                : undefined,
+            );
           }}
           onClick={() => {
             if (!allowClick()) return;
@@ -162,16 +158,10 @@ export default function Home({
           }}
         >
           <span className="tile-name">{item.name}</span>
-          <span
-            className={`circle-icon ${circleClass}`}
-            style={
-              item.kind === "expense" && amount > 0 && !isOver
-                ? {
-                    background: `linear-gradient(to top, var(--positive) ${fill}%, var(--idle) ${fill}%)`,
-                  }
-                : undefined
-            }
-          >
+          <span className={`circle-icon ${circleClass} ${item.kind === "expense" && amount > 0 && !isOver && fill >= 97 ? "is-full" : ""}`}>
+            {item.kind === "expense" && amount > 0 && !isOver && fill < 97 && (
+              <WaveFill level={fill} />
+            )}
             <Icon name={item.icon} size={30} />
           </span>
           <span
@@ -224,6 +214,7 @@ export default function Home({
   }
   return (
     <div
+      ref={rootRef}
       className={`home-screen ${editing ? "home-editing" : ""} ${drag ? "dragging-mode" : ""}`}
     >
       {!editing && (
@@ -239,14 +230,7 @@ export default function Home({
           onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}
         />
       )}
-      <section
-        className="income-band"
-        aria-label={t("home.incomes")}
-        onPointerDown={(event) => {
-          startTouch.current = { x: event.clientX, y: event.clientY };
-        }}
-        onPointerUp={(event) => swipeEnd(event, "income")}
-      >
+      <section className="income-band" aria-label={t("home.incomes")}>
         <div
           className="income-pages"
           ref={incomeRef}
@@ -281,14 +265,7 @@ export default function Home({
           </div>
         )}
       </section>
-      <section
-        className="account-band"
-        aria-label={t("home.accounts")}
-        onPointerDown={(event) => {
-          startTouch.current = { x: event.clientX, y: event.clientY };
-        }}
-        onPointerUp={(event) => swipeEnd(event, "account")}
-      >
+      <section className="account-band" aria-label={t("home.accounts")}>
         <div
           className={`account-pages ${drag?.kind === "income" ? "targets-active" : ""}`}
           ref={accountRef}
@@ -352,11 +329,32 @@ export default function Home({
           <div className="drag-instruction">
             {drag.kind === "income" ? t("home.dropOnAccount") : t("home.dropOnExpense")}
           </div>
-          <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
-            {drag.name}
+          <div
+            className="drag-ghost"
+            ref={ghost}
+            style={{ transform: ghostTransform(drag.x, drag.y) }}
+            aria-hidden="true"
+          >
+            <span className={`circle-icon ${drag.kind}`}>
+              <Icon name={drag.icon} size={30} />
+            </span>
           </div>
         </>
       )}
     </div>
+  );
+}
+
+// Заполнение круга — доля использованного плана — с волной по краю,
+// как жидкость. Волна медленно бежит; при «уменьшить движение» стоит
+function WaveFill({ level }: { level: number }) {
+  const top = 100 - level;
+  let path = `M0 ${top}`;
+  for (let x = 0; x < 200; x += 25) path += ` q12.5 ${x % 50 ? 9 : -9} 25 0`;
+  path += " V100 H0 Z";
+  return (
+    <svg className="wave-fill" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path d={path} />
+    </svg>
   );
 }

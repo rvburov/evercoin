@@ -843,3 +843,12 @@
     display: none;
   }
 }
+/* Из ленты: убрать только повтор, оставив операцию */
+.op-del-repeat {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--bad-ink);
+}

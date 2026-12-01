@@ -163,6 +163,38 @@
   line-height: 1.35;
   color: var(--fg);
 }
+/* Свайп влево: строка уезжает, под ней красная корзина */
+.feed-swipe {
+  position: relative;
+  overflow: hidden;
+}
+.feed-swipe-back {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--expense);
+}
+.feed-screen .feed-swipe-delete {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--accent-fg);
+}
+.feed-swipe-delete svg {
+  stroke-width: 1.8;
+}
+.feed-screen .feed-swipe-delete:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: -4px;
+}
+.feed-screen .feed-operation {
+  touch-action: pan-y;
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.feed-swipe.is-moving .feed-operation {
+  transition: none;
+}
 .feed-screen .feed-operation {
   position: relative;
   width: 100%;
@@ -174,7 +206,7 @@
   background: var(--surface);
   text-align: left;
 }
-.feed-operation + .feed-operation::before {
+.feed-swipe + .feed-swipe .feed-operation::before {
   content: "";
   position: absolute;
   top: 0;

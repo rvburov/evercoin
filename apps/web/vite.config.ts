@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { SPLASH, splashFile, splashMedia } from "./splash.mjs";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 const PUBLIC = join(import.meta.dirname, "public");
@@ -26,6 +27,11 @@ function pwa(): Plugin {
       { tag: "link", attrs: { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "icon", href: "/icons/favicon-32.png", type: "image/png", sizes: "32x32" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" }, injectTo: "head" },
+      ...SPLASH.map((screen) => ({
+        tag: "link",
+        attrs: { rel: "apple-touch-startup-image", media: splashMedia(screen), href: `/splash/${splashFile(screen)}` },
+        injectTo: "head" as const,
+      })),
     ],
     generateBundle(_options, bundle) {
       const hash = createHash("sha256");
@@ -33,7 +39,10 @@ function pwa(): Plugin {
         .filter((file) => !file.fileName.endsWith(".map"))
         .sort((a, b) => a.fileName.localeCompare(b.fileName));
       for (const file of built) hash.update(file.fileName).update(file.type === "chunk" ? file.code : file.source);
-      const extra = publicFiles().sort();
+      // Заставки iPhone берет один раз при добавлении на экран «Домой» — в кэш их не кладем
+      const extra = publicFiles()
+        .filter((name) => !name.startsWith("splash"))
+        .sort();
       for (const name of extra) hash.update(name).update(readFileSync(join(PUBLIC, name)));
       // Страницу кэшируем по адресу «/»: Caddy переадресует /index.html туда,
       // а ответ с переадресацией браузер для открытия страницы не примет

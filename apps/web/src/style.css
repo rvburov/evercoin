@@ -98,6 +98,19 @@ body,
 }
 html {
   background: var(--bg);
+  /* Масштаб как у приложения: ни щипка, ни двойного нажатия */
+  touch-action: pan-x pan-y;
+}
+html,
+body {
+  overscroll-behavior: none;
+}
+/* На телефоне фон страницы — цвет верха экрана (src/topColor.ts):
+   под строкой состояния нет светлой полосы */
+@media (max-width: 480px) {
+  html {
+    background: var(--top-color, var(--bg));
+  }
 }
 body {
   font-family: var(--font-body);
@@ -304,6 +317,8 @@ svg {
   flex: 0 0 100%;
   height: 100%;
   scroll-snap-align: start;
+  /* Один свайп — одна страница, без проскока */
+  scroll-snap-stop: always;
 }
 .expense-band {
   flex: 1;
@@ -345,7 +360,22 @@ svg {
   text-align: center;
 }
 .draggable {
-  touch-action: none;
+  /* Листание страниц пальцем — у браузера: плавно и с инерцией.
+     Перенос начинается после удержания, тогда Home гасит листание */
+  touch-action: pan-x;
+}
+/* Удержание: плитка приподнимается — дальше ее можно вести пальцем */
+.tile-button .circle-icon {
+  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.tile-button.is-lifted .circle-icon {
+  transform: scale(1.1);
+  box-shadow: var(--shadow);
+}
+.dragging-mode .tile-button.is-lifted .circle-icon {
+  transform: none;
+  box-shadow: none;
+  opacity: 0.35;
 }
 .tile-name {
   max-width: 100%;
@@ -369,11 +399,27 @@ svg {
   border-radius: 50%;
   color: #fff;
   background: var(--idle);
+  overflow: hidden;
 }
 .circle-icon svg {
+  position: relative;
   width: calc(var(--c) * 0.6);
   height: calc(var(--c) * 0.6);
   stroke-width: 1.4;
+}
+.circle-icon.is-full {
+  background: var(--positive);
+}
+/* Заполнение плана — волна под значком */
+.circle-icon .wave-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: none;
+}
+.wave-fill path {
+  fill: var(--positive);
 }
 .circle-icon.income {
   background: var(--income);
@@ -528,21 +574,17 @@ svg {
   pointer-events: none;
   box-shadow: var(--shadow);
 }
+/* Под пальцем едет сам круг плитки. Позицию задает transform раз в кадр */
 .drag-ghost {
   position: fixed;
+  left: 0;
+  top: 0;
   z-index: 100;
   pointer-events: none;
-  transform: translate(-50%, -70%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--fg);
-  color: var(--bg);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  white-space: nowrap;
+  will-change: transform;
+}
+.drag-ghost .circle-icon {
+  margin: 0;
   box-shadow: var(--shadow);
 }
 .targets-active .circle-icon {
@@ -571,6 +613,26 @@ svg {
   box-shadow: var(--shadow);
   /* Сообщение не перехватывает нажатия на кнопки под ним. */
   pointer-events: none;
+}
+/* «Операция удалена · Отменить»: кнопка нажимается, остальное — нет */
+.toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  padding: 6px 6px 6px 14px;
+  text-align: left;
+}
+.toast-action {
+  pointer-events: auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  color: var(--accent-soft);
+}
+.toast-action:focus-visible {
+  outline: 2px solid var(--bg);
 }
 /* На карточке и в операции сообщение выше кнопок Отмена | Добавить. */
 .app-shell:has(.item-editor-actions, .op-actions) .toast {
@@ -827,6 +889,36 @@ svg {
   .bottom-nav-assistant.is-rec {
     animation: as-pulse 1.6s ease-in-out infinite;
   }
+  /* Волна заполнения бежит по кругу */
+  .wave-fill path {
+    animation: wave-run 3.2s linear infinite;
+  }
+  /* Режим изменения: плитки покачиваются, как значки на iPhone */
+  .home-editing .finance-tile:not(.add-tile) {
+    animation: tile-jiggle 0.28s ease-in-out infinite alternate;
+    transform-origin: 50% 45%;
+  }
+  .home-editing .finance-tile:not(.add-tile):nth-child(2n) {
+    animation-duration: 0.32s;
+    animation-delay: -0.14s;
+  }
+  .home-editing .finance-tile:not(.add-tile):nth-child(3n) {
+    animation-duration: 0.3s;
+    animation-delay: -0.07s;
+  }
+}
+@keyframes wave-run {
+  to {
+    transform: translateX(-50px);
+  }
+}
+@keyframes tile-jiggle {
+  from {
+    transform: rotate(-1.6deg);
+  }
+  to {
+    transform: rotate(1.6deg);
+  }
 }
 @keyframes as-pulse {
   50% {
@@ -879,11 +971,38 @@ svg {
   }
 }
 
-/* Проверка входа при открытии сайта. */
+/* Экран загрузки: зеленый фон, значок по центру. Та же разметка в index.html
+   и в заставке iPhone (public/splash) — значок 112 px ровно по центру */
 .boot {
-  min-height: 100dvh;
+  position: fixed;
+  inset: 0;
+  z-index: 200;
   display: grid;
   place-items: center;
-  font-size: var(--fs-md);
-  color: var(--fg-3);
+  background: var(--accent);
+}
+.boot .app-icon {
+  display: block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .boot .app-icon-ring {
+    transform-box: view-box;
+    transform-origin: 50% 50%;
+    animation: boot-ring 1.8s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+  }
+  .boot .app-icon-coin {
+    transform-box: view-box;
+    transform-origin: 50% 50%;
+    animation: boot-coin 1.8s ease-in-out infinite;
+  }
+}
+@keyframes boot-ring {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes boot-coin {
+  50% {
+    transform: scale(0.92);
+  }
 }

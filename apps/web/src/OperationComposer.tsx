@@ -540,7 +540,9 @@ export default function OperationComposer({
 }
 
 // Подтверждение удаления: что удаляется и что будет с прошлыми операциями.
-function DeleteSheet({
+// onRepeatOnly — из ленты: операция с повтором удаляется вместе с ним,
+// а можно убрать только повтор
+export function DeleteSheet({
   main,
   amount,
   sign,
@@ -548,6 +550,7 @@ function DeleteSheet({
   repeat,
   onClose,
   onDelete,
+  onRepeatOnly,
 }: {
   main: FinanceItem;
   amount: number;
@@ -556,10 +559,11 @@ function DeleteSheet({
   repeat: boolean;
   onClose: () => void;
   onDelete: () => void;
+  onRepeatOnly?: () => void;
 }) {
   return (
     <BottomSheet
-      title={repeat ? t("composer.deleteRepeatQ") : t("composer.deleteOperationQ")}
+      title={repeat && !onRepeatOnly ? t("composer.deleteRepeatQ") : t("composer.deleteOperationQ")}
       className="op-sheet op-del"
       onClose={onClose}
     >
@@ -577,10 +581,17 @@ function DeleteSheet({
         </b>
       </div>
       <p className="op-del-text">
-        {repeat
-          ? t("composer.deleteRepeatHint")
-          : t("composer.deleteOperationHint")}
+        {onRepeatOnly
+          ? t("composer.deleteWithRepeatHint")
+          : repeat
+            ? t("composer.deleteRepeatHint")
+            : t("composer.deleteOperationHint")}
       </p>
+      {onRepeatOnly && (
+        <button type="button" className="op-del-repeat" onClick={onRepeatOnly}>
+          {t("composer.deleteRepeatOnly")}
+        </button>
+      )}
       <div className="op-sheet-actions">
         <button type="button" className="op-cancel" onClick={onClose}>
           {t("common.cancel")}

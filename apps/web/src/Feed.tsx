@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { CalendarDays, Search, X } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { CalendarDays, Search, Trash2, X } from "lucide-react";
 import {
   accountBalance,
   colorCss,
@@ -33,6 +41,8 @@ interface FeedProps {
   onFilter: (id: string | null) => void;
   onSpan: (span: Span) => void;
   onSelectEntry: (entry: Entry) => void;
+  // Свайп влево и корзина: удалить без окна операции
+  onDeleteEntry: (entry: Entry) => void;
 }
 
 // Один знак минуса во всей ленте: «−1 223к ₽», «−370 ₽», «+25 000 ₽».
@@ -47,7 +57,10 @@ export default function Feed({
   onFilter,
   onSpan,
   onSelectEntry,
+  onDeleteEntry,
 }: FeedProps) {
+  // Строка, у которой открыта корзина; открыта всегда одна
+  const [openRow, setOpenRow] = useState<string | null>(null);
   const selectedItem = state.items.find((item) => item.id === filterId);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -412,10 +425,19 @@ export default function Feed({
                 .filter(Boolean)
                 .join(" · ");
               return (
-                <button
+                <SwipeRow
                   key={entry.id}
-                  className="feed-operation"
-                  onClick={() => onSelectEntry(entry)}
+                  open={openRow === entry.id}
+                  onOpen={(open) => setOpenRow(open ? entry.id : null)}
+                  onDelete={() => {
+                    setOpenRow(null);
+                    onDeleteEntry(entry);
+                  }}
+                  onSelect={() => {
+                    // Нажатие при открытой корзине у другой строки ее закрывает
+                    if (openRow) setOpenRow(null);
+                    else onSelectEntry(entry);
+                  }}
                 >
                   <span
                     className={`feed-op-icon is-${main.kind}`}
@@ -442,7 +464,7 @@ export default function Feed({
                     </strong>
                     {meta && <small>{meta}</small>}
                   </div>
-                </button>
+                </SwipeRow>
               );
             })}
             <div className="feed-day-total">
@@ -494,6 +516,105 @@ export default function Feed({
           onKind={setSheet}
         />
       )}
+    </div>
+  );
+}
+
+// Строка ленты: свайп влево открывает красную корзину, долгий свайп
+// удаляет сразу. Вертикальную прокрутку ведет браузер (pan-y)
+const REVEAL = 76;
+function SwipeRow({
+  open,
+  onOpen,
+  onDelete,
+  onSelect,
+  children,
+}: {
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  onDelete: () => void;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const gesture = useRef<{ x: number; y: number; base: number; swiping: boolean } | null>(null);
+  const current = useRef(0);
+  const swiped = useRef(false);
+  const [offset, setOffset] = useState<number | null>(null);
+  const shown = offset ?? (open ? -REVEAL : 0);
+  function down(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    gesture.current = { x: event.clientX, y: event.clientY, base: open ? -REVEAL : 0, swiping: false };
+    swiped.current = false;
+  }
+  function move(event: ReactPointerEvent<HTMLButtonElement>) {
+    const state = gesture.current;
+    if (!state) return;
+    const dx = event.clientX - state.x;
+    const dy = event.clientY - state.y;
+    if (!state.swiping) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      // Повели вверх или вниз — это прокрутка ленты
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        gesture.current = null;
+        return;
+      }
+      state.swiping = true;
+      swiped.current = true;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    }
+    const width = rowRef.current?.offsetWidth ?? 360;
+    current.current = Math.max(-width, Math.min(0, state.base + dx));
+    setOffset(current.current);
+  }
+  function up() {
+    const state = gesture.current;
+    gesture.current = null;
+    if (!state?.swiping) return;
+    const width = rowRef.current?.offsetWidth ?? 360;
+    const value = current.current;
+    setOffset(null);
+    if (value < -width * 0.55) onDelete();
+    else onOpen(value < -REVEAL / 2);
+  }
+  return (
+    <div className={`feed-swipe ${offset !== null ? "is-moving" : ""}`}>
+      {shown < 0 && (
+        <div className="feed-swipe-back">
+          <button
+            type="button"
+            className="feed-swipe-delete"
+            style={{ width: Math.max(REVEAL, -shown) }}
+            aria-label={t("feed.deleteOperation")}
+            tabIndex={open ? 0 : -1}
+            onClick={onDelete}
+          >
+            <Trash2 size={22} />
+          </button>
+        </div>
+      )}
+      <button
+        ref={rowRef}
+        className="feed-operation"
+        style={{ transform: shown ? `translateX(${shown}px)` : undefined }}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={() => {
+          gesture.current = null;
+          setOffset(null);
+        }}
+        onClick={() => {
+          if (swiped.current) {
+            swiped.current = false;
+            return;
+          }
+          if (open) onOpen(false);
+          else onSelect();
+        }}
+      >
+        {children}
+      </button>
     </div>
   );
 }
