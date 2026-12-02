@@ -1,5 +1,6 @@
 // Даты учета — строки «2026-11-30» без часового пояса. Пояс нужен, только чтобы
-// узнать, какой сегодня день у книги. Позже переедет в packages/domain (docs/ROADMAP.md).
+// узнать, какой сегодня день у книги. Общие для веба и сервера; примеры,
+// которые проверяют и Swift с Kotlin, — shared/fixtures/domain.json.
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -24,6 +25,24 @@ const toUtc = (date: string) => {
 const fromUtc = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export const addDays = (date: string, days: number) => fromUtc(toUtc(date) + days * 86_400_000);
+
+// Сколько дней от start до end: у соседних дней — 1
+export const daysBetween = (start: string, end: string) => Math.round((toUtc(end) - toUtc(start)) / 86_400_000);
+
+// Дней в месяце «2026-02»
+export function monthDays(month: string): number {
+  const [year, index] = month.split("-").map(Number) as [number, number];
+  return daysIn(year, index);
+}
+
+// На months месяцев вперед или назад; 31 число становится последним днем месяца
+export function shiftMonths(date: string, months: number): string {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const total = month - 1 + months;
+  const y = year + Math.floor(total / 12);
+  const m = (((total % 12) + 12) % 12) + 1;
+  return ymd(y, m, Math.min(day, daysIn(y, m)));
+}
 
 // 1 — понедельник … 7 — воскресенье
 export function weekdayOf(date: string): number {

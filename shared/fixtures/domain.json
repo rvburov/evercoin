@@ -1,0 +1,1180 @@
+{
+  "about": "Примеры расчетов Evercoin: веб и сервер (packages/domain), позже Swift и Kotlin должны давать те же ответы. Даты — «ГГГГ-ММ-ДД», суммы — целые копейки. Каждый случай: args — аргументы функции, expected — ответ. balance: args у accountBalance и itemTotal — [id, по какую дату или null], у totals — [валюта, [начало, конец]], у totalBalance — [валюта, на какую дату или null]; операции и статьи — ledger.",
+  "dates": {
+    "isDate": [
+      {
+        "args": [
+          "2028-02-29"
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          "2026-02-29"
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          "2026-13-01"
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          "26-01-01"
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          "2026-11-31"
+        ],
+        "expected": false
+      }
+    ],
+    "addDays": [
+      {
+        "args": [
+          "2026-12-31",
+          1
+        ],
+        "expected": "2027-01-01"
+      },
+      {
+        "args": [
+          "2026-03-01",
+          -1
+        ],
+        "expected": "2026-02-28"
+      },
+      {
+        "args": [
+          "2028-02-28",
+          1
+        ],
+        "expected": "2028-02-29"
+      },
+      {
+        "args": [
+          "2026-11-30",
+          -365
+        ],
+        "expected": "2025-11-30"
+      },
+      {
+        "args": [
+          "2026-03-28",
+          2
+        ],
+        "expected": "2026-03-30"
+      }
+    ],
+    "daysBetween": [
+      {
+        "args": [
+          "2026-11-01",
+          "2026-11-30"
+        ],
+        "expected": 29
+      },
+      {
+        "args": [
+          "2026-12-31",
+          "2027-01-01"
+        ],
+        "expected": 1
+      },
+      {
+        "args": [
+          "2026-03-28",
+          "2026-03-30"
+        ],
+        "expected": 2
+      },
+      {
+        "args": [
+          "2026-12-02",
+          "2026-11-25"
+        ],
+        "expected": -7
+      }
+    ],
+    "weekdayOf": [
+      {
+        "args": [
+          "2026-11-30"
+        ],
+        "expected": 1
+      },
+      {
+        "args": [
+          "2026-11-29"
+        ],
+        "expected": 7
+      },
+      {
+        "args": [
+          "2028-02-29"
+        ],
+        "expected": 2
+      },
+      {
+        "args": [
+          "2027-01-01"
+        ],
+        "expected": 5
+      }
+    ],
+    "monthDays": [
+      {
+        "args": [
+          "2026-02"
+        ],
+        "expected": 28
+      },
+      {
+        "args": [
+          "2028-02"
+        ],
+        "expected": 29
+      },
+      {
+        "args": [
+          "2026-11"
+        ],
+        "expected": 30
+      },
+      {
+        "args": [
+          "2026-12"
+        ],
+        "expected": 31
+      }
+    ],
+    "shiftMonths": [
+      {
+        "args": [
+          "2026-01-31",
+          1
+        ],
+        "expected": "2026-02-28"
+      },
+      {
+        "args": [
+          "2026-03-31",
+          -1
+        ],
+        "expected": "2026-02-28"
+      },
+      {
+        "args": [
+          "2028-02-29",
+          12
+        ],
+        "expected": "2029-02-28"
+      },
+      {
+        "args": [
+          "2026-12-15",
+          1
+        ],
+        "expected": "2027-01-15"
+      },
+      {
+        "args": [
+          "2026-01-15",
+          -1
+        ],
+        "expected": "2025-12-15"
+      },
+      {
+        "args": [
+          "2026-05-31",
+          -15
+        ],
+        "expected": "2025-02-28"
+      }
+    ]
+  },
+  "repeat": {
+    "nextDates": [
+      {
+        "args": [
+          "2026-01-31",
+          {
+            "unit": "month",
+            "every": 1,
+            "anchor": "2026-01-31"
+          },
+          4
+        ],
+        "expected": [
+          "2026-02-28",
+          "2026-03-31",
+          "2026-04-30",
+          "2026-05-31"
+        ]
+      },
+      {
+        "args": [
+          "2026-11-25",
+          {
+            "unit": "day",
+            "every": 2,
+            "until": "2026-12-01"
+          },
+          10,
+          "2026-11-26"
+        ],
+        "expected": [
+          "2026-11-27",
+          "2026-11-29",
+          "2026-12-01"
+        ]
+      },
+      {
+        "args": [
+          "2026-11-30",
+          {
+            "unit": "week",
+            "every": 1,
+            "days": [
+              1,
+              5
+            ]
+          },
+          4
+        ],
+        "expected": [
+          "2026-12-04",
+          "2026-12-07",
+          "2026-12-11",
+          "2026-12-14"
+        ]
+      },
+      {
+        "args": [
+          "2026-11-30",
+          {
+            "unit": "week",
+            "every": 2,
+            "days": [
+              1
+            ]
+          },
+          2
+        ],
+        "expected": [
+          "2026-12-14",
+          "2026-12-28"
+        ]
+      },
+      {
+        "args": [
+          "2026-12-02",
+          {
+            "unit": "week",
+            "every": 1
+          },
+          3
+        ],
+        "expected": [
+          "2026-12-09",
+          "2026-12-16",
+          "2026-12-23"
+        ]
+      },
+      {
+        "args": [
+          "2028-02-29",
+          {
+            "unit": "year",
+            "every": 1,
+            "anchor": "2028-02-29"
+          },
+          2
+        ],
+        "expected": [
+          "2029-02-28",
+          "2030-02-28"
+        ]
+      },
+      {
+        "args": [
+          "2026-12-02",
+          {
+            "unit": "month",
+            "every": 3
+          },
+          3,
+          "2027-01-01"
+        ],
+        "expected": [
+          "2027-03-02",
+          "2027-06-02",
+          "2027-09-02"
+        ]
+      },
+      {
+        "args": [
+          "2026-12-02",
+          {
+            "unit": "day",
+            "every": 1,
+            "until": "2026-12-01"
+          },
+          3
+        ],
+        "expected": []
+      }
+    ]
+  },
+  "period": {
+    "weekRange": [
+      {
+        "args": [
+          "2026-12-02"
+        ],
+        "expected": [
+          "2026-11-30",
+          "2026-12-06"
+        ]
+      },
+      {
+        "args": [
+          "2026-11-30"
+        ],
+        "expected": [
+          "2026-11-30",
+          "2026-12-06"
+        ]
+      },
+      {
+        "args": [
+          "2026-12-06"
+        ],
+        "expected": [
+          "2026-11-30",
+          "2026-12-06"
+        ]
+      },
+      {
+        "args": [
+          "2026-12-31"
+        ],
+        "expected": [
+          "2026-12-28",
+          "2027-01-03"
+        ]
+      }
+    ],
+    "monthRange": [
+      {
+        "args": [
+          "2026-02"
+        ],
+        "expected": [
+          "2026-02-01",
+          "2026-02-28"
+        ]
+      },
+      {
+        "args": [
+          "2028-02"
+        ],
+        "expected": [
+          "2028-02-01",
+          "2028-02-29"
+        ]
+      },
+      {
+        "args": [
+          "2026-12"
+        ],
+        "expected": [
+          "2026-12-01",
+          "2026-12-31"
+        ]
+      }
+    ],
+    "shiftMonth": [
+      {
+        "args": [
+          "2026-12",
+          1
+        ],
+        "expected": "2027-01"
+      },
+      {
+        "args": [
+          "2026-01",
+          -1
+        ],
+        "expected": "2025-12"
+      },
+      {
+        "args": [
+          "2026-05",
+          20
+        ],
+        "expected": "2028-01"
+      }
+    ],
+    "spanRange": [
+      {
+        "args": [
+          {
+            "step": "day",
+            "anchor": "2026-12-02",
+            "custom": null
+          }
+        ],
+        "expected": [
+          "2026-12-02",
+          "2026-12-02"
+        ]
+      },
+      {
+        "args": [
+          {
+            "step": "week",
+            "anchor": "2026-12-02",
+            "custom": null
+          }
+        ],
+        "expected": [
+          "2026-11-30",
+          "2026-12-06"
+        ]
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          }
+        ],
+        "expected": [
+          "2026-12-01",
+          "2026-12-31"
+        ]
+      },
+      {
+        "args": [
+          {
+            "step": "year",
+            "anchor": "2026-12-02",
+            "custom": null
+          }
+        ],
+        "expected": [
+          "2026-01-01",
+          "2026-12-31"
+        ]
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": [
+              "2026-11-10",
+              "2026-11-20"
+            ]
+          }
+        ],
+        "expected": [
+          "2026-11-10",
+          "2026-11-20"
+        ]
+      }
+    ],
+    "shiftSpan": [
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-01-31",
+            "custom": null
+          },
+          1
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2026-02-28",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "year",
+            "anchor": "2028-02-29",
+            "custom": null
+          },
+          -1
+        ],
+        "expected": {
+          "step": "year",
+          "anchor": "2027-02-28",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "week",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          1
+        ],
+        "expected": {
+          "step": "week",
+          "anchor": "2026-12-09",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "day",
+            "anchor": "2026-12-31",
+            "custom": null
+          },
+          1
+        ],
+        "expected": {
+          "step": "day",
+          "anchor": "2027-01-01",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": [
+              "2026-11-10",
+              "2026-11-20"
+            ]
+          },
+          -1
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2026-12-02",
+          "custom": [
+            "2026-10-30",
+            "2026-11-09"
+          ]
+        }
+      }
+    ],
+    "withStep": [
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-11-25",
+            "custom": null
+          },
+          "week"
+        ],
+        "expected": {
+          "step": "week",
+          "anchor": "2026-11-25",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": [
+              "2026-11-10",
+              "2026-11-20"
+            ]
+          },
+          "day"
+        ],
+        "expected": {
+          "step": "day",
+          "anchor": "2026-11-10",
+          "custom": null
+        }
+      }
+    ],
+    "withMonth": [
+      {
+        "args": [
+          {
+            "step": "day",
+            "anchor": "2026-01-31",
+            "custom": null
+          },
+          "2026-02"
+        ],
+        "expected": {
+          "step": "day",
+          "anchor": "2026-02-28",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": [
+              "2026-11-10",
+              "2026-11-20"
+            ]
+          },
+          "2027-03"
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2027-03-02",
+          "custom": null
+        }
+      }
+    ],
+    "reveal": [
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-12-31"
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2026-12-02",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-11-30"
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2026-11-30",
+          "custom": null
+        }
+      }
+    ],
+    "fromRange": [
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-11-30",
+          "2026-12-06",
+          "2026-12-02"
+        ],
+        "expected": {
+          "step": "week",
+          "anchor": "2026-12-02",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-11-01",
+          "2026-11-30",
+          "2026-12-02"
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2026-11-01",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-01-01",
+          "2026-12-31",
+          "2026-12-02"
+        ],
+        "expected": {
+          "step": "year",
+          "anchor": "2026-12-02",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-12-02",
+          "2026-12-02",
+          "2026-12-02"
+        ],
+        "expected": {
+          "step": "day",
+          "anchor": "2026-12-02",
+          "custom": null
+        }
+      },
+      {
+        "args": [
+          {
+            "step": "month",
+            "anchor": "2026-12-02",
+            "custom": null
+          },
+          "2026-11-10",
+          "2026-11-20",
+          "2026-12-02"
+        ],
+        "expected": {
+          "step": "month",
+          "anchor": "2026-12-02",
+          "custom": [
+            "2026-11-10",
+            "2026-11-20"
+          ]
+        }
+      }
+    ],
+    "prorate": [
+      {
+        "args": [
+          3000000,
+          [
+            "2026-11-01",
+            "2026-11-30"
+          ]
+        ],
+        "expected": 3000000
+      },
+      {
+        "args": [
+          3000000,
+          [
+            "2026-11-30",
+            "2026-12-06"
+          ]
+        ],
+        "expected": 680600
+      },
+      {
+        "args": [
+          3000000,
+          [
+            "2026-02-14",
+            "2026-02-14"
+          ]
+        ],
+        "expected": 107100
+      },
+      {
+        "args": [
+          3000000,
+          [
+            "2026-01-01",
+            "2026-12-31"
+          ]
+        ],
+        "expected": 36000000
+      },
+      {
+        "args": [
+          1234567,
+          [
+            "2026-11-10",
+            "2027-01-05"
+          ]
+        ],
+        "expected": 2297900
+      },
+      {
+        "args": [
+          0,
+          [
+            "2026-11-01",
+            "2026-11-30"
+          ]
+        ],
+        "expected": 0
+      }
+    ]
+  },
+  "money": {
+    "toCents": [
+      {
+        "args": [
+          250
+        ],
+        "expected": 25000
+      },
+      {
+        "args": [
+          1200.5
+        ],
+        "expected": 120050
+      },
+      {
+        "args": [
+          0.1
+        ],
+        "expected": 10
+      },
+      {
+        "args": [
+          0.3
+        ],
+        "expected": 30
+      },
+      {
+        "args": [
+          999999999.99
+        ],
+        "expected": 99999999999
+      },
+      {
+        "args": [
+          1000000000
+        ],
+        "expected": null
+      },
+      {
+        "args": [
+          0
+        ],
+        "expected": null
+      },
+      {
+        "args": [
+          -5
+        ],
+        "expected": null
+      },
+      {
+        "args": [
+          0.004
+        ],
+        "expected": null
+      }
+    ],
+    "isAmount": [
+      {
+        "args": [
+          25000
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          0
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          -100
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          99999999999
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          100000000000
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          12.5
+        ],
+        "expected": false
+      }
+    ],
+    "isBalance": [
+      {
+        "args": [
+          0
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          -25000
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          99999999999
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          -100000000000
+        ],
+        "expected": false
+      }
+    ]
+  },
+  "ledger": {
+    "items": [
+      {
+        "id": "i1",
+        "kind": "income",
+        "opening": 0,
+        "included": true
+      },
+      {
+        "id": "a1",
+        "kind": "account",
+        "opening": 1000000,
+        "included": true
+      },
+      {
+        "id": "a2",
+        "kind": "account",
+        "opening": 50000,
+        "included": true,
+        "currency": "USD"
+      },
+      {
+        "id": "a3",
+        "kind": "account",
+        "opening": 200000,
+        "included": false
+      },
+      {
+        "id": "a4",
+        "kind": "account",
+        "opening": 70000,
+        "included": true,
+        "archived": true
+      },
+      {
+        "id": "e1",
+        "kind": "expense",
+        "opening": 0,
+        "included": true
+      },
+      {
+        "id": "e2",
+        "kind": "expense",
+        "opening": 0,
+        "included": true
+      }
+    ],
+    "entries": [
+      {
+        "sourceId": "i1",
+        "targetId": "a1",
+        "amount": 5000000,
+        "date": "2026-11-01"
+      },
+      {
+        "sourceId": "a1",
+        "targetId": "e1",
+        "amount": 120000,
+        "date": "2026-11-05"
+      },
+      {
+        "sourceId": "a2",
+        "targetId": "e2",
+        "amount": 2000,
+        "date": "2026-11-06"
+      },
+      {
+        "sourceId": "a1",
+        "targetId": "a2",
+        "amount": 900000,
+        "targetAmount": 10000,
+        "date": "2026-11-10"
+      },
+      {
+        "sourceId": "a1",
+        "targetId": "a3",
+        "amount": 100000,
+        "date": "2026-11-12"
+      },
+      {
+        "sourceId": "i1",
+        "targetId": "a2",
+        "amount": 30000,
+        "date": "2026-11-20"
+      },
+      {
+        "sourceId": "a1",
+        "targetId": "e1",
+        "amount": 30000,
+        "date": "2026-12-01"
+      }
+    ]
+  },
+  "balance": {
+    "accountBalance": [
+      {
+        "args": [
+          "a1",
+          null
+        ],
+        "expected": 4850000
+      },
+      {
+        "args": [
+          "a1",
+          "2026-11-30"
+        ],
+        "expected": 4880000
+      },
+      {
+        "args": [
+          "a2",
+          null
+        ],
+        "expected": 88000
+      },
+      {
+        "args": [
+          "a3",
+          null
+        ],
+        "expected": 300000
+      },
+      {
+        "args": [
+          "a4",
+          null
+        ],
+        "expected": 70000
+      }
+    ],
+    "itemTotal": [
+      {
+        "args": [
+          "e1",
+          null
+        ],
+        "expected": 150000
+      },
+      {
+        "args": [
+          "e1",
+          "2026-11-30"
+        ],
+        "expected": 120000
+      },
+      {
+        "args": [
+          "e2",
+          null
+        ],
+        "expected": 2000
+      }
+    ],
+    "totals": [
+      {
+        "args": [
+          "RUB",
+          [
+            "2026-11-01",
+            "2026-11-30"
+          ]
+        ],
+        "expected": {
+          "income": 5000000,
+          "expense": 120000
+        }
+      },
+      {
+        "args": [
+          "USD",
+          [
+            "2026-11-01",
+            "2026-11-30"
+          ]
+        ],
+        "expected": {
+          "income": 30000,
+          "expense": 2000
+        }
+      },
+      {
+        "args": [
+          "RUB",
+          [
+            "2026-12-01",
+            "2026-12-31"
+          ]
+        ],
+        "expected": {
+          "income": 0,
+          "expense": 30000
+        }
+      }
+    ],
+    "totalBalance": [
+      {
+        "args": [
+          "RUB",
+          null
+        ],
+        "expected": 4850000
+      },
+      {
+        "args": [
+          "RUB",
+          "2026-11-30"
+        ],
+        "expected": 4880000
+      },
+      {
+        "args": [
+          "USD",
+          null
+        ],
+        "expected": 88000
+      },
+      {
+        "args": [
+          "EUR",
+          null
+        ],
+        "expected": 0
+      }
+    ]
+  }
+}

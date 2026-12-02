@@ -1,4 +1,4 @@
-// Следующие даты повтора — так же, как в макете (apps/web/src/RepeatSheet.tsx, nextDates).
+// Следующие даты повтора: окно «Повтор» веба и операции по повторам на сервере.
 import { addDays, daysIn, weekdayOf, ymd } from "./dates.js";
 
 export interface RepeatSchedule {

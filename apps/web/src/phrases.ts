@@ -1,6 +1,7 @@
 // Разбор фраз в демо: простые правила в браузере. Приложение с учетом
 // на сервере разбирает фразы ИИ-агентом. Набор фраз-примеров и ожидаемый
 // разбор — shared/fixtures/phrases.json, проверка — phrases.test.ts
+import { isAmount } from "@evercoin/domain";
 import { today, type ChatDraft, type FinanceItem, type FinanceState } from "./data";
 import { shiftDays } from "./period";
 
@@ -60,9 +61,7 @@ export function parseAmount(text: string): number {
   if (/^\s*(тыс|k\b|thousand)/.test(text.slice((match.index || 0) + match[0].length)))
     rubles *= 1000;
   const kopeks = Math.round(rubles * 100);
-  return Number.isSafeInteger(kopeks) && kopeks > 0 && kopeks <= 99999999999
-    ? kopeks
-    : 0;
+  return isAmount(kopeks) ? kopeks : 0;
 }
 export const live = (state: FinanceState, kind: FinanceItem["kind"]) =>
   state.items.filter((item) => item.kind === kind && !item.archived);

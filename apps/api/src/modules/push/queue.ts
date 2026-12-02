@@ -4,7 +4,7 @@
 import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import type { Exec } from "../../db/client.js";
 import { budgets, items, notifications, type Notification } from "../../db/schema.js";
-import { daysIn, localNow, monthStart } from "../../domain/dates.js";
+import { daysIn, localNow, monthStart } from "@evercoin/domain";
 import { countOf, money, monthName, PUSH } from "./format.js";
 import { languageOf } from "../me/settings.js";
 

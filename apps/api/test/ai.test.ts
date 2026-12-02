@@ -3,7 +3,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { aiKeys, aiUsage, operations } from "../src/db/schema.js";
-import { localNow } from "../src/domain/dates.js";
+import { localNow } from "@evercoin/domain";
 import { parseIntent, toCents } from "../src/modules/ai/assistant.js";
 import { costMicro, deepseekPeak } from "../src/modules/ai/prices.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";

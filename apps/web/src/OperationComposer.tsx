@@ -1,3 +1,4 @@
+import { isAmount, MAX_AMOUNT } from "@evercoin/domain";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -208,12 +209,12 @@ export default function OperationComposer({
   }, [panel]);
 
   function save() {
-    if (!Number.isSafeInteger(kopeks) || kopeks <= 0 || kopeks > 99999999999) {
-      setError(t("composer.amountError", { max: rub(99999999999, currency) }));
+    if (!isAmount(kopeks)) {
+      setError(t("composer.amountError", { max: rub(MAX_AMOUNT, currency) }));
       setField("amount");
       return;
     }
-    if (cross && (!Number.isSafeInteger(targetKopeks) || targetKopeks <= 0 || targetKopeks > 99999999999)) {
+    if (cross && !isAmount(targetKopeks)) {
       setError(t("composer.creditedError", { sign: signOf(targetCurrency) }));
       setField("targetAmount");
       return;

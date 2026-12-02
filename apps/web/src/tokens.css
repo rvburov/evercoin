@@ -1,0 +1,72 @@
+/* Создано из shared/design-tokens/tokens.json: pnpm --filter @evercoin/web gen:tokens.
+   Руками не править. Палитра, шрифты и шкала размеров — AI Capper. */
+:root {
+  --bg: #f1f4f0;
+  --surface: #fcfcfb;
+  --surface-2: #eaeee8;
+  --surface-3: #dfe5dc;
+  --line: #dde2da;
+  --line-strong: #c3cabf;
+  --fg: #101511;
+  --fg-2: #4a524c;
+  --fg-3: #737b74;
+  --accent: #14684a;
+  --accent-hover: #0f553c;
+  --accent-fg: #ffffff;
+  --accent-soft: #dcede3;
+  --accent-ink: #0d4a34;
+  --app-icon-bg: #14684a;
+  --app-icon-fg: #ffffff;
+  --app-icon-coin: #fab219;
+  --focus: #2a78d6;
+  --good: #0ca30c;
+  --good-ink: #006300;
+  --good-soft: #dff2dc;
+  --warn: #fab219;
+  --warn-ink: #7a5200;
+  --warn-soft: #fbefd2;
+  --bad: #d03b3b;
+  --bad-ink: #a32424;
+  --bad-soft: #f8dede;
+  --info-ink: #1c5cab;
+  --info-soft: #dde9f8;
+  --s1: #2a78d6;
+  --s2: #eb6834;
+  --s3: #1baf7a;
+  --s4: #eda100;
+  --s5: #e87ba4;
+  --sky: #4fb3e8;
+  --s6: #008300;
+  --s7: #4a3aa7;
+  --s8: #e34948;
+  --chart-grid: #e3e7e0;
+  --chart-axis: #c3cabf;
+  --chart-muted: #7d847e;
+  --overlay: rgba(16, 21, 17, 0.42);
+  --panel-fg-2: #b8c1ba;
+  --panel-line: rgba(252, 252, 251, 0.14);
+
+  --font-display: "Geologica", "Golos Text", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Golos Text", system-ui, -apple-system, "Segoe UI", "Roboto", sans-serif;
+  --fs-2xs: 0.6875rem;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 1.0625rem;
+  --fs-xl: 1.375rem;
+  --fs-2xl: 1.75rem;
+  --fs-amount: 2.5rem;
+
+  /* Роли Evercoin на этой палитре */
+  --income: var(--s1);
+  --income-ink: var(--info-ink);
+  --account: var(--warn);
+  --account-ink: var(--warn-ink);
+  --expense: var(--bad);
+  --expense-ink: var(--bad-ink);
+  --positive: var(--good);
+  --positive-ink: var(--good-ink);
+  --panel: var(--fg-2);
+  --panel-fg: var(--surface);
+  --idle: color-mix(in srgb, var(--line-strong) 72%, var(--fg-3));
+}

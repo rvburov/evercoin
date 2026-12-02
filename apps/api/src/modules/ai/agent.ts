@@ -22,7 +22,7 @@ import {
   type Tag,
   type User,
 } from "../../db/schema.js";
-import { addDays, daysIn, isDate, monthStart } from "../../domain/dates.js";
+import { addDays, daysIn, isDate, monthStart, toCents as centsOf } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings, updateSettings, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
@@ -370,8 +370,7 @@ export function toCents(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const number = typeof value === "number" ? value : Number(String(value).replace(/\s/g, "").replace(",", "."));
   if (!Number.isFinite(number) || number <= 0) return null;
-  const cents = Math.round(number * 100);
-  return Number.isSafeInteger(cents) && cents <= 1_000_000_000_000 ? cents : null;
+  return centsOf(number);
 }
 
 // ---------- отбор операций ----------

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { userSettings } from "../../db/schema.js";
-import { isDate } from "../../domain/dates.js";
+import { isDate } from "@evercoin/domain";
 
 export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 

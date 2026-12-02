@@ -4,7 +4,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { bookMembers, books, users, type Book, type User } from "../../db/schema.js";
-import { isTimeZone } from "../../domain/dates.js";
+import { isTimeZone } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 
 export type BookRole = "owner" | "editor";

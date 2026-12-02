@@ -190,7 +190,6 @@ apps/api/src/
 ├── modules/   auth, me (и настройки), admin, health, users, ledger (книги,
 │              строки, метки, операции, повторы, итоги, синхронизация, экспорт,
 │              шаблоны); дальше assistant, ai-keys, notifications
-├── domain/    даты и повторы; переедет в packages/domain
 ├── db/        схема, подключение, миграции (SQL — apps/api/drizzle)
 ├── lib/       пароли, коды, TOTP, подписи и шифрование
 ├── worker.ts  pg-boss: операции по повторам; позже итоги и сброс лимитов
@@ -206,8 +205,8 @@ apps/api/src/
 | Сейчас | Куда |
 |---|---|
 | экраны `src/*.tsx` | `apps/web/src/features/…` |
-| `src/period.ts`, расчеты из `src/data.ts`, `nextDates` из `src/RepeatSheet.tsx` | `packages/domain` + примеры в `shared/fixtures` |
-| токены из `src/style.css` | `shared/design-tokens/tokens.json` |
+| `src/period.ts`, расчеты из `src/data.ts`, `nextDates` из `src/RepeatSheet.tsx` | `packages/domain` + примеры в `shared/fixtures/domain.json` (сделано 02.12.2026; подписи периода остались в вебе) |
+| токены из `src/style.css` | `shared/design-tokens/tokens.json` → `apps/web/src/tokens.css` (сделано 02.12.2026) |
 | тексты из компонентов | `shared/strings/` (сделано) |
 | разбор фраз из `src/Assistant.tsx` | модуль `assistant` на сервере, с настоящим ИИ |
 | демоданные из `src/data.ts` | демо-режим веба, чтобы макет можно было показывать |

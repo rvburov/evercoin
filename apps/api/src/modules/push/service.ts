@@ -3,7 +3,7 @@
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import { notifications, pushSubscriptions, sessions, users } from "../../db/schema.js";
-import { addDays, localNow, monthStart, weekdayOf } from "../../domain/dates.js";
+import { addDays, localNow, monthStart, weekdayOf } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { pushEndpointAllowed, sendPush, type PushMessage } from "../../lib/webpush.js";
 import { summary } from "../ledger/summary.js";

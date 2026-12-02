@@ -1,7 +1,7 @@
 // Схемы запросов и ответов учета. Суммы — целые копейки (центы) в пределах
 // безопасного целого JavaScript, даты — «ГГГГ-ММ-ДД».
 import { z } from "zod";
-import { isDate } from "../../domain/dates.js";
+import { isDate } from "@evercoin/domain";
 import { TIME_RE } from "../me/settings.js";
 
 const MAX = Number.MAX_SAFE_INTEGER;

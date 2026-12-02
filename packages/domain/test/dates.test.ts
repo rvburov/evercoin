@@ -1,7 +1,7 @@
 // Расчеты дат: следующие даты повтора и «сегодня» в поясе книги.
 import { describe, expect, it } from "vitest";
-import { addDays, isDate, localNow, weekdayOf } from "../src/domain/dates.js";
-import { nextDates } from "../src/domain/repeat.js";
+import { addDays, isDate, localNow, weekdayOf } from "../src/dates.js";
+import { nextDates } from "../src/repeat.js";
 
 describe("даты", () => {
   it("проверка и арифметика", () => {

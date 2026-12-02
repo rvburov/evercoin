@@ -160,6 +160,73 @@ test("демо: лента — свайп влево, корзина и «Отм
   expect(errors).toEqual([]);
 });
 
+test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Все повторы»", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const plate = page.locator(".period-plate-sums");
+  const before = (await plate.textContent()) ?? "";
+  const touch = await touches(page);
+  const salary = middle(await page.getByRole("button", { name: "Зарплата", exact: true }).boundingBox());
+  const card = middle(await page.getByRole("button", { name: "Дебетовая карта", exact: true }).boundingBox());
+  const typeAmount = async () => {
+    for (const key of ["1", "2", "3", "4"]) await page.locator(".op-keys").getByRole("button", { name: key, exact: true }).click();
+    await expect(page.getByRole("status", { name: "Сумма операции" })).toContainText(/1\s?234/);
+  };
+
+  // Отмена: окно закрывается, итоги прежние
+  await touch.swipe(salary, card, 320);
+  await expect(page.getByText("Новый доход")).toBeVisible();
+  await typeAmount();
+  await page.locator(".op-cancel").click();
+  await expect(page.getByText("Новый доход")).toHaveCount(0);
+  await expect(plate).toHaveText(before);
+
+  // Снова, теперь с повтором каждый месяц
+  await touch.swipe(salary, card, 320);
+  await typeAmount();
+  await page.getByRole("button", { name: "Повтор", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Повтор" }).getByRole("radio", { name: "Месяц" }).click();
+  await expect(page.getByText(/^Следующие: /)).toBeVisible();
+  await page.locator(".op-repeat").getByRole("button", { name: "Готово" }).click();
+  await expect(page.getByRole("button", { name: /^Повтор: / })).toBeVisible();
+  await page.locator(".op-add").click();
+  await expect(page.getByText("Новый доход")).toHaveCount(0);
+  await expect(plate).not.toHaveText(before);
+
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await expect(page.locator(".feed-operation", { hasText: "Зарплата" }).filter({ hasText: /1\s?234/ }).first()).toBeVisible();
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Все повторы/ }).first().click();
+  await expect(page.locator(".settings-screen").getByText(/1\s?234/).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("демо: помощник записывает расход по фразе, «Изменить» открывает операцию", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // К помощнику — из «Помощи», чтобы не начать запись голоса
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+  const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
+  // В демо-переписке уже есть записанные операции: ждем новую карточку
+  const edits = page.getByRole("button", { name: "Изменить", exact: true });
+  const count = await edits.count();
+  await field.fill("Аптека 870 с карты");
+  await field.press("Enter");
+  await expect(edits).toHaveCount(count + 1);
+  await edits.nth(count).click();
+  // Окно операции с записанной суммой: правка, а не новая операция
+  await expect(page.getByRole("heading", { name: "Изменить расход" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Сумма операции" })).toContainText("870");
+  await page.locator(".op-cancel").click();
+  expect(errors).toEqual([]);
+});
+
 test("демо: код-пароль закрывает приложение при открытии и при возврате", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));

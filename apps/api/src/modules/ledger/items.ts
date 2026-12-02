@@ -5,7 +5,7 @@ import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
-import { localNow, monthStart } from "../../domain/dates.js";
+import { localNow, monthStart } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { bumpRev, type BookAccess } from "./books.js";

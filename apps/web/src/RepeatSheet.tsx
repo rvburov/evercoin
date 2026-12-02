@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { addDays, daysIn, nextDates, weekdayOf, ymd } from "@evercoin/domain";
 import type { RepeatRule } from "./data";
 import { BottomSheet } from "./ui";
 import { DateSheet, dayMonth } from "./OperationSheets";
@@ -28,17 +29,6 @@ const tabs = (): Array<[Unit | "none", string]> => [
   ["year", t("period.step.year")],
 ];
 
-const parse = (date: string) => new Date(date + "T00:00:00Z");
-function addDays(date: string, count: number) {
-  const value = parse(date);
-  value.setUTCDate(value.getUTCDate() + count);
-  return value.toISOString().slice(0, 10);
-}
-const weekdayOf = (date: string) => ((parse(date).getUTCDay() + 6) % 7) + 1;
-const daysIn = (year: number, month: number) =>
-  new Date(Date.UTC(year, month, 0)).getUTCDate();
-const ymd = (year: number, month: number, day: number) =>
-  `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 const fullDate = (date: string) => `${dayMonth(date)} ${date.slice(0, 4)}`;
 const andList = (items: string[]) =>
   items.length === 1
@@ -46,47 +36,8 @@ const andList = (items: string[]) =>
     : t("format.andList", { list: items.slice(0, -1).join(", "), last: items[items.length - 1] });
 
 // Даты повторов операции от даты base: позже after и не позже даты
-// окончания. 31-е в коротком месяце и 29 февраля в невисокосный год —
-// последний день месяца.
-export function nextDates(
-  base: string,
-  rule: RepeatRule,
-  limit: number,
-  after = base,
-): string[] {
-  const found: string[] = [];
-  const every = Math.max(1, rule.every);
-  const floor = after > base ? after : base;
-  // false — искать дальше не нужно.
-  const accept = (date: string) => {
-    if (date <= floor) return true;
-    if (rule.until && date > rule.until) return false;
-    found.push(date);
-    return found.length < limit;
-  };
-  if (rule.unit === "day") {
-    for (let step = 1; step < 40000; step++)
-      if (!accept(addDays(base, step * every))) break;
-  } else if (rule.unit === "week") {
-    const monday = addDays(base, 1 - weekdayOf(base));
-    const days = [...(rule.days?.length ? rule.days : [weekdayOf(base)])].sort(
-      (left, right) => left - right,
-    );
-    outer: for (let week = 0; week < 6000; week += every)
-      for (const day of days)
-        if (!accept(addDays(monday, week * 7 + day - 1))) break outer;
-  } else {
-    const [year, month, day] = (rule.anchor || base).split("-").map(Number);
-    const months = rule.unit === "month" ? every : every * 12;
-    for (let step = 0; step < 2400; step++) {
-      const total = month - 1 + step * months;
-      const y = year + Math.floor(total / 12);
-      const m = (total % 12) + 1;
-      if (!accept(ymd(y, m, Math.min(day, daysIn(y, m))))) break;
-    }
-  }
-  return found;
-}
+// окончания (packages/domain, их же считает сервер)
+export { nextDates };
 
 function daysText(days: number[]) {
   const sorted = [...days].sort((left, right) => left - right);

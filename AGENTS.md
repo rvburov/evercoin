@@ -32,8 +32,12 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 
 Монорепо pnpm + Turborepo: `apps/web` — сайт (сейчас это макет на демоданных),
 `apps/api` — сервер на Fastify, zod, Drizzle, PostgreSQL и pg-boss: вход
-и доступ, учет, синхронизация, `worker` для повторов (`apps/api/README.md`), `shared/openapi.json` — описание API из схем; позже
-`packages/*` по `docs/ARCHITECTURE.md`. Выкладка —
+и доступ, учет, синхронизация, `worker` для повторов (`apps/api/README.md`), `shared/openapi.json` — описание API из схем;
+`packages/domain` — расчеты для веба и сервера: даты, повторы, периоды,
+план на период, деньги и остатки. Пакет собирается в `dist`
+(`pnpm --filter @evercoin/domain build`, turbo делает это сам), примеры
+с ответами — `shared/fixtures/domain.json`, их же потом проходят Swift
+и Kotlin. Остальные `packages/*` — позже, по `docs/ARCHITECTURE.md`. Выкладка —
 `deploy/` и `.github/workflows/`, подробно в `deploy/README.md`. Сайт —
 https://evercoin.duckdns.org, на сервере `/opt/evercoin` за общим входом edge.
 Push в `master` = выкладка на сайт.
@@ -91,7 +95,8 @@ Push в `master` = выкладка на сайт.
 - `src/style.css` — общие стили, главный экран и меню. Стили остальных экранов
   находятся рядом с компонентами в соответствующих CSS-файлах.
 - `src/i18n.ts` — язык и тексты (i18next), ключи — `shared/strings/`.
-- `src/data.ts` — модели, демоданные, вычисления, форматирование и localStorage.
+- `src/data.ts` — модели, демоданные, форматирование и localStorage; остатки
+  и итоги считает `packages/domain`, здесь обертки под `FinanceState`.
   `today` — день демоданных в демо и дата устройства в приложении.
 - `src/useFinanceDrag.ts` — перетаскивание.
 
@@ -108,8 +113,10 @@ Push в `master` = выкладка на сайт.
 - Главный экран: сверху плашка периода, под ней доходы и счета — они листаются влево
   и вправо, ниже категории расходов прокручиваются вниз под нижним меню.
   Круги одного размера `--c`: 42 px, на экранах ниже 700 px — 38 px.
-- Цвета и шрифты — из дизайн-системы AI Capper: токены в начале
-  `src/style.css`, в компонентах и CSS только `var(--...)`, без своих hex.
+- Цвета и шрифты — из дизайн-системы AI Capper: токены
+  в `shared/design-tokens/tokens.json`, из них `pnpm --filter @evercoin/web
+  gen:tokens` пишет `src/tokens.css` (руками не правим, CI сверяет).
+  В компонентах и CSS только `var(--...)`, без своих hex.
   Фон `--bg` и `--surface`, текст `--fg`, `--fg-2`, `--fg-3`, линии `--line`.
   Текст — Golos Text, заголовки и крупные суммы — Geologica, размеры — шкала
   `--fs-*`, начертания 400–600.

@@ -7,7 +7,11 @@ RUN corepack enable
 WORKDIR /w
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/
-RUN pnpm install --frozen-lockfile --filter @evercoin/web
+COPY packages/domain/package.json packages/domain/
+RUN pnpm install --frozen-lockfile --filter "@evercoin/web..."
+# Расчеты, общие с сервером, — до сборки сайта
+COPY packages/domain packages/domain
+RUN pnpm --filter @evercoin/domain build
 COPY apps/web apps/web
 COPY shared/strings shared/strings
 RUN pnpm --filter @evercoin/web build

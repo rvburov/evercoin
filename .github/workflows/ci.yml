@@ -25,6 +25,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Расчеты packages/domain — до сайта и сервера, которые их импортируют
+      - run: pnpm --filter @evercoin/domain build
+      - name: src/tokens.css совпадает с shared/design-tokens/tokens.json
+        run: pnpm --filter @evercoin/web gen:tokens --check
       - run: pnpm typecheck
       - run: pnpm --filter @evercoin/web test
       - run: pnpm build
@@ -67,8 +71,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @evercoin/domain build
       - run: pnpm --filter @evercoin/api typecheck
-      - name: Тесты входа, доступа и команд сервера
+      - name: Тесты расчетов (shared/fixtures), входа, доступа и команд сервера
         run: pnpm test
         env:
           EVERCOIN_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres

@@ -1,3 +1,4 @@
+import { isBalance } from "@evercoin/domain";
 import { useState, type CSSProperties, type FormEvent } from "react";
 import { Check, ChevronRight, Pencil } from "lucide-react";
 import {
@@ -68,9 +69,7 @@ function parseAmount(text: string): number | null {
   if (!normalized || normalized === "-") return 0;
   if (!/^-?\d+(\.\d{0,2})?$/.test(normalized)) return null;
   const amount = Math.round(Number(normalized) * 100);
-  return Number.isSafeInteger(amount) && Math.abs(amount) <= 99999999999
-    ? amount
-    : null;
+  return isBalance(amount) ? amount : null;
 }
 const amountText = (kopeks: number, allowNegative: boolean) =>
   kopeks

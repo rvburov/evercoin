@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import { aiActions, type AiAction, type User } from "../../db/schema.js";
-import { localNow } from "../../domain/dates.js";
+import { localNow } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { bookFor } from "../ledger/books.js";

@@ -1,7 +1,7 @@
 // Повторы: правило из операции, «Следующие», worker создает операции в свое время
 // в поясе книги, без дублей; правка шаблона, остановка, «Все повторы».
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { addDays, localNow } from "../src/domain/dates.js";
+import { addDays, localNow } from "@evercoin/domain";
 import { runDueRepeats } from "../src/modules/ledger/repeats.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 

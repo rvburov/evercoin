@@ -4,7 +4,7 @@ import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify, type E
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { notifications, pushSubscriptions } from "../src/db/schema.js";
-import { localNow } from "../src/domain/dates.js";
+import { localNow } from "@evercoin/domain";
 import { deriveVapid, encryptPayload, pushEndpointAllowed, vapidAuthorization } from "../src/lib/webpush.js";
 import { runDueRepeats } from "../src/modules/ledger/repeats.js";
 import { dayLabel, money, plural, rangeLabel } from "../src/modules/push/format.js";

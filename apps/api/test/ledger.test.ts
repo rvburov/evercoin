@@ -2,7 +2,7 @@
 // синхронизация, удаление в архив, шаблоны, экспорт и настройки.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { localNow } from "../src/domain/dates.js";
+import { localNow } from "@evercoin/domain";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;

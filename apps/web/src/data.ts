@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import * as domain from "@evercoin/domain";
 import {
   Baby,
   Bath,
@@ -357,27 +358,17 @@ export function compactMoney(kopeks: number, currency: string = "RUB"): string {
 export const currencyOf = (item?: FinanceItem): Currency => item?.currency ?? "RUB";
 // Валюта операции — валюта ее счета: у дохода счет-получатель, у расхода
 // и перевода — счет-источник.
-export function entryCurrency(byId: Map<string, FinanceItem>, entry: Entry): Currency {
-  const source = byId.get(entry.sourceId);
-  return currencyOf(source?.kind === "account" ? source : byId.get(entry.targetId));
-}
+export const entryCurrency = (byId: Map<string, FinanceItem>, entry: Entry) =>
+  domain.entryCurrency(byId, entry) as Currency;
 // Доходы и расходы одной валюты: в итоги и планы идут только они.
 // Переводы остаются — на доходы и расходы они не влияют.
-export function entriesIn(
+export const entriesIn = (
   state: FinanceState,
   entries: Entry[],
   currency: Currency = state.preferences.currency,
-): Entry[] {
-  const byId = new Map(state.items.map((item) => [item.id, item]));
-  return entries.filter((entry) => {
-    const source = byId.get(entry.sourceId);
-    const target = byId.get(entry.targetId);
-    if (source?.kind === "account" && target?.kind === "account") return true;
-    return entryCurrency(byId, entry) === currency;
-  });
-}
-// Перевод между счетами в разных валютах: на счет приходит targetAmount.
-export const credited = (entry: Entry) => entry.targetAmount ?? entry.amount;
+): Entry[] => domain.entriesIn(state.items, entries, currency);
+// Остатки, суммы статей и периоды — packages/domain, общие с сервером.
+export { accountBalance, credited, entriesBetween, itemTotal } from "@evercoin/domain";
 export const monthLabel = (period: string) =>
   new Intl.DateTimeFormat(locale(), { month: "long", year: "numeric" })
     .format(new Date(period + "-15T12:00:00"))
@@ -421,68 +412,21 @@ export function newId(): string {
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-export function itemTotal(id: string, entries: Entry[]): number {
-  return entries.reduce(
-    (total, entry) => total + (entry.targetId === id ? entry.amount : 0),
-    0,
-  );
-}
-export function accountBalance(item: FinanceItem, entries: Entry[]): number {
-  return (
-    item.opening +
-    entries.reduce(
-      (total, entry) =>
-        total +
-        (entry.targetId === item.id ? credited(entry) : 0) -
-        (entry.sourceId === item.id ? entry.amount : 0),
-      0,
-    )
-  );
-}
 // Остаток на счетах одной валюты, включенных в расчет; с датой — на конец этого дня.
-export function totalBalance(
+export const totalBalance = (
   state: FinanceState,
   date?: string,
   currency: Currency = state.preferences.currency,
-): number {
-  const entries = date
-    ? state.entries.filter((entry) => entry.date <= date)
-    : state.entries;
-  return state.items
-    .filter(
-      (item) =>
-        item.kind === "account" &&
-        item.included &&
-        !item.archived &&
-        currencyOf(item) === currency,
-    )
-    .reduce((total, item) => total + accountBalance(item, entries), 0);
-}
+) => domain.totalBalance(state.items, state.entries, currency, date);
 export function entriesForPeriod(entries: Entry[], period: string): Entry[] {
   return entries.filter((entry) => entry.date.startsWith(period));
 }
-export function entriesBetween(
-  entries: Entry[],
-  [start, end]: [string, string],
-): Entry[] {
-  return entries.filter((entry) => entry.date >= start && entry.date <= end);
-}
 // Доходы и расходы по операциям периода в одной валюте.
-export function totals(
+export const totals = (
   state: FinanceState,
   all: Entry[],
   currency: Currency = state.preferences.currency,
-) {
-  const byId = new Map(state.items.map((item) => [item.id, item]));
-  const entries = entriesIn(state, all, currency);
-  const income = entries
-    .filter((entry) => byId.get(entry.sourceId)?.kind === "income")
-    .reduce((total, entry) => total + entry.amount, 0);
-  const expense = entries
-    .filter((entry) => byId.get(entry.targetId)?.kind === "expense")
-    .reduce((total, entry) => total + entry.amount, 0);
-  return { income, expense };
-}
+) => domain.totals(state.items, all, currency);
 // Счета в других валютах: остаток и движение без пересчета в основную.
 // Пусто, если все счета в основной валюте.
 export function otherCurrencies(state: FinanceState, entries: Entry[], date?: string) {
@@ -725,7 +669,7 @@ function demoHistory(explicit: Entry[]): Entry[] {
     (day) => day !== 6 && day !== 16,
   );
   for (const [id, amount] of november) {
-    const done = itemTotal(id, explicit);
+    const done = domain.itemTotal(id, explicit);
     if (amount - done > 0) spread(amount - done, id, "2026-11", novemberDays);
   }
   // Январь–октябрь: доли категорий как в ноябре, с разбросом.
@@ -866,7 +810,7 @@ export function createInitialState(): FinanceState {
   // Остаток счета на сегодня — как в списке выше: начальный подбирается
   for (const account of items)
     if (account.kind === "account")
-      account.opening -= accountBalance({ ...account, opening: 0 }, entries);
+      account.opening -= domain.accountBalance({ ...account, opening: 0 }, entries);
   // Демо: повторные операции — зарплата, перевод в накопления, ЖКХ,
   // подписка, спортзал и раз в год обслуживание машины.
   const repeat = (entry: Entry | undefined, rule: Omit<RepeatRule, "until">) => {

@@ -7,7 +7,11 @@ RUN corepack enable
 WORKDIR /w
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
-RUN pnpm install --frozen-lockfile --filter @evercoin/api
+COPY packages/domain/package.json packages/domain/
+RUN pnpm install --frozen-lockfile --filter "@evercoin/api..."
+# Расчеты, общие с сайтом, — до сборки сервера
+COPY packages/domain packages/domain
+RUN pnpm --filter @evercoin/domain build
 COPY apps/api apps/api
 # dist, миграции drizzle и пакеты без dev — в /out
 RUN pnpm --filter @evercoin/api build \
