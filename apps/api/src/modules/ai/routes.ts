@@ -8,12 +8,13 @@ import { IdParams, errors } from "../schemas.js";
 import { currentUser, requireAdmin, requireUser } from "../session.js";
 import { actionFile, cancelAction, confirmAction, undoAction } from "./actions.js";
 import { AssistantIn, ask } from "./assistant.js";
-import { transcribe } from "./providers.js";
+import { PROVIDER_IDS, transcribe } from "./providers.js";
 import { VOICE_MICRO_PER_SECOND } from "./prices.js";
 import {
   aiStatus,
   checkKey,
   deleteKey,
+  keyModels,
   recordUsage,
   resolveKey,
   saveKey,
@@ -22,7 +23,7 @@ import {
   teamUsage,
 } from "./service.js";
 
-const Provider = z.enum(["deepseek", "openai"]);
+const Provider = z.enum(PROVIDER_IDS);
 const ProviderParams = z.object({ provider: Provider });
 const ApiKey = z.string().trim().min(8).max(300);
 const Model = z.string().trim().min(1).max(100);
@@ -133,6 +134,19 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => setModel(ctx, currentUser(req).user, req.params.provider, req.body.model),
+  );
+
+  app.get(
+    "/ai/keys/:provider/models",
+    {
+      schema: {
+        summary: "Модели подключенного сервиса: сменить модель без повторной вставки ключа",
+        tags: ["ai"],
+        params: ProviderParams,
+        response: { 200: z.object({ models: z.array(z.string()), model: z.string() }), ...errors },
+      },
+    },
+    async (req) => keyModels(ctx, currentUser(req).user, req.params.provider),
   );
 
   app.delete(

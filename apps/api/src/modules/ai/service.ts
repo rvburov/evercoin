@@ -67,6 +67,17 @@ export async function setModel(ctx: Ctx, user: User, provider: ProviderId, model
   return publicKey(saved ?? key);
 }
 
+// Модели подключенного сервиса — для смены модели без повторной вставки ключа
+export async function keyModels(ctx: Ctx, user: User, provider: ProviderId) {
+  const [key] = await ctx.db
+    .select()
+    .from(aiKeys)
+    .where(and(eq(aiKeys.userId, user.id), eq(aiKeys.provider, provider)))
+    .limit(1);
+  if (!key) throw new AppError(404, "common.not_found");
+  return { models: await listModels(ctx.fetch, provider, decrypt(ctx.keys.ai, key.keyEnc)), model: key.model };
+}
+
 export async function deleteKey(ctx: Ctx, user: User, provider: ProviderId) {
   await ctx.db.delete(aiKeys).where(and(eq(aiKeys.userId, user.id), eq(aiKeys.provider, provider)));
 }
@@ -178,7 +189,16 @@ export async function recordUsage(
   ctx: Ctx,
   user: User,
   used: Resolved,
-  entry: { kind: "chat" | "voice"; input?: number; cached?: number; output?: number; seconds?: number; costMicro?: number; model?: string },
+  entry: {
+    kind: "chat" | "voice";
+    input?: number;
+    cached?: number;
+    written?: number;
+    output?: number;
+    seconds?: number;
+    costMicro?: number;
+    model?: string;
+  },
 ) {
   const model = entry.model ?? used.model;
   await ctx.db.insert(aiUsage).values({
@@ -193,7 +213,12 @@ export async function recordUsage(
     seconds: entry.seconds ?? 0,
     costMicro:
       entry.costMicro ??
-      costMicro(used.provider, model, { input: entry.input ?? 0, cached: entry.cached ?? 0, output: entry.output ?? 0 }),
+      costMicro(used.provider, model, {
+        input: entry.input ?? 0,
+        cached: entry.cached ?? 0,
+        written: entry.written ?? 0,
+        output: entry.output ?? 0,
+      }),
   });
 }
 

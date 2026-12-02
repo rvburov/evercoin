@@ -248,7 +248,7 @@ apps/api/src/
 | База | PostgreSQL + Drizzle ORM | таблицы и миграции на TypeScript |
 | Вход | @node-rs/argon2, otpauth, qrcode | хеш паролей Argon2id; код из приложения для администратора; как в AI Capper |
 | Фоновые задачи | pg-boss | очередь в той же PostgreSQL: повторы, уведомления, лимиты. Redis на старте не нужен |
-| ИИ | свой клиент API в формате OpenAI (`apps/api/src/modules/ai`) | DeepSeek и OpenAI говорят на одном API; адреса зашиты в коде — сервер не ходит по адресам пользователя. Claude и Gemini — позже |
+| ИИ | свой клиент API в формате OpenAI и SDK Anthropic (`apps/api/src/modules/ai`) | DeepSeek, OpenAI и Gemini говорят на API в формате OpenAI, Claude — через официальный SDK; адреса зашиты в коде — сервер не ходит по адресам пользователя |
 | Речь в текст для веба и Electron | Whisper-совместимый API через ключ ИИ | браузерное распознавание есть не везде: в Firefox и Electron оно не работает |
 | Уведомления | Web Push, APNs, FCM | браузер, iOS, Android |
 | Логи | pino | журнал запросов без сумм и личных данных |

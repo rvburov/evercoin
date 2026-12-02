@@ -13,6 +13,7 @@ const BAD = "sk-bad-key-0000";
 interface Sent {
   url: string;
   auth: string;
+  beta: string;
   body: unknown;
 }
 const sent: Sent[] = [];
@@ -23,11 +24,56 @@ const replies: (string | ToolReply)[] = [];
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const CLAUDE = "https://api.anthropic.com/v1";
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai";
+
+// Ответ Claude: рассуждение с подписью, текст или вызовы инструментов
+function claudeReply(next: string | ToolReply, model: string) {
+  const thinking = { type: "thinking", thinking: "", signature: `sig-${sent.length}` };
+  const content =
+    typeof next === "string"
+      ? [thinking, { type: "text", text: next }]
+      : [thinking, ...next.tools.map(([name, input], index) => ({ type: "tool_use", id: `toolu_${sent.length}_${index}`, name, input }))];
+  return json(200, {
+    id: `msg_${sent.length}`,
+    type: "message",
+    role: "assistant",
+    model,
+    content,
+    stop_reason: typeof next === "string" ? "end_turn" : "tool_use",
+    stop_sequence: null,
+    usage: { input_tokens: 300, cache_read_input_tokens: 600, cache_creation_input_tokens: 100, output_tokens: 50 },
+  });
+}
+
 const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
-  const auth = new Headers(init?.headers).get("authorization") ?? "";
-  sent.push({ url, auth, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body });
-  if (auth !== `Bearer ${GOOD}`) return json(401, { error: { message: "bad key" } });
+  const headers = new Headers(init?.headers);
+  // Claude получает ключ в x-api-key, остальные — Bearer
+  const auth = headers.get("authorization") ?? (headers.has("x-api-key") ? `Bearer ${headers.get("x-api-key")}` : "");
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+  sent.push({ url, auth, beta: headers.get("anthropic-beta") ?? "", body });
+  // Google на неверный ключ отвечает 400
+  if (auth !== `Bearer ${GOOD}`) return json(url.startsWith(GEMINI) ? 400 : 401, { error: { message: "bad key" } });
+  if (url.startsWith(`${CLAUDE}/models`))
+    return json(200, {
+      data: [
+        { type: "model", id: "claude-opus-5-5", display_name: "Claude Opus 5.5", created_at: "2026-10-01T00:00:00Z" },
+        { type: "model", id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", created_at: "2026-10-01T00:00:00Z" },
+      ],
+      has_more: false,
+      first_id: "claude-opus-5-5",
+      last_id: "claude-haiku-5-5",
+    });
+  if (url.startsWith(`${CLAUDE}/messages`)) return claudeReply(replies.shift() ?? "{}", (body as { model: string }).model);
+  if (url === `${GEMINI}/models`)
+    return json(200, {
+      object: "list",
+      data: ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-embedding-2", "gemma-4-27b-it", "gemini-3.8-live", "veo-4"].map((id) => ({
+        id: `models/${id}`,
+        object: "model",
+      })),
+    });
   if (url === "https://api.deepseek.com/models")
     return json(200, { object: "list", data: [{ id: "deepseek-v4-pro" }, { id: "deepseek-flash" }] });
   if (url === "https://api.openai.com/v1/models")
@@ -48,7 +94,13 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
           };
     return json(200, {
       choices: [{ message }],
-      usage: { prompt_tokens: 1000, completion_tokens: 100, prompt_cache_hit_tokens: 200 },
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 100,
+        prompt_cache_hit_tokens: 200,
+        // У Gemini рассуждения видны только в общем числе
+        ...(url.startsWith(GEMINI) ? { total_tokens: 1150 } : {}),
+      },
     });
   }
   if (url === "https://api.openai.com/v1/audio/transcriptions") return json(200, { text: " Кофе 250 с карты " });
@@ -495,6 +547,81 @@ describe("агент", () => {
   });
 });
 
+describe("Claude и Gemini", () => {
+  const settings = (aiProvider: string) => as(admin.cookie)({ method: "PATCH", url: "/api/v1/me/settings", body: { aiProvider } });
+  const lastUsage = async () => (await env.ctx.db.select().from(aiUsage).orderBy(aiUsage.id)).pop()!;
+
+  it("Claude: ключ, модели и смена модели без повторной вставки ключа", async () => {
+    const check = await as(admin.cookie)({ url: "/api/v1/ai/check", body: { provider: "anthropic", key: GOOD } });
+    expect(check.json()).toEqual({ models: ["claude-haiku-5-5", "claude-opus-5-5"], suggested: "claude-opus-5-5" });
+    const bad = await as(admin.cookie)({ url: "/api/v1/ai/check", body: { provider: "anthropic", key: BAD } });
+    expect(bad.json().error).toBe("ai.key_rejected");
+    const saved = await as(admin.cookie)({ method: "PUT", url: "/api/v1/ai/keys/anthropic", body: { key: GOOD, model: "claude-haiku-5-5" } });
+    expect(saved.json()).toMatchObject({ provider: "anthropic", name: "Claude", model: "claude-haiku-5-5", tail: "1234" });
+    sent.length = 0;
+    const models = await as(admin.cookie)({ method: "GET", url: "/api/v1/ai/keys/anthropic/models" });
+    expect(models.json()).toEqual({ models: ["claude-haiku-5-5", "claude-opus-5-5"], model: "claude-haiku-5-5" });
+    // Ключ сервер берет у себя: человек его больше не вставляет
+    expect(sent[0]?.auth).toBe(`Bearer ${GOOD}`);
+    const wrong = await as(admin.cookie)({ method: "PATCH", url: "/api/v1/ai/keys/anthropic", body: { model: "gpt-9" } });
+    expect(wrong.json().error).toBe("ai.model_unknown");
+    const changed = await as(admin.cookie)({ method: "PATCH", url: "/api/v1/ai/keys/anthropic", body: { model: "claude-opus-5-5" } });
+    expect(changed.json()).toMatchObject({ provider: "anthropic", model: "claude-opus-5-5", tail: "1234" });
+    const none = await as(maria.cookie)({ method: "GET", url: "/api/v1/ai/keys/anthropic/models" });
+    expect(none.statusCode).toBe(404);
+  });
+
+  it("Claude: инструменты, ответ с рассуждением возвращается без изменений, расход с кэшем", async () => {
+    expect((await settings("anthropic")).statusCode).toBe(200);
+    replies.push({ tools: [["balances", {}], ["totals", { filter: { kind: "expense" }, group: "item" }]] }, '{"action":"reply","text":"Готово"}');
+    sent.length = 0;
+    expect((await say(admin.cookie, "сколько у меня денег?", [{ role: "assistant", text: "Привет!" }])).json()).toEqual({
+      kind: "text",
+      text: "Готово",
+    });
+    const calls = sent.filter((entry) => entry.url.startsWith(`${CLAUDE}/messages`));
+    expect(calls).toHaveLength(2);
+    type Body = {
+      system: string;
+      tools: { name: string; input_schema: { type: string } }[];
+      messages: { role: string; content: string | { type: string; tool_use_id?: string; signature?: string }[] }[];
+    };
+    const [first, second] = calls.map((entry) => entry.body as Body);
+    expect(first).toMatchObject({ model: "claude-opus-5-5", cache_control: { type: "ephemeral" }, fallbacks: "default" });
+    expect(calls[0]!.beta).toContain("server-side-fallback-2026-07-01");
+    expect(first!.system).toContain("a1: Сбер");
+    expect(first!.tools.find((tool) => tool.name === "totals")?.input_schema.type).toBe("object");
+    // Приветствие помощника в начале пропущено: переписка начинается с человека
+    expect(first!.messages).toEqual([{ role: "user", content: "сколько у меня денег?" }]);
+    const [, answer, results] = second!.messages;
+    expect(answer!.role).toBe("assistant");
+    expect(answer!.content[0]).toEqual({ type: "thinking", thinking: "", signature: "sig-1" });
+    // Результаты обоих вызовов — одним сообщением
+    expect(results!.role).toBe("user");
+    expect((results!.content as { tool_use_id: string }[]).map((block) => block.tool_use_id)).toEqual(["toolu_1_0", "toolu_1_1"]);
+    const usage = await lastUsage();
+    expect(usage).toMatchObject({ provider: "anthropic", model: "claude-opus-5-5", inputTokens: 1000, cachedTokens: 600, outputTokens: 50 });
+    // 300 × 4 + 100 × 4 × 1,25 + 600 × 0,2 + 50 × 20
+    expect(usage.costMicro).toBe(2820);
+  });
+
+  it("Gemini: имена без models/, лишние модели скрыты, неверный ключ — 400; рассуждения в расходе", async () => {
+    const check = await as(admin.cookie)({ url: "/api/v1/ai/check", body: { provider: "google", key: GOOD } });
+    expect(check.json()).toEqual({ models: ["gemini-3.5-flash-lite", "gemini-3.8-flash"], suggested: "gemini-3.8-flash" });
+    const bad = await as(admin.cookie)({ url: "/api/v1/ai/check", body: { provider: "google", key: BAD } });
+    expect(bad.json().error).toBe("ai.key_rejected");
+    await as(admin.cookie)({ method: "PUT", url: "/api/v1/ai/keys/google", body: { key: GOOD, model: "gemini-3.8-flash" } });
+    expect((await settings("google")).statusCode).toBe(200);
+    replies.push('{"action":"reply","text":"ок"}');
+    sent.length = 0;
+    expect((await say(admin.cookie, "привет")).json()).toEqual({ kind: "text", text: "ок" });
+    expect(sent[0]?.url).toBe(`${GEMINI}/chat/completions`);
+    expect(sent[0]?.body).toMatchObject({ model: "gemini-3.8-flash", max_tokens: 8192, tool_choice: "auto" });
+    expect(await lastUsage()).toMatchObject({ provider: "google", inputTokens: 1000, cachedTokens: 200, outputTokens: 150 });
+    expect((await settings("deepseek")).statusCode).toBe(200);
+  });
+});
+
 describe("мелочи", () => {
   it("цены: DeepSeek вне часов пик вдвое дешевле, неизвестная модель — дорогая", () => {
     const tokens = { input: 1_000_000, cached: 0, output: 0 };
@@ -504,6 +631,16 @@ describe("мелочи", () => {
     expect(costMicro("deepseek", "deepseek-flash", tokens, new Date("2026-12-01T12:00:00Z"))).toBe(150_000);
     expect(costMicro("openai", "gpt-6-luna-2026-10-01", { input: 0, cached: 0, output: 1_000_000 })).toBe(500_000);
     expect(costMicro("openai", "gpt-unknown", tokens)).toBe(2_000_000);
+  });
+
+  it("цены Claude и Gemini: запись в кэш дороже, длинный запрос Haiku 5.5, рост Gemini с 2027 года", () => {
+    expect(costMicro("anthropic", "claude-opus-5-5", { input: 1_000_000, cached: 0, written: 1_000_000, output: 0 })).toBe(5_000_000);
+    expect(costMicro("anthropic", "claude-haiku-5-5", { input: 100_000, cached: 0, output: 0 })).toBe(10_000);
+    expect(costMicro("anthropic", "claude-haiku-5-5", { input: 100_001, cached: 0, output: 0 })).toBe(50_001);
+    const flash = { input: 1_000_000, cached: 0, output: 0 };
+    expect(costMicro("google", "gemini-3.8-flash", flash, new Date("2026-12-31T12:00:00Z"))).toBe(750_000);
+    expect(costMicro("google", "gemini-3.8-flash", flash, new Date("2027-01-01T00:00:00Z"))).toBe(1_500_000);
+    expect(costMicro("google", "gemini-3.5-flash-lite", flash, new Date("2027-01-01T00:00:00Z"))).toBe(300_000);
   });
 
   it("суммы и JSON из ответа модели", () => {

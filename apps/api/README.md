@@ -71,7 +71,8 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `POST /api/v1/me/push/test` | пробное уведомление на все свои устройства |
 | `GET /api/v1/ai` | помощник: свои ключи, чьим ключом работает, голос, расход за месяц |
 | `POST /api/v1/ai/check` | проверить ключ у сервиса и получить его модели, ключ не сохраняется |
-| `PUT`, `PATCH`, `DELETE /api/v1/ai/keys/:provider` | подключить DeepSeek или ChatGPT, сменить модель, отключить |
+| `PUT`, `PATCH`, `DELETE /api/v1/ai/keys/:provider` | подключить DeepSeek, ChatGPT, Claude или Gemini, сменить модель, отключить |
+| `GET /api/v1/ai/keys/:provider/models` | модели подключенного сервиса по сохраненному ключу — смена модели без вставки ключа |
 | `POST …/assistant` | фраза помощнику: записать операцию, уточнить, ответить по данным книги |
 | `POST /api/v1/ai/transcribe` | голос в текст (тело — запись `audio/*`), нужен ключ ChatGPT |
 | `GET /api/v1/admin/ai`, `PUT /api/v1/admin/ai/users/:id` | администратор: расход на его ключах по людям, доступ и лимит в месяц |

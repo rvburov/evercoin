@@ -5361,7 +5361,9 @@
                             "type": "string",
                             "enum": [
                               "deepseek",
-                              "openai"
+                              "openai",
+                              "anthropic",
+                              "google"
                             ]
                           },
                           "name": {
@@ -5525,7 +5527,9 @@
                     "type": "string",
                     "enum": [
                       "deepseek",
-                      "openai"
+                      "openai",
+                      "anthropic",
+                      "google"
                     ]
                   },
                   "key": {
@@ -5621,7 +5625,9 @@
               "type": "string",
               "enum": [
                 "deepseek",
-                "openai"
+                "openai",
+                "anthropic",
+                "google"
               ]
             },
             "in": "path",
@@ -5641,7 +5647,9 @@
                       "type": "string",
                       "enum": [
                         "deepseek",
-                        "openai"
+                        "openai",
+                        "anthropic",
+                        "google"
                       ]
                     },
                     "name": {
@@ -5712,7 +5720,9 @@
               "type": "string",
               "enum": [
                 "deepseek",
-                "openai"
+                "openai",
+                "anthropic",
+                "google"
               ]
             },
             "in": "path",
@@ -5732,7 +5742,9 @@
                       "type": "string",
                       "enum": [
                         "deepseek",
-                        "openai"
+                        "openai",
+                        "anthropic",
+                        "google"
                       ]
                     },
                     "name": {
@@ -5783,7 +5795,9 @@
               "type": "string",
               "enum": [
                 "deepseek",
-                "openai"
+                "openai",
+                "anthropic",
+                "google"
               ]
             },
             "in": "path",
@@ -5802,6 +5816,68 @@
                   "enum": [
                     null
                   ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/keys/{provider}/models": {
+      "get": {
+        "summary": "Модели подключенного сервиса: сменить модель без повторной вставки ключа",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "deepseek",
+                "openai",
+                "anthropic",
+                "google"
+              ]
+            },
+            "in": "path",
+            "name": "provider",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "model": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "models",
+                    "model"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }

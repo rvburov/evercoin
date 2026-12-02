@@ -418,7 +418,7 @@ export const aiKeys = pgTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    provider: text("provider", { enum: ["deepseek", "openai"] }).notNull(),
+    provider: text("provider", { enum: ["deepseek", "openai", "anthropic", "google"] }).notNull(),
     model: text("model").notNull(),
     keyEnc: text("key_enc").notNull(),
     tail: text("tail").notNull(),

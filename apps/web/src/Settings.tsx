@@ -25,6 +25,7 @@ import {
   Clock3,
   Copy,
   Cloud,
+  Cpu,
   Coins,
   Delete,
   Download,
@@ -891,8 +892,8 @@ const PROVIDERS: Provider[] = [
     company: "Google",
     mark: "G",
     models: [
-      ["gemini-2.5-flash", CHEAP],
-      ["gemini-2.5-pro", SMART],
+      ["gemini-3.5-flash-lite", CHEAP],
+      ["gemini-3.8-flash", SMART],
     ],
   },
   {
@@ -1128,6 +1129,8 @@ const monthLower = () => inPhrase(new Intl.DateTimeFormat(locale(), { month: "lo
 const SERVER_PROVIDERS: { id: AiProvider; name: string; company: string; where: string }[] = [
   { id: "deepseek", name: "DeepSeek", company: "DeepSeek", where: t("ai.whereDeepseek") },
   { id: "openai", name: "ChatGPT", company: "OpenAI", where: t("ai.whereOpenai") },
+  { id: "anthropic", name: "Claude", company: "Anthropic", where: t("ai.whereAnthropic") },
+  { id: "google", name: "Gemini", company: "Google", where: t("ai.whereGoogle") },
 ];
 
 // Расход человека для строки и окна: сервер считает в микродолларах, экран — в центах
@@ -1159,8 +1162,9 @@ function AccountAi({
   const status = account.ai;
   const isAdmin = Boolean(account.person.admin);
   const [team, setTeam] = useState<AiPerson[] | null>(null);
-  const [sheet, setSheet] = useState<"" | "key" | "person">("");
+  const [sheet, setSheet] = useState<"" | "key" | "model" | "person">("");
   const [picked, setPicked] = useState<AiProvider | null>(null);
+  const [models, setModels] = useState<string[] | null>(null);
   const [who, setWho] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const months = currentMonths();
@@ -1283,7 +1287,23 @@ function AccountAi({
       {sheet === "key" && key && (
         <BottomSheet title={key.name} className="st-sheet" onClose={() => setSheet("")}>
           <div className="st-group">
-            <Row icon={<KeyRound />} label={t("ai.keyTail", { tail: key.tail })} sub={t("ai.modelName", { model: key.model })} />
+            <Row icon={<KeyRound />} label={t("ai.keyTail", { tail: key.tail })} />
+            <Row
+              icon={<Cpu />}
+              label={t("ai.changeModel")}
+              sub={key.model}
+              chevron
+              onClick={() => {
+                setModels(null);
+                setSheet("model");
+                ai.models(key.provider)
+                  .then((data) => setModels(data.models))
+                  .catch((error: unknown) => {
+                    setSheet("key");
+                    notify(error instanceof Error ? error.message : t("common.failed"));
+                  });
+              }}
+            />
             <Row
               icon={<RefreshCw />}
               label={t("ai.changeKey")}
@@ -1311,6 +1331,39 @@ function AccountAi({
               }}
             />
           </div>
+        </BottomSheet>
+      )}
+      {sheet === "model" && key && (
+        <BottomSheet title={t("ai.model")} className="st-sheet st-tpl-sheet" onClose={() => setSheet("")}>
+          <p className="op-date-lead">{t("ai.modelLead", { name: key.name })}</p>
+          {models ? (
+            <div className="st-tpl-body" data-scroll>
+              <div className="st-group" role="radiogroup" aria-label={t("ai.model")}>
+                {models.map((id) => (
+                  <Option
+                    key={id}
+                    label={id}
+                    on={key.model === id}
+                    onClick={() => {
+                      if (busy) return;
+                      if (id === key.model) return setSheet("");
+                      setBusy(true);
+                      ai.model(key.provider, id)
+                        .then(() => {
+                          setSheet("");
+                          account.refreshAi();
+                          notify(t("ai.modelSaved", { model: id }));
+                        })
+                        .catch((error: unknown) => notify(error instanceof Error ? error.message : t("common.failed")))
+                        .finally(() => setBusy(false));
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="st-hint">{t("ai.modelsLoading")}</p>
+          )}
         </BottomSheet>
       )}
       {sheet === "person" && person && (

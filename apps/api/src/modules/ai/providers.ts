@@ -1,16 +1,23 @@
-// Сервисы ИИ помощника. Оба говорят на API в формате OpenAI: /models, /chat/completions.
+// Сервисы ИИ помощника. DeepSeek, ChatGPT и Gemini говорят на API в формате
+// OpenAI: /models, /chat/completions; Claude — через SDK Anthropic (claude.ts).
 // Адреса зашиты в коде: свой адрес сервиса пользователь не задает — сервер не ходит
 // по чужим адресам (защита от запросов во внутреннюю сеть)
 import type { Fetch } from "../../lib/passwords.js";
 import { AppError } from "../../lib/errors.js";
+import { CLAUDE_BASE, claudeChat, claudeModels } from "./claude.js";
 
-export type ProviderId = "deepseek" | "openai";
+export const PROVIDER_IDS = ["deepseek", "openai", "anthropic", "google"] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export const PROVIDERS: Record<ProviderId, { name: string; base: string; model: string; json: boolean }> = {
   // api-docs.deepseek.com: deepseek-flash — быстрая и дешевая, deepseek-v4-pro — умнее
   deepseek: { name: "DeepSeek", base: "https://api.deepseek.com", model: "deepseek-flash", json: true },
   // developers.openai.com: gpt-6-luna — самая дешевая из неустаревших на 01.12.2026
   openai: { name: "ChatGPT", base: "https://api.openai.com/v1", model: "gpt-6-luna", json: true },
+  // platform.claude.com: claude-opus-5-5 — основная модель; дешевле всех claude-haiku-5-5
+  anthropic: { name: "Claude", base: CLAUDE_BASE, model: "claude-opus-5-5", json: false },
+  // aistudio.google.com/docs/openai: gemini-3.8-flash — быстрая с вызовом инструментов
+  google: { name: "Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", json: false },
 };
 
 export const isProvider = (value: string): value is ProviderId => value in PROVIDERS;
@@ -20,6 +27,8 @@ export const VOICE_MODEL = "gpt-4o-mini-transcribe";
 
 // Модели для чата: без картинок, звука, эмбеддингов и модерации
 const NOT_CHAT = /embed|whisper|tts|transcribe|audio|realtime|image|dall-e|moderation|search|vision|sora|davinci|babbage/i;
+// У Gemini еще открытые модели, живой голос, видео, музыка и роботы
+const NOT_CHAT_GOOGLE = /gemma|aqa|live|robotics|veo|imagen|lyria|genie|omni|banana|decision|translate|computer-use|learnlm/i;
 
 // Вызов инструмента моделью: имя и аргументы JSON-строкой (формат OpenAI)
 export interface ToolCall {
@@ -28,9 +37,10 @@ export interface ToolCall {
   arguments: string;
 }
 
+// raw — ответ модели в формате ее сервиса: Claude ждет его обратно без изменений
 export type ChatMessage =
   | { role: "system" | "user"; content: string }
-  | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
+  | { role: "assistant"; content: string; toolCalls?: ToolCall[]; raw?: unknown }
   | { role: "tool"; toolCallId: string; content: string };
 
 // Описание инструмента для модели: JSON Schema аргументов
@@ -40,12 +50,17 @@ export interface ToolSpec {
   parameters: Record<string, unknown>;
 }
 
+// inputTokens — весь вход, вместе с прочитанным из кэша (cachedTokens)
+// и записанным в кэш (writtenTokens, у Claude он дороже обычного)
 export interface ChatResult {
   content: string;
   toolCalls: ToolCall[];
   inputTokens: number;
   cachedTokens: number;
+  writtenTokens: number;
   outputTokens: number;
+  model?: string;
+  raw?: unknown;
 }
 
 // Сообщения в формате /chat/completions
@@ -64,7 +79,12 @@ function wire(message: ChatMessage) {
   return { role: message.role, content: message.content };
 }
 
-async function call(fetchImpl: Fetch, url: string, key: string, init: { method: string; body?: FormData; json?: unknown; timeout: number; headers?: Record<string, string> }) {
+async function call(
+  fetchImpl: Fetch,
+  url: string,
+  key: string,
+  init: { method: string; body?: FormData; json?: unknown; timeout: number; headers?: Record<string, string>; badKey400?: boolean },
+) {
   let res: Response;
   try {
     res = await fetchImpl(url, {
@@ -83,16 +103,24 @@ async function call(fetchImpl: Fetch, url: string, key: string, init: { method: 
   }
   // 401 и 403 — ключ неверный или отозван; 402 — у DeepSeek кончились деньги на счете
   if (res.status === 401 || res.status === 403 || res.status === 402) throw new AppError(400, "ai.key_rejected");
+  // Google на неверный ключ отвечает 400
+  if (res.status === 400 && init.badKey400) throw new AppError(400, "ai.key_rejected");
   if (!res.ok) throw new AppError(502, "ai.unavailable");
   return res;
 }
 
 // Проверка ключа и список моделей для выбора
 export async function listModels(fetchImpl: Fetch, provider: ProviderId, key: string): Promise<string[]> {
-  const res = await call(fetchImpl, `${PROVIDERS[provider].base}/models`, key, { method: "GET", timeout: 10_000 });
+  if (provider === "anthropic") return claudeModels(fetchImpl, key);
+  const google = provider === "google";
+  const res = await call(fetchImpl, `${PROVIDERS[provider].base}/models`, key, { method: "GET", timeout: 10_000, badKey400: google });
   const body = (await res.json().catch(() => null)) as { data?: { id?: unknown }[] } | null;
-  const ids = (body?.data ?? []).map((model) => model.id).filter((id): id is string => typeof id === "string");
-  return [...new Set(ids.filter((id) => !NOT_CHAT.test(id)))].sort();
+  const ids = (body?.data ?? [])
+    .map((model) => model.id)
+    .filter((id): id is string => typeof id === "string")
+    // Gemini отдает имена вида models/gemini-3.8-flash, а в запросах ждет без models/
+    .map((id) => id.replace(/^models\//, ""));
+  return [...new Set(ids.filter((id) => !NOT_CHAT.test(id) && !(google && NOT_CHAT_GOOGLE.test(id))))].sort();
 }
 
 // С инструментами модель может вместо ответа попросить их вызвать: тогда
@@ -105,6 +133,7 @@ export async function chat(
   messages: ChatMessage[],
   tools: ToolSpec[] = [],
 ): Promise<ChatResult> {
+  if (provider === "anthropic") return claudeChat(fetchImpl, key, model, messages, tools);
   const res = await call(fetchImpl, `${PROVIDERS[provider].base}/chat/completions`, key, {
     method: "POST",
     timeout: 45_000,
@@ -119,7 +148,8 @@ export async function chat(
         : PROVIDERS[provider].json
           ? { response_format: { type: "json_object" } }
           : {}),
-      max_completion_tokens: 900,
+      // Gemini 3 рассуждает всегда, и рассуждения могут входить в предел — даем запас
+      ...(provider === "google" ? { max_tokens: 8192 } : { max_completion_tokens: 900 }),
     },
   });
   const body = (await res.json().catch(() => null)) as {
@@ -132,6 +162,7 @@ export async function chat(
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
+      total_tokens?: number;
       prompt_cache_hit_tokens?: number;
       prompt_tokens_details?: { cached_tokens?: number };
     };
@@ -147,12 +178,18 @@ export async function chat(
   const content = message?.content;
   if (typeof content !== "string" && toolCalls.length === 0) throw new AppError(502, "ai.unavailable");
   const usage = body?.usage ?? {};
+  const input = usage.prompt_tokens ?? 0;
+  const output = usage.completion_tokens ?? 0;
+  // Рассуждения Gemini оплачиваются как ответ, но в completion_tokens могут
+  // не входить — тогда они видны только в total_tokens
+  const thoughts = Math.max(0, (usage.total_tokens ?? 0) - input - output);
   return {
     content: typeof content === "string" ? content : "",
     toolCalls,
-    inputTokens: usage.prompt_tokens ?? 0,
+    inputTokens: input,
     cachedTokens: usage.prompt_cache_hit_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? 0,
-    outputTokens: usage.completion_tokens ?? 0,
+    writtenTokens: 0,
+    outputTokens: output + thoughts,
   };
 }
 

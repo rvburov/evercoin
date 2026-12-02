@@ -202,7 +202,7 @@ export const admin = {
 };
 
 // ---------- помощник ----------
-export type AiProvider = "deepseek" | "openai";
+export type AiProvider = "deepseek" | "openai" | "anthropic" | "google";
 export interface AiKey {
   provider: AiProvider;
   name: string;
@@ -253,6 +253,8 @@ export const ai = {
   check: (provider: AiProvider, key: string) =>
     api.post<{ models: string[]; suggested: string | null }>("/ai/check", { provider, key }),
   save: (provider: AiProvider, key: string, model: string) => api.put<AiKey>(`/ai/keys/${provider}`, { key, model }),
+  // Смена модели без повторной вставки ключа: список дает сервер по своему ключу
+  models: (provider: AiProvider) => api.get<{ models: string[]; model: string }>(`/ai/keys/${provider}/models`),
   model: (provider: AiProvider, model: string) => api.patch<AiKey>(`/ai/keys/${provider}`, { model }),
   remove: (provider: AiProvider) => api.delete(`/ai/keys/${provider}`),
   ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[]) =>

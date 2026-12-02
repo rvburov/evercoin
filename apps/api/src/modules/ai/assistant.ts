@@ -251,13 +251,15 @@ export async function ask(ctx: Ctx, user: User, book: BookAccess, input: z.infer
       kind: "chat",
       input: result.inputTokens,
       cached: result.cachedTokens,
+      written: result.writtenTokens,
       output: result.outputTokens,
+      ...(result.model ? { model: result.model } : {}),
     });
     if (!result.toolCalls.length) {
       final = result.content;
       break;
     }
-    messages.push({ role: "assistant", content: result.content, toolCalls: result.toolCalls });
+    messages.push({ role: "assistant", content: result.content, toolCalls: result.toolCalls, raw: result.raw });
     for (const call of result.toolCalls) {
       const output = await runTool(agent, call.name, call.arguments);
       messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(output).slice(0, 12_000) });

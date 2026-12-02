@@ -42,7 +42,10 @@
   вернуть сразу JSON-намерением (`operation`, `query`) — как раньше.
 - `actions.ts` — кнопки: `POST /api/v1/ai/actions/:id/confirm`, `/cancel`,
   `/undo` и `GET /api/v1/ai/actions/:id/file`. Чужое действие — 404.
-- `providers.ts` — запрос к DeepSeek или OpenAI с `tools` и `tool_choice: "auto"`.
+- `providers.ts` — запрос к DeepSeek, OpenAI или Gemini (API в формате OpenAI)
+  с `tools` и `tool_choice: "auto"`; `claude.ts` — Claude через SDK Anthropic:
+  подсказка отдельно, результаты всех вызовов шага одним сообщением, ответ
+  модели с рассуждением возвращается ей без изменений (`raw`).
 - Таблица `ai_actions`: `kind` — `confirm` (ждет «Подтвердить»), `change`
   (сделано сразу), `export` (файл); `status` — `pending`, `done`,
   `cancelled`, `undone`; `payload` — план, шаги для отмены или id операций.
@@ -94,4 +97,4 @@
 
 - Проверить с настоящим ключом DeepSeek на телефоне хозяина и собрать
   набор фраз-примеров для тестов разбора (`docs/ROADMAP.md`, этап 3).
-- Claude и Gemini — тот же протокол инструментов.
+- Claude и Gemini подключены (02.12.2026), проверить с настоящими ключами.

@@ -374,7 +374,7 @@ test("удаление аккаунта: окно с паролем, невер�
   expect(errors.filter((error) => !/status of 400/.test(error))).toEqual([]);
 });
 
-test("помощник без ключа: карточка с действиями, в настройках — подключение DeepSeek и ChatGPT", async ({ page }) => {
+test("помощник без ключа: карточка с действиями, в настройках — подключение DeepSeek, ChatGPT, Claude и Gemini", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
   await signIn(page);
@@ -389,6 +389,9 @@ test("помощник без ключа: карточка с действиям
   await expect(page.getByRole("heading", { name: "Подключить ИИ" })).toBeVisible();
   await expect(page.getByRole("radio", { name: /DeepSeek/ })).toBeChecked();
   await expect(page.getByRole("radio", { name: /ChatGPT/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Claude/ })).toBeVisible();
+  await page.getByRole("radio", { name: /Gemini/ }).click();
+  await expect(page.getByText(/aistudio\.google\.com/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Проверить ключ" })).toBeDisabled();
   // Назад: «Подключить ИИ» → «Помощник» → настройки, там снова видно меню
   await page.getByRole("button", { name: "Назад" }).click();
@@ -401,6 +404,43 @@ test("помощник без ключа: карточка с действиям
   await expect(page.getByRole("heading", { name: "Подключить ИИ" })).toBeVisible();
   // Ответ 409 «нет ключа» браузер пишет в консоль — это ожидаемо
   expect(errors.filter((error) => !/status of 409/.test(error))).toEqual([]);
+});
+
+test("смена модели без повторной вставки ключа: список от сервера, выбор сохраняется", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  // Ключа Claude на стенде нет: статус, список моделей и сохранение подменяем
+  const key = { provider: "anthropic", name: "Claude", model: "claude-haiku-5-5", tail: "1234", checkedAt: "2026-12-02T10:00:00.000Z" };
+  await page.route(/\/api\/v1\/ai$/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...json, keys: [key], source: "own", active: { provider: "anthropic", name: "Claude", model: key.model } },
+    });
+  });
+  const patched: unknown[] = [];
+  await page.route("**/api/v1/ai/keys/anthropic**", async (route) => {
+    if (route.request().method() === "PATCH") {
+      patched.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ...key, model: "claude-opus-5-5" } });
+    }
+    return route.fulfill({ json: { models: ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"], model: key.model } });
+  });
+  await signIn(page);
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
+  await page.getByRole("radio", { name: /Claude/ }).click();
+  await expect(page.getByText("Ключ …1234", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Модель/ }).click();
+  await expect(page.getByText("Ключ вставлять заново не нужно", { exact: false })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "claude-haiku-5-5", exact: true })).toBeChecked();
+  await page.getByRole("radio", { name: "claude-opus-5-5", exact: true }).click();
+  await expect(page.getByText("Модель: claude-opus-5-5")).toBeVisible();
+  expect(patched).toEqual([{ model: "claude-opus-5-5" }]);
+  expect(errors).toEqual([]);
+  // После сохранения экран перечитывает статус — подмену снимаем, не дожидаясь его
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("помощник-агент: «Подтвердить», «Отменить», файл, список и «Что умеет помощник»", async ({ page }) => {

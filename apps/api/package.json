@@ -17,6 +17,7 @@
     "cli": "tsx src/cli.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/swagger": "^9.9.5",
     "@node-rs/argon2": "^2.2.2",
