@@ -443,6 +443,63 @@ test("смена модели без повторной вставки ключ�
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+test("импорт из SMS: ключ, код отброшен, покупка ждет разбора без ключа ИИ, дубль, переписка, отзыв", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  const openImport = async () => {
+    await nav.getByRole("button", { name: "Настройки" }).click();
+    await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
+    await page.getByRole("button", { name: /^Импорт из SMS/ }).click();
+    await expect(page.getByRole("heading", { name: "Импорт из SMS" })).toBeVisible();
+  };
+  await openImport();
+  const create = page.getByRole("button", { name: /^(Создать ключ|Новый ключ вместо этого)/ });
+  await create.click();
+  const header = page.locator("button.st-row", { hasText: "Authorization" });
+  const key = /Bearer (evk_[\w-]+)/.exec(await header.innerText())?.[1] ?? "";
+  expect(key).toMatch(/^evk_[\w-]{32}$/);
+  await expect(page.getByText("Ключ целиком показан один раз", { exact: false })).toBeVisible();
+  await expect(page.getByText("Входные данные быстрой команды", { exact: false })).toBeVisible();
+
+  // «Команды» шлют без cookie: только ключ в заголовке
+  const send = async (text: string) => {
+    const res = await page.request.post("/api/v1/import/sms", {
+      headers: { authorization: `Bearer ${key}` },
+      data: { text, sender: "900" },
+    });
+    return (await res.json()) as { status: string };
+  };
+  expect(await send("Код 4821 для входа. Никому не сообщайте его")).toEqual({ status: "skipped" });
+  const purchase = `Покупка 250р KOFEMANIYA, карта *1234, ${Date.now()}`;
+  expect((await send(purchase)).status).toBe("unparsed");
+  expect(await send(purchase)).toEqual({ status: "duplicate" });
+
+  // После открытия приложения SMS — в переписке
+  await page.reload();
+  await expect(nav).toBeVisible();
+  const chat = await page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((name) => name.startsWith("evercoin-chat-"))
+      .map((name) => localStorage.getItem(name))
+      .join(""),
+  );
+  expect(chat).toContain(purchase);
+  expect(chat).toContain("ждет разбора: нет ключа ИИ");
+
+  await openImport();
+  await page.getByRole("button", { name: purchase }).click();
+  await expect(page.locator(".op-date-lead", { hasText: purchase })).toBeVisible();
+  await page.getByRole("button", { name: "Удалить SMS" }).click();
+  await expect(page.getByRole("button", { name: purchase })).toHaveCount(0);
+  await page.getByRole("button", { name: "Отозвать ключ" }).click();
+  await expect(page.getByText("Ключ отозван", { exact: false })).toBeVisible();
+  const revoked = await page.request.post("/api/v1/import/sms", { headers: { authorization: `Bearer ${key}` }, data: { text: purchase } });
+  expect(revoked.status()).toBe(401);
+  expect(errors).toEqual([]);
+});
+
 test("помощник-агент: «Подтвердить», «Отменить», файл, список и «Что умеет помощник»", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);

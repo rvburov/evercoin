@@ -248,6 +248,34 @@ export interface AssistantAnswer {
   settings?: boolean;
 }
 
+// Импорт из SMS: ключ импорта и разобранные SMS
+export interface SmsKey {
+  tail: string;
+  createdAt: string;
+  usedAt: string | null;
+}
+export interface ImportedSms {
+  id: number;
+  sender: string;
+  text: string;
+  receivedAt: string;
+  status: "recorded" | "asked" | "unparsed";
+  // Почему ждет разбора: parsing, no_key, limit, unsure, failed
+  reason: string | null;
+  reply: AssistantAnswer | null;
+  operationId: string | null;
+  updatedAt: string;
+}
+export const smsImport = {
+  key: () => api.get<{ key: SmsKey | null }>("/import/sms/key"),
+  newKey: () => api.post<SmsKey & { key: string }>("/import/sms/key"),
+  dropKey: () => api.delete("/import/sms/key"),
+  list: (query: { since?: string; status?: ImportedSms["status"] }) =>
+    api.get<{ messages: ImportedSms[] }>(`/import/sms?${new URLSearchParams(query)}`),
+  parse: (id: number) => api.post<ImportedSms>(`/import/sms/${id}/parse`),
+  remove: (id: number) => api.delete(`/import/sms/${id}`),
+};
+
 export const ai = {
   status: () => api.get<AiStatus>("/ai"),
   check: (provider: AiProvider, key: string) =>

@@ -487,6 +487,7 @@ export default function App({
   const forgetChat = (userId: number) => {
     try {
       localStorage.removeItem(`evercoin-chat-${userId}`);
+      localStorage.removeItem(`evercoin-sms-${userId}`);
     } catch {
       // Нечего удалять
     }

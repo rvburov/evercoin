@@ -1079,5 +1079,49 @@
       "cafeTitle": "{{name}}, November",
       "bonus": "Bonus 15,000 to my card"
     }
+  },
+  "sms": {
+    "caption": "Import",
+    "title": "Import from SMS",
+    "rowHint": "A bank SMS about a purchase becomes an expense",
+    "lead": "Your phone forwards bank SMS about purchases to the server. The assistant finds the amount, merchant and card, records the expense and writes “Recorded expense from SMS” in the chat. When unsure, it asks.",
+    "keyCaption": "Import key",
+    "createKey": "Create key",
+    "newKey": "Replace with a new key",
+    "revoke": "Revoke key",
+    "revoked": "Key revoked: SMS are no longer accepted",
+    "usedAt": "Last SMS: {{when}}",
+    "notUsed": "No SMS yet",
+    "forPhone": "For the phone",
+    "address": "Address",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Could not copy — select the text manually",
+    "onceNote": "The full key is shown once — copy it now. Lost it? Create a new one.",
+    "lostNote": "The full key is shown only when created. Need it again? Create a new one, the old one stops working.",
+    "waiting": "Waiting",
+    "parse": "Parse again",
+    "delete": "Delete SMS",
+    "recorded": "Recorded expense from SMS",
+    "iphone": "iPhone: Shortcuts",
+    "iphoneSteps": {
+      "1": "Shortcuts → Automation → “+” → Message.",
+      "2": "Sender — your bank, “Message Contains” — a word from purchase SMS, e.g. “Purchase”. Turn on “Run Immediately”.",
+      "3": "Action “Get Contents of URL”: the address above, method POST, header Authorization with the “Bearer …” value above, JSON body with field text — “Shortcut Input”.",
+      "4": "Test with one purchase while the iPhone is locked: the expense with the right amount appears in the feed, and an SMS with a code is not recorded."
+    },
+    "android": "Android",
+    "androidText": "Same address and key; forwarding is set up in an automation app such as MacroDroid: trigger “SMS Received” from the bank, action “HTTP Request” — POST to the address above, header Authorization, JSON body with fields text (SMS text) and sender.",
+    "privacy": "The SMS text goes to the assistant's AI service. SMS with codes, declines, refunds and top-ups are dropped by the server right away and not stored. One SMS — one operation, even if the phone sends it twice.",
+    "quote": "SMS {{sender}}: “{{text}}”",
+    "chatWaiting": "{{quote}} — waiting: {{reason}}. Parse it in Settings → Assistant → Import from SMS.",
+    "reason": {
+      "asked": "the assistant asked a question",
+      "no_key": "no AI key",
+      "limit": "the assistant's monthly limit is used up",
+      "unsure": "the assistant did not understand the SMS",
+      "failed": "the AI service did not respond",
+      "parsing": "the assistant is still parsing the SMS"
+    }
   }
 }

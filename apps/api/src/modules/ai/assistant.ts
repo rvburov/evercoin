@@ -235,7 +235,17 @@ export function parseIntent(content: string): Intent | null {
 
 const notUnderstood = (lang: Lang): AssistantReply => ({ kind: "text", text: SAY[lang].notUnderstood });
 
-export async function ask(ctx: Ctx, user: User, book: BookAccess, input: z.infer<typeof AssistantIn>): Promise<AssistantReply> {
+// tools — только эти инструменты агента: SMS из импорта разбираются без
+// права менять что-то, кроме новой операции (текст SMS приходит снаружи)
+export async function ask(
+  ctx: Ctx,
+  user: User,
+  book: BookAccess,
+  input: z.infer<typeof AssistantIn>,
+  options: { tools?: readonly string[] } = {},
+): Promise<AssistantReply> {
+  const allowed = options.tools;
+  const specs = allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS;
   const used = await resolveKey(ctx, user, "chat");
   const lang = (await getSettings(ctx, user.id)).language;
   const agent = await loadAgent(ctx, user, book, lang, localNow(book.timezone).date);
@@ -246,7 +256,7 @@ export async function ask(ctx: Ctx, user: User, book: BookAccess, input: z.infer
   ];
   let final: string | null = null;
   for (let round = 0; round < MAX_ROUNDS && final === null; round++) {
-    const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, TOOL_SPECS);
+    const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, specs);
     await recordUsage(ctx, user, used, {
       kind: "chat",
       input: result.inputTokens,
@@ -261,7 +271,9 @@ export async function ask(ctx: Ctx, user: User, book: BookAccess, input: z.infer
     }
     messages.push({ role: "assistant", content: result.content, toolCalls: result.toolCalls, raw: result.raw });
     for (const call of result.toolCalls) {
-      const output = await runTool(agent, call.name, call.arguments);
+      const output = specs.some((spec) => spec.name === call.name)
+        ? await runTool(agent, call.name, call.arguments)
+        : { error: `нет инструмента ${call.name}` };
       messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(output).slice(0, 12_000) });
     }
     // Предложили удаление или правку пачкой — дальше решает человек

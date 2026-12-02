@@ -36,6 +36,13 @@
       "when": 1796161398188,
       "tag": "0004_ai_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796229208894,
+      "tag": "0005_sms_import",
+      "breakpoints": true
     }
   ]
 }

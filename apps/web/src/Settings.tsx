@@ -36,6 +36,8 @@ import {
   LayoutTemplate,
   LockKeyhole,
   LockKeyholeOpen,
+  Link2,
+  MessageSquareText,
   Mic,
   MonitorSmartphone,
   Send,
@@ -83,7 +85,19 @@ import {
   hasPin,
   savePin,
 } from "./lock";
-import { admin, ai, type AiPerson, type AiProvider, type AiStatus, type ApiInvite, type ApiUser } from "./api";
+import {
+  admin,
+  ai,
+  smsImport,
+  type AiPerson,
+  type AiProvider,
+  type AiStatus,
+  type ApiInvite,
+  type ApiUser,
+  type ImportedSms,
+  type SmsKey,
+} from "./api";
+import { smsReason } from "./server";
 import {
   disablePush,
   enablePush,
@@ -114,6 +128,7 @@ export type Page =
   | "closed"
   | "assistant"
   | "connect"
+  | "sms"
   | "templates";
 type Sheet =
   | ""
@@ -1522,6 +1537,152 @@ function AccountConnect({
   );
 }
 
+// Импорт из SMS: ключ импорта, SMS без разбора и как настроить телефон
+function SmsImport({ notify }: { notify: (message: string) => void }) {
+  const [key, setKey] = useState<SmsKey | null | undefined>(undefined);
+  // Ключ целиком — только сразу после создания
+  const [fresh, setFresh] = useState("");
+  const [waiting, setWaiting] = useState<ImportedSms[]>([]);
+  const [open, setOpen] = useState<ImportedSms | null>(null);
+  const [busy, setBusy] = useState(false);
+  const url = `${location.origin}/api/v1/import/sms`;
+
+  const load = useCallback(() => {
+    smsImport.key().then((data) => setKey(data.key), () => setKey(null));
+    Promise.all([smsImport.list({ status: "unparsed" }), smsImport.list({ status: "asked" })]).then(
+      ([unparsed, asked]) => setWaiting([...asked.messages, ...unparsed.messages]),
+      () => setWaiting([]),
+    );
+  }, []);
+  useEffect(load, [load]);
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t("common.tryAgain"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const create = () =>
+    void run(async () => {
+      const made = await smsImport.newKey();
+      setFresh(made.key);
+      setKey(made);
+    });
+  const copy = (text: string) => {
+    if (!navigator.clipboard) return notify(t("sms.copyFailed"));
+    navigator.clipboard.writeText(text).then(
+      () => notify(t("sms.copied")),
+      () => notify(t("sms.copyFailed")),
+    );
+  };
+  const when = (iso: string) =>
+    new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+  return (
+    <>
+      <p className="st-hint">{t("sms.lead")}</p>
+      <Caption>{t("sms.keyCaption")}</Caption>
+      <div className="st-group">
+        {key ? (
+          <>
+            <Row
+              icon={<KeyRound />}
+              label={t("ai.keyTail", { tail: key.tail })}
+              sub={key.usedAt ? t("sms.usedAt", { when: when(key.usedAt) }) : t("sms.notUsed")}
+            />
+            <Row icon={<RefreshCw />} label={t("sms.newKey")} onClick={create} />
+            <Row
+              label={t("sms.revoke")}
+              danger
+              center
+              onClick={() =>
+                void run(async () => {
+                  await smsImport.dropKey();
+                  setKey(null);
+                  setFresh("");
+                  notify(t("sms.revoked"));
+                })
+              }
+            />
+          </>
+        ) : (
+          <Row icon={<Plus />} label={t("sms.createKey")} accent onClick={create} />
+        )}
+      </div>
+      {key && (
+        <>
+          <Caption>{t("sms.forPhone")}</Caption>
+          <div className="st-group">
+            <Row icon={<Link2 />} label={t("sms.address")} sub={url} value={t("sms.copy")} onClick={() => copy(url)} />
+            {fresh ? (
+              <Row icon={<KeyRound />} label="Authorization" sub={`Bearer ${fresh}`} value={t("sms.copy")} onClick={() => copy(`Bearer ${fresh}`)} />
+            ) : (
+              <Row icon={<KeyRound />} label="Authorization" sub={`Bearer evk_…${key.tail}`} />
+            )}
+          </div>
+          <p className="st-hint">{fresh ? t("sms.onceNote") : t("sms.lostNote")}</p>
+        </>
+      )}
+      {waiting.length > 0 && (
+        <>
+          <Caption>{t("sms.waiting")}</Caption>
+          <div className="st-group">
+            {waiting.map((sms) => (
+              <Row key={sms.id} icon={<MessageSquareText />} label={sms.text} sub={smsReason(sms)} chevron onClick={() => setOpen(sms)} />
+            ))}
+          </div>
+        </>
+      )}
+      <Caption>{t("sms.iphone")}</Caption>
+      <ol className="st-steps">
+        {(["1", "2", "3", "4"] as const).map((step) => (
+          <li key={step}>{t(`sms.iphoneSteps.${step}`)}</li>
+        ))}
+      </ol>
+      <Caption>{t("sms.android")}</Caption>
+      <p className="st-hint">{t("sms.androidText")}</p>
+      <p className="st-hint">{t("sms.privacy")}</p>
+      {open && (
+        <BottomSheet title={open.sender || t("sms.title")} className="st-sheet" onClose={() => setOpen(null)}>
+          <p className="op-date-lead">{open.text}</p>
+          <p className="st-hint">{open.reply?.text || smsReason(open)}</p>
+          <div className="st-group">
+            <Row
+              icon={<RotateCcw />}
+              label={t("sms.parse")}
+              onClick={() =>
+                void run(async () => {
+                  const next = await smsImport.parse(open.id);
+                  setOpen(null);
+                  notify(next.status === "recorded" ? t("sms.recorded") : smsReason(next));
+                  load();
+                })
+              }
+            />
+            <Row
+              label={t("sms.delete")}
+              danger
+              center
+              onClick={() =>
+                void run(async () => {
+                  await smsImport.remove(open.id);
+                  setOpen(null);
+                  load();
+                })
+              }
+            />
+          </div>
+        </BottomSheet>
+      )}
+    </>
+  );
+}
+
 function PersonSheet({
   person,
   spend,
@@ -2808,13 +2969,19 @@ export default function Settings({
             />
           </div>
           {account ? (
-            <AccountAi
-              account={account}
-              center={center}
-              onProvider={(provider) => set({ aiProvider: provider })}
-              onPage={onPage}
-              notify={notify}
-            />
+            <>
+              <AccountAi
+                account={account}
+                center={center}
+                onProvider={(provider) => set({ aiProvider: provider })}
+                onPage={onPage}
+                notify={notify}
+              />
+              <Caption>{t("sms.caption")}</Caption>
+              <div className="st-group">
+                <Row icon={<MessageSquareText />} label={t("sms.title")} sub={t("sms.rowHint")} chevron onClick={() => onPage("sms")} />
+              </div>
+            </>
           ) : (
           <>
           <Caption>{t("ai.forAssistant")}</Caption>
@@ -2949,6 +3116,17 @@ export default function Settings({
             }}
           />
         )}
+      </section>
+    );
+  }
+
+  if (page === "sms" && account) {
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title={t("sms.title")} onBack={() => onPage("assistant")} />
+        <div className="st-scroll">
+          <SmsImport notify={notify} />
+        </div>
       </section>
     );
   }

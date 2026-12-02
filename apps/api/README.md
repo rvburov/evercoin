@@ -22,6 +22,7 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `src/domain/` | даты и следующие даты повтора, как в макете; позже — `packages/domain` |
 | `src/modules/ledger/` | учет: книги, строки, метки, операции, повторы, итоги, синхронизация, экспорт, шаблоны |
 | `src/modules/me/settings.ts` | настройки, общие для устройств |
+| `src/modules/import/` | импорт банковских SMS: ключ импорта, фильтр до ИИ, дубли, разбор помощником |
 | `src/modules/push/` | уведомления: подписки устройств, очередь, итоги и напоминание, отправка |
 | `src/modules/auth/` | вход, код из приложения, регистрация, сброс и смена пароля |
 | `src/modules/admin/` | раздел «Доступ» и действия команд на сервере |
@@ -76,6 +77,9 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `POST …/assistant` | фраза помощнику: записать операцию, уточнить, ответить по данным книги |
 | `POST /api/v1/ai/transcribe` | голос в текст (тело — запись `audio/*`), нужен ключ ChatGPT |
 | `GET /api/v1/admin/ai`, `PUT /api/v1/admin/ai/users/:id` | администратор: расход на его ключах по людям, доступ и лимит в месяц |
+| `POST /api/v1/import/sms` | SMS банка о покупке от «Команд» или MacroDroid: без входа, ключ импорта `evk_…` в `Authorization: Bearer` или `X-Evercoin-Key`; ответ `skipped`, `duplicate`, `pending`, `recorded`, `asked` или `unparsed` |
+| `GET`, `POST`, `DELETE /api/v1/import/sms/key` | ключ импорта: последние 4 знака, новый (целиком один раз), отозвать |
+| `GET /api/v1/import/sms`, `POST …/:id/parse`, `DELETE …/:id` | SMS из импорта (`since` — для переписки, `status` — для настроек), разобрать снова, удалить |
 
 Правила учета:
 - Суммы — целые копейки (центы) больше нуля, не больше `Number.MAX_SAFE_INTEGER`.

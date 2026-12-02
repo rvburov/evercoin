@@ -16,10 +16,13 @@ import {
   type ApiSettings,
   type ApiTag,
   type ApiUser,
+  type ImportedSms,
+  smsImport,
 } from "./api";
 import {
   defaultPreferences,
   isCurrency,
+  localDate,
   newId,
   today,
   type ChatMessage,
@@ -30,7 +33,7 @@ import {
   type RepeatRule,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 
 export interface Snapshot {
   book: ApiBook;
@@ -297,10 +300,55 @@ export function planChanges(
   return [...steps, ...removeItems];
 }
 
+// ---------- SMS из импорта в переписке ----------
+
+const SMS_REASONS = ["parsing", "no_key", "limit", "unsure", "failed"] as const;
+export function smsReason(sms: ImportedSms): string {
+  const reason = SMS_REASONS.find((entry) => entry === sms.reason) ?? "failed";
+  return t(`sms.reason.${sms.status === "asked" ? "asked" : reason}`);
+}
+
+// Карточки переписки: «Записал расход из SMS», вопрос помощника или «ждет
+// разбора». id карточки — SMS и ее состояние: та же выдача второй раз
+// ничего не добавит, а SMS, разобранная позже, получит новую карточку
+export function smsChat(messages: ImportedSms[], chat: ChatMessage[]): ChatMessage[] {
+  const have = new Set(chat.map((message) => message.id));
+  const added: ChatMessage[] = [];
+  for (const sms of messages) {
+    const id = `sms-${sms.id}-${sms.status}`;
+    if (have.has(id)) continue;
+    have.add(id);
+    const at = new Date(sms.receivedAt);
+    const base: ChatMessage = {
+      id,
+      who: "bot",
+      date: localDate(at),
+      time: new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }).format(at),
+    };
+    const quote = t("sms.quote", { sender: sms.sender || "SMS", text: sms.text });
+    const reply = sms.reply;
+    if (sms.status === "recorded" && reply)
+      added.push({
+        ...base,
+        ...(reply.title ? { title: reply.title } : {}),
+        ...(reply.text ? { text: reply.text } : {}),
+        ...(reply.facts?.length ? { facts: reply.facts } : {}),
+        ...(sms.operationId ? { entryId: sms.operationId } : {}),
+        ...(reply.actionId && reply.undo ? { action: { id: reply.actionId, kind: "undo" as const } } : {}),
+      });
+    // Вопрос — вместе с текстом SMS: ответ человека помощник поймет по переписке
+    else if (sms.status === "asked") added.push({ ...base, text: `${quote}\n${reply?.text ?? ""}`.trim() });
+    else added.push({ ...base, text: t("sms.chatWaiting", { quote, reason: smsReason(sms) }) });
+  }
+  return added;
+}
+
 // ---------- хранилище: очередь запросов и догрузка изменений ----------
 
 const DEVICE_KEY = "evercoin-device";
 const chatKey = (userId: number) => `evercoin-chat-${userId}`;
+// До какого времени SMS из импорта уже в переписке
+export const smsCursorKey = (userId: number) => `evercoin-sms-${userId}`;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -376,6 +424,7 @@ export class ServerStore {
       await store.pull().catch(() => undefined);
     }
     store.save();
+    await store.pullSms().catch(() => false);
     return store;
   }
 
@@ -407,7 +456,10 @@ export class ServerStore {
   // учет и настройки — запросами по очереди.
   commit(prev: FinanceState, next: FinanceState) {
     if (prev.chat !== next.chat) {
-      this.chat = next.chat.slice(-500);
+      // Карточки SMS, пришедшие после prev, экран мог еще не получить — не теряем
+      const seen = new Set([...prev.chat, ...next.chat].map((message) => message.id));
+      const arrived = this.chat.filter((message) => message.id.startsWith("sms-") && !seen.has(message.id));
+      this.chat = [...next.chat, ...arrived].slice(-500);
       writeJson(chatKey(this.user.id), this.chat);
     }
     const device: DevicePrefs = {
@@ -447,7 +499,24 @@ export class ServerStore {
       if (!isOffline(error)) this.fail(error, false);
       return false;
     }
-    if (!this.pending && this.snap.rev !== rev) this.events?.onState(this.state());
+    // SMS из импорта — в переписку; ошибка здесь не мешает учету
+    const sms = await this.pullSms().catch(() => false);
+    if (!this.pending && (this.snap.rev !== rev || sms)) this.events?.onState(this.state());
+    return true;
+  }
+
+  private async pullSms(): Promise<boolean> {
+    const key = smsCursorKey(this.user.id);
+    // Впервые — SMS за последние сутки
+    const since = readJson<string>(key, "") || new Date(Date.now() - 86_400_000).toISOString();
+    const { messages } = await smsImport.list({ since });
+    const last = messages.at(-1);
+    if (!last) return false;
+    writeJson(key, last.updatedAt);
+    const added = smsChat(messages, this.chat);
+    if (!added.length) return false;
+    this.chat = [...this.chat, ...added].slice(-500);
+    writeJson(chatKey(this.user.id), this.chat);
     return true;
   }
 

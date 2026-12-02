@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
 import { defaultPreferences, type FinanceState } from "./data";
-import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
+import { emptySnapshot, mergeChanges, planChanges, smsChat, toState, type Snapshot } from "./server";
+import type { ImportedSms } from "./api";
 
 const BOOK: ApiBook = { id: "b1", name: "Мой учет", timezone: "Europe/Moscow", role: "owner", rev: 5 };
 const { password: _p, gracePeriod: _g, biometric: _b, ...settings } = defaultPreferences();
@@ -201,5 +202,37 @@ describe("изменения экрана — запросы к API", () => {
   it("без изменений учета — ни одного запроса (например, только переписка)", () => {
     const prev = base();
     expect(planChanges(snapshot(), prev, { ...prev, chat: [] })).toEqual([]);
+  });
+});
+
+describe("SMS из импорта в переписке", () => {
+  const sms = (id: number, status: ImportedSms["status"], extra: Partial<ImportedSms> = {}): ImportedSms => ({
+    id,
+    sender: "900",
+    text: "Покупка 250р",
+    receivedAt: "2026-12-02T09:15:00.000Z",
+    status,
+    reason: null,
+    reply: null,
+    operationId: null,
+    updatedAt: "2026-12-02T09:15:01.000Z",
+    ...extra,
+  });
+
+  it("записана — карточка с «Изменить» и «Отменить»; вопрос — с текстом SMS; без разбора — почему", () => {
+    const recorded = sms(1, "recorded", {
+      operationId: "op1",
+      reply: { kind: "record", title: "Записал расход из SMS", facts: [["Сумма", "−250 ₽", "minus"]], actionId: "a1", undo: true },
+    });
+    const asked = sms(2, "asked", { reply: { kind: "ask", text: "С какой карты?" } });
+    const waiting = sms(3, "unparsed", { reason: "no_key" });
+    const added = smsChat([recorded, asked, waiting], []);
+    expect(added.map((message) => message.id)).toEqual(["sms-1-recorded", "sms-2-asked", "sms-3-unparsed"]);
+    expect(added[0]).toMatchObject({ who: "bot", title: "Записал расход из SMS", entryId: "op1", action: { id: "a1", kind: "undo" } });
+    expect(added[1]?.text).toBe("SMS 900: «Покупка 250р»\nС какой карты?");
+    expect(added[2]?.text).toContain("нет ключа ИИ");
+    // Та же выдача второй раз ничего не добавит, разобранная позже SMS — новая карточка
+    expect(smsChat([recorded, asked], added)).toEqual([]);
+    expect(smsChat([sms(3, "recorded", { reply: { kind: "record", title: "Записал" } })], added)).toHaveLength(1);
   });
 });

@@ -500,3 +500,52 @@ export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type AiKey = typeof aiKeys.$inferSelect;
 export type AiAction = typeof aiActions.$inferSelect;
+
+// Импорт банковских SMS: личный ключ импорта — хранится только его хеш
+export const smsKeys = pgTable(
+  "sms_keys",
+  {
+    userId: integer("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    keyHash: text("key_hash").notNull(),
+    tail: text("tail").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    usedAt: at("used_at"),
+  },
+  (table) => [uniqueIndex("sms_keys_hash").on(table.keyHash)],
+);
+
+// SMS о покупке после фильтра: записана, ждет ответа на вопрос или ждет
+// разбора (нет ключа ИИ, лимит, ИИ не понял). Коды, отказы и пополнения
+// сюда не попадают. hash — одна SMS одна строка, даже если пришла дважды
+export const smsMessages = pgTable(
+  "sms_messages",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    hash: text("hash").notNull(),
+    sender: text("sender").notNull().default(""),
+    text: text("text").notNull(),
+    receivedAt: at("received_at").notNull().defaultNow(),
+    status: text("status", { enum: ["recorded", "asked", "unparsed"] }).notNull(),
+    // Почему не разобрана: no_key, limit, unsure, failed
+    reason: text("reason"),
+    // Ответ помощника — карточка для переписки
+    reply: jsonb("reply").$type<Record<string, unknown>>(),
+    operationId: uuid("operation_id"),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("sms_messages_user_hash").on(table.userId, table.hash),
+    index("sms_messages_user_idx").on(table.userId, table.updatedAt),
+  ],
+);
+
+export type SmsMessage = typeof smsMessages.$inferSelect;
