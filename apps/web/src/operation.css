@@ -1,6 +1,6 @@
 /* Окно операции: светлый экран, откуда → куда, цифры во всю ширину. */
 .operation-screen {
-  height: calc(100dvh - var(--offline-h, 0px));
+  height: calc(var(--app-h) - var(--offline-h, 0px));
   display: flex;
   flex-direction: column;
   padding: env(safe-area-inset-top, 0px) 0

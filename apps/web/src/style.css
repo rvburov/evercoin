@@ -85,31 +85,70 @@
   --nav-height: 104px;
   --nav-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   --nav-space: calc(var(--nav-height) + var(--nav-bottom));
+  /* Высота экрана — видимая область; точное значение ставит src/zoom.ts */
+  --app-h: 100dvh;
   color-scheme: light;
 }
 * {
   box-sizing: border-box;
 }
+/* Экран стоит ровно по видимой области, как приложение: страница сама
+   не прокручивается и не тянется ни вбок, ни вверх-вниз. Прокручивается
+   только #root — экраны длиннее видимой области (лента, настройки), а внутри
+   них свои списки. Так Safari не сдвигает экран, не прячет панели и не
+   показывает полосы фона за краем */
 html,
 body,
 #root {
   margin: 0;
-  min-height: 100%;
+  height: 100%;
+}
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#root {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
 }
 html {
   background: var(--bg);
   /* Масштаб как у приложения: ни щипка, ни двойного нажатия */
   touch-action: pan-x pan-y;
 }
-html,
-body {
-  overscroll-behavior: none;
-}
 /* На телефоне фон страницы — цвет верха экрана (src/topColor.ts):
    под строкой состояния нет светлой полосы */
 @media (max-width: 480px) {
   html {
     background: var(--top-color, var(--bg));
+  }
+}
+/* Приложение с экрана «Домой» на iPhone: строка состояния берет цвет
+   страницы — фон body тоже в цвет верха. В Safari body светлый: по его
+   фону Safari красит нижнюю панель */
+@media (max-width: 480px) and (display-mode: standalone) {
+  body {
+    background: var(--top-color, var(--bg));
+  }
+}
+/* Сплошная полоса в цвет верха экрана: по ней Safari 26 красит полосу под
+   часами, без размытия края (src/topColor.ts). Высота 8 px — Safari берет
+   цвет на глубине 4–6 px. На широком экране не нужна */
+#top-strip {
+  position: fixed;
+  z-index: 55;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  pointer-events: none;
+  background: var(--top-color, var(--bg));
+}
+@media (min-width: 481px) {
+  #top-strip {
+    display: none;
   }
 }
 body {
@@ -179,7 +218,7 @@ svg {
 }
 .app-shell {
   width: min(100%, 480px);
-  min-height: 100dvh;
+  min-height: 100%;
   margin: 0 auto;
   background: var(--surface);
   position: relative;
@@ -257,8 +296,9 @@ svg {
     var(--name-lh) + var(--value-lh) + var(--budget-lh) + 6px
   );
   --c: 42px;
-  height: calc(100dvh - var(--offline-h, 0px));
-  min-height: 560px;
+  height: calc(var(--app-h) - var(--offline-h, 0px));
+  /* Ниже — список расходов сжимается, но экран не прокручивается целиком */
+  min-height: 420px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -283,6 +323,12 @@ svg {
 }
 .income-band {
   background: color-mix(in srgb, var(--info-soft) 55%, var(--surface));
+}
+/* В режиме изменения плашки периода нет: доходы — верх экрана, их подписи
+   не уходят под полосу с часами */
+.home-editing .income-band {
+  height: calc(var(--c) + var(--text-h) + 18px + env(safe-area-inset-top, 0px));
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
 }
 .account-band {
   background: color-mix(in srgb, var(--warn-soft) 60%, var(--surface));
@@ -345,6 +391,11 @@ svg {
 .finance-tile {
   position: relative;
   min-width: 0;
+}
+/* Долгое нажатие на главной — наше: без выделения текста, лупы
+   и системного меню iPhone */
+.home-screen,
+.home-screen * {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -364,13 +415,17 @@ svg {
      Перенос начинается после удержания, тогда Home гасит листание */
   touch-action: pan-x;
 }
-/* Удержание: плитка приподнимается — дальше ее можно вести пальцем */
+/* Удержание: плитка заметно приподнимается — крупнее и с тенью.
+   Дальше ее можно вести пальцем */
 .tile-button .circle-icon {
-  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1.2), box-shadow 0.18s ease,
+    opacity 0.16s ease;
 }
 .tile-button.is-lifted .circle-icon {
-  transform: scale(1.1);
-  box-shadow: var(--shadow);
+  transform: translateY(-3px) scale(1.18);
+  box-shadow:
+    0 2px 4px rgba(16, 21, 17, 0.12),
+    0 10px 20px -6px rgba(16, 21, 17, 0.38);
 }
 .dragging-mode .tile-button.is-lifted .circle-icon {
   transform: none;
@@ -889,35 +944,39 @@ svg {
   .bottom-nav-assistant.is-rec {
     animation: as-pulse 1.6s ease-in-out infinite;
   }
-  /* Волна заполнения бежит по кругу */
+  /* Волна заполнения медленно бежит по кромке */
   .wave-fill path {
-    animation: wave-run 3.2s linear infinite;
+    animation: wave-run 9s linear infinite;
   }
-  /* Режим изменения: плитки покачиваются, как значки на iPhone */
+  /* Режим изменения: значки дрожат, как на экране «Домой» iPhone — малый
+     наклон туда-обратно. Фаза у каждой плитки своя (--jiggle из Home.tsx).
+     Круг при повороте не меняется, поэтому дрожит вся плитка с подписями
+     и чуть подпрыгивает */
   .home-editing .finance-tile:not(.add-tile) {
-    animation: tile-jiggle 0.28s ease-in-out infinite alternate;
-    transform-origin: 50% 45%;
-  }
-  .home-editing .finance-tile:not(.add-tile):nth-child(2n) {
-    animation-duration: 0.32s;
-    animation-delay: -0.14s;
-  }
-  .home-editing .finance-tile:not(.add-tile):nth-child(3n) {
-    animation-duration: 0.3s;
-    animation-delay: -0.07s;
+    animation: tile-jiggle 0.3s linear infinite;
+    animation-delay: var(--jiggle, 0s);
+    transform-origin: 50% 40%;
+    will-change: transform;
   }
 }
 @keyframes wave-run {
   to {
-    transform: translateX(-50px);
+    transform: translateX(-100px);
   }
 }
 @keyframes tile-jiggle {
-  from {
-    transform: rotate(-1.6deg);
+  0%,
+  100% {
+    transform: rotate(-2.4deg);
   }
-  to {
-    transform: rotate(1.6deg);
+  25% {
+    transform: rotate(0deg) translateY(-0.8px);
+  }
+  50% {
+    transform: rotate(2.4deg);
+  }
+  75% {
+    transform: rotate(0deg) translateY(0.8px);
   }
 }
 @keyframes as-pulse {
@@ -968,41 +1027,5 @@ svg {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
-  }
-}
-
-/* Экран загрузки: зеленый фон, значок по центру. Та же разметка в index.html
-   и в заставке iPhone (public/splash) — значок 112 px ровно по центру */
-.boot {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-}
-.boot .app-icon {
-  display: block;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .boot .app-icon-ring {
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-    animation: boot-ring 1.8s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
-  }
-  .boot .app-icon-coin {
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-    animation: boot-coin 1.8s ease-in-out infinite;
-  }
-}
-@keyframes boot-ring {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes boot-coin {
-  50% {
-    transform: scale(0.92);
   }
 }

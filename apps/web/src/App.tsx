@@ -37,6 +37,7 @@ import { language, locale, setLanguage, t } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
 import type { ServerStore } from "./server";
+import { scrollScreen } from "./zoom";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
 // ?demo=member — настройки помощника глазами участника; setup — первый
@@ -254,7 +255,7 @@ export default function App({
   }
   function navigate(next: Screen) {
     setScreen(next);
-    window.scrollTo({ top: 0 });
+    scrollScreen(0);
   }
   // Лента — операции по дням, Статистика — категории, график и таблица.
   function openFeed(id?: string) {
@@ -659,7 +660,7 @@ export default function App({
           member={demo === "member"}
           onPage={(page) => {
             setSettingsPage(page);
-            window.scrollTo({ top: 0 });
+            scrollScreen(0);
           }}
           onPreferences={setPreferences}
           onTeam={(next) => {

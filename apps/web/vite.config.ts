@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { SPLASH, splashFile, splashMedia } from "./splash.mjs";
+import { bootHtml } from "./boot.mjs";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 const PUBLIC = join(import.meta.dirname, "public");
@@ -15,6 +16,20 @@ function publicFiles(dir = PUBLIC): string[] {
   );
 }
 
+// Экран загрузки в index.html вместо <!--boot--> — и на сайте, и в макете
+function boot(): Plugin {
+  return {
+    name: "evercoin-boot",
+    transformIndexHtml: {
+      order: "pre",
+      handler: (html) => {
+        if (!html.includes("<!--boot-->")) throw new Error("в index.html нет <!--boot-->");
+        return html.replace("<!--boot-->", bootHtml);
+      },
+    },
+  };
+}
+
 // PWA сайта: манифест и значки в <head>, sw.js со списком файлов сборки.
 // Версия sw.js — хеш всех файлов: новая выкладка обновляет кэш на устройствах
 function pwa(): Plugin {
@@ -23,6 +38,8 @@ function pwa(): Plugin {
     // После плагинов Vite: к этому моменту index.html уже в сборке
     enforce: "post",
     transformIndexHtml: () => [
+      // Подъем значка экрана загрузки в приложении на iPhone — до первого кадра
+      { tag: "script", attrs: { src: "/boot.js" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "manifest", href: "/manifest.webmanifest" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" }, injectTo: "head" },
       { tag: "link", attrs: { rel: "icon", href: "/icons/favicon-32.png", type: "image/png", sizes: "32x32" }, injectTo: "head" },
@@ -89,7 +106,7 @@ function mockupIcon(): Plugin {
 export default defineConfig(({ mode }) => {
   const mockup = mode === "mockup";
   return {
-    plugins: mockup ? [react(), mockupIcon(), viteSingleFile()] : [react(), pwa()],
+    plugins: mockup ? [react(), boot(), mockupIcon(), viteSingleFile()] : [react(), boot(), pwa()],
     base: mockup ? "./" : "/",
     publicDir: mockup ? false : "public",
     build: { outDir: mockup ? "dist-mockup" : "dist" },

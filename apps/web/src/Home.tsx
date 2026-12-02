@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import {
   accountBalance,
@@ -105,7 +105,7 @@ export default function Home({
     if (kind === "income") setIncomePage(index);
     else setAccountPage(index);
   }
-  function tile(item: FinanceItem) {
+  function tile(item: FinanceItem, index: number) {
     const amount =
       item.kind === "account"
         ? accountBalance(item, balanceEntries)
@@ -130,7 +130,14 @@ export default function Home({
             : "expense under";
     const fill = budget ? Math.min(100, (amount / budget) * 100) : 100;
     return (
-      <div className="finance-tile" key={item.id}>
+      <div
+        className="finance-tile"
+        key={item.id}
+        // Дрожание в режиме изменения: у соседних плиток разная фаза
+        style={{ "--jiggle": `${-((index * 0.13) % 0.3).toFixed(2)}s` } as CSSProperties}
+        // Долгое нажатие на iPhone не открывает системное меню
+        onContextMenu={(event) => event.preventDefault()}
+      >
         <button
           className={`tile-button ${item.kind !== "expense" ? "draggable" : ""}`}
           aria-label={item.name}
@@ -345,12 +352,13 @@ export default function Home({
   );
 }
 
-// Заполнение круга — доля использованного плана — с волной по краю,
-// как жидкость. Волна медленно бежит; при «уменьшить движение» стоит
+// Заполнение круга — доля использованного плана — с низкой мягкой волной
+// по кромке, как жидкость: одна волна на ширину круга, высота около 1 px.
+// Волна медленно бежит; при «уменьшить движение» стоит
 function WaveFill({ level }: { level: number }) {
   const top = 100 - level;
   let path = `M0 ${top}`;
-  for (let x = 0; x < 200; x += 25) path += ` q12.5 ${x % 50 ? 9 : -9} 25 0`;
+  for (let x = 0; x < 200; x += 50) path += ` q25 ${x % 100 ? 6 : -6} 50 0`;
   path += " V100 H0 Z";
   return (
     <svg className="wave-fill" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

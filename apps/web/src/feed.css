@@ -1,5 +1,5 @@
 .feed-screen {
-  min-height: calc(100dvh - var(--offline-h, 0px));
+  min-height: calc(var(--app-h) - var(--offline-h, 0px));
   color: var(--fg-2);
   background: var(--bg);
   font-family: var(--font-body);
@@ -163,7 +163,9 @@
   line-height: 1.35;
   color: var(--fg);
 }
-/* Свайп влево: строка уезжает, под ней красная корзина */
+/* Свайп влево: строка уезжает, под ней красное поле, корзина у правого
+   края стоит на месте (Feed.tsx, SwipeRow). Поле видно только под
+   сдвинутой строкой — без красной каемки у краев */
 .feed-swipe {
   position: relative;
   overflow: hidden;
@@ -171,11 +173,15 @@
 .feed-swipe-back {
   position: absolute;
   inset: 0;
-  display: flex;
+  display: none;
   justify-content: flex-end;
   background: var(--expense);
 }
+.feed-swipe.is-revealed .feed-swipe-back {
+  display: flex;
+}
 .feed-screen .feed-swipe-delete {
+  width: 76px;
   height: 100%;
   display: grid;
   place-items: center;
@@ -190,10 +196,7 @@
 }
 .feed-screen .feed-operation {
   touch-action: pan-y;
-  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.feed-swipe.is-moving .feed-operation {
-  transition: none;
+  will-change: transform;
 }
 .feed-screen .feed-operation {
   position: relative;

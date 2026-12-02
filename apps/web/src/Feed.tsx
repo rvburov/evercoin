@@ -428,6 +428,7 @@ export default function Feed({
                 <SwipeRow
                   key={entry.id}
                   open={openRow === entry.id}
+                  confirm={Boolean(entry.repeat)}
                   onOpen={(open) => setOpenRow(open ? entry.id : null)}
                   onDelete={() => {
                     setOpenRow(null);
@@ -520,89 +521,184 @@ export default function Feed({
   );
 }
 
-// Строка ленты: свайп влево открывает красную корзину, долгий свайп
-// удаляет сразу. Вертикальную прокрутку ведет браузер (pan-y)
+// Строка ленты: свайп влево, как в «Почте» iPhone. Строка плавно идет
+// за пальцем, под ней красное поле, корзина стоит у правого края и не едет.
+// Отпустили — строка доезжает: открыта кнопка шириной REVEAL или закрыта.
+// Дотянули дальше DELETE_AT ширины — строка уезжает, ряд схлопывается,
+// операция удаляется. Строку двигаем прямо в ее стиле раз в кадр, без
+// перерисовки React — поэтому без рывков. Вертикальную прокрутку ведет
+// браузер (pan-y). При «уменьшить движение» — сразу результат
 const REVEAL = 76;
+const DELETE_AT = 0.6;
+const SETTLE = "transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1)";
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 function SwipeRow({
   open,
+  confirm,
   onOpen,
   onDelete,
   onSelect,
   children,
 }: {
   open: boolean;
+  // Удаление со своим вопросом (повтор): строка возвращается на место
+  confirm: boolean;
   onOpen: (open: boolean) => void;
   onDelete: () => void;
   onSelect: () => void;
   children: ReactNode;
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLButtonElement>(null);
-  const gesture = useRef<{ x: number; y: number; base: number; swiping: boolean } | null>(null);
-  const current = useRef(0);
+  const gesture = useRef<{
+    x: number;
+    y: number;
+    base: number;
+    swiping: boolean;
+    lastX: number;
+    lastT: number;
+    speed: number;
+  } | null>(null);
+  const offset = useRef(0);
+  const frame = useRef(0);
+  const hideTimer = useRef(0);
   const swiped = useRef(false);
-  const [offset, setOffset] = useState<number | null>(null);
-  const shown = offset ?? (open ? -REVEAL : 0);
+  const removing = useRef(false);
+
+  // Строку — на место x; красное поле видно, пока строка сдвинута
+  function place(x: number, animate: boolean) {
+    const row = rowRef.current;
+    const wrap = wrapRef.current;
+    if (!row || !wrap) return;
+    const smooth = animate && !reducedMotion();
+    offset.current = x;
+    row.style.transition = smooth ? SETTLE : "none";
+    row.style.transform = x ? `translateX(${x}px)` : "";
+    clearTimeout(hideTimer.current);
+    if (x < 0) wrap.classList.add("is-revealed");
+    else if (!smooth) wrap.classList.remove("is-revealed");
+    else hideTimer.current = window.setTimeout(() => wrap.classList.remove("is-revealed"), 280);
+  }
+  useEffect(() => {
+    if (gesture.current?.swiping || removing.current) return;
+    place(open ? -REVEAL : 0, true);
+  }, [open]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      clearTimeout(hideTimer.current);
+    },
+    [],
+  );
+
+  function remove() {
+    const row = rowRef.current;
+    const wrap = wrapRef.current;
+    if (!row || !wrap || removing.current) return;
+    if (confirm) {
+      place(0, true);
+      onOpen(false);
+      onDelete();
+      return;
+    }
+    removing.current = true;
+    if (reducedMotion()) return onDelete();
+    // Строка уезжает влево, затем ряд схлопывается — и удаление
+    place(-row.offsetWidth, true);
+    wrap.style.height = `${wrap.offsetHeight}px`;
+    window.setTimeout(() => {
+      wrap.style.transition = "height 0.2s ease";
+      wrap.style.height = "0px";
+      window.setTimeout(onDelete, 200);
+    }, 200);
+  }
   function down(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    gesture.current = { x: event.clientX, y: event.clientY, base: open ? -REVEAL : 0, swiping: false };
+    if (removing.current || (event.pointerType === "mouse" && event.button !== 0)) return;
+    gesture.current = {
+      x: event.clientX,
+      y: event.clientY,
+      base: offset.current,
+      swiping: false,
+      lastX: event.clientX,
+      lastT: event.timeStamp,
+      speed: 0,
+    };
     swiped.current = false;
   }
   function move(event: ReactPointerEvent<HTMLButtonElement>) {
     const state = gesture.current;
     if (!state) return;
-    const dx = event.clientX - state.x;
-    const dy = event.clientY - state.y;
     if (!state.swiping) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      const dx = event.clientX - state.x;
+      const dy = event.clientY - state.y;
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       // Повели вверх или вниз — это прокрутка ленты
       if (Math.abs(dy) >= Math.abs(dx)) {
         gesture.current = null;
         return;
       }
+      // Отсчет — от этой точки: строка трогается плавно, без скачка
       state.swiping = true;
+      state.x = event.clientX;
       swiped.current = true;
       event.currentTarget.setPointerCapture?.(event.pointerId);
+      if (rowRef.current) rowRef.current.style.transition = "none";
+      wrapRef.current?.classList.add("is-revealed");
     }
+    const elapsed = event.timeStamp - state.lastT;
+    if (elapsed > 0) state.speed = (event.clientX - state.lastX) / elapsed;
+    state.lastX = event.clientX;
+    state.lastT = event.timeStamp;
     const width = rowRef.current?.offsetWidth ?? 360;
-    current.current = Math.max(-width, Math.min(0, state.base + dx));
-    setOffset(current.current);
+    let x = state.base + event.clientX - state.x;
+    // Вправо от края — с сопротивлением, влево — не дальше ширины строки
+    if (x > 0) x = x / 4;
+    x = Math.max(-width, Math.min(24, x));
+    offset.current = x;
+    if (!frame.current)
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        const row = rowRef.current;
+        if (row) row.style.transform = `translateX(${offset.current}px)`;
+      });
   }
   function up() {
     const state = gesture.current;
     gesture.current = null;
     if (!state?.swiping) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
     const width = rowRef.current?.offsetWidth ?? 360;
-    const value = current.current;
-    setOffset(null);
-    if (value < -width * 0.55) onDelete();
-    else onOpen(value < -REVEAL / 2);
+    const x = offset.current;
+    if (x < -width * DELETE_AT) return remove();
+    // Быстрый короткий взмах тоже открывает или закрывает
+    const opened = state.speed < -0.45 ? true : state.speed > 0.45 ? false : x < -REVEAL / 2;
+    place(opened ? -REVEAL : 0, true);
+    if (opened !== open) onOpen(opened);
   }
   return (
-    <div className={`feed-swipe ${offset !== null ? "is-moving" : ""}`}>
-      {shown < 0 && (
-        <div className="feed-swipe-back">
-          <button
-            type="button"
-            className="feed-swipe-delete"
-            style={{ width: Math.max(REVEAL, -shown) }}
-            aria-label={t("feed.deleteOperation")}
-            tabIndex={open ? 0 : -1}
-            onClick={onDelete}
-          >
-            <Trash2 size={22} />
-          </button>
-        </div>
-      )}
+    <div ref={wrapRef} className="feed-swipe">
+      <div className="feed-swipe-back">
+        <button
+          type="button"
+          className="feed-swipe-delete"
+          aria-label={t("feed.deleteOperation")}
+          tabIndex={open ? 0 : -1}
+          onClick={remove}
+        >
+          <Trash2 size={22} />
+        </button>
+      </div>
       <button
         ref={rowRef}
         className="feed-operation"
-        style={{ transform: shown ? `translateX(${shown}px)` : undefined }}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={() => {
+          const state = gesture.current;
           gesture.current = null;
-          setOffset(null);
+          if (state?.swiping) place(state.base, true);
         }}
         onClick={() => {
           if (swiped.current) {

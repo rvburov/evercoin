@@ -30,7 +30,7 @@ export function AppIcon({ size = 48, className }: { size?: number; className?: s
       focusable="false"
     >
       <rect width={512} height={512} rx={112} fill="var(--app-icon-bg)" />
-      {/* Кольцо-стрелка и монета — отдельно: на экране загрузки кольцо крутится */}
+      {/* Кольцо-стрелка и монета. Экран загрузки рисует тот же значок сам — boot.mjs */}
       <g
         className="app-icon-ring"
         stroke="var(--app-icon-fg)"

@@ -1,6 +1,6 @@
 /* Настройки, профиль, доступ, вход, помощник и шаблоны. */
 .settings-screen {
-  min-height: calc(100dvh - var(--offline-h, 0px));
+  min-height: calc(var(--app-h) - var(--offline-h, 0px));
   background: var(--bg);
   color: var(--fg);
 }
@@ -370,7 +370,7 @@
   font-weight: 600;
 }
 .settings-screen.st-pin {
-  height: calc(100dvh - var(--offline-h, 0px));
+  height: calc(var(--app-h) - var(--offline-h, 0px));
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -926,7 +926,7 @@
 /* Вход: как экраны входа AI Capper на телефоне — шапка, карточка шага,
    внизу подпись. Шапка зеленая, как плашка периода на главной. */
 .au {
-  min-height: calc(100dvh - var(--offline-h, 0px));
+  min-height: calc(var(--app-h) - var(--offline-h, 0px));
   display: flex;
   flex-direction: column;
   gap: 14px;

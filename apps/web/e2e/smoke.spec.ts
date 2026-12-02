@@ -27,11 +27,27 @@ for (const width of widths) {
       await expect(nav.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
     }
 
-    // Страница не прокручивается вбок
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
+    // Страница не прокручивается вбок, экран — тоже
+    const overflow = await page.evaluate(() => {
+      const root = document.getElementById("root")!;
+      return Math.max(document.documentElement.scrollWidth - window.innerWidth, root.scrollWidth - root.clientWidth);
+    });
     expect(overflow).toBeLessThanOrEqual(0);
+
+    // Главная стоит ровно по видимой области: палец вверх-вниз и вбок ее не сдвигает
+    await nav.getByRole("button", { name: "Главная" }).click();
+    const touch = await touches(page);
+    const plate = await page.locator(".home-screen .period-plate").boundingBox();
+    await touch.swipe({ x: width / 2, y: plate!.y + 40 }, { x: width / 2 + 60, y: plate!.y + 300 });
+    await touch.swipe({ x: width - 20, y: plate!.y + 40 }, { x: 20, y: plate!.y + 60 });
+    const shift = await page.evaluate(() => {
+      const root = document.getElementById("root")!;
+      const screen = document.querySelector(".home-screen")!.getBoundingClientRect();
+      return [scrollX, scrollY, root.scrollTop, root.scrollLeft, screen.top, screen.left, innerHeight - screen.bottom];
+    });
+    expect(shift).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    // Полоса под часами в цвет верха экрана — зеленой плашки периода
+    await expect(page.locator("#top-strip")).toHaveCSS("background-color", "rgb(20, 104, 74)");
     expect(errors).toEqual([]);
   });
 }
@@ -71,10 +87,14 @@ test("демо: выдуманные данные, экран загрузки �
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#14684a");
   // Масштаб зафиксирован
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1/);
-  // Экран загрузки до скриптов — зеленый со значком
+  // Экран загрузки до скриптов — зеленый, значок с надписью; на iPhone
+  // с экрана «Домой» его поднимает boot.js. Готово — экран загрузки гаснет
   const html = await (await page.request.get("/")).text();
-  expect(html).toContain('class="boot"');
+  expect(html).toContain('<div id="boot"');
+  expect(html).toContain('class="boot-word"');
+  expect(html).toContain('src="/boot.js"');
   expect(html).toMatch(/apple-touch-startup-image/);
+  await expect(page.locator("#boot")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -129,6 +149,13 @@ test("демо: лента — свайп влево, корзина и «Отм
   await page.getByRole("button", { name: "Удалить операцию" }).click();
   await expect(page.getByRole("button", { name: "Удалить только повтор" })).toBeVisible();
   await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(rows).toHaveCount(count);
+  // Дотянули почти до края — удаление сразу, ряд схлопывается
+  const second = await rows.nth(1).boundingBox();
+  await touch.swipe({ x: second!.x + second!.width - 20, y: second!.y + 30 }, { x: second!.x + 20, y: second!.y + 32 });
+  await expect(page.getByRole("status")).toContainText("Операция удалена");
+  await expect(rows).toHaveCount(count - 1);
+  await page.getByRole("button", { name: "Отменить" }).click();
   await expect(rows).toHaveCount(count);
   expect(errors).toEqual([]);
 });

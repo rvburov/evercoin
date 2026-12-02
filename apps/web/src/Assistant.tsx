@@ -34,6 +34,7 @@ import { capital, monthRange, shiftDays } from "./period";
 import "./assistant.css";
 import { language, locale, t } from "./i18n";
 import { BottomSheet } from "./ui";
+import { scrollScreen } from "./zoom";
 
 type Action = "connect" | "add" | "manual";
 type Reply = Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "ask">;
@@ -868,11 +869,7 @@ export default function Assistant({
   // Новое сообщение — чат листается вниз, к нему.
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const toEnd = () =>
-      window.scrollTo({
-        top: document.documentElement.scrollHeight,
-        behavior: first.current || reduced ? "auto" : "smooth",
-      });
+    const toEnd = () => scrollScreen("end", !first.current && !reduced);
     toEnd();
     if (first.current) document.fonts?.ready.then(toEnd);
     first.current = false;
