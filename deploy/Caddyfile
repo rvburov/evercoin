@@ -23,7 +23,9 @@
 		# Микрофон нужен помощнику для голосового ввода
 		Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
 		# Шрифты пока с Google Fonts (переход на @fontsource — docs/ROADMAP.md, этап 0)
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		# Встроенный скрипт — только экран загрузки (bootScript в apps/web/boot.mjs),
+		# по хешу; меняя скрипт, меняем хеш — apps/web/src/boot.test.ts подскажет новый
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-E1cSQdnHglNPJQ1m+dm1mcWPsZ0or9Ss5uQ80spZq1M='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 		X-Frame-Options DENY
 		-Server
 		defer

@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { SPLASH, splashFile, splashMedia } from "./splash.mjs";
-import { bootHtml } from "./boot.mjs";
+import { bootHead, bootHtml } from "./boot.mjs";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 const PUBLIC = join(import.meta.dirname, "public");
@@ -16,7 +16,8 @@ function publicFiles(dir = PUBLIC): string[] {
   );
 }
 
-// Экран загрузки в index.html вместо <!--boot--> — и на сайте, и в макете
+// Экран загрузки — и на сайте, и в макете: стили и скрипт в <head>,
+// сам экран вместо <!--boot--> (boot.mjs)
 function boot(): Plugin {
   return {
     name: "evercoin-boot",
@@ -24,10 +25,18 @@ function boot(): Plugin {
       order: "pre",
       handler: (html) => {
         if (!html.includes("<!--boot-->")) throw new Error("в index.html нет <!--boot-->");
-        return html.replace("<!--boot-->", bootHtml);
+        return html.replace("</head>", `${bootHead}</head>`).replace("<!--boot-->", bootHtml);
       },
     },
   };
+}
+
+// Ссылка на стили сборки → предзагрузка: стиль из разметки задерживает первый
+// кадр, пока файл не придет. Ровно одна, иначе сборка поменялась — проверить
+function preloadStyles(html: string): string {
+  const links = html.match(/<link rel="stylesheet"[^>]*>/g) ?? [];
+  if (links.length !== 1) throw new Error(`в index.html ${links.length} ссылок на стили вместо одной`);
+  return html.replace(links[0], links[0].replace('rel="stylesheet"', 'rel="preload" as="style"'));
 }
 
 // PWA сайта: манифест и значки в <head>, sw.js со списком файлов сборки.
@@ -37,19 +46,26 @@ function pwa(): Plugin {
     name: "evercoin-pwa",
     // После плагинов Vite: к этому моменту index.html уже в сборке
     enforce: "post",
-    transformIndexHtml: () => [
-      // Подъем значка экрана загрузки в приложении на iPhone — до первого кадра
-      { tag: "script", attrs: { src: "/boot.js" }, injectTo: "head" },
-      { tag: "link", attrs: { rel: "manifest", href: "/manifest.webmanifest" }, injectTo: "head" },
-      { tag: "link", attrs: { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" }, injectTo: "head" },
-      { tag: "link", attrs: { rel: "icon", href: "/icons/favicon-32.png", type: "image/png", sizes: "32x32" }, injectTo: "head" },
-      { tag: "link", attrs: { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" }, injectTo: "head" },
-      ...SPLASH.map((screen) => ({
-        tag: "link",
-        attrs: { rel: "apple-touch-startup-image", media: splashMedia(screen), href: `/splash/${splashFile(screen)}` },
-        injectTo: "head" as const,
-      })),
-    ],
+    transformIndexHtml: {
+      // После вставки файлов сборки: к этому моменту ссылка на стили уже в <head>
+      order: "post",
+      handler: (html) => ({
+        // Стили приложения не задерживают первый кадр с экраном загрузки:
+        // здесь только предзагрузка, ставит их src/boot.ts (loadStyles)
+        html: preloadStyles(html),
+        tags: [
+          { tag: "link", attrs: { rel: "manifest", href: "/manifest.webmanifest" }, injectTo: "head" },
+          { tag: "link", attrs: { rel: "icon", href: "/icons/icon.svg", type: "image/svg+xml" }, injectTo: "head" },
+          { tag: "link", attrs: { rel: "icon", href: "/icons/favicon-32.png", type: "image/png", sizes: "32x32" }, injectTo: "head" },
+          { tag: "link", attrs: { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" }, injectTo: "head" },
+          ...SPLASH.map((screen) => ({
+            tag: "link",
+            attrs: { rel: "apple-touch-startup-image", media: splashMedia(screen), href: `/splash/${splashFile(screen)}` },
+            injectTo: "head" as const,
+          })),
+        ],
+      }),
+    },
     generateBundle(_options, bundle) {
       const hash = createHash("sha256");
       const built = Object.values(bundle)
@@ -101,7 +117,8 @@ function mockupIcon(): Plugin {
   };
 }
 
-// Обычная сборка — сайт: файлы в /assets, строгая CSP без встроенных скриптов, PWA.
+// Обычная сборка — сайт: файлы в /assets, строгая CSP (из встроенных скриптов —
+// только экран загрузки, по хешу), PWA.
 // Режим mockup — один автономный HTML для mockup/index.html, открывается без сервера.
 export default defineConfig(({ mode }) => {
   const mockup = mode === "mockup";

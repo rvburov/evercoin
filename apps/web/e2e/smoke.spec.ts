@@ -87,49 +87,79 @@ test("демо: выдуманные данные, экран загрузки �
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#14684a");
   // Масштаб зафиксирован
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1/);
-  // Экран загрузки до скриптов — зеленый, значок с надписью; на iPhone
-  // с экрана «Домой» его ставит boot.js. Готово — экран загрузки гаснет
+  // Экран загрузки до скриптов — зеленый, значок с надписью. Первый кадр
+  // не ждет файлов: скрипт экрана встроен, стили приложения только
+  // предзагружаются. Готово — экран загрузки гаснет
   const html = await (await page.request.get("/")).text();
   expect(html).toContain('<div id="boot"');
   expect(html).toContain('class="boot-word"');
-  expect(html).toContain('src="/boot.js"');
+  expect(html).toContain("evercoinBootShown");
+  expect(html).not.toMatch(/<script src=|<link rel="stylesheet"/);
+  expect(html).toMatch(/<link rel="preload" as="style"/);
   expect(html).toMatch(/apple-touch-startup-image/);
   await expect(page.locator("#boot")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
-// Экран загрузки без скриптов приложения — он не гаснет. iPhone 16 Pro: экран
-// 874 точки, страница с экрана «Домой» — под строкой состояния (54), заставка
-// iPhone рисует значок по центру всего экрана (437). Значок страницы встает туда
-// же: 437 − 54 = 383. При запуске iPhone отдает высоту страницы вместе со строкой
-// состояния (как 100dvh в src/zoom.ts) — значок от нее не зависит. В Safari —
-// по центру страницы (410)
+// Экран загрузки на iPhone 16 Pro: экран 874 точки, страница с экрана «Домой» —
+// под полосой с часами (54), заставка iPhone рисует значок по центру всего
+// экрана (437). Значок страницы встает туда же: 437 − 54 = 383 от верха
+// страницы. В первом кадре iPhone дает странице высоту всего экрана (874),
+// потом исправляет (820); innerHeight при запуске тоже неверный. Без скриптов
+// приложения экран загрузки не гаснет — так и меряем. В Safari — по центру (410)
 test.describe("экран загрузки", () => {
   test.use({
     viewport: { width: 402, height: 820 },
     userAgent:
       "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1",
   });
-  const open = async (page: Page, standalone: boolean) => {
+  const asHomeScreenApp = (page: Page, bar?: number) =>
+    page.addInitScript((bar) => {
+      Object.defineProperty(navigator, "standalone", { value: true });
+      Object.defineProperty(screen, "height", { value: 874 });
+      Object.defineProperty(window, "innerHeight", { value: 874 });
+      if (bar) localStorage.setItem("evercoin-status-bar", String(bar));
+    }, bar);
+  const iconCenter = async (page: Page) => {
     await page.route(/\/assets\/.+\.js$/, (route) => route.abort());
-    if (standalone)
-      await page.addInitScript(() => {
-        Object.defineProperty(navigator, "standalone", { value: true });
-        Object.defineProperty(screen, "height", { value: 874 });
-        Object.defineProperty(window, "innerHeight", { value: 874 });
-      });
     await page.goto("/");
     const box = await page.locator(".boot-icon").boundingBox();
     return box!.y + box!.height / 2;
   };
 
   test("с экрана «Домой» на iPhone значок там же, где на заставке", async ({ page }) => {
-    expect(await open(page, true)).toBeCloseTo(383, 0);
+    await asHomeScreenApp(page);
+    expect(await iconCenter(page)).toBeCloseTo(383, 0);
+  });
+
+  test("с запомненной полосой с часами значок на месте и в первом кадре", async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+    await asHomeScreenApp(page, 54);
+    expect(await iconCenter(page)).toBeCloseTo(383, 0);
+  });
+
+  test("приложение запоминает высоту полосы с часами", async ({ page }) => {
+    await asHomeScreenApp(page);
+    await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+    await page.goto("/");
+    await expect(page.locator("#boot")).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem("evercoin-status-bar"))).toBe("54");
   });
 
   test("в Safari значок по центру, стрелка крутится и при «уменьшить движение»", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    expect(await open(page, false)).toBeCloseTo(410, 0);
+    expect(await iconCenter(page)).toBeCloseTo(410, 0);
+    // Стили приложения (в них «уменьшить движение» гасит анимации) — как их ставит src/boot.ts
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = document.querySelector<HTMLLinkElement>('link[rel="preload"][as="style"]')!.href;
+          link.onload = resolve;
+          document.head.append(link);
+        }),
+    );
     const ring = await page.locator(".boot-ring").evaluate((path) => {
       const style = getComputedStyle(path);
       return [style.animationName, style.animationDuration];
