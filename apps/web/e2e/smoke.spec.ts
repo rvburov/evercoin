@@ -88,7 +88,7 @@ test("демо: выдуманные данные, экран загрузки �
   // Масштаб зафиксирован
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1/);
   // Экран загрузки до скриптов — зеленый, значок с надписью; на iPhone
-  // с экрана «Домой» его поднимает boot.js. Готово — экран загрузки гаснет
+  // с экрана «Домой» его ставит boot.js. Готово — экран загрузки гаснет
   const html = await (await page.request.get("/")).text();
   expect(html).toContain('<div id="boot"');
   expect(html).toContain('class="boot-word"');
@@ -96,6 +96,46 @@ test("демо: выдуманные данные, экран загрузки �
   expect(html).toMatch(/apple-touch-startup-image/);
   await expect(page.locator("#boot")).toBeHidden();
   expect(errors).toEqual([]);
+});
+
+// Экран загрузки без скриптов приложения — он не гаснет. iPhone 16 Pro: экран
+// 874 точки, страница с экрана «Домой» — под строкой состояния (54), заставка
+// iPhone рисует значок по центру всего экрана (437). Значок страницы встает туда
+// же: 437 − 54 = 383. При запуске iPhone отдает высоту страницы вместе со строкой
+// состояния (как 100dvh в src/zoom.ts) — значок от нее не зависит. В Safari —
+// по центру страницы (410)
+test.describe("экран загрузки", () => {
+  test.use({
+    viewport: { width: 402, height: 820 },
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1",
+  });
+  const open = async (page: Page, standalone: boolean) => {
+    await page.route(/\/assets\/.+\.js$/, (route) => route.abort());
+    if (standalone)
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "standalone", { value: true });
+        Object.defineProperty(screen, "height", { value: 874 });
+        Object.defineProperty(window, "innerHeight", { value: 874 });
+      });
+    await page.goto("/");
+    const box = await page.locator(".boot-icon").boundingBox();
+    return box!.y + box!.height / 2;
+  };
+
+  test("с экрана «Домой» на iPhone значок там же, где на заставке", async ({ page }) => {
+    expect(await open(page, true)).toBeCloseTo(383, 0);
+  });
+
+  test("в Safari значок по центру, стрелка крутится и при «уменьшить движение»", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await open(page, false)).toBeCloseTo(410, 0);
+    const ring = await page.locator(".boot-ring").evaluate((path) => {
+      const style = getComputedStyle(path);
+      return [style.animationName, style.animationDuration];
+    });
+    expect(ring).toEqual(["boot-spin", "1.1s"]);
+  });
 });
 
 test("демо: перенос счета на расход кругом, долгое нажатие — изменение главного экрана", async ({ page }) => {

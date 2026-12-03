@@ -48,14 +48,14 @@ try {
   // (boot.mjs): значок по центру экрана, под ним надпись, кольцо неподвижно
   const splashOut = join(web, "public/splash");
   mkdirSync(splashOut, { recursive: true });
+  const still = "#boot .boot-ring{animation:none!important}";
   for (const screen of SPLASH) {
     const shot = await browser.newPage({
       viewport: { width: screen.width, height: screen.height },
       deviceScaleFactor: screen.ratio,
-      reducedMotion: "reduce",
     });
     await shot.setContent(
-      `<!doctype html><html><head><style>html,body{margin:0}${bootStyle}</style></head><body><div id="boot">${bootMarkup}</div></body></html>`,
+      `<!doctype html><html><head><style>html,body{margin:0}${bootStyle}${still}</style></head><body><div id="boot">${bootMarkup}</div></body></html>`,
     );
     await shot.screenshot({ path: join(splashOut, splashFile(screen)) });
     await shot.close();
