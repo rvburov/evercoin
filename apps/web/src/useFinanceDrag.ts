@@ -18,6 +18,18 @@ export interface DragState extends DragSource {
 }
 // Зона у края списка расходов, в которой он сам прокручивается при переносе.
 const SCROLL_EDGE = 56;
+// Счета листаются по странице: палец со счетом или доходом у левого или правого
+// края полосы счетов держат PAGE_MS — полоса листается на страницу
+const PAGE_EDGE = 36;
+const PAGE_MS = 550;
+
+// Куда можно перенести: доход — на счет; счет — на расход или на другой счет
+// (перевод между своими счетами)
+function canDrop(source: DragSource, target: HTMLElement | null | undefined): target is HTMLElement {
+  if (!target) return false;
+  if (source.kind === "income") return target.dataset.drop === "account";
+  return target.dataset.drop === "expense" || (target.dataset.drop === "account" && target.dataset.id !== source.id);
+}
 // Нажатие держат: через ARM_MS плитка приподнимается — дальше движение
 // пальца переносит ее. Держат не двигая до EDIT_MS — режим изменения
 // главного экрана, как на iPhone.
@@ -55,6 +67,8 @@ export function useFinanceDrag(
     let armed = false;
     let moveFrame = 0;
     let scrollFrame = 0;
+    let pageTimer = 0;
+    let pageSide = 0;
     let last = start;
     const armTimer = source
       ? setTimeout(() => {
@@ -83,6 +97,7 @@ export function useFinanceDrag(
       clearTimeout(editTimer);
       cancelAnimationFrame(scrollFrame);
       cancelAnimationFrame(moveFrame);
+      clearTimeout(pageTimer);
       tileElement.classList.remove("is-lifted");
       holding.current = false;
       window.removeEventListener("pointermove", move);
@@ -99,12 +114,35 @@ export function useFinanceDrag(
       const target = document
         .elementFromPoint(x, y)
         ?.closest<HTMLElement>("[data-drop]");
-      if (
-        source &&
-        target?.dataset.drop ===
-          (source.kind === "income" ? "account" : "expense")
-      )
-        target.classList.add("drop-hover");
+      if (source && canDrop(source, target)) target.classList.add("drop-hover");
+    }
+    // Палец держат у края полосы счетов — следующая страница счетов
+    function pageAccounts(x: number, y: number) {
+      const pages = document.querySelector<HTMLElement>(".account-pages");
+      const box = pages?.getBoundingClientRect();
+      const side =
+        pages && box && y >= box.top && y <= box.bottom && pages.scrollWidth > pages.clientWidth
+          ? x < box.left + PAGE_EDGE
+            ? -1
+            : x > box.right - PAGE_EDGE
+              ? 1
+              : 0
+          : 0;
+      if (side === pageSide) return;
+      pageSide = side;
+      clearTimeout(pageTimer);
+      if (!side || !pages) return;
+      const flip = () => {
+        const before = pages.scrollLeft;
+        pages.scrollBy({ left: side * pages.clientWidth, behavior: "smooth" });
+        // Дальше листаем, пока палец у края и есть куда
+        pageTimer = window.setTimeout(() => {
+          const point = active.current;
+          if (point) highlight(point.x, point.y);
+          if (pageSide === side && pages.scrollLeft !== before) flip();
+        }, PAGE_MS);
+      };
+      pageTimer = window.setTimeout(flip, PAGE_MS);
     }
     // Список расходов длиннее экрана: у верхнего и нижнего края он
     // прокручивается сам, пока палец держит счет.
@@ -135,6 +173,7 @@ export function useFinanceDrag(
       if (!point) return;
       if (ghost.current) ghost.current.style.transform = ghostTransform(point.x, point.y);
       highlight(point.x, point.y);
+      pageAccounts(point.x, point.y);
       if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
     }
     function move(pointer: PointerEvent) {
@@ -166,10 +205,7 @@ export function useFinanceDrag(
       if (wasArmed && !wasActive) suppressedUntil.current = Date.now() + 450;
       if (!wasActive || !source) return;
       suppressedUntil.current = Date.now() + 450;
-      if (source.kind === "income" && target?.dataset.drop === "account")
-        onDraft({ sourceId: source.id, targetId: target.dataset.id });
-      else if (source.kind === "account" && target?.dataset.drop === "expense")
-        onDraft({ sourceId: source.id, targetId: target.dataset.id });
+      if (canDrop(source, target)) onDraft({ sourceId: source.id, targetId: target.dataset.id });
       else
         notify(
           source.kind === "income" ? t("home.dragIncome") : t("home.dragAccount"),

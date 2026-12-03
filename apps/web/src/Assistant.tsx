@@ -6,7 +6,18 @@
 // ищет и считает, меняет учет с «Отменить», удаление и правку пачкой —
 // после «Подтвердить». В демо и макете — простые правила разбора.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Check, CircleAlert, CircleHelp, Download, KeyRound, Mic, Pencil, Undo2 } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  CircleAlert,
+  CircleHelp,
+  Download,
+  KeyRound,
+  MessageSquareText,
+  Mic,
+  Pencil,
+  Undo2,
+} from "lucide-react";
 import { ApiError, type AssistantAnswer } from "./api";
 import {
   accountBalance,
@@ -289,6 +300,18 @@ function Bubble({
         </span>
       </div>
     );
+  // SMS банка из импорта: под ней ответ помощника
+  if (msg.who === "sms")
+    return (
+      <div className="as-sms">
+        <p className="as-sms-from">
+          <MessageSquareText aria-hidden="true" />
+          {msg.sender ? t("sms.from", { sender: msg.sender }) : "SMS"}
+        </p>
+        <p className="as-sms-text">{msg.text}</p>
+        <span className="as-meta">{msg.time}</span>
+      </div>
+    );
   const action = msg.action;
   const open = action && !action.state;
   return (
@@ -443,6 +466,7 @@ type History = { role: "user" | "assistant"; text: string }[];
 
 // Ответ бота одной строкой: «Записал расход. Сумма: −5 000 ₽; Расход: Продукты»
 function asText(msg: ChatMessage): string {
+  if (msg.who === "sms") return t("sms.quote", { sender: msg.sender || "SMS", text: msg.text ?? "" }).slice(0, 600);
   const facts = (msg.facts ?? []).map(([key, value]) => `${key}: ${value}`).join("; ");
   return [msg.title, msg.text, facts].filter(Boolean).join(". ").slice(0, 600);
 }
@@ -756,8 +780,9 @@ export default function Assistant({
 
   const lines: ReactNode[] = [];
   let day = "";
-  // Новому участнику без ключа показываем только подсказку.
-  for (const msg of blocked === "nokey" ? [] : state.chat) {
+  // Новому участнику без ключа — подсказка и SMS банка из импорта: они
+  // ждут разбора, но видно, что пришло
+  for (const msg of blocked === "nokey" ? state.chat.filter((item) => item.id.startsWith("sms-")) : state.chat) {
     if (msg.date !== day) {
       day = msg.date;
       lines.push(

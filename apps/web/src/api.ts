@@ -248,7 +248,7 @@ export interface AssistantAnswer {
   settings?: boolean;
 }
 
-// Импорт из SMS: ключ импорта и разобранные SMS
+// Импорт из SMS: ключ импорта и пришедшие SMS
 export interface SmsKey {
   tail: string;
   createdAt: string;
@@ -259,8 +259,9 @@ export interface ImportedSms {
   sender: string;
   text: string;
   receivedAt: string;
-  status: "recorded" | "asked" | "unparsed";
-  // Почему ждет разбора: parsing, no_key, limit, unsure, failed
+  status: "recorded" | "asked" | "unparsed" | "skipped";
+  // unparsed — почему ждет разбора: parsing, no_key, limit, unsure, failed;
+  // skipped — почему не записана: code (цифры закрыты), no_amount, decline, none
   reason: string | null;
   reply: AssistantAnswer | null;
   operationId: string | null;

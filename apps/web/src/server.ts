@@ -308,9 +308,10 @@ export function smsReason(sms: ImportedSms): string {
   return t(`sms.reason.${sms.status === "asked" ? "asked" : reason}`);
 }
 
-// Карточки переписки: «Записал расход из SMS», вопрос помощника или «ждет
-// разбора». id карточки — SMS и ее состояние: та же выдача второй раз
-// ничего не добавит, а SMS, разобранная позже, получит новую карточку
+// Переписка: сама SMS банка, под ней ответ помощника — «Записал … из SMS»,
+// вопрос, почему не записал или «ждет разбора». Так видно, что записано
+// и по какой SMS. id ответа — SMS и ее состояние: та же выдача второй раз
+// ничего не добавит, а SMS, разобранная позже, получит новый ответ
 export function smsChat(messages: ImportedSms[], chat: ChatMessage[]): ChatMessage[] {
   const have = new Set(chat.map((message) => message.id));
   const added: ChatMessage[] = [];
@@ -325,7 +326,10 @@ export function smsChat(messages: ImportedSms[], chat: ChatMessage[]): ChatMessa
       date: localDate(at),
       time: new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }).format(at),
     };
-    const quote = t("sms.quote", { sender: sms.sender || "SMS", text: sms.text });
+    if (!have.has(`sms-${sms.id}`)) {
+      have.add(`sms-${sms.id}`);
+      added.push({ ...base, id: `sms-${sms.id}`, who: "sms", sender: sms.sender, text: sms.text });
+    }
     const reply = sms.reply;
     if (sms.status === "recorded" && reply)
       added.push({
@@ -336,11 +340,18 @@ export function smsChat(messages: ImportedSms[], chat: ChatMessage[]): ChatMessa
         ...(sms.operationId ? { entryId: sms.operationId } : {}),
         ...(reply.actionId && reply.undo ? { action: { id: reply.actionId, kind: "undo" as const } } : {}),
       });
-    // Вопрос — вместе с текстом SMS: ответ человека помощник поймет по переписке
-    else if (sms.status === "asked") added.push({ ...base, text: `${quote}\n${reply?.text ?? ""}`.trim() });
-    else added.push({ ...base, text: t("sms.chatWaiting", { quote, reason: smsReason(sms) }) });
+    else if (sms.status === "asked") added.push({ ...base, text: reply?.text ?? "" });
+    else if (sms.status === "skipped") added.push({ ...base, text: smsSkipped(sms) });
+    else added.push({ ...base, text: t("sms.chatWaiting", { reason: smsReason(sms) }) });
   }
   return added;
+}
+
+// Почему SMS не записана: код, отказ, без суммы или ответ помощника
+const SMS_SKIPPED = ["code", "decline", "no_amount"] as const;
+function smsSkipped(sms: ImportedSms): string {
+  const reason = SMS_SKIPPED.find((entry) => entry === sms.reason);
+  return reason ? t(`sms.skipped.${reason}`) : sms.reply?.text || t("sms.skipped.none");
 }
 
 // ---------- хранилище: очередь запросов и догрузка изменений ----------

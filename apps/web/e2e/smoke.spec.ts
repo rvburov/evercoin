@@ -229,6 +229,15 @@ test("демо: перенос счета на расход кругом, дол
   await expect(page.getByText("Новый расход")).toBeVisible();
   await page.getByRole("button", { name: "Отмена" }).click();
 
+  // Счет на другой счет — перевод между своими счетами
+  const cash = middle(await page.getByRole("button", { name: "Наличные", exact: true }).boundingBox());
+  await touch.swipe(card, cash, 320);
+  await expect(page.getByText("Новый перевод")).toBeVisible();
+  await page.getByRole("button", { name: "Отмена" }).click();
+  // На себя же — не перевод: подсказка, окна нет
+  await touch.swipe(card, { x: card.x + 2, y: card.y + 30 }, 320);
+  await expect(page.getByText("Новый перевод")).toHaveCount(0);
+
   // Долгое нажатие на расход — режим изменения, верх экрана голубой
   const cafe = middle(await page.getByRole("button", { name: "Кафе и рестораны", exact: true }).boundingBox());
   await touch.hold(cafe, 800);
@@ -331,6 +340,9 @@ test("демо: помощник записывает расход по фраз
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await page.getByRole("button", { name: "Открыть помощника" }).click();
+  // SMS банка в переписке — отдельно, под ней что записал помощник
+  await expect(page.locator(".as-sms").first()).toContainText("PEREKRESTOK");
+  await expect(page.getByText("Записал расход из SMS")).toBeVisible();
   const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
   // В демо-переписке уже есть записанные операции: ждем новую карточку
   const edits = page.getByRole("button", { name: "Изменить", exact: true });
@@ -629,7 +641,7 @@ test("смена модели без повторной вставки ключ�
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
-test("импорт из SMS: ключ, код отброшен, покупка ждет разбора без ключа ИИ, дубль, переписка, отзыв", async ({ page }) => {
+test("импорт из SMS: ключ, памятка, код скрыт, покупка ждет разбора без ключа ИИ, дубль, переписка, отзыв", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
   await signIn(page);
@@ -647,7 +659,10 @@ test("импорт из SMS: ключ, код отброшен, покупка �
   const key = /Bearer (evk_[\w-]+)/.exec(await header.innerText())?.[1] ?? "";
   expect(key).toMatch(/^evk_[\w-]{32}$/);
   await expect(page.getByText("Ключ целиком показан один раз", { exact: false })).toBeVisible();
-  await expect(page.getByText("Входные данные быстрой команды", { exact: false })).toBeVisible();
+  // Памятка «Команд» по шагам; строки «Для телефона» копируются нажатием
+  await expect(page.locator(".st-guide > li")).toHaveCount(9);
+  await expect(page.locator(".st-guide-code").getByText("Получить текст из Сообщение", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Копировать: Адрес https?:\/\// })).toBeVisible();
 
   // «Команды» шлют без cookie: только ключ в заголовке
   const send = async (text: string) => {
@@ -657,7 +672,8 @@ test("импорт из SMS: ключ, код отброшен, покупка �
     });
     return (await res.json()) as { status: string };
   };
-  expect(await send("Код 4821 для входа. Никому не сообщайте его")).toEqual({ status: "skipped" });
+  // Код — в переписку с закрытыми цифрами, без помощника
+  expect(await send("Код 4821 для входа. Никому не сообщайте его")).toMatchObject({ status: "skipped" });
   const purchase = `Покупка 250р KOFEMANIYA, карта *1234, ${Date.now()}`;
   expect((await send(purchase)).status).toBe("unparsed");
   expect(await send(purchase)).toEqual({ status: "duplicate" });
@@ -672,7 +688,15 @@ test("импорт из SMS: ключ, код отброшен, покупка �
       .join(""),
   );
   expect(chat).toContain(purchase);
-  expect(chat).toContain("ждет разбора: нет ключа ИИ");
+  expect(chat).toContain("Ждет разбора: нет ключа ИИ");
+  expect(chat).toContain("Код •••• для входа");
+  expect(chat).not.toContain("4821");
+  // В переписке видно и без ключа ИИ: SMS, под ней — почему не записана
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+  await expect(page.locator(".as-sms", { hasText: purchase })).toBeVisible();
+  await expect(page.locator(".as-sms", { hasText: "Код •••• для входа" })).toBeVisible();
 
   await openImport();
   await page.getByRole("button", { name: purchase }).click();

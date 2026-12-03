@@ -110,7 +110,7 @@ import {
   type PushState,
 } from "./pwa";
 import "./settings.css";
-import { language, locale, t, textOf } from "./i18n";
+import { hasText, language, locale, t, textOf } from "./i18n";
 
 export type Page =
   | "main"
@@ -313,6 +313,8 @@ function Row({
   danger,
   center,
   accent,
+  trailing,
+  ariaLabel,
   onClick,
 }: {
   icon?: ReactNode;
@@ -326,6 +328,9 @@ function Row({
   danger?: boolean;
   center?: boolean;
   accent?: boolean;
+  // Значок справа, например «копировать»
+  trailing?: ReactNode;
+  ariaLabel?: string;
   onClick?: () => void;
 }) {
   const isToggle = typeof toggle === "boolean";
@@ -335,6 +340,7 @@ function Row({
       className={`st-row ${danger ? "is-danger" : ""} ${center ? "is-center" : ""} ${accent ? "is-accent" : ""}`}
       role={isToggle ? "switch" : undefined}
       aria-checked={isToggle ? toggle : undefined}
+      aria-label={ariaLabel}
       onClick={onClick}
     >
       {icon && (
@@ -355,6 +361,11 @@ function Row({
           aria-hidden="true"
         >
           <i />
+        </span>
+      )}
+      {trailing && (
+        <span className="st-trail" aria-hidden="true">
+          {trailing}
         </span>
       )}
       {chevron && <ChevronRight className="st-chev" aria-hidden="true" />}
@@ -1538,6 +1549,39 @@ function AccountConnect({
 }
 
 // Импорт из SMS: ключ импорта, SMS без разбора и как настроить телефон
+// Памятка «Команд» на iPhone: шаги из sms.guide, у шага заголовок, текст,
+// блок как на экране «Команд» (code) и текст после него (after)
+const GUIDE = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+
+function Lines({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("\n").map((line, index) => (
+        <p key={index}>{line}</p>
+      ))}
+    </>
+  );
+}
+
+// Копирование без Clipboard API: старый Safari и страница не в фокусе
+function copyByHand(text: string): boolean {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.append(field);
+  field.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  field.remove();
+  return ok;
+}
+
 function SmsImport({ notify }: { notify: (message: string) => void }) {
   const [key, setKey] = useState<SmsKey | null | undefined>(undefined);
   // Ключ целиком — только сразу после создания
@@ -1573,13 +1617,19 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
       setFresh(made.key);
       setKey(made);
     });
-  const copy = (text: string) => {
-    if (!navigator.clipboard) return notify(t("sms.copyFailed"));
-    navigator.clipboard.writeText(text).then(
-      () => notify(t("sms.copied")),
-      () => notify(t("sms.copyFailed")),
-    );
+  // Что скопировано только что: у строки на миг галочка вместо значка
+  const [copied, setCopied] = useState("");
+  const copy = (what: string, text: string) => {
+    const done = () => {
+      notify(t("sms.copied"));
+      setCopied(what);
+      window.setTimeout(() => setCopied((current) => (current === what ? "" : current)), 1500);
+    };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => (copyByHand(text) ? done() : notify(t("sms.copyFailed"))));
+    else if (copyByHand(text)) done();
+    else notify(t("sms.copyFailed"));
   };
+  const copyIcon = (what: string) => (copied === what ? <Check className="is-done" /> : <Copy />);
   const when = (iso: string) =>
     new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 
@@ -1618,9 +1668,23 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
         <>
           <Caption>{t("sms.forPhone")}</Caption>
           <div className="st-group">
-            <Row icon={<Link2 />} label={t("sms.address")} sub={url} value={t("sms.copy")} onClick={() => copy(url)} />
+            <Row
+              icon={<Link2 />}
+              label={t("sms.address")}
+              sub={url}
+              trailing={copyIcon("url")}
+              ariaLabel={t("sms.copyAria", { what: `${t("sms.address")} ${url}` })}
+              onClick={() => copy("url", url)}
+            />
             {fresh ? (
-              <Row icon={<KeyRound />} label="Authorization" sub={`Bearer ${fresh}`} value={t("sms.copy")} onClick={() => copy(`Bearer ${fresh}`)} />
+              <Row
+                icon={<KeyRound />}
+                label="Authorization"
+                sub={`Bearer ${fresh}`}
+                trailing={copyIcon("key")}
+                ariaLabel={t("sms.copyAria", { what: `Authorization Bearer ${fresh}` })}
+                onClick={() => copy("key", `Bearer ${fresh}`)}
+              />
             ) : (
               <Row icon={<KeyRound />} label="Authorization" sub={`Bearer evk_…${key.tail}`} />
             )}
@@ -1639,10 +1703,24 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
         </>
       )}
       <Caption>{t("sms.iphone")}</Caption>
-      <ol className="st-steps">
-        {(["1", "2", "3", "4"] as const).map((step) => (
-          <li key={step}>{t(`sms.iphoneSteps.${step}`)}</li>
-        ))}
+      <p className="st-hint st-guide-lead">{t("sms.iphoneLead")}</p>
+      <ol className="st-guide">
+        {GUIDE.map((step) => {
+          const key = `sms.guide.${step}`;
+          const values = { url, host: location.host };
+          return (
+            <li key={step} className="st-group">
+              <h3>
+                <span className="st-guide-num">{step}</span>
+                {t(`sms.guide.${step}.title`)}
+              </h3>
+              <Lines text={t(`sms.guide.${step}.text`, values)} />
+              {/* Блок и текст после него есть не у всех шагов */}
+              {hasText(`${key}.code`) && <pre className="st-guide-code">{textOf(`${key}.code`, values)}</pre>}
+              {hasText(`${key}.after`) && <Lines text={textOf(`${key}.after`, values)} />}
+            </li>
+          );
+        })}
       </ol>
       <Caption>{t("sms.android")}</Caption>
       <p className="st-hint">{t("sms.androidText")}</p>

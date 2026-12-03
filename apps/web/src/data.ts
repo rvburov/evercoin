@@ -192,10 +192,13 @@ export interface Preferences {
 export type ChatFact = [string, string, ("plus" | "minus")?];
 export interface ChatMessage {
   id: string;
-  who: "me" | "bot";
+  // sms — SMS банка из импорта: по ней помощник записал операцию
+  who: "me" | "bot" | "sms";
   date: string;
   time: string;
   text?: string;
+  // Отправитель SMS банка
+  sender?: string;
   // Длительность записи, если сообщение надиктовано: «0:04».
   voice?: string;
   title?: string;
@@ -992,6 +995,44 @@ function demoChat(entries: Entry[]): ChatMessage[] {
       ],
       entryId: "income2",
     },
+    // SMS банка из импорта: сама SMS, под ней — что записал помощник
+    {
+      id: "sms-demo-1",
+      who: "sms",
+      date: today,
+      time: "12:40",
+      sender: "900",
+      text: t("demo.chat.smsPurchase"),
+    },
+    {
+      id: "sms-demo-1-recorded",
+      who: "bot",
+      date: today,
+      time: "12:40",
+      title: t("demo.chat.smsRecorded"),
+      facts: [
+        [t("fact.amount"), "−" + money(186000), "minus"],
+        [t("fact.expense"), item("food")],
+        [t("fact.fromAccount"), item("card")],
+        [t("fact.date"), dateLabel(today)],
+      ],
+      entryId: "e3",
+    },
+    {
+      id: "sms-demo-2",
+      who: "sms",
+      date: today,
+      time: "13:05",
+      sender: "900",
+      text: t("demo.chat.smsCode"),
+    },
+    {
+      id: "sms-demo-2-skipped",
+      who: "bot",
+      date: today,
+      time: "13:05",
+      text: t("sms.skipped.code"),
+    },
   ];
 }
 // Демо на другом языке: названия статей и переписка-пример переводятся,
@@ -1005,8 +1046,8 @@ export function relabelDemo(state: FinanceState, from: Language): FinanceState {
   const chat = state.chat.map((message) => fresh.get(message.id) ?? message);
   return { ...state, items, chat };
 }
-// v7 — новые выдуманные демоданные: старое демо в браузере сбрасывается
-const storageKey = "evercoin-screenshot-mockup-v7";
+// v8 — в переписке SMS банка: старое демо в браузере сбрасывается
+const storageKey = "evercoin-screenshot-mockup-v8";
 export function loadState(): FinanceState {
   try {
     const value: unknown = JSON.parse(

@@ -154,7 +154,7 @@
     "dropOnAccount": "Drop on an account",
     "dropOnExpense": "Drop on an expense",
     "dragIncome": "Drag income onto an account",
-    "dragAccount": "Drag an account onto an expense"
+    "dragAccount": "Drag an account onto an expense or another account"
   },
   "root": {
     "openFailed": "Could not open your ledger",
@@ -567,7 +567,7 @@
   "help": {
     "title": "Help",
     "howRecord": "How to record an operation",
-    "howRecordText": "Press and hold an income source and drag it onto an account. To record an expense, drag an account onto an expense. Type the amount and tap “Add”.",
+    "howRecordText": "Press and hold an income source and drag it onto an account. To record an expense, drag an account onto an expense; to move money, onto another account. Type the amount and tap “Add”.",
     "howEdit": "How to change income, accounts and expenses",
     "howEditText": "In Settings choose “Edit home screen” and tap the pencil on an income, account or expense. Swipe income and accounts left and right; expense categories scroll down.",
     "assistant": "Financial assistant",
@@ -1077,14 +1077,17 @@
       "fuel": "Fuel 2900 from my card",
       "cafeQuestion": "How much went on cafes in November?",
       "cafeTitle": "{{name}}, November",
-      "bonus": "Bonus 15,000 to my card"
+      "bonus": "Bonus 15,000 to my card",
+      "smsPurchase": "Purchase 1,860 RUB PEREKRESTOK. Card *4521. Available 46,300 RUB",
+      "smsCode": "Code •••••• to sign in to the bank app. Do not share it",
+      "smsRecorded": "Recorded expense from SMS"
     }
   },
   "sms": {
     "caption": "Import",
     "title": "Import from SMS",
-    "rowHint": "A bank SMS about a purchase becomes an expense",
-    "lead": "Your phone forwards bank SMS about purchases to the server. The assistant finds the amount, merchant and card, records the expense and writes “Recorded expense from SMS” in the chat. When unsure, it asks.",
+    "rowHint": "Bank SMS become operations by themselves",
+    "lead": "Your phone forwards every bank SMS to the server. Each SMS appears in the assistant chat with what it recorded below: an expense, income, a transfer between your accounts or a refund. When unsure, it asks.",
     "keyCaption": "Import key",
     "createKey": "Create key",
     "newKey": "Replace with a new key",
@@ -1102,19 +1105,60 @@
     "waiting": "Waiting",
     "parse": "Parse again",
     "delete": "Delete SMS",
-    "recorded": "Recorded expense from SMS",
+    "recorded": "Recorded an operation from SMS",
     "iphone": "iPhone: Shortcuts",
-    "iphoneSteps": {
-      "1": "Shortcuts → Automation → “+” → Message.",
-      "2": "Sender — your bank, “Message Contains” — a word from purchase SMS, e.g. “Purchase”. Turn on “Run Immediately”.",
-      "3": "Action “Get Contents of URL”: the address above, method POST, header Authorization with the “Bearer …” value above, JSON body with field text — “Shortcut Input”.",
-      "4": "Test with one purchase while the iPhone is locked: the expense with the right amount appears in the feed, and an SMS with a code is not recorded."
+    "iphoneLead": "The shortcut sends every SMS from the chosen bank to Evercoin. No need to filter by words.",
+    "guide": {
+      "1": {
+        "title": "Create an automation",
+        "text": "Open the Shortcuts app → tap “+” → choose “Automation” at the top → choose the “Message” event.\nA “When I get a message…” block appears."
+      },
+      "2": {
+        "title": "Choose the sender",
+        "text": "Tap the light blue “Sender” field under “is”. Choose the sender of the bank SMS — for example, 9-00.\nThe first block must have one condition:",
+        "code": "Sender is 9-00"
+      },
+      "3": {
+        "title": "Turn on automatic run",
+        "text": "Tap the blue arrow › next to “When I get a message…”. Set the switches:\n“Automation” — on.\n“Ask Before Running” — off."
+      },
+      "4": {
+        "title": "Get the text of the incoming SMS",
+        "text": "In the “Search” field at the bottom type “Get text”. Choose the “Get Text from Input” action with the yellow icon.\nIn the added block tap the blue “Input” and choose “Message” — the item with the speech bubble icon. The block must look like this:",
+        "code": "Get text from Message"
+      },
+      "5": {
+        "title": "Add sending to Evercoin",
+        "text": "In the “Search” field at the bottom type “Get Contents of URL” and add this action.\nIf the “Text” variable appeared in the address field by itself, tap it → “Clear Variable”. Paste the address:",
+        "code": "{{url}}",
+        "after": "Tap the blue arrow › to the right of the address to show the options. Choose the POST method."
+      },
+      "6": {
+        "title": "Add the access key",
+        "text": "In “Headers” tap “Add new header”:",
+        "code": "Key: Authorization\nText: Bearer YOUR_KEY",
+        "after": "Copy the “Bearer …” line above, in “For the phone”. There must be exactly one space between Bearer and the key.\nThe full key is shown once. Keep it like a password and hide it on screenshots."
+      },
+      "7": {
+        "title": "Set up the request body",
+        "text": "Next to “Request Body” choose JSON. Tap “Add new field” → “Text”.\nField name — text, in lowercase English letters.\nValue — the “Text” variable from the yellow action in step 4. Choose it from the variables menu: the value must show the blue “Text” chip with the yellow icon."
+      },
+      "8": {
+        "title": "Check the order and save",
+        "text": "The finished shortcut has three blocks:",
+        "code": "When I get a message from 9-00\n↓\nGet text from Message\n↓\nGet Contents of URL\n    Method — POST\n    Header — Authorization\n    Body — JSON\n    Field text — the “Text” variable",
+        "after": "Tap the back arrow at the top left to save."
+      },
+      "9": {
+        "title": "Test sending",
+        "text": "Run the first test with the iPhone unlocked. Wait for the next SMS from the chosen bank. If you are asked for access to {{host}}, allow it.\nCheck the result in Evercoin: the SMS and the assistant's answer are in the chat, the operation is in the Feed. After a successful test you can try it with the phone locked."
+      }
     },
     "android": "Android",
     "androidText": "Same address and key; forwarding is set up in an automation app such as MacroDroid: trigger “SMS Received” from the bank, action “HTTP Request” — POST to the address above, header Authorization, JSON body with fields text (SMS text) and sender.",
-    "privacy": "The SMS text goes to the assistant's AI service. SMS with codes, declines, refunds and top-ups are dropped by the server right away and not stored. One SMS — one operation, even if the phone sends it twice.",
+    "privacy": "The SMS text goes to the assistant's AI service. In an SMS with a code the server hides the digits right away: the code is not stored and does not go to the AI. SMS without an amount and declines do not go to the AI either. One SMS — one operation, even if the phone sends it twice.",
     "quote": "SMS {{sender}}: “{{text}}”",
-    "chatWaiting": "{{quote}} — waiting: {{reason}}. Parse it in Settings → Assistant → Import from SMS.",
+    "chatWaiting": "Waiting: {{reason}}. Parse it in Settings → Assistant → Import from SMS.",
     "reason": {
       "asked": "the assistant asked a question",
       "no_key": "no AI key",
@@ -1122,6 +1166,14 @@
       "unsure": "the assistant did not understand the SMS",
       "failed": "the AI service did not respond",
       "parsing": "the assistant is still parsing the SMS"
+    },
+    "copyAria": "Copy: {{what}}",
+    "from": "SMS · {{sender}}",
+    "skipped": {
+      "code": "SMS with a code — digits hidden, not recorded.",
+      "decline": "The bank declined the operation — not recorded.",
+      "no_amount": "No amount in the SMS — nothing to record.",
+      "none": "Nothing to record."
     }
   }
 }

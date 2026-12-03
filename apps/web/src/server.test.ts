@@ -219,20 +219,39 @@ describe("SMS из импорта в переписке", () => {
     ...extra,
   });
 
-  it("записана — карточка с «Изменить» и «Отменить»; вопрос — с текстом SMS; без разбора — почему", () => {
+  it("каждая SMS — в переписке, под ней ответ: записал, вопрос, почему не записал или ждет разбора", () => {
     const recorded = sms(1, "recorded", {
       operationId: "op1",
       reply: { kind: "record", title: "Записал расход из SMS", facts: [["Сумма", "−250 ₽", "minus"]], actionId: "a1", undo: true },
     });
     const asked = sms(2, "asked", { reply: { kind: "ask", text: "С какой карты?" } });
     const waiting = sms(3, "unparsed", { reason: "no_key" });
-    const added = smsChat([recorded, asked, waiting], []);
-    expect(added.map((message) => message.id)).toEqual(["sms-1-recorded", "sms-2-asked", "sms-3-unparsed"]);
-    expect(added[0]).toMatchObject({ who: "bot", title: "Записал расход из SMS", entryId: "op1", action: { id: "a1", kind: "undo" } });
-    expect(added[1]?.text).toBe("SMS 900: «Покупка 250р»\nС какой карты?");
-    expect(added[2]?.text).toContain("нет ключа ИИ");
-    // Та же выдача второй раз ничего не добавит, разобранная позже SMS — новая карточка
+    const code = sms(4, "skipped", { text: "Код •••• для входа", reason: "code" });
+    const none = sms(5, "skipped", { reason: "none", reply: { kind: "text", text: "Это остаток — записывать нечего" } });
+    const added = smsChat([recorded, asked, waiting, code, none], []);
+    expect(added.map((message) => message.id)).toEqual([
+      "sms-1",
+      "sms-1-recorded",
+      "sms-2",
+      "sms-2-asked",
+      "sms-3",
+      "sms-3-unparsed",
+      "sms-4",
+      "sms-4-skipped",
+      "sms-5",
+      "sms-5-skipped",
+    ]);
+    expect(added[0]).toMatchObject({ who: "sms", sender: "900", text: "Покупка 250р" });
+    expect(added[1]).toMatchObject({ who: "bot", title: "Записал расход из SMS", entryId: "op1", action: { id: "a1", kind: "undo" } });
+    expect(added[3]?.text).toBe("С какой карты?");
+    expect(added[5]?.text).toContain("нет ключа ИИ");
+    expect(added[6]?.text).toBe("Код •••• для входа");
+    expect(added[7]?.text).toContain("код");
+    expect(added[9]?.text).toBe("Это остаток — записывать нечего");
+    // Та же выдача второй раз ничего не добавит; SMS, разобранная позже, —
+    // только новый ответ, сама SMS уже в переписке
     expect(smsChat([recorded, asked], added)).toEqual([]);
-    expect(smsChat([sms(3, "recorded", { reply: { kind: "record", title: "Записал" } })], added)).toHaveLength(1);
+    const later = smsChat([sms(3, "recorded", { reply: { kind: "record", title: "Записал" } })], added);
+    expect(later.map((message) => message.id)).toEqual(["sms-3-recorded"]);
   });
 });

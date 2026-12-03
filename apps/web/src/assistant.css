@@ -57,6 +57,40 @@
   height: 12px;
   stroke-width: 2;
 }
+/* SMS банка из импорта — серая, слева, с отправителем: ответ помощника
+   под ней показывает, что по ней записано */
+.as-sms {
+  align-self: flex-start;
+  max-width: 86%;
+  padding: 8px 14px 6px;
+  border-radius: 18px 18px 18px 6px;
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.as-sms-from {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.as-sms-from svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+.as-sms-text {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.as-sms .as-meta {
+  color: var(--fg-3);
+}
 .as-bot {
   align-self: flex-start;
   max-width: 86%;
