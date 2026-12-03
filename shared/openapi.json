@@ -111,6 +111,9 @@
               "add"
             ]
           },
+          "voiceOnOpen": {
+            "type": "boolean"
+          },
           "aiProvider": {
             "type": "string",
             "maxLength": 40
@@ -181,10 +184,66 @@
               "month",
               "remind"
             ]
+          },
+          "confirm": {
+            "type": "object",
+            "properties": {
+              "record": {
+                "type": "boolean"
+              },
+              "editOne": {
+                "type": "boolean"
+              },
+              "editMany": {
+                "type": "boolean"
+              },
+              "deleteOps": {
+                "type": "boolean"
+              },
+              "itemNew": {
+                "type": "boolean"
+              },
+              "itemEdit": {
+                "type": "boolean"
+              },
+              "itemDelete": {
+                "type": "boolean"
+              },
+              "tagEdit": {
+                "type": "boolean"
+              },
+              "tagMerge": {
+                "type": "boolean"
+              },
+              "repeat": {
+                "type": "boolean"
+              },
+              "settings": {
+                "type": "boolean"
+              },
+              "template": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "record",
+              "editOne",
+              "editMany",
+              "deleteOps",
+              "itemNew",
+              "itemEdit",
+              "itemDelete",
+              "tagEdit",
+              "tagMerge",
+              "repeat",
+              "settings",
+              "template"
+            ]
           }
         },
         "required": [
           "center",
+          "voiceOnOpen",
           "aiProvider",
           "currency",
           "language",
@@ -193,7 +252,8 @@
           "repeatTime",
           "colorOverspend",
           "sounds",
-          "alerts"
+          "alerts",
+          "confirm"
         ]
       },
       "BookInput": {
@@ -818,6 +878,48 @@
           "expense"
         ]
       },
+      "ChatMessageInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string",
+            "enum": [
+              "me",
+              "bot",
+              "sms"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "n": {
+            "type": "number"
+          },
+          "rev": {
+            "type": "number"
+          },
+          "smsId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "who",
+          "at",
+          "n",
+          "rev",
+          "smsId",
+          "body"
+        ]
+      },
       "User": {
         "type": "object",
         "properties": {
@@ -925,6 +1027,9 @@
               "add"
             ]
           },
+          "voiceOnOpen": {
+            "type": "boolean"
+          },
           "aiProvider": {
             "type": "string",
             "maxLength": 40
@@ -996,10 +1101,67 @@
               "remind"
             ],
             "additionalProperties": false
+          },
+          "confirm": {
+            "type": "object",
+            "properties": {
+              "record": {
+                "type": "boolean"
+              },
+              "editOne": {
+                "type": "boolean"
+              },
+              "editMany": {
+                "type": "boolean"
+              },
+              "deleteOps": {
+                "type": "boolean"
+              },
+              "itemNew": {
+                "type": "boolean"
+              },
+              "itemEdit": {
+                "type": "boolean"
+              },
+              "itemDelete": {
+                "type": "boolean"
+              },
+              "tagEdit": {
+                "type": "boolean"
+              },
+              "tagMerge": {
+                "type": "boolean"
+              },
+              "repeat": {
+                "type": "boolean"
+              },
+              "settings": {
+                "type": "boolean"
+              },
+              "template": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "record",
+              "editOne",
+              "editMany",
+              "deleteOps",
+              "itemNew",
+              "itemEdit",
+              "itemDelete",
+              "tagEdit",
+              "tagMerge",
+              "repeat",
+              "settings",
+              "template"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "center",
+          "voiceOnOpen",
           "aiProvider",
           "currency",
           "language",
@@ -1008,7 +1170,8 @@
           "repeatTime",
           "colorOverspend",
           "sounds",
-          "alerts"
+          "alerts",
+          "confirm"
         ],
         "additionalProperties": false
       },
@@ -1643,6 +1806,49 @@
           "income",
           "account",
           "expense"
+        ],
+        "additionalProperties": false
+      },
+      "ChatMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string",
+            "enum": [
+              "me",
+              "bot",
+              "sms"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "n": {
+            "type": "number"
+          },
+          "rev": {
+            "type": "number"
+          },
+          "smsId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "who",
+          "at",
+          "n",
+          "rev",
+          "smsId",
+          "body"
         ],
         "additionalProperties": false
       }
@@ -2414,6 +2620,9 @@
                       "add"
                     ]
                   },
+                  "voiceOnOpen": {
+                    "type": "boolean"
+                  },
                   "aiProvider": {
                     "type": "string",
                     "maxLength": 40
@@ -2475,6 +2684,47 @@
                         "type": "boolean"
                       }
                     }
+                  },
+                  "confirm": {
+                    "type": "object",
+                    "properties": {
+                      "record": {
+                        "type": "boolean"
+                      },
+                      "editOne": {
+                        "type": "boolean"
+                      },
+                      "editMany": {
+                        "type": "boolean"
+                      },
+                      "deleteOps": {
+                        "type": "boolean"
+                      },
+                      "itemNew": {
+                        "type": "boolean"
+                      },
+                      "itemEdit": {
+                        "type": "boolean"
+                      },
+                      "itemDelete": {
+                        "type": "boolean"
+                      },
+                      "tagEdit": {
+                        "type": "boolean"
+                      },
+                      "tagMerge": {
+                        "type": "boolean"
+                      },
+                      "repeat": {
+                        "type": "boolean"
+                      },
+                      "settings": {
+                        "type": "boolean"
+                      },
+                      "template": {
+                        "type": "boolean"
+                      }
+                    }
                   }
                 }
               }
@@ -2488,6 +2738,284 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/chat": {
+      "get": {
+        "summary": "Переписка с помощником страницей: последние limit сообщений раньше beforeAt/beforeN, по порядку. Поиск q по тексту, kind — sms (SMS банка и ответы по ним), me или bot, период from–to. rev — номер последнего изменения",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            },
+            "in": "query",
+            "name": "beforeAt",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "beforeN",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "in": "query",
+            "name": "q",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": "all",
+              "type": "string",
+              "enum": [
+                "all",
+                "sms",
+                "me",
+                "bot"
+              ]
+            },
+            "in": "query",
+            "name": "kind",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            },
+            "in": "query",
+            "name": "from",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+            },
+            "in": "query",
+            "name": "to",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChatMessage"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "rev": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "more",
+                    "rev"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Сохранить сообщения устройства: новые добавляются, прежние заменяются (нажатые кнопки). SMS банка меняет только сервер",
+        "tags": [
+          "me"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "messages": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[\\w-]{1,80}$"
+                        },
+                        "who": {
+                          "type": "string",
+                          "enum": [
+                            "me",
+                            "bot"
+                          ]
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "body": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "who",
+                        "at",
+                        "body"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "messages"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rev": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "rev"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/chat/changes": {
+      "get": {
+        "summary": "Сообщения, измененные после since (rev): с других устройств, SMS банка и ответы по ним",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "since",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChatMessage"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "rev": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "more",
+                    "rev"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }

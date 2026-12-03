@@ -1,5 +1,5 @@
-// Импорт банковских SMS: ключ импорта, все SMS в переписке, код с закрытыми
-// цифрами, защита от дублей, ожидание без ключа ИИ, разбор помощником.
+// Импорт банковских SMS: ключ импорта, все SMS в переписке аккаунта, код
+// с закрытыми цифрами, защита от дублей, ожидание без ключа ИИ, разбор помощником.
 // Сервис ИИ подменен
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -68,6 +68,12 @@ const sms = (key: string, body: Record<string, unknown>, header = "authorization
   });
 const PURCHASE = "Сбер: Покупка 250р KOFEMANIYA. Карта *1234. Баланс 15 000р";
 let key = "";
+// SMS в переписке аккаунта: сама SMS и ответы по ней
+type ChatOut = { id: string; who: string; body: Record<string, unknown> };
+const smsChat = async (id?: number) =>
+  ((await as("GET", "/api/v1/me/chat?kind=sms")).json().messages as ChatOut[]).filter(
+    (message) => id === undefined || message.id === `sms-${id}` || message.id.startsWith(`sms-${id}-`),
+  );
 
 describe("импорт SMS", () => {
   it("ключ импорта: создается и показывается один раз, без ключа — 401", async () => {
@@ -106,6 +112,12 @@ describe("импорт SMS", () => {
     // Разобрать снова такую SMS нельзя: помощник ее не получит
     expect((await as("POST", `/api/v1/import/sms/${rows[0]!.id}/parse`)).json()).toMatchObject({ status: "skipped", reason: "code" });
     expect(sent).toHaveLength(0);
+    // В переписке каждая SMS и под ней — почему не записана
+    const chat = await smsChat();
+    expect(chat.map((message) => message.id)).toEqual(rows.flatMap((row) => [`sms-${row.id}`, `sms-${row.id}-skipped`]));
+    expect(chat[0]).toMatchObject({ who: "sms", body: { sender: "", text: rows[0]!.text } });
+    expect(chat[1]).toMatchObject({ who: "bot", body: { sms: { status: "skipped", reason: "code" } } });
+    expect(JSON.stringify(chat)).not.toContain("482910");
   });
 
   it("без ключа ИИ SMS ждет разбора, повтор той же SMS — дубль", async () => {
@@ -117,6 +129,10 @@ describe("импорт SMS", () => {
     const list = (await as("GET", "/api/v1/import/sms?status=unparsed")).json();
     expect(list.messages).toHaveLength(1);
     expect(list.messages[0]).toMatchObject({ sender: "900", text: PURCHASE, status: "unparsed", reason: "no_key", reply: null });
+    expect(await smsChat(list.messages[0].id)).toMatchObject([
+      { id: `sms-${list.messages[0].id}`, who: "sms", body: { sender: "900", text: PURCHASE } },
+      { id: `sms-${list.messages[0].id}-unparsed`, body: { sms: { status: "unparsed", reason: "no_key" } } },
+    ]);
     expect((await as("GET", "/api/v1/import/sms/key")).json().key.usedAt).not.toBeNull();
   });
 
@@ -144,6 +160,33 @@ describe("импорт SMS", () => {
     // Для переписки: что поменялось после since
     const feed = (await as("GET", `/api/v1/import/sms?since=${encodeURIComponent(before)}`)).json();
     expect(feed.messages.map((message: { id: number }) => message.id)).toEqual([waiting.id]);
+    // Ответ «ждет разбора» остается, ниже — «Записал расход из SMS»
+    expect((await smsChat(waiting.id)).map((message) => message.id)).toEqual([
+      `sms-${waiting.id}`,
+      `sms-${waiting.id}-unparsed`,
+      `sms-${waiting.id}-recorded`,
+    ]);
+    expect((await smsChat(waiting.id)).at(-1)!.body).toMatchObject({ sms: { status: "recorded", operationId: parsed.operationId, reply: { title: "Записал расход из SMS" } } });
+  });
+
+  it("запись просят подтверждать — SMS ждет «Подтвердить» в переписке", async () => {
+    await call(env.app, { method: "PATCH", url: "/api/v1/me/settings", body: { confirm: { record: true } }, cookie: admin.cookie });
+    replies.push({ tools: [["create_operation", { kind: "expense", amount: 300, source: "a1", target: "e1", note: "SHOKOLADNITSA" }]] });
+    const res = (await sms(key, { text: "Покупка 300р SHOKOLADNITSA, карта *1234" })).json();
+    expect(res).toMatchObject({ status: "asked" });
+    const [row] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, res.id));
+    expect(row).toMatchObject({ reason: "confirm", reply: { kind: "confirm", title: "Что сделаю" } });
+    const [, reply] = await smsChat(res.id);
+    expect(reply).toMatchObject({ id: `sms-${res.id}-asked`, body: { sms: { status: "asked", reason: "confirm" } } });
+    const actionId = (row!.reply as { actionId: string }).actionId;
+    const done = (await as("POST", `/api/v1/ai/actions/${actionId}/confirm`)).json();
+    expect(done).toMatchObject({ kind: "done", title: "Записал расход", undo: true });
+    const [op] = await env.ctx.db.select().from(operations).where(eq(operations.id, done.operationId));
+    expect(op).toMatchObject({ amount: 30_000, note: "SHOKOLADNITSA" });
+    // Подтвердили — SMS записана, в «ждут разбора» ее нет
+    const [after] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, res.id));
+    expect(after).toMatchObject({ status: "recorded", reason: null, operationId: done.operationId });
+    await call(env.app, { method: "PATCH", url: "/api/v1/me/settings", body: { confirm: { record: false } }, cookie: admin.cookie });
   });
 
   it("возврат — помощнику можно завести «Возвраты»; не операция — его ответ в переписке", async () => {
@@ -159,7 +202,11 @@ describe("импорт SMS", () => {
     expect(notice).toMatchObject({ status: "skipped" });
     const [row] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, notice.id));
     expect(row).toMatchObject({ reason: "none", reply: { kind: "text", text: "Это остаток по карте — записывать нечего" } });
+    expect((await smsChat(notice.id)).at(-1)!.body).toMatchObject({ sms: { status: "skipped", reason: "none", reply: { text: "Это остаток по карте — записывать нечего" } } });
     expect((await as("DELETE", `/api/v1/import/sms/${refund.id}`)).statusCode).toBe(204);
+    // Удаленная SMS уходит и из переписки
+    expect(await smsChat(refund.id)).toEqual([]);
+    expect(await smsChat(notice.id)).toHaveLength(2);
   });
 
   it("не уверен — спрашивает; SMS можно удалить; отозванный ключ не принимается", async () => {

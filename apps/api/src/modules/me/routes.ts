@@ -4,6 +4,7 @@ import { changePassword, deleteAccount } from "../auth/service.js";
 import { Password, UserOut, errors } from "../schemas.js";
 import { clearSessionCookie, clientOf, currentUser, requireUser } from "../session.js";
 import { publicUser } from "../users.js";
+import { ChatIn, ChatOut, ChatQuery, chatChanges, listChat, saveChat } from "./chat.js";
 import { SettingsOut, SettingsPatch, getSettings, updateSettings } from "./settings.js";
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -72,5 +73,51 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => updateSettings(app.ctx, currentUser(req).user.id, req.body),
+  );
+
+  // Переписка с помощником: хранится в аккаунте, видна с любого устройства
+  app.get(
+    "/chat",
+    {
+      schema: {
+        summary:
+          "Переписка с помощником страницей: последние limit сообщений раньше beforeAt/beforeN, по порядку. " +
+          "Поиск q по тексту, kind — sms (SMS банка и ответы по ним), me или bot, период from–to. rev — номер последнего изменения",
+        tags: ["me"],
+        querystring: ChatQuery,
+        response: { 200: z.object({ messages: z.array(ChatOut), more: z.boolean(), rev: z.number() }), ...errors },
+      },
+    },
+    async (req) => listChat(app.ctx, currentUser(req).user, req.query),
+  );
+
+  app.get(
+    "/chat/changes",
+    {
+      schema: {
+        summary: "Сообщения, измененные после since (rev): с других устройств, SMS банка и ответы по ним",
+        tags: ["me"],
+        querystring: z.object({ since: z.coerce.number().int().min(0).default(0) }),
+        response: { 200: z.object({ messages: z.array(ChatOut), more: z.boolean(), rev: z.number() }), ...errors },
+      },
+    },
+    async (req) => chatChanges(app.ctx, currentUser(req).user, req.query.since),
+  );
+
+  app.put(
+    "/chat",
+    {
+      // До 20 сообщений по 32 КБ
+      bodyLimit: 1024 * 1024,
+      schema: {
+        summary:
+          "Сохранить сообщения устройства: новые добавляются, прежние заменяются (нажатые кнопки). " +
+          "SMS банка меняет только сервер",
+        tags: ["me"],
+        body: z.object({ messages: z.array(ChatIn).min(1).max(20) }),
+        response: { 200: z.object({ rev: z.number() }), ...errors },
+      },
+    },
+    async (req) => saveChat(app.ctx, currentUser(req).user, req.body.messages),
   );
 };

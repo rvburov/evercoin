@@ -1,0 +1,206 @@
+// Переписка с помощником в аккаунте. Устройство присылает свои сообщения
+// (PUT /me/chat), догружает изменения (GET /me/chat/changes) и листает
+// историю страницами (GET /me/chat) — с поиском, видом и периодом.
+// SMS банка и ответы по ним пишет сервер сам: они видны, даже если
+// в момент SMS ни одно устройство не было открыто.
+import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
+import type { Ctx } from "../../context.js";
+import type { Exec } from "../../db/client.js";
+import { chatMessages, type ChatRow, type SmsMessage, type User } from "../../db/schema.js";
+
+// Одно сообщение — не больше 32 КБ: список найденных операций помещается
+export const BODY_MAX = 32 * 1024;
+const Body = z
+  .record(z.string(), z.unknown())
+  .refine((body) => JSON.stringify(body).length <= BODY_MAX, "сообщение больше 32 КБ");
+
+export const ChatIn = z.object({
+  id: z.string().regex(/^[\w-]{1,80}$/),
+  who: z.enum(["me", "bot"]),
+  at: z.iso.datetime({ offset: true }),
+  body: Body,
+});
+
+export const ChatOut = z.object({
+  id: z.string(),
+  who: z.enum(["me", "bot", "sms"]),
+  at: z.string(),
+  // Порядок сообщений с одинаковым временем
+  n: z.number(),
+  rev: z.number(),
+  // SMS банка и ответ по ней
+  smsId: z.number().nullable(),
+  body: z.record(z.string(), z.unknown()),
+});
+z.globalRegistry.add(ChatOut, { id: "ChatMessage" });
+
+export const ChatQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+  // Страница раньше этого сообщения: его at и n
+  beforeAt: z.iso.datetime({ offset: true }).optional(),
+  beforeN: z.coerce.number().int().min(0).optional(),
+  q: z.string().trim().max(100).optional(),
+  // sms — SMS банка и ответы по ним, me — сообщения человека, bot — ответы помощника
+  kind: z.enum(["all", "sms", "me", "bot"]).default("all"),
+  from: z.iso.datetime({ offset: true }).optional(),
+  to: z.iso.datetime({ offset: true }).optional(),
+});
+
+const publicRow = (row: ChatRow) => ({
+  id: row.id,
+  who: row.who,
+  at: row.at.toISOString(),
+  n: row.n,
+  rev: row.rev,
+  smsId: row.smsId,
+  body: row.body,
+});
+
+// Поиск не зависит от регистра, «ё» и пробелов внутри сумм: «1860» найдет
+// «−1 860 ₽»
+export function searchable(text: string): string {
+  return text
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .replace(/(\d)[\s  ]+(?=\d)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Что видно в сообщении: тексты, факты, найденные строки, ответ по SMS.
+// Служебные поля (id, вид кнопки, черновик) в поиск не идут
+const HIDDEN = new Set(["id", "entryId", "operationId", "actionId", "action", "ask", "kind", "state", "status", "reason", "tone", "undo", "date", "settings"]);
+export function searchText(body: unknown): string {
+  const parts: string[] = [];
+  const walk = (value: unknown, depth: number) => {
+    if (depth > 5 || parts.length > 400) return;
+    if (typeof value === "string") parts.push(value);
+    else if (typeof value === "number") parts.push(String(value));
+    else if (Array.isArray(value)) for (const item of value) walk(item === "plus" || item === "minus" ? null : item, depth + 1);
+    else if (value && typeof value === "object")
+      for (const [key, item] of Object.entries(value)) if (!HIDDEN.has(key)) walk(item, depth + 1);
+  };
+  walk(body, 0);
+  return searchable(parts.join(" ")).slice(0, 4000);
+}
+
+// Номер последнего изменения переписки человека
+async function lastRev(db: Exec, userId: number): Promise<number> {
+  const [row] = await db
+    .select({ rev: sql<string | null>`max(${chatMessages.rev})` })
+    .from(chatMessages)
+    .where(eq(chatMessages.userId, userId));
+  return Number(row?.rev ?? 0);
+}
+
+// Сообщения устройства. Новое — добавляется, прежнее — заменяется (нажатые
+// кнопки, «Отменить»). SMS банка устройство не меняет, новые «sms-…»
+// не заводит: их пишет только сервер
+export async function saveChat(ctx: Ctx, user: User, messages: z.infer<typeof ChatIn>[]) {
+  for (const message of messages) {
+    const search = searchText(message.body);
+    if (message.id.startsWith("sms-")) {
+      await ctx.db
+        .update(chatMessages)
+        .set({ body: message.body, search, rev: sql`nextval('chat_rev')` })
+        .where(and(eq(chatMessages.userId, user.id), eq(chatMessages.id, message.id), eq(chatMessages.who, "bot")));
+      continue;
+    }
+    await ctx.db
+      .insert(chatMessages)
+      .values({ userId: user.id, id: message.id, who: message.who, at: new Date(message.at), body: message.body, search })
+      .onConflictDoUpdate({
+        target: [chatMessages.userId, chatMessages.id],
+        set: { body: message.body, search, rev: sql`nextval('chat_rev')` },
+        setWhere: sql`${chatMessages.who} <> 'sms'`,
+      });
+  }
+  return { rev: await lastRev(ctx.db, user.id) };
+}
+
+// Изменения после rev: новые сообщения с других устройств, SMS и ответы по ним
+export async function chatChanges(ctx: Ctx, user: User, since: number) {
+  const rev = await lastRev(ctx.db, user.id);
+  const rows = await ctx.db
+    .select()
+    .from(chatMessages)
+    .where(and(eq(chatMessages.userId, user.id), gt(chatMessages.rev, since)))
+    .orderBy(asc(chatMessages.rev))
+    .limit(501);
+  const more = rows.length > 500;
+  const page = rows.slice(0, 500);
+  return { messages: page.map(publicRow), rev: more ? (page.at(-1)?.rev ?? since) : rev, more };
+}
+
+// Страница истории: последние limit сообщений раньше before, по порядку.
+// Поиск находит и SMS, и ответ по ней, если нашлось одно из двух
+export async function listChat(ctx: Ctx, user: User, query: z.infer<typeof ChatQuery>) {
+  const rev = await lastRev(ctx.db, user.id);
+  const filters: (SQL | undefined)[] = [eq(chatMessages.userId, user.id)];
+  if (query.kind === "sms") filters.push(isNotNull(chatMessages.smsId));
+  if (query.kind === "me") filters.push(eq(chatMessages.who, "me"));
+  if (query.kind === "bot") filters.push(and(eq(chatMessages.who, "bot"), isNull(chatMessages.smsId)));
+  if (query.from) filters.push(gte(chatMessages.at, new Date(query.from)));
+  if (query.to) filters.push(lt(chatMessages.at, new Date(query.to)));
+  const q = query.q ? searchable(query.q) : "";
+  if (q) {
+    const found = sql`strpos(${chatMessages.search}, ${q}) > 0`;
+    filters.push(
+      or(
+        found,
+        sql`${chatMessages.smsId} in (select ${chatMessages.smsId} from ${chatMessages} where ${chatMessages.userId} = ${user.id} and ${chatMessages.smsId} is not null and ${found})`,
+      ),
+    );
+  }
+  if (query.beforeAt) {
+    const beforeAt = new Date(query.beforeAt);
+    filters.push(
+      or(
+        lt(chatMessages.at, beforeAt),
+        and(eq(chatMessages.at, beforeAt), lt(chatMessages.n, query.beforeN ?? Number.MAX_SAFE_INTEGER)),
+      ),
+    );
+  }
+  const rows = await ctx.db
+    .select()
+    .from(chatMessages)
+    .where(and(...filters))
+    .orderBy(desc(chatMessages.at), desc(chatMessages.n))
+    .limit(query.limit + 1);
+  const more = rows.length > query.limit;
+  return { messages: rows.slice(0, query.limit).reverse().map(publicRow), more, rev };
+}
+
+// SMS в переписке: сама SMS сразу, ответ — когда помощник ее разобрал.
+// id ответа — SMS и ее состояние: SMS, разобранная позже, получает новый
+// ответ, а прежний («ждет разбора») остается, как было. Ответ — данными
+// SMS: текст по состоянию пишет экран на языке человека
+export async function smsToChat(db: Exec, row: SmsMessage, parsing: boolean) {
+  await db
+    .insert(chatMessages)
+    .values({
+      userId: row.userId,
+      id: `sms-${row.id}`,
+      who: "sms",
+      at: row.receivedAt,
+      body: { sender: row.sender, text: row.text },
+      search: searchable(`${row.sender} ${row.text}`),
+      smsId: row.id,
+    })
+    .onConflictDoNothing();
+  if (parsing) return;
+  const sms = { status: row.status, reason: row.reason, reply: row.reply, operationId: row.operationId };
+  await db
+    .insert(chatMessages)
+    .values({
+      userId: row.userId,
+      id: `sms-${row.id}-${row.status}`,
+      who: "bot",
+      at: row.receivedAt,
+      body: { sms },
+      search: searchText(row.reply ?? {}),
+      smsId: row.id,
+    })
+    .onConflictDoNothing();
+}

@@ -512,6 +512,40 @@ describe("агент", () => {
     expect((await liveOps()).some((op) => op.id === reply.operationId)).toBe(false);
   });
 
+  it("«Спрашивать подтверждение» из настроек: запись — после «Подтвердить», удаление — сразу с «Отменить»", async () => {
+    const settings = (confirm: Record<string, boolean>) =>
+      as(admin.cookie)({ method: "PATCH", url: "/api/v1/me/settings", body: { confirm } });
+    expect((await settings({ record: true, deleteOps: false })).json().confirm).toMatchObject({ record: true, deleteOps: false, editMany: true });
+    replies.push({ tools: [["create_operation", { kind: "expense", amount: 410, source: "a1", target: "e2", note: "обед" }]] });
+    const before = (await liveOps()).length;
+    const card = (await say(admin.cookie, "обед 410")).json();
+    expect(card).toMatchObject({ kind: "confirm", title: "Что сделаю" });
+    expect(card.facts).toEqual([
+      ["Действие", "Записать расход"],
+      ["Сумма", "410 ₽"],
+      ["Откуда", "Сбер"],
+      ["Куда", "Кафе"],
+      ["Дата", expect.stringMatching(/^\d{1,2} [а-я]+$/)],
+      ["Заметка", "обед"],
+    ]);
+    // Пока не подтвердили — операции нет
+    expect((await liveOps()).length).toBe(before);
+    const done = plain((await confirm(card.actionId)).json());
+    expect(done).toMatchObject({ kind: "done", title: "Записал расход", undo: true });
+    expect((await liveOps()).find((op) => op.id === done.operationId)).toMatchObject({ amount: 41_000, note: "обед" });
+    // Удаление без подтверждения — сразу, «Отменить» возвращает
+    replies.push({ tools: [["delete_operations", { filter: { text: "обед" } }]] }, '{"action":"reply","text":"Удалил"}');
+    const removed = (await say(admin.cookie, "удали обед")).json();
+    expect(removed).toMatchObject({ kind: "done", text: "Удалил", undo: true });
+    expect((await liveOps()).some((op) => op.id === done.operationId)).toBe(false);
+    await undo(removed.actionId);
+    expect((await liveOps()).some((op) => op.id === done.operationId)).toBe(true);
+    // «Отменить» записанного после подтверждения убирает операцию
+    expect((await undo(done.actionId)).json().text).toBe("Отменил: все как было.");
+    expect((await liveOps()).length).toBe(before);
+    await settings({ record: false, deleteOps: true });
+  });
+
   it("шаблон — после «Подтвердить»: пустые уходят, недостающие добавляются; «Отменить» возвращает", async () => {
     const names = async () =>
       ((await as(admin.cookie)({ method: "GET", url: `/api/v1/books/${book}/items` })).json() as { name: string }[])

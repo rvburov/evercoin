@@ -66,7 +66,10 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `GET …/summary?from&to` | суммы по доходам и расходам, остатки счетов на конец, баланс — по валютам |
 | `GET …/changes?since=N` | синхронизация: все измененное после `N`, включая удаленное |
 | `GET …/export.csv`, `…/export.json` | CSV для Excel и вся книга в JSON |
-| `GET`, `PATCH /api/v1/me/settings` | настройки, общие для устройств |
+| `GET`, `PATCH /api/v1/me/settings` | настройки, общие для устройств; `confirm` — что помощник делает только после «Подтвердить» |
+| `GET /api/v1/me/chat` | переписка с помощником страницами назад: `limit`, `beforeAt` и `beforeN`, поиск `q`, `kind` (`sms`, `me`, `bot`), `from`, `to` |
+| `GET /api/v1/me/chat/changes?since=N` | новое в переписке после `rev` N: с других устройств, SMS и ответы по ним |
+| `PUT /api/v1/me/chat` | сохранить до 20 своих сообщений и нажатых кнопок; SMS банка пишет только сервер |
 | `GET /api/v1/me/push/key` | открытый ключ сервера для подписки браузера |
 | `PUT`, `DELETE /api/v1/me/push/subscription` | включить и выключить уведомления на устройстве |
 | `POST /api/v1/me/push/test` | пробное уведомление на все свои устройства |
@@ -79,7 +82,7 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `GET /api/v1/admin/ai`, `PUT /api/v1/admin/ai/users/:id` | администратор: расход на его ключах по людям, доступ и лимит в месяц |
 | `POST /api/v1/import/sms` | SMS банка о покупке от «Команд» или MacroDroid: без входа, ключ импорта `evk_…` в `Authorization: Bearer` или `X-Evercoin-Key`; ответ `skipped`, `duplicate`, `pending`, `recorded`, `asked` или `unparsed` |
 | `GET`, `POST`, `DELETE /api/v1/import/sms/key` | ключ импорта: последние 4 знака, новый (целиком один раз), отозвать |
-| `GET /api/v1/import/sms`, `POST …/:id/parse`, `DELETE …/:id` | SMS из импорта (`since` — для переписки, `status` — для настроек), разобрать снова, удалить |
+| `GET /api/v1/import/sms`, `POST …/:id/parse`, `DELETE …/:id` | SMS из импорта (`since` — новые после номера, `status` — для настроек), разобрать снова, удалить |
 
 Правила учета:
 - Суммы — целые копейки (центы) больше нуля, не больше `Number.MAX_SAFE_INTEGER`.

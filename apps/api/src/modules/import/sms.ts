@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import { bookMembers, books, smsKeys, smsMessages, users, type SmsMessage, type User } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
+import { smsToChat } from "../me/chat.js";
 import { getSettings } from "../me/settings.js";
 import type { BookAccess } from "../ledger/books.js";
 import { ask } from "../ai/assistant.js";
@@ -32,7 +33,7 @@ const PER_HOUR = 60;
 // «Команды» ждут ответа недолго: дольше 20 с отвечаем «разбирается»,
 // а помощник дописывает SMS сам
 const ANSWER_WITHIN = 20_000;
-// Пока помощник разбирает SMS, в переписку она не попадает
+// Пока помощник разбирает SMS, в переписке только сама SMS, без ответа
 const PARSING = "parsing";
 
 const normalize = (text: string) => text.toLowerCase().replaceAll("ё", "е");
@@ -149,6 +150,8 @@ async function parse(ctx: Ctx, user: User, book: BookAccess, row: SmsMessage): P
       const title = `${reply.title ?? ""} ${lang === "en" ? "from SMS" : "из SMS"}`.trim();
       set = { status: "recorded", reason: null, reply: { ...reply, title }, operationId: reply.operationId };
     } else if (reply.kind === "ask") set = { status: "asked", reason: null, reply: { ...reply } };
+    // Человек просит подтверждать запись: в переписке карточка «Подтвердить»
+    else if (reply.kind === "confirm" && reply.actionId) set = { status: "asked", reason: "confirm", reply: { ...reply } };
     // Помощник ответил словами: в SMS нет операции — его ответ и покажем
     else if (reply.kind === "text" && reply.text) set = { status: "skipped", reason: "none", reply: { ...reply } };
     else set = { status: "unparsed", reason: "unsure", reply: { ...reply } };
@@ -164,6 +167,7 @@ async function parse(ctx: Ctx, user: User, book: BookAccess, row: SmsMessage): P
     .set({ ...set, updatedAt: new Date() })
     .where(eq(smsMessages.id, row.id))
     .returning();
+  if (saved) await smsToChat(ctx.db, saved, false);
   return saved ?? row;
 }
 
@@ -208,6 +212,8 @@ export async function importSms(ctx: Ctx, user: User, raw: z.infer<typeof SmsIn>
     .onConflictDoNothing()
     .returning();
   if (!row) return { status: "duplicate" as const };
+  // SMS — в переписку сразу: видна, даже пока помощник ее разбирает
+  await smsToChat(ctx.db, row, !skip);
   if (skip) return { status: "skipped" as const, id: row.id };
   const work = parse(ctx, user, book, row);
   const saved = await Promise.race([work, new Promise<null>((done) => setTimeout(() => done(null), ANSWER_WITHIN).unref())]);

@@ -24,7 +24,7 @@ import {
 } from "../../db/schema.js";
 import { addDays, daysIn, isDate, monthStart, toCents as centsOf } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
-import { getSettings, updateSettings, type Settings } from "../me/settings.js";
+import { getSettings, updateSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
 import { createItem, currentMonth, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
@@ -120,6 +120,15 @@ export const Plan = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("merge_tags"), ids: z.array(z.string()), into: z.string() }),
   z.object({ tool: z.literal("delete_tag"), id: z.string() }),
   z.object({ tool: z.literal("apply_template"), id: z.string() }),
+  // Действие, которое человек просит подтверждать (настройка «Спрашивать
+  // подтверждение»): тот же инструмент с теми же аргументами, ссылки — «@UUID»
+  z.object({
+    tool: z.literal("call"),
+    name: z.string(),
+    args: z.record(z.string(), z.unknown()),
+    done: z.string(),
+    facts: z.array(z.array(z.string())),
+  }),
 ]);
 export type Plan = z.infer<typeof Plan>;
 
@@ -189,6 +198,14 @@ const T = {
       n === 1
         ? (({ day: "каждый день", week: "каждую неделю", month: "каждый месяц", year: "каждый год" }) as Record<string, string>)[unit] ?? unit
         : `раз в ${n} ${(({ day: "дн.", week: "нед.", month: "мес.", year: "г." }) as Record<string, string>)[unit] ?? unit}`,
+    doRecord: { income: "Записать доход", transfer: "Записать перевод", expense: "Записать расход" },
+    recorded: { income: "Записал доход", transfer: "Записал перевод", expense: "Записал расход" },
+    doItemNew: { income: "Добавить доход", account: "Добавить счет", expense: "Добавить расход" },
+    doItemEdit: "Изменить статью",
+    doTagNew: "Добавить метку",
+    doTagRename: "Переименовать метку",
+    doRepeat: "Изменить повтор",
+    doSettings: "Изменить настройки",
   },
   en: {
     confirmTitle: "What I'll do",
@@ -236,6 +253,14 @@ const T = {
     from: "From",
     to: "To",
     every: (unit: string, n: number) => (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`),
+    doRecord: { income: "Record income", transfer: "Record transfer", expense: "Record expense" },
+    recorded: { income: "Recorded income", transfer: "Recorded transfer", expense: "Recorded expense" },
+    doItemNew: { income: "Add income", account: "Add account", expense: "Add expense" },
+    doItemEdit: "Change item",
+    doTagNew: "Add tag",
+    doTagRename: "Rename tag",
+    doRepeat: "Change repeat",
+    doSettings: "Change settings",
   },
 };
 
@@ -270,6 +295,9 @@ export interface Agent {
   recorded: string[];
   // Предложено, ждет «Подтвердить»
   confirm?: { plan: Plan; title: string; facts: Fact[]; text?: string };
+  // Что человек просит подтверждать; confirmed — вызов после «Подтвердить»
+  confirmOn: Settings["confirm"];
+  confirmed: boolean;
   // Выгрузка: какие операции
   exportIds?: string[];
   settingsChanged: boolean;
@@ -286,6 +314,7 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
     .from(tags)
     .where(and(eq(tags.bookId, book.id), isNull(tags.deletedAt)))
     .orderBy(asc(tags.name));
+  const confirmOn = (await getSettings(ctx, user.id)).confirm;
   const agent: Agent = {
     ctx,
     user,
@@ -303,6 +332,8 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
     done: [],
     recorded: [],
     settingsChanged: false,
+    confirmOn,
+    confirmed: false,
   };
   const counters = { income: 0, account: 0, expense: 0 };
   const prefix = { income: "i", account: "a", expense: "e" } as const;
@@ -359,6 +390,16 @@ export function bookLines(agent: Agent): string {
 }
 
 const money = (agent: Agent, cents: number, currency = "RUB") => cash(cents, currency, agent.lang);
+// Дата на карточке: «3 декабря», другого года — «3 декабря 2025»
+const dayText = (agent: Agent, date: string) =>
+  new Intl.DateTimeFormat(agent.lang === "en" ? "en-GB" : "ru-RU", {
+    day: "numeric",
+    month: "long",
+    ...(date.slice(0, 4) !== agent.today.slice(0, 4) ? { year: "numeric" as const } : {}),
+    timeZone: "UTC",
+  })
+    .format(new Date(`${date}T00:00:00Z`))
+    .replace(" г.", "");
 const itemById = (agent: Agent, id: string) => agent.items.find((item) => item.id === id);
 const nameOf = (agent: Agent, id: string) => itemById(agent, id)?.name ?? "?";
 // Валюта операции — валюта счета: зачисления у дохода, списания у расхода и перевода
@@ -599,19 +640,23 @@ async function tagIdFor(agent: Agent, name: string): Promise<string> {
 
 type Handler = (agent: Agent, args: Record<string, unknown>) => Promise<unknown>;
 
+// Ссылки — метки из списка (a1, e2, t1, o1) или «@UUID» из отложенного действия
+const byUuid = (value: unknown) => (typeof value === "string" && value.startsWith("@") ? value.slice(1) : null);
 const itemArg = (agent: Agent, value: unknown, kinds?: Item["kind"][]) => {
-  const item = typeof value === "string" ? agent.aliases.get(value.trim()) : undefined;
+  const uuid = byUuid(value);
+  const item = uuid ? itemById(agent, uuid) : typeof value === "string" ? agent.aliases.get(value.trim()) : undefined;
   if (!item) throw new ToolError(`нет статьи ${String(value)}: используйте метки из списка`);
   if (kinds && !kinds.includes(item.kind)) throw new ToolError(`${String(value)} — не ${kinds.join(" или ")}`);
   return item;
 };
 const tagArg = (agent: Agent, value: unknown) => {
-  const tag = typeof value === "string" ? agent.tagAliases.get(value.trim()) : undefined;
+  const uuid = byUuid(value);
+  const tag = uuid ? agent.tags.find((row) => row.id === uuid) : typeof value === "string" ? agent.tagAliases.get(value.trim()) : undefined;
   if (!tag) throw new ToolError(`нет метки ${String(value)}`);
   return tag;
 };
 const opArg = (agent: Agent, value: unknown) => {
-  const id = typeof value === "string" ? agent.ops.get(value.trim()) : undefined;
+  const id = byUuid(value) ?? (typeof value === "string" ? agent.ops.get(value.trim()) : undefined);
   if (!id) throw new ToolError(`нет операции ${String(value)}: сначала найдите ее через find_operations`);
   return id;
 };
@@ -622,6 +667,16 @@ const dateArg = (agent: Agent, value: unknown) => {
   return value;
 };
 const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+// Человек просит подтверждать такие действия: вместо изменения — карточка
+// «Подтвердить». После нажатия тот же инструмент запускается снова с теми же
+// аргументами (ссылки — «@UUID») и уже меняет; done и facts — карточка «Готово»
+function deferred(agent: Agent, key: ConfirmKey, name: string, args: Record<string, unknown>, action: string, done: string, facts: Fact[]): boolean {
+  if (agent.confirmed || !agent.confirmOn[key]) return false;
+  const say = T[agent.lang];
+  agent.confirm = { plan: { tool: "call", name, args, done, facts }, title: say.confirmTitle, facts: [[say.action, action], ...facts] };
+  return true;
+}
 
 const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   find_operations: {
@@ -862,14 +917,29 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (source.id === target.id) throw new ToolError("счета совпадают");
       if (kind === "transfer" && source.currency !== target.currency)
         throw new ToolError("перевод между валютами записывается в окне операции: там поле «Зачислено»");
+      const date = dateArg(agent, args.date);
+      const note = text(args.note, 200);
+      const tagNames = (Array.isArray(args.tags) ? args.tags.slice(0, 10) : []).map((name) => String(name));
+      const say = T[agent.lang];
+      const facts: Fact[] = [
+        [say.amount, money(agent, amount, (kind === "income" ? target.currency : source.currency) ?? "RUB")],
+        [say.from, source.name],
+        [say.to, target.name],
+        [say.date, dayText(agent, date)],
+        ...(note ? [[say.note, note] as Fact] : []),
+        ...(tagNames.length ? [[say.tags, tagNames.join(", ")] as Fact] : []),
+      ];
+      const stable = { ...args, source: `@${source.id}`, target: `@${target.id}`, date };
+      if (deferred(agent, "record", "create_operation", stable, say.doRecord[kind], say.recorded[kind], facts))
+        return { needs_confirmation: true };
       const tagIds: string[] = [];
-      for (const name of Array.isArray(args.tags) ? args.tags.slice(0, 10) : []) tagIds.push(await tagIdFor(agent, String(name)));
+      for (const name of tagNames) tagIds.push(await tagIdFor(agent, name));
       const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
         sourceId: source.id,
         targetId: target.id,
         amount,
-        date: dateArg(agent, args.date),
-        note: text(args.note, 200),
+        date,
+        note,
         tagIds,
         origin: "assistant",
       });
@@ -883,7 +953,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     spec: {
       name: "change_operations",
       description:
-        "Изменить операции: сумму, дату, заметку, счет или статью, добавить или снять метки. Одна операция меняется сразу, несколько — после подтверждения пользователя (вызов вернет карточку)",
+        "Изменить операции: сумму, дату, заметку, счет или статью, добавить или снять метки. Если человек просит такое подтверждать, вызов вернет карточку «Подтвердить»",
       parameters: {
         type: "object",
         properties: {
@@ -925,7 +995,8 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const ids = found.rows.map((op) => op.id);
       if (!ids.length) return { count: 0 };
       const plan: Plan = { tool: "change_operations", ids, set };
-      if (ids.length === 1) {
+      // Одну операцию и пачку человек решает подтверждать или нет отдельно
+      if (!agent.confirmOn[ids.length === 1 ? "editOne" : "editMany"]) {
         const result = await execute(agent, plan);
         return { done: true, ...result };
       }
@@ -943,7 +1014,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   delete_operations: {
     spec: {
       name: "delete_operations",
-      description: "Удалить операции по условию. Всегда после подтверждения пользователя: вызов вернет карточку «Подтвердить»",
+      description: "Удалить операции по условию. Если человек просит удаление подтверждать, вызов вернет карточку «Подтвердить»",
       parameters: { type: "object", properties: { filter: FILTER_SCHEMA }, required: ["filter"] },
     },
     async run(agent, args) {
@@ -952,8 +1023,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (found.truncated) throw new ToolError(`больше ${BULK_LIMIT} операций — сузьте условие`);
       if (!found.rows.length) return { count: 0 };
       const say = T[agent.lang];
+      const plan: Plan = { tool: "delete_operations", ids: found.rows.map((op) => op.id) };
+      if (!agent.confirmOn.deleteOps) return { done: true, ...(await execute(agent, plan)) };
       agent.confirm = {
-        plan: { tool: "delete_operations", ids: found.rows.map((op) => op.id) },
+        plan,
         title: say.confirmTitle,
         facts: [
           [say.action, say.deleteOps],
@@ -993,6 +1066,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const plan = kind === "account" ? null : toCents(args.plan);
       const balance = kind === "account" && args.balance !== undefined ? Math.round(Number(args.balance) * 100) : 0;
       const position = agent.items.filter((item) => item.kind === kind).length;
+      const say = T[agent.lang];
+      const facts: Fact[] = [[say.name, name], ...(plan ? [[say.plan, money(agent, plan)] as Fact] : [])];
+      if (deferred(agent, "itemNew", "create_item", args, say.doItemNew[kind], say.itemCreated[kind], facts)) return { needs_confirmation: true };
       const { item } = await createItem(agent.ctx, agent.book, agent.user.id, {
         kind,
         name,
@@ -1005,7 +1081,6 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       agent.steps.push({ t: "item.created", id: item.id });
       const [row] = await agent.ctx.db.select().from(items).where(eq(items.id, item.id)).limit(1);
       if (row) addItem(agent, row);
-      const say = T[agent.lang];
       agent.done.push([say.itemCreated[kind], name]);
       if (plan) agent.done.push([say.plan, money(agent, plan)]);
       return { done: true, ref: agent.itemAlias.get(item.id) };
@@ -1035,17 +1110,20 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const plan = args.plan === undefined || args.plan === null ? null : args.plan === 0 ? 0 : toCents(args.plan);
       if (args.plan !== undefined && args.plan !== null && plan === null) throw new ToolError("неверный план");
       if (plan !== null && item.kind === "account") throw new ToolError("у счета нет плана");
-      agent.steps.push(await snapshotItem(agent, item, plan !== null));
       const patch: Parameters<typeof updateItem>[3] = {};
       if (typeof args.name === "string" && args.name.trim()) patch.name = text(args.name, 60);
       if (typeof args.icon === "string" && ICONS.includes(args.icon)) patch.icon = args.icon;
       if (typeof args.color === "string" && COLORS.includes(args.color)) patch.color = args.color;
       if (typeof args.archived === "boolean") patch.archived = args.archived;
+      const facts: Fact[] = [[say.itemChanged, patch.name && patch.name !== item.name ? `${item.name} → ${patch.name}` : item.name]];
+      if (plan !== null) facts.push([say.plan, plan ? money(agent, plan) : "—"]);
+      if (patch.archived !== undefined) facts.push([say.archived, patch.archived ? say.yes : say.no]);
+      if (deferred(agent, "itemEdit", "change_item", { ...args, item: `@${item.id}` }, say.doItemEdit, say.done, facts))
+        return { needs_confirmation: true };
+      agent.steps.push(await snapshotItem(agent, item, plan !== null));
       if (Object.keys(patch).length) await updateItem(agent.ctx, agent.book, item.id, patch);
       if (plan !== null) await setBudget(agent.ctx, agent.book, item.id, currentMonth(agent.book.timezone), plan);
-      agent.done.push([say.itemChanged, patch.name && patch.name !== item.name ? `${item.name} → ${patch.name}` : item.name]);
-      if (plan !== null) agent.done.push([say.plan, plan ? money(agent, plan) : "—"]);
-      if (patch.archived !== undefined) agent.done.push([say.archived, patch.archived ? say.yes : say.no]);
+      agent.done.push(...facts);
       if (patch.name) item.name = patch.name;
       return { done: true };
     },
@@ -1054,7 +1132,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   delete_item: {
     spec: {
       name: "delete_item",
-      description: "Удалить статью. После подтверждения; если у нее есть операции, она уйдет в архив",
+      description: "Удалить статью; если у нее есть операции, она уйдет в архив. Может вернуть карточку «Подтвердить»",
       parameters: { type: "object", properties: { item: { type: "string" } }, required: ["item"] },
     },
     async run(agent, args) {
@@ -1064,8 +1142,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         .select({ count: sql<number>`count(*)::int` })
         .from(operations)
         .where(and(isNull(operations.deletedAt), or(eq(operations.sourceId, item.id), eq(operations.targetId, item.id))));
+      const plan: Plan = { tool: "delete_item", id: item.id };
+      if (!agent.confirmOn.itemDelete) return { done: true, ...(await execute(agent, plan)) };
       agent.confirm = {
-        plan: { tool: "delete_item", id: item.id },
+        plan,
         title: say.confirmTitle,
         facts: [[say.action, say.deleteItem(item.name)], ...(used?.count ? [[say.touches, say.ops(used.count)] as Fact] : [])],
         ...(used?.count ? { text: say.deleteItemHint } : {}),
@@ -1083,6 +1163,8 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     async run(agent, args) {
       const name = text(args.name, 40).replace(/^#/, "");
       if (agent.tags.some((tag) => tag.name.toLowerCase() === name.toLowerCase())) throw new ToolError("такая метка уже есть");
+      const say = T[agent.lang];
+      if (deferred(agent, "tagEdit", "create_tag", args, say.doTagNew, say.done, [[say.tagCreated, name]])) return { needs_confirmation: true };
       await tagIdFor(agent, name);
       agent.done.push([T[agent.lang].tagCreated, name]);
       return { done: true };
@@ -1099,6 +1181,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const tag = tagArg(agent, args.tag);
       const name = text(args.name, 40).replace(/^#/, "");
       if (!name) throw new ToolError("нужно новое имя");
+      const say = T[agent.lang];
+      if (deferred(agent, "tagEdit", "rename_tag", { ...args, tag: `@${tag.id}` }, say.doTagRename, say.done, [[say.tagRenamed, `${tag.name} → ${name}`]]))
+        return { needs_confirmation: true };
       agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
       try {
         await renameTag(agent.ctx, agent.book, tag.id, { name });
@@ -1116,7 +1201,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   merge_tags: {
     spec: {
       name: "merge_tags",
-      description: "Объединить метки: операции с ними получают метку into, сами метки удаляются. После подтверждения",
+      description: "Объединить метки: операции с ними получают метку into, сами метки удаляются. Может вернуть карточку «Подтвердить»",
       parameters: {
         type: "object",
         properties: {
@@ -1139,8 +1224,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         .select({ count: sql<number>`count(distinct ${operationTags.operationId})::int` })
         .from(operationTags)
         .where(inArray(operationTags.tagId, merged.map((tag) => tag.id)));
+      const plan: Plan = { tool: "merge_tags", ids: merged.map((tag) => tag.id), into: intoRef?.id ?? `name:${intoName}` };
+      if (!agent.confirmOn.tagMerge) return { done: true, ...(await execute(agent, plan)) };
       agent.confirm = {
-        plan: { tool: "merge_tags", ids: merged.map((tag) => tag.id), into: intoRef?.id ?? `name:${intoName}` },
+        plan,
         title: say.confirmTitle,
         facts: [
           [say.action, say.mergeTags(merged.map((tag) => `«${tag.name}»`).join(", "), intoName)],
@@ -1154,7 +1241,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   delete_tag: {
     spec: {
       name: "delete_tag",
-      description: "Удалить метку: она снимется со всех операций. После подтверждения",
+      description: "Удалить метку: она снимется со всех операций. Может вернуть карточку «Подтвердить»",
       parameters: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] },
     },
     async run(agent, args) {
@@ -1164,8 +1251,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         .select({ count: sql<number>`count(*)::int` })
         .from(operationTags)
         .where(eq(operationTags.tagId, tag.id));
+      const plan: Plan = { tool: "delete_tag", id: tag.id };
+      if (!agent.confirmOn.tagMerge) return { done: true, ...(await execute(agent, plan)) };
       agent.confirm = {
-        plan: { tool: "delete_tag", id: tag.id },
+        plan,
         title: say.confirmTitle,
         facts: [[say.action, say.deleteTag(tag.name)], [say.touches, say.ops(count?.count ?? 0)]],
       };
@@ -1196,9 +1285,11 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const every = Math.min(999, Math.max(1, Math.round(Number(args.every) || 1)));
       const repeat: RepeatInput | null = args.stop ? null : { unit, every };
       if (args.stop && !before) throw new ToolError("у операции нет повтора");
+      const fact: Fact = repeat ? [say.repeatSet, say.every(unit, every)] : [say.repeatStopped, ""];
+      if (deferred(agent, "repeat", "set_repeat", { ...args, op: `@${id}` }, say.doRepeat, say.done, [fact])) return { needs_confirmation: true };
       await updateOperation(agent.ctx, agent.book, agent.user.id, id, { repeat });
       agent.steps.push({ t: "op.repeat", id, repeat: before });
-      agent.done.push(repeat ? [say.repeatSet, say.every(unit, every)] : [say.repeatStopped, ""]);
+      agent.done.push(fact);
       return { done: true };
     },
   },
@@ -1227,13 +1318,15 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (typeof args.repeat_time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(args.repeat_time)) patch.repeatTime = args.repeat_time;
       if (args.center === "assistant" || args.center === "add") patch.center = args.center;
       if (!Object.keys(patch).length) throw new ToolError("нечего менять");
+      const say = T[agent.lang];
+      const fact: Fact = [say.settings, Object.entries(patch).map(([key, value]) => `${key}: ${String(value)}`).join(", ")];
+      if (deferred(agent, "settings", "change_settings", args, say.doSettings, say.done, [fact])) return { needs_confirmation: true };
       const current = await getSettings(agent.ctx, agent.user.id);
       const before = Object.fromEntries(Object.keys(patch).map((key) => [key, current[key as keyof Settings]]));
       await updateSettings(agent.ctx, agent.user.id, patch);
       agent.steps.push({ t: "settings.before", data: before });
       agent.settingsChanged = true;
-      const say = T[agent.lang];
-      agent.done.push([say.settings, Object.entries(patch).map(([key, value]) => `${key}: ${String(value)}`).join(", ")]);
+      agent.done.push(fact);
       return { done: true };
     },
   },
@@ -1241,7 +1334,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   apply_template: {
     spec: {
       name: "apply_template",
-      description: `Применить шаблон главного экрана — после подтверждения. Пустые статьи уйдут, из шаблона добавятся недостающие. Шаблоны: ${templatesIn("ru")
+      description: `Применить шаблон главного экрана. Пустые статьи уйдут, из шаблона добавятся недостающие. Может вернуть карточку «Подтвердить». Шаблоны: ${templatesIn("ru")
         .map((template) => `${template.id} — ${template.name}`)
         .join(", ")}`,
       parameters: {
@@ -1271,8 +1364,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       );
       const gone = drop.filter((item) => !kept.has(`${item.kind}:${item.name.toLowerCase()}`));
       const short = (list: string[]) => (list.length > 8 ? `${list.slice(0, 8).join(", ")}…` : list.join(", ")) || "—";
+      const plan: Plan = { tool: "apply_template", id: template.id };
+      if (!agent.confirmOn.template) return { done: true, ...(await execute(agent, plan)) };
       agent.confirm = {
-        plan: { tool: "apply_template", id: template.id },
+        plan,
         title: say.confirmTitle,
         facts: [
           [say.action, say.applyTemplate(template.name)],
@@ -1330,7 +1425,7 @@ function changeFacts(agent: Agent, set: Extract<Plan, { tool: "change_operations
   const say = T[agent.lang];
   const facts: Fact[] = [];
   if (set.amount !== undefined) facts.push([say.amount, money(agent, set.amount)]);
-  if (set.date !== undefined) facts.push([say.date, set.date]);
+  if (set.date !== undefined) facts.push([say.date, dayText(agent, set.date)]);
   if (set.note !== undefined) facts.push([say.note, set.note || "—"]);
   if (set.sourceId) facts.push([say.from, nameOf(agent, set.sourceId)]);
   if (set.targetId) facts.push([say.to, nameOf(agent, set.targetId)]);
@@ -1453,10 +1548,21 @@ export async function execute(agent: Agent, plan: Plan): Promise<{ count: number
     await deleteTag(agent.ctx, agent.book, plan.id);
     count = links.length;
     agent.done.push([say.done, say.tagDeleted(tag?.name ?? "")]);
+  } else if (plan.tool === "call") {
+    // Отложенное действие: тот же инструмент, теперь без карточки
+    const tool = TOOLS[plan.name];
+    if (!tool) throw new AppError(404, "common.not_found");
+    agent.confirmed = true;
+    await tool.run(agent, plan.args);
+    agent.done = [[say.done, plan.done], ...plan.facts.map((fact): Fact => [fact[0] ?? "", fact[1] ?? ""])];
+    count = 1;
   }
   if (failed) agent.done.push([say.skipped(failed), ""]);
   return { count, failed };
 }
+
+// Отложенное действие не выполнилось: статью или метку успели удалить
+export const isToolError = (error: unknown) => error instanceof ToolError;
 
 // ---------- «Отменить» ----------
 
@@ -1535,7 +1641,7 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 Как работать:
 - Вопрос о деньгах — найди данные (totals, find_operations, balances, plans, list_repeats) и ответь карточкой answer. Сравнение периодов — два вызова totals.
 - Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз.
-- Удаления, объединение меток, изменения нескольких операций и шаблон инструмент не делает сразу: он вернет needs_confirmation — тогда коротко скажи, что ждешь подтверждения (reply).
+- Что человек просит подтверждать (по умолчанию удаления, объединение меток, изменения нескольких операций и шаблон; в настройках он может добавить и запись операции, статьи, метки, повторы, настройки), инструмент не делает сразу: он вернет needs_confirmation — тогда коротко скажи, что ждешь подтверждения (reply).
 - Новая статья, переименование, план, метка, повтор, настройки — выполняются сразу; пользователь сможет нажать «Отменить».
 - Для правки и удаления сначала можно найти операции (find_operations) и передать их o… в filter.ops, или передать само условие.
 - Нельзя: пароль, вход, доступ участников, коды приглашения, ключи ИИ, удаление аккаунта — ответь, что это делается в настройках вручную.

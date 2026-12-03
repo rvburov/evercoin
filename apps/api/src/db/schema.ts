@@ -10,6 +10,7 @@ import {
   index,
   integer,
   jsonb,
+  pgSequence,
   pgTable,
   primaryKey,
   text,
@@ -516,9 +517,9 @@ export const smsKeys = pgTable(
   (table) => [uniqueIndex("sms_keys_hash").on(table.keyHash)],
 );
 
-// SMS о покупке после фильтра: записана, ждет ответа на вопрос или ждет
-// разбора (нет ключа ИИ, лимит, ИИ не понял). Коды, отказы и пополнения
-// сюда не попадают. hash — одна SMS одна строка, даже если пришла дважды
+// Каждая SMS банка: записана, ждет ответа на вопрос, пропущена (код, отказ,
+// без суммы, записывать нечего) или ждет разбора (нет ключа ИИ, лимит,
+// ИИ не понял). hash — одна SMS одна строка, даже если пришла дважды
 export const smsMessages = pgTable(
   "sms_messages",
   {
@@ -535,6 +536,7 @@ export const smsMessages = pgTable(
     receivedAt: at("received_at").notNull().defaultNow(),
     status: text("status", { enum: ["recorded", "asked", "unparsed", "skipped"] }).notNull(),
     // unparsed — почему не разобрана: no_key, limit, unsure, failed, parsing;
+    // asked — confirm, если запись ждет «Подтвердить» (настройка человека);
     // skipped — почему не записана: code (цифры закрыты), no_amount, decline,
     // none (помощник ответил, что записывать нечего)
     reason: text("reason"),
@@ -551,3 +553,40 @@ export const smsMessages = pgTable(
 );
 
 export type SmsMessage = typeof smsMessages.$inferSelect;
+
+// Переписка с помощником — в аккаунте, а не только в браузере: видна
+// с любого устройства и после повторного входа. Сообщения человека
+// и ответы помощника присылает устройство, SMS банка и ответы по ним
+// пишет сервер (id «sms-N» и «sms-N-состояние», sms_id). body — сообщение
+// как его показывает экран. rev — номер изменения из общей
+// последовательности: устройство забирает строки с rev больше своего.
+// n — порядок записи: сообщения одной минуты идут как пришли
+export const chatRev = pgSequence("chat_rev");
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    who: text("who", { enum: ["me", "bot", "sms"] }).notNull(),
+    at: at("at").notNull(),
+    body: jsonb("body").$type<Record<string, unknown>>().notNull().default({}),
+    // Текст для поиска: строчные, «е» вместо «ё», суммы без пробелов
+    search: text("search").notNull().default(""),
+    smsId: bigint("sms_id", { mode: "number" }).references(() => smsMessages.id, { onDelete: "cascade" }),
+    n: bigint("n", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
+    rev: bigint("rev", { mode: "number" })
+      .notNull()
+      .default(sql`nextval('chat_rev')`),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.id] }),
+    index("chat_messages_user_at").on(table.userId, table.at, table.n),
+    index("chat_messages_user_rev").on(table.userId, table.rev),
+    index("chat_messages_sms").on(table.smsId),
+  ],
+);
+
+export type ChatRow = typeof chatMessages.$inferSelect;

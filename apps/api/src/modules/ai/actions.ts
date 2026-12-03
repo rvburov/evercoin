@@ -2,16 +2,16 @@
 // «Отменить» сделанного и файл выгрузки. Хранятся в ai_actions: план, шаги
 // для отмены или список операций выгрузки. Чужое действие — 404
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import { aiActions, type AiAction, type User } from "../../db/schema.js";
+import { aiActions, smsMessages, type AiAction, type User } from "../../db/schema.js";
 import { localNow } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { bookFor } from "../ledger/books.js";
 import { exportCsv } from "../ledger/export.js";
-import { execute, loadAgent, Plan, Step, undoSteps, type Agent, type Fact } from "./agent.js";
+import { execute, isToolError, loadAgent, Plan, Step, undoSteps, type Agent, type Fact } from "./agent.js";
 
 // «Подтвердить» действует час, «Отменить» — неделю
 const CONFIRM_MS = 60 * 60 * 1000;
@@ -26,6 +26,8 @@ export interface ActionReply {
   title?: string;
   text?: string;
   facts?: Fact[];
+  // Записанная операция: «Изменить» открывает ее
+  operationId?: string;
   actionId?: string;
   undo?: boolean;
   settings?: boolean;
@@ -92,12 +94,32 @@ export async function confirmAction(ctx: Ctx, user: User, id: string): Promise<A
     .where(and(eq(aiActions.id, id), eq(aiActions.status, "pending")))
     .returning();
   if (!taken) return { kind: "text", text: say.gone };
-  await execute(agent, parsed.data.plan);
+  try {
+    await execute(agent, parsed.data.plan);
+  } catch (error) {
+    // Отложенное действие уже не выполнить: статью или метку успели удалить
+    if (!isToolError(error) || agent.steps.length) throw error;
+    return { kind: "text", text: say.gone };
+  }
   await ctx.db
     .update(aiActions)
     .set({ payload: { ...parsed.data, steps: agent.steps }, updatedAt: new Date() })
     .where(eq(aiActions.id, id));
-  return { kind: "done", title: agent.done[0]?.[1] || undefined, facts: agent.done.slice(1), actionId: id, undo: agent.steps.length > 0 };
+  // Запись по SMS ждала «Подтвердить»: SMS записана, разбирать ее больше не нужно
+  if (agent.recorded.length)
+    await ctx.db
+      .update(smsMessages)
+      .set({ status: "recorded", reason: null, operationId: agent.recorded[0], updatedAt: new Date() })
+      .where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${id}`));
+  return {
+    kind: "done",
+    title: agent.done[0]?.[1] || undefined,
+    facts: agent.done.slice(1),
+    ...(agent.recorded.length === 1 ? { operationId: agent.recorded[0] } : {}),
+    actionId: id,
+    undo: agent.steps.length > 0,
+    ...(agent.settingsChanged ? { settings: true } : {}),
+  };
 }
 
 export async function cancelAction(ctx: Ctx, user: User, id: string): Promise<ActionReply> {

@@ -19,9 +19,35 @@ const Alerts = z.object({
   remind: z.boolean(),
 });
 
+// Что помощник делает только после «Подтвердить»: остальное — сразу,
+// с «Отменить». record — новая операция, editOne/editMany — правка одной
+// и нескольких операций, deleteOps — удаление операций, itemNew/itemEdit/
+// itemDelete — статьи, tagEdit — новая метка и переименование, tagMerge —
+// объединение и удаление меток, repeat — повторы, settings — настройки,
+// template — шаблон главного экрана
+export const CONFIRM_KEYS = [
+  "record",
+  "editOne",
+  "editMany",
+  "deleteOps",
+  "itemNew",
+  "itemEdit",
+  "itemDelete",
+  "tagEdit",
+  "tagMerge",
+  "repeat",
+  "settings",
+  "template",
+] as const;
+export type ConfirmKey = (typeof CONFIRM_KEYS)[number];
+const Confirm = z.object(Object.fromEntries(CONFIRM_KEYS.map((key) => [key, z.boolean()])) as Record<ConfirmKey, z.ZodBoolean>);
+
 export const SettingsOut = z.object({
   // Кнопка в центре меню: помощник или «Добавить»
   center: z.enum(["assistant", "add"]),
+  // Кнопка помощника: true — первое нажатие открывает чат и сразу пишет
+  // голос, false — первое только открывает чат, запись — со второго
+  voiceOnOpen: z.boolean(),
   aiProvider: z.string().max(40),
   // Валюта новых счетов, ISO 4217
   currency: z.string().regex(/^[A-Z]{3}$/),
@@ -33,14 +59,18 @@ export const SettingsOut = z.object({
   colorOverspend: z.boolean(),
   sounds: z.boolean(),
   alerts: Alerts,
+  confirm: Confirm,
 });
 export type Settings = z.infer<typeof SettingsOut>;
 z.globalRegistry.add(SettingsOut, { id: "Settings" });
 
-export const SettingsPatch = SettingsOut.omit({ alerts: true }).partial().extend({ alerts: Alerts.partial().optional() });
+export const SettingsPatch = SettingsOut.omit({ alerts: true, confirm: true })
+  .partial()
+  .extend({ alerts: Alerts.partial().optional(), confirm: Confirm.partial().optional() });
 
 export const DEFAULT_SETTINGS: Settings = {
   center: "assistant",
+  voiceOnOpen: true,
   aiProvider: "deepseek",
   currency: "RUB",
   language: "ru",
@@ -50,16 +80,37 @@ export const DEFAULT_SETTINGS: Settings = {
   colorOverspend: true,
   sounds: false,
   alerts: { all: true, repeat: true, over: true, day: false, week: true, month: true, remind: false },
+  // Как было до настройки: удаления, правка пачкой, слияние меток и шаблон
+  confirm: {
+    record: false,
+    editOne: false,
+    editMany: true,
+    deleteOps: true,
+    itemNew: false,
+    itemEdit: false,
+    itemDelete: true,
+    tagEdit: false,
+    tagMerge: true,
+    repeat: false,
+    settings: false,
+    template: true,
+  },
 };
 
 // Сохраненное поверх значений по умолчанию; испорченное поле — значение по умолчанию
 function merge(stored: Record<string, unknown>): Settings {
-  const result: Record<string, unknown> = { ...DEFAULT_SETTINGS, alerts: { ...DEFAULT_SETTINGS.alerts } };
+  const result: Record<string, unknown> = {
+    ...DEFAULT_SETTINGS,
+    alerts: { ...DEFAULT_SETTINGS.alerts },
+    confirm: { ...DEFAULT_SETTINGS.confirm },
+  };
   for (const [key, value] of Object.entries(stored)) {
     if (!(key in DEFAULT_SETTINGS)) continue;
     const field = SettingsOut.shape[key as keyof Settings];
     if (key === "alerts" && value && typeof value === "object") {
       result.alerts = { ...DEFAULT_SETTINGS.alerts, ...Alerts.partial().catch({}).parse(value) };
+    } else if (key === "confirm" && value && typeof value === "object") {
+      result.confirm = { ...DEFAULT_SETTINGS.confirm, ...Confirm.partial().catch({}).parse(value) };
     } else if (field.safeParse(value).success) {
       result[key] = value;
     }
@@ -80,7 +131,12 @@ export async function languageOf(db: Exec, userId: number): Promise<Settings["la
 
 export async function updateSettings(ctx: Ctx, userId: number, patch: z.infer<typeof SettingsPatch>): Promise<Settings> {
   const current = await getSettings(ctx, userId);
-  const next = SettingsOut.parse({ ...current, ...patch, alerts: { ...current.alerts, ...patch.alerts } });
+  const next = SettingsOut.parse({
+    ...current,
+    ...patch,
+    alerts: { ...current.alerts, ...patch.alerts },
+    confirm: { ...current.confirm, ...patch.confirm },
+  });
   await ctx.db
     .insert(userSettings)
     .values({ userId, data: next, updatedAt: new Date() })
