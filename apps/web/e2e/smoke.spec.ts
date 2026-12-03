@@ -358,6 +358,71 @@ test("демо: помощник записывает расход по фраз
   expect(errors).toEqual([]);
 });
 
+test("демо: поиск по переписке, отбор SMS и период; запись со второго нажатия", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // «Запись с первого нажатия» выключена: первое нажатие — только чат
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
+  const toggle = page.getByRole("switch", { name: /Запись с первого нажатия/ });
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(toggle).toContainText("запись — со второго");
+  // «Спрашивать подтверждение»: переключатель на каждое действие помощника
+  const confirm = page.getByRole("group", { name: "Спрашивать подтверждение" });
+  await expect(confirm.getByRole("switch")).toHaveCount(12);
+  await expect(confirm.getByRole("switch", { name: /^Удаление операций/ })).toHaveAttribute("aria-checked", "true");
+  const record = confirm.getByRole("switch", { name: /^Запись операции/ });
+  await expect(record).toHaveAttribute("aria-checked", "false");
+  await record.click();
+  await expect(record).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Назад" }).click();
+  const mic = nav.getByRole("button", { name: "Помощник: начать запись" });
+  await mic.click();
+  const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
+  await expect(field).toBeVisible();
+  await expect(page.locator(".as-rec")).toHaveCount(0);
+  await mic.click();
+  await expect(page.locator(".as-rec")).toBeVisible();
+  await page.locator(".as-rec-cancel").click();
+  await expect(field).toBeVisible();
+
+  // Поле ввода висит без подложки: под ним видна переписка
+  const dock = await page.locator(".as-dock").evaluate((node) => getComputedStyle(node).backgroundImage + getComputedStyle(node).backgroundColor);
+  expect(dock).toBe("nonergba(0, 0, 0, 0)");
+
+  // Поиск: SMS вместе с ответом, поля ввода нет
+  const find = page.getByRole("searchbox", { name: "Поиск по переписке" });
+  await find.fill("perekrestok");
+  await expect(page.locator(".as-sms")).toHaveCount(1);
+  await expect(page.getByText("Записал расход из SMS")).toBeVisible();
+  await expect(page.locator(".as-me")).toHaveCount(0);
+  await expect(page.locator(".as-dock")).toHaveCount(0);
+  // Вид сообщений: только SMS банка и ответы по ним
+  await page.getByRole("button", { name: "Очистить поиск" }).click();
+  await page.getByRole("radio", { name: "SMS" }).click();
+  await page.getByRole("button", { name: "Показать", exact: true }).click();
+  await expect(page.locator(".as-sms")).toHaveCount(2);
+  await expect(page.locator(".as-me")).toHaveCount(0);
+  await page.getByRole("button", { name: "Убрать отбор «SMS»" }).click();
+  await expect(page.locator(".as-me").first()).toBeVisible();
+  // Свой период: в январе 2020 переписки нет
+  await page.getByRole("button", { name: "Период переписки" }).click();
+  await page.getByRole("textbox", { name: "Начало периода" }).fill("01.01.2020");
+  await page.getByRole("textbox", { name: "Конец периода" }).fill("31.01.2020");
+  await page.locator(".period-sheet-primary").click();
+  await expect(page.getByText("Ничего не нашлось")).toBeVisible();
+  await page.getByRole("button", { name: /^Убрать период/ }).click();
+  await expect(field).toBeVisible();
+  await expect(page.locator(".as-sms")).toHaveCount(2);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  expect(errors).toEqual([]);
+});
+
 test("демо: код-пароль закрывает приложение при открытии и при возврате", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
@@ -678,25 +743,35 @@ test("импорт из SMS: ключ, памятка, код скрыт, пок
   expect((await send(purchase)).status).toBe("unparsed");
   expect(await send(purchase)).toEqual({ status: "duplicate" });
 
-  // После открытия приложения SMS — в переписке
-  await page.reload();
-  await expect(nav).toBeVisible();
-  const chat = await page.evaluate(() =>
-    Object.keys(localStorage)
-      .filter((name) => name.startsWith("evercoin-chat-"))
-      .map((name) => localStorage.getItem(name))
-      .join(""),
-  );
+  // SMS — в переписке аккаунта сразу, даже если приложение закрыто
+  const history = await page.request.get("/api/v1/me/chat?kind=sms");
+  const chat = JSON.stringify(await history.json());
   expect(chat).toContain(purchase);
-  expect(chat).toContain("Ждет разбора: нет ключа ИИ");
   expect(chat).toContain("Код •••• для входа");
   expect(chat).not.toContain("4821");
-  // В переписке видно и без ключа ИИ: SMS, под ней — почему не записана
+  // Другое устройство: на нем переписки нет — она приходит с сервера.
+  // Видно и без ключа ИИ: SMS, под ней — почему не записана
+  await page.evaluate(() => {
+    for (const name of Object.keys(localStorage)) if (name.startsWith("evercoin-chat-")) localStorage.removeItem(name);
+  });
+  await page.reload();
+  await expect(nav).toBeVisible();
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await page.getByRole("button", { name: "Открыть помощника" }).click();
   await expect(page.locator(".as-sms", { hasText: purchase })).toBeVisible();
-  await expect(page.locator(".as-sms", { hasText: "Код •••• для входа" })).toBeVisible();
+  await expect(page.getByText("Ждет разбора: нет ключа ИИ").first()).toBeVisible();
+  await expect(page.locator(".as-sms", { hasText: "Код •••• для входа" }).first()).toBeVisible();
+  // Поиск на сервере: SMS вместе с ответом по ней
+  await page.getByRole("searchbox", { name: "Поиск по переписке" }).fill("kofemaniya");
+  await expect(page.locator(".as-sms")).toHaveCount(1);
+  await expect(page.locator(".as-sms")).toContainText(purchase);
+  await expect(page.getByText("Ждет разбора: нет ключа ИИ")).toHaveCount(1);
+  await page.getByRole("button", { name: "Очистить поиск" }).click();
+  // SMS, пришедшая при открытом чате, появляется сама
+  const late = `Покупка 90р BULOCHNAYA, карта *1234, ${Date.now()}`;
+  expect((await send(late)).status).toBe("unparsed");
+  await expect(page.locator(".as-sms", { hasText: late })).toBeVisible({ timeout: 20_000 });
 
   await openImport();
   await page.getByRole("button", { name: purchase }).click();
@@ -754,8 +829,21 @@ test("помощник-агент: «Подтвердить», «Отменит�
   });
   await signIn(page);
   const nav = page.getByRole("navigation", { name: "Основное меню" });
-  // К помощнику — из «Помощи», чтобы не начать запись голоса
+  // «Спрашивать подтверждение» хранится в аккаунте
   await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
+  const editMany = page.getByRole("group", { name: "Спрашивать подтверждение" }).getByRole("switch", { name: /^Изменение нескольких операций/ });
+  await expect(editMany).toHaveAttribute("aria-checked", "true");
+  await editMany.click();
+  await expect
+    .poll(async () => (await (await page.request.get("/api/v1/me/settings")).json()).confirm.editMany)
+    .toBe(false);
+  await editMany.click();
+  await expect
+    .poll(async () => (await (await page.request.get("/api/v1/me/settings")).json()).confirm.editMany)
+    .toBe(true);
+  await page.getByRole("button", { name: "Назад" }).click();
+  // К помощнику — из «Помощи», чтобы не начать запись голоса
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await page.getByRole("button", { name: "Открыть помощника" }).click();
   const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
@@ -789,6 +877,24 @@ test("помощник-агент: «Подтвердить», «Отменит�
   await expect(page.getByRole("button", { name: /Продукты.*−3 500 ₽/ })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+
+  // Переписка — в аккаунте: на «другом устройстве» те же сообщения,
+  // нажатые кнопки остаются нажатыми
+  await expect
+    .poll(async () => JSON.stringify(await (await page.request.get("/api/v1/me/chat")).json()))
+    .toContain("Расходы больше 3000");
+  await page.evaluate(() => {
+    for (const name of Object.keys(localStorage)) if (name.startsWith("evercoin-chat-")) localStorage.removeItem(name);
+  });
+  await page.reload();
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+  await expect(page.locator(".as-me", { hasText: "Удали все операции с меткой тест" })).toBeVisible();
+  await expect(page.getByText("Удалил 1 операцию")).toBeVisible();
+  await expect(page.getByText("Отменено")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Подтвердить" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Продукты.*−3 500 ₽/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

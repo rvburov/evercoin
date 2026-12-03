@@ -270,7 +270,27 @@
     "incomeIn": "Income in {{month}}",
     "expenseIn": "Expenses in {{month}}",
     "aiSpend": "{{name}} · {{sum}} for {{month}}",
-    "repeatsAt": "Recurring operations will appear in the feed at {{time}}."
+    "repeatsAt": "Recurring operations will appear in the feed at {{time}}.",
+    "voiceOnOpen": "Record on first tap",
+    "voiceOnOpenOn": "Tapping the mic opens the chat and starts recording",
+    "voiceOnOpenOff": "The first tap opens the chat, the second starts recording",
+    "confirm": {
+      "caption": "Ask for confirmation",
+      "hint": "On — the assistant first shows a “What I'll do” card and waits for “Confirm”. Off — it acts at once, with an “Undo” button.",
+      "record": "Recording an operation",
+      "recordHint": "Bank SMS too",
+      "editOne": "Changing one operation",
+      "editMany": "Changing several operations",
+      "deleteOps": "Deleting operations",
+      "itemNew": "New income sources, accounts and expenses",
+      "itemEdit": "Changing items: name, plan, archive",
+      "itemDelete": "Deleting items",
+      "tagEdit": "New tags and renaming",
+      "tagMerge": "Merging and deleting tags",
+      "repeat": "Operation repeats",
+      "settings": "Changing settings",
+      "template": "Home screen template"
+    }
   },
   "lock": {
     "closed": "Evercoin is locked on this device",
@@ -668,6 +688,23 @@
       "export3": "Export this year's income",
       "never": "Every change can be undone. The assistant doesn't change your password, sign-in, members' access, invite codes, AI keys or account deletion — that's in Settings.",
       "demo": "In the demo the assistant uses simple rules: it records operations and answers about amounts. Search, edits, deletes and exports are in the app with AI."
+    },
+    "find": {
+      "label": "Search the chat",
+      "kind": "Messages",
+      "all": "All",
+      "sms": "SMS",
+      "me": "Mine",
+      "bot": "Assistant",
+      "period": "Chat period",
+      "show": "Show",
+      "none": "Nothing found",
+      "earlier": "Show earlier",
+      "loading": "Loading…",
+      "failed": "Couldn't load the chat",
+      "removeKind": "Remove the “{{kind}}” filter",
+      "removePeriod": "Remove the period {{period}}",
+      "clear": "Clear search"
     }
   },
   "fact": {

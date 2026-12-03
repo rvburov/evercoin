@@ -39,6 +39,7 @@ import {
   Link2,
   MessageSquareText,
   Mic,
+  AudioLines,
   MonitorSmartphone,
   Send,
   Smartphone,
@@ -62,6 +63,7 @@ import {
   LogOut,
 } from "lucide-react";
 import {
+  CONFIRM_KEYS,
   CURRENCIES,
   currencyName,
   monthName,
@@ -97,7 +99,7 @@ import {
   type ImportedSms,
   type SmsKey,
 } from "./api";
-import { smsReason } from "./server";
+import { smsReason } from "./chat";
 import {
   disablePush,
   enablePush,
@@ -3046,6 +3048,31 @@ export default function Settings({
               onClick={() => centerTo("add")}
             />
           </div>
+          {center === "assistant" && (
+            <div className="st-group">
+              <Row
+                icon={<AudioLines />}
+                label={t("settings.voiceOnOpen")}
+                sub={t(preferences.voiceOnOpen ? "settings.voiceOnOpenOn" : "settings.voiceOnOpenOff")}
+                toggle={preferences.voiceOnOpen}
+                onClick={() => set({ voiceOnOpen: !preferences.voiceOnOpen })}
+              />
+            </div>
+          )}
+          {/* Что помощник делает только после «Подтвердить» */}
+          <Caption>{t("settings.confirm.caption")}</Caption>
+          <div className="st-group" role="group" aria-label={t("settings.confirm.caption")}>
+            {CONFIRM_KEYS.map((key) => (
+              <Row
+                key={key}
+                label={t(`settings.confirm.${key}`)}
+                sub={key === "record" ? t("settings.confirm.recordHint") : undefined}
+                toggle={preferences.confirm[key]}
+                onClick={() => set({ confirm: { ...preferences.confirm, [key]: !preferences.confirm[key] } })}
+              />
+            ))}
+          </div>
+          <p className="st-hint">{t("settings.confirm.hint")}</p>
           {account ? (
             <>
               <AccountAi

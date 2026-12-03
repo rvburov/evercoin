@@ -1,5 +1,6 @@
 // Запросы к серверу /api/v1: сессия в httpOnly-cookie, ответы и ошибки в JSON.
 // Типы повторяют shared/openapi.json.
+import type { ConfirmKey } from "./data";
 import { hasText, t, textOf } from "./i18n";
 
 export interface ApiUser {
@@ -92,6 +93,8 @@ export interface ApiChanges {
 }
 export interface ApiSettings {
   center: "assistant" | "add";
+  voiceOnOpen: boolean;
+  confirm: Record<ConfirmKey, boolean>;
   aiProvider: string;
   currency: string;
   language: "ru" | "en";
@@ -275,6 +278,41 @@ export const smsImport = {
     api.get<{ messages: ImportedSms[] }>(`/import/sms?${new URLSearchParams(query)}`),
   parse: (id: number) => api.post<ImportedSms>(`/import/sms/${id}/parse`),
   remove: (id: number) => api.delete(`/import/sms/${id}`),
+};
+
+// Переписка с помощником в аккаунте. body — сообщение как на экране
+// (ChatMessage без id, who, даты и времени); у ответа по SMS — { sms }
+export interface ApiChatMessage {
+  id: string;
+  who: "me" | "bot" | "sms";
+  at: string;
+  n: number;
+  rev: number;
+  smsId: number | null;
+  body: Record<string, unknown>;
+}
+export interface ChatPage {
+  messages: ApiChatMessage[];
+  more: boolean;
+  rev: number;
+}
+export interface ChatFilter {
+  q?: string;
+  kind?: "all" | "sms" | "me" | "bot";
+  // Период: начало и конец — моменты времени ISO
+  from?: string;
+  to?: string;
+}
+export const chat = {
+  page: (query: ChatFilter & { limit?: number; beforeAt?: string; beforeN?: number }) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "" && value !== "all") params.set(key, String(value));
+    return api.get<ChatPage>(`/me/chat?${params}`);
+  },
+  changes: (since: number) => api.get<ChatPage>(`/me/chat/changes?since=${since}`),
+  save: (messages: Array<Pick<ApiChatMessage, "id" | "at" | "body"> & { who: "me" | "bot" }>) =>
+    api.put<{ rev: number }>("/me/chat", { messages }),
 };
 
 export const ai = {

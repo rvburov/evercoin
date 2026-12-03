@@ -1,13 +1,16 @@
 // Помощник: кнопка в центре меню начинает запись, второе нажатие
 // останавливает ее и отправляет текстом. Помощник сразу записывает
 // операцию и отвечает в чате «ключ: значение», «Изменить» открывает ее.
-// Если данных не хватает — спрашивает. Переписка хранится в браузере.
+// Если данных не хватает — спрашивает. В приложении переписка хранится
+// в аккаунте: старая догружается страницами, поиск и период — на сервере.
+// В демо — в браузере.
 // С учетом на сервере фразу разбирает ИИ-агент на сервере (props.server):
 // ищет и считает, меняет учет с «Отменить», удаление и правку пачкой —
 // после «Подтвердить». В демо и макете — простые правила разбора.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
+  CalendarDays,
   Check,
   CircleAlert,
   CircleHelp,
@@ -16,7 +19,9 @@ import {
   MessageSquareText,
   Mic,
   Pencil,
+  Search,
   Undo2,
+  X,
 } from "lucide-react";
 import { ApiError, type AssistantAnswer } from "./api";
 import {
@@ -40,10 +45,12 @@ import {
   type FinanceState,
 } from "./data";
 import { dayMonth } from "./OperationSheets";
-import { capital, monthRange, shiftDays } from "./period";
+import { PeriodSheet, type SheetKind } from "./PeriodPlate";
+import { NO_SEARCH, clockOf, searchLocal, searching, type ChatSearch } from "./chat";
+import { capital, monthRange, rangeLabel, shiftDays, spanFor, spanRange, type Span } from "./period";
 import { QUESTION, complete, findItems, live, normalize, parse } from "./phrases";
 import "./assistant.css";
-import { language, locale, t } from "./i18n";
+import { language, t } from "./i18n";
 import { BottomSheet } from "./ui";
 import { scrollScreen } from "./zoom";
 
@@ -235,10 +242,13 @@ function reply(state: FinanceState, text: string): { reply: Reply; entry?: Entry
   return respond(draft, state);
 }
 
-const clock = () =>
-  new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }).format(
-    new Date(),
-  );
+const clock = () => clockOf(new Date());
+// Дата, время и момент нового сообщения: по моменту переписка
+// складывается с разных устройств
+function stamp(): Pick<ChatMessage, "date" | "time" | "at"> {
+  const now = new Date();
+  return { date: today, time: clockOf(now), at: now.toISOString() };
+}
 const duration = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 const dayName = (date: string) =>
@@ -414,8 +424,7 @@ function fromAnswer(answer: AssistantAnswer): ChatMessage {
   return {
     id: newId(),
     who: "bot",
-    date: today,
-    time: clock(),
+    ...stamp(),
     ...(answer.title ? { title: answer.title } : {}),
     ...(answer.text ? { text: answer.text } : {}),
     ...(answer.facts?.length ? { facts: answer.facts } : {}),
@@ -473,6 +482,10 @@ function asText(msg: ChatMessage): string {
 
 export interface AssistantServer {
   ask: (text: string, history: History) => Promise<AssistantAnswer>;
+  // Переписка в аккаунте: страница раньше before или поиск
+  page: (search: ChatSearch, before?: ChatMessage) => Promise<{ messages: ChatMessage[]; more: boolean }>;
+  // Чат открыт: новые SMS и ответы с сервера
+  poll: () => void;
   // Кнопки под ответом агента и файл выгрузки
   act: (actionId: string, what: "confirm" | "cancel" | "undo") => Promise<AssistantAnswer>;
   fileUrl: (actionId: string) => string;
@@ -541,6 +554,24 @@ export default function Assistant({
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const stream = useRef<MediaStream | null>(null);
+  // props.server создается заново при каждой отрисовке App: в эффектах — ссылка
+  const serverRef = useRef(server);
+  serverRef.current = server;
+  const hasServer = Boolean(server);
+  // Поиск по переписке: строка, вид сообщений, свой период
+  const [search, setSearch] = useState<ChatSearch>(NO_SEARCH);
+  const [findOpen, setFindOpen] = useState(false);
+  const [periodSheet, setPeriodSheet] = useState<SheetKind>("none");
+  const finding = searching(search);
+  // Найденное на сервере; null — ищется
+  const [found, setFound] = useState<{ messages: ChatMessage[]; more: boolean } | null>(null);
+  // Переписка раньше той, что помнит устройство, — страницами с сервера
+  const [older, setOlder] = useState<ChatMessage[]>([]);
+  const [olderMore, setOlderMore] = useState(hasServer);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const earlierRef = useRef<HTMLButtonElement>(null);
+  // Расстояние от низа до прокрутки до догрузки: после нее экран стоит на месте
+  const keepFromEnd = useRef<number | null>(null);
 
   function stopStream() {
     stream.current?.getTracks().forEach((track) => track.stop());
@@ -565,8 +596,7 @@ export default function Assistant({
             {
               id: newId(),
               who: "bot",
-              date: today,
-              time: clock(),
+              ...stamp(),
               text: error instanceof Error ? error.message : t("common.tryAgain"),
             },
           ],
@@ -609,12 +639,10 @@ export default function Assistant({
   function send(raw: string, voice?: string) {
     const message = raw.trim();
     if (!message) return;
-    const time = clock();
     const mine: ChatMessage = {
       id: newId(),
       who: "me",
-      date: today,
-      time,
+      ...stamp(),
       text: message,
       ...(voice ? { voice } : {}),
     };
@@ -633,13 +661,122 @@ export default function Assistant({
           entries: result.entry ? [result.entry, ...current.entries] : current.entries,
           chat: [
             ...current.chat,
-            { ...result.reply, id: newId(), who: "bot", date: today, time: clock() },
+            { ...result.reply, id: newId(), who: "bot", ...stamp() },
           ],
         };
       });
       setWaiting(false);
     }, 900);
   }
+
+  // Чат открыт: новые SMS и ответы с сервера — сразу и раз в 10 секунд
+  useEffect(() => {
+    if (!hasServer) return;
+    serverRef.current?.poll();
+    const timer = window.setInterval(() => serverRef.current?.poll(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [hasServer]);
+
+  // Поиск в приложении — на сервере, через 0,3 с после ввода
+  useEffect(() => {
+    setFound(null);
+    if (!finding || !hasServer) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      serverRef.current
+        ?.page(search)
+        .then((page) => !stale && setFound(page))
+        .catch(() => {
+          if (stale) return;
+          setFound({ messages: [], more: false });
+          notify(t("assistant.find.failed"));
+        });
+    }, 300);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+    // notify и page не меняют поиск
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, finding, hasServer]);
+
+  // Началась запись — поиск закрывается: видно поле записи и ответ
+  useEffect(() => {
+    if (!recording) return;
+    setSearch(NO_SEARCH);
+    setFindOpen(false);
+  }, [recording]);
+
+  // Escape закрывает панель поиска, а не экран
+  useEffect(() => {
+    if (!findOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setFindOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [findOpen]);
+
+  // Раньше: следующая страница переписки или найденного
+  const loadingRef = useRef(false);
+  async function loadEarlier() {
+    const api = serverRef.current;
+    if (!api || loadingRef.current) return;
+    const list = finding ? (found?.messages ?? []) : shownChat;
+    const root = document.getElementById("root");
+    loadingRef.current = true;
+    setLoadingEarlier(true);
+    try {
+      const page = await api.page(finding ? search : NO_SEARCH, list[0]);
+      keepFromEnd.current = root ? root.scrollHeight - root.scrollTop : null;
+      if (finding) {
+        const have = new Set(list.map((msg) => msg.id));
+        setFound({ messages: [...page.messages.filter((msg) => !have.has(msg.id)), ...list], more: page.more });
+      } else {
+        const have = new Set([...older, ...state.chat].map((msg) => msg.id));
+        setOlder([...page.messages.filter((msg) => !have.has(msg.id)), ...older]);
+        setOlderMore(page.more);
+      }
+    } catch {
+      notify(t("assistant.find.failed"));
+    } finally {
+      loadingRef.current = false;
+      setLoadingEarlier(false);
+    }
+  }
+  const loadEarlierRef = useRef(loadEarlier);
+  loadEarlierRef.current = loadEarlier;
+
+  // Догрузили раньше — экран остается на том же сообщении
+  useLayoutEffect(() => {
+    const root = document.getElementById("root");
+    if (keepFromEnd.current === null || !root) return;
+    root.scrollTop = root.scrollHeight - keepFromEnd.current;
+    keepFromEnd.current = null;
+  }, [older, found]);
+
+  // Долистали до верха — следующая страница сама. Сразу после открытия
+  // не срабатывает: экран еще не прокручен к последнему сообщению
+  const canEarlier = hasServer && (finding ? Boolean(found?.more) : olderMore);
+  useEffect(() => {
+    const node = earlierRef.current;
+    if (!canEarlier || !node || typeof IntersectionObserver === "undefined") return;
+    let armed = false;
+    const arm = window.setTimeout(() => (armed = true), 800);
+    const observer = new IntersectionObserver(
+      (items) => {
+        if (armed && items.some((item) => item.isIntersecting)) void loadEarlierRef.current();
+      },
+      { root: document.getElementById("root"), rootMargin: "300px 0px 0px 0px" },
+    );
+    observer.observe(node);
+    return () => {
+      window.clearTimeout(arm);
+      observer.disconnect();
+    };
+  }, [canEarlier, finding]);
 
   // Запись: таймер и распознавание речи, если браузер умеет.
   useEffect(() => {
@@ -777,12 +914,41 @@ export default function Assistant({
     if (first.current) document.fonts?.ready.then(toEnd);
     first.current = false;
   }, [state.chat.length, waiting, recording]);
+  // Новый поиск и его конец — внизу найденного, как в чате
+  useEffect(() => {
+    if (keepFromEnd.current === null) scrollScreen("end");
+  }, [search, found === null]);
+
+  // Переписка: догруженное раньше и то, что помнит устройство. Новому
+  // участнику без ключа — подсказка и SMS банка из импорта: они ждут
+  // разбора, но видно, что пришло
+  const known = new Set(state.chat.map((msg) => msg.id));
+  const fullChat = [...older.filter((msg) => !known.has(msg.id)), ...state.chat];
+  const shownChat = blocked === "nokey" ? fullChat.filter((item) => item.id.startsWith("sms-")) : fullChat;
+  const results = finding ? (hasServer ? (found?.messages ?? []) : searchLocal(state.chat, search)) : null;
 
   const lines: ReactNode[] = [];
   let day = "";
-  // Новому участнику без ключа — подсказка и SMS банка из импорта: они
-  // ждут разбора, но видно, что пришло
-  for (const msg of blocked === "nokey" ? state.chat.filter((item) => item.id.startsWith("sms-")) : state.chat) {
+  if (canEarlier)
+    lines.push(
+      <button
+        key="earlier"
+        ref={earlierRef}
+        type="button"
+        className="as-earlier"
+        disabled={loadingEarlier}
+        onClick={() => void loadEarlier()}
+      >
+        {loadingEarlier ? t("assistant.find.loading") : t("assistant.find.earlier")}
+      </button>,
+    );
+  if (results && !results.length)
+    lines.push(
+      <p key="none" className="as-none" role="status">
+        {found === null && hasServer ? t("assistant.find.loading") : t("assistant.find.none")}
+      </p>,
+    );
+  for (const msg of results ?? shownChat) {
     if (msg.date !== day) {
       day = msg.date;
       lines.push(
@@ -801,7 +967,7 @@ export default function Assistant({
       />,
     );
   }
-  if (blocked) {
+  if (blocked && !finding) {
     const alert = server?.alert ?? alerts()[blocked];
     if (day !== today)
       lines.push(
@@ -842,7 +1008,7 @@ export default function Assistant({
       </div>,
     );
   }
-  if (waiting)
+  if (waiting && !finding)
     lines.push(
       <div key="wait" className="as-bot as-wait" role="status">
         <span className="as-dots" aria-hidden="true">
@@ -854,20 +1020,142 @@ export default function Assistant({
       </div>,
     );
 
+  const KINDS = [
+    ["all", t("assistant.find.all")],
+    ["sms", t("assistant.find.sms")],
+    ["me", t("assistant.find.me")],
+    ["bot", t("assistant.find.bot")],
+  ] as const;
+  const kindName = KINDS.find(([id]) => id === search.kind)?.[1] ?? "";
+  // Окно «Период»: выбранный период или текущий месяц
+  const span: Span = search.range
+    ? { step: "day", anchor: search.range[0], custom: search.range }
+    : spanFor("month");
+
   return (
-    <section className="as">
-      <header className="screen-topbar as-top">
-        <span />
-        <h1>{t("nav.assistant")}</h1>
-        <button
-          type="button"
-          className="icon-button as-help"
-          aria-label={t("assistant.skills.title")}
-          onClick={() => setSkills(true)}
-        >
-          <CircleHelp aria-hidden="true" />
-        </button>
+    <section className={`as ${finding ? "is-finding" : ""}`}>
+      <header className="as-top">
+        <div className="screen-topbar">
+          <span />
+          <h1>{t("nav.assistant")}</h1>
+          <button
+            type="button"
+            className="icon-button as-help"
+            aria-label={t("assistant.skills.title")}
+            onClick={() => setSkills(true)}
+          >
+            <CircleHelp aria-hidden="true" />
+          </button>
+        </div>
+        {/* Поиск как в ленте: строка, панель с видом сообщений, календарь */}
+        <div className="as-find">
+          <div className="as-find-box">
+            <Search className="as-find-icon" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={t("assistant.find.label")}
+              placeholder={t("assistant.find.label")}
+              enterKeyHint="search"
+              value={search.q}
+              onFocus={() => setFindOpen(true)}
+              onChange={(event) => setSearch({ ...search, q: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") setFindOpen(false);
+              }}
+            />
+            {search.q && (
+              <button
+                type="button"
+                className="as-find-clear"
+                aria-label={t("assistant.find.clear")}
+                onClick={() => setSearch({ ...search, q: "" })}
+              >
+                <X aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className={`icon-button as-find-cal ${search.range ? "is-on" : ""}`}
+            aria-label={t("assistant.find.period")}
+            onClick={() => {
+              setFindOpen(false);
+              setPeriodSheet("period");
+            }}
+          >
+            <CalendarDays aria-hidden="true" />
+          </button>
+          {findOpen && (
+            <div className="as-find-panel" role="dialog" aria-label={t("assistant.find.label")}>
+              <p className="as-find-label">{t("assistant.find.kind")}</p>
+              <div className="as-find-kinds" role="radiogroup" aria-label={t("assistant.find.kind")}>
+                {KINDS.map(([id, label]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    role="radio"
+                    aria-checked={search.kind === id}
+                    className={search.kind === id ? "is-on" : ""}
+                    onClick={() => setSearch({ ...search, kind: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="as-find-actions">
+                <button
+                  type="button"
+                  className="as-find-reset"
+                  onClick={() => {
+                    setSearch(NO_SEARCH);
+                    setFindOpen(false);
+                  }}
+                >
+                  {t("common.reset")}
+                </button>
+                <button type="button" className="as-find-apply" onClick={() => setFindOpen(false)}>
+                  {t("assistant.find.show")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+        {!findOpen && (search.kind !== "all" || search.range) && (
+          <div className="as-find-chips">
+            {search.kind !== "all" && (
+              <button
+                type="button"
+                className="as-find-chip"
+                aria-label={t("assistant.find.removeKind", { kind: kindName })}
+                onClick={() => setSearch({ ...search, kind: "all" })}
+              >
+                {kindName}
+                <X aria-hidden="true" />
+              </button>
+            )}
+            {search.range && (
+              <button
+                type="button"
+                className="as-find-chip"
+                aria-label={t("assistant.find.removePeriod", { period: rangeLabel(search.range) })}
+                onClick={() => setSearch({ ...search, range: null })}
+              >
+                {rangeLabel(search.range)}
+                <X aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
       </header>
+      {findOpen && <div className="as-find-dim" onClick={() => setFindOpen(false)} />}
+      {periodSheet !== "none" && (
+        <PeriodSheet
+          kind={periodSheet}
+          span={span}
+          onSpan={(next) => setSearch({ ...search, range: spanRange(next) })}
+          onKind={setPeriodSheet}
+        />
+      )}
       {skills && (
         <SkillsSheet
           server={Boolean(server)}
@@ -883,6 +1171,8 @@ export default function Assistant({
       <div className="as-chat" aria-live="polite">
         {lines}
       </div>
+      {/* В поиске поле ввода не нужно: видно найденное до низа экрана */}
+      {!finding && (
       <div className="as-dock">
         {recording ? (
           <div className="as-rec" role="status">
@@ -949,6 +1239,7 @@ export default function Assistant({
           </form>
         )}
       </div>
+      )}
     </section>
   );
 }

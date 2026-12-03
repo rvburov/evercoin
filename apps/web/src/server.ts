@@ -16,13 +16,13 @@ import {
   type ApiSettings,
   type ApiTag,
   type ApiUser,
-  type ImportedSms,
-  smsImport,
+  type ApiChatMessage,
+  chat as chatApi,
 } from "./api";
+import { CHAT_KEEP, atOf, bodyOf, chatKey, chatOutKey, chatRevKey, fromRow, mergeRows, rangeIso, sortChat, type ChatSearch } from "./chat";
 import {
   defaultPreferences,
   isCurrency,
-  localDate,
   newId,
   today,
   type ChatMessage,
@@ -33,7 +33,7 @@ import {
   type RepeatRule,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
-import { locale, t } from "./i18n";
+import { t } from "./i18n";
 
 export interface Snapshot {
   book: ApiBook;
@@ -50,6 +50,8 @@ type DeviceKey = "password" | "gracePeriod" | "biometric";
 export type DevicePrefs = Pick<Preferences, DeviceKey>;
 const SERVER_KEYS = [
   "center",
+  "voiceOnOpen",
+  "confirm",
   "aiProvider",
   "currency",
   "language",
@@ -300,66 +302,11 @@ export function planChanges(
   return [...steps, ...removeItems];
 }
 
-// ---------- SMS из импорта в переписке ----------
-
-const SMS_REASONS = ["parsing", "no_key", "limit", "unsure", "failed"] as const;
-export function smsReason(sms: ImportedSms): string {
-  const reason = SMS_REASONS.find((entry) => entry === sms.reason) ?? "failed";
-  return t(`sms.reason.${sms.status === "asked" ? "asked" : reason}`);
-}
-
-// Переписка: сама SMS банка, под ней ответ помощника — «Записал … из SMS»,
-// вопрос, почему не записал или «ждет разбора». Так видно, что записано
-// и по какой SMS. id ответа — SMS и ее состояние: та же выдача второй раз
-// ничего не добавит, а SMS, разобранная позже, получит новый ответ
-export function smsChat(messages: ImportedSms[], chat: ChatMessage[]): ChatMessage[] {
-  const have = new Set(chat.map((message) => message.id));
-  const added: ChatMessage[] = [];
-  for (const sms of messages) {
-    const id = `sms-${sms.id}-${sms.status}`;
-    if (have.has(id)) continue;
-    have.add(id);
-    const at = new Date(sms.receivedAt);
-    const base: ChatMessage = {
-      id,
-      who: "bot",
-      date: localDate(at),
-      time: new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }).format(at),
-    };
-    if (!have.has(`sms-${sms.id}`)) {
-      have.add(`sms-${sms.id}`);
-      added.push({ ...base, id: `sms-${sms.id}`, who: "sms", sender: sms.sender, text: sms.text });
-    }
-    const reply = sms.reply;
-    if (sms.status === "recorded" && reply)
-      added.push({
-        ...base,
-        ...(reply.title ? { title: reply.title } : {}),
-        ...(reply.text ? { text: reply.text } : {}),
-        ...(reply.facts?.length ? { facts: reply.facts } : {}),
-        ...(sms.operationId ? { entryId: sms.operationId } : {}),
-        ...(reply.actionId && reply.undo ? { action: { id: reply.actionId, kind: "undo" as const } } : {}),
-      });
-    else if (sms.status === "asked") added.push({ ...base, text: reply?.text ?? "" });
-    else if (sms.status === "skipped") added.push({ ...base, text: smsSkipped(sms) });
-    else added.push({ ...base, text: t("sms.chatWaiting", { reason: smsReason(sms) }) });
-  }
-  return added;
-}
-
-// Почему SMS не записана: код, отказ, без суммы или ответ помощника
-const SMS_SKIPPED = ["code", "decline", "no_amount"] as const;
-function smsSkipped(sms: ImportedSms): string {
-  const reason = SMS_SKIPPED.find((entry) => entry === sms.reason);
-  return reason ? t(`sms.skipped.${reason}`) : sms.reply?.text || t("sms.skipped.none");
-}
-
 // ---------- хранилище: очередь запросов и догрузка изменений ----------
 
 const DEVICE_KEY = "evercoin-device";
-const chatKey = (userId: number) => `evercoin-chat-${userId}`;
+
 // До какого времени SMS из импорта уже в переписке
-export const smsCursorKey = (userId: number) => `evercoin-sms-${userId}`;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -399,6 +346,11 @@ export interface StoreEvents {
 export class ServerStore {
   private snap: Snapshot;
   private chat: ChatMessage[];
+  // Переписка в аккаунте: номер последнего изменения и свои сообщения,
+  // которые еще не ушли на сервер
+  private chatRev: number;
+  private chatOut: Set<string>;
+  private chatSending = false;
   private device: DevicePrefs;
   private queue: Promise<void> = Promise.resolve();
   private pending = 0;
@@ -416,6 +368,11 @@ export class ServerStore {
     this.snap = snap;
     this.chat = readJson<ChatMessage[]>(chatKey(user.id), []);
     if (!Array.isArray(this.chat)) this.chat = [];
+    this.chatRev = Number(readJson<number>(chatRevKey(user.id), 0)) || 0;
+    const out = readJson<string[]>(chatOutKey(user.id), []);
+    this.chatOut = new Set(Array.isArray(out) ? out : []);
+    // Переписка, сохраненная только в браузере, уходит в аккаунт
+    if (!this.chatRev) for (const message of this.chat) if (!message.id.startsWith("sms-")) this.chatOut.add(message.id);
     this.device = readDevice();
   }
 
@@ -435,7 +392,7 @@ export class ServerStore {
       await store.pull().catch(() => undefined);
     }
     store.save();
-    await store.pullSms().catch(() => false);
+    await store.syncChat().catch(() => false);
     return store;
   }
 
@@ -466,13 +423,7 @@ export class ServerStore {
   // Изменение экрана: локальное (переписка, код-пароль) сохраняется сразу,
   // учет и настройки — запросами по очереди.
   commit(prev: FinanceState, next: FinanceState) {
-    if (prev.chat !== next.chat) {
-      // Карточки SMS, пришедшие после prev, экран мог еще не получить — не теряем
-      const seen = new Set([...prev.chat, ...next.chat].map((message) => message.id));
-      const arrived = this.chat.filter((message) => message.id.startsWith("sms-") && !seen.has(message.id));
-      this.chat = [...next.chat, ...arrived].slice(-500);
-      writeJson(chatKey(this.user.id), this.chat);
-    }
+    if (prev.chat !== next.chat) this.commitChat(prev.chat, next.chat);
     const device: DevicePrefs = {
       password: next.preferences.password,
       gracePeriod: next.preferences.gracePeriod,
@@ -510,25 +461,107 @@ export class ServerStore {
       if (!isOffline(error)) this.fail(error, false);
       return false;
     }
-    // SMS из импорта — в переписку; ошибка здесь не мешает учету
-    const sms = await this.pullSms().catch(() => false);
-    if (!this.pending && (this.snap.rev !== rev || sms)) this.events?.onState(this.state());
+    // Переписка: SMS и сообщения с других устройств; ошибка здесь не мешает учету
+    const chat = await this.syncChat().catch(() => false);
+    if (!this.pending && (this.snap.rev !== rev || chat)) this.events?.onState(this.state());
     return true;
   }
 
-  private async pullSms(): Promise<boolean> {
-    const key = smsCursorKey(this.user.id);
-    // Впервые — SMS за последние сутки
-    const since = readJson<string>(key, "") || new Date(Date.now() - 86_400_000).toISOString();
-    const { messages } = await smsImport.list({ since });
-    const last = messages.at(-1);
-    if (!last) return false;
-    writeJson(key, last.updatedAt);
-    const added = smsChat(messages, this.chat);
-    if (!added.length) return false;
-    this.chat = [...this.chat, ...added].slice(-500);
-    writeJson(chatKey(this.user.id), this.chat);
+  // Открыт чат: новые SMS и ответы — раз в 10 секунд
+  async pollChat() {
+    if (this.offline || this.pending) return;
+    const changed = await this.syncChat().catch(() => false);
+    if (changed && !this.pending) this.events?.onState(this.state());
+  }
+
+  // Свои сообщения — на сервер, новое с сервера — сюда. Первый раз
+  // на устройстве — последние 200 сообщений, дальше — только изменения
+  async syncChat(): Promise<boolean> {
+    if (this.offline) return false;
+    await this.flushChat().catch(() => undefined);
+    let changed = false;
+    if (!this.chatRev) {
+      const page = await chatApi.page({ limit: 200 });
+      changed = this.takeRows(page.messages);
+      this.chatRev = page.rev;
+    } else
+      for (let round = 0; round < 10; round++) {
+        const page = await chatApi.changes(this.chatRev);
+        if (this.takeRows(page.messages)) changed = true;
+        this.chatRev = page.rev;
+        if (!page.more) break;
+      }
+    writeJson(chatRevKey(this.user.id), this.chatRev);
+    if (changed) writeJson(chatKey(this.user.id), this.chat);
+    return changed;
+  }
+
+  // История раньше before или поиск — страницей с сервера
+  async chatPage(search: ChatSearch, before?: ChatMessage): Promise<{ messages: ChatMessage[]; more: boolean }> {
+    const page = await chatApi.page({
+      limit: 100,
+      q: search.q.trim() || undefined,
+      kind: search.kind,
+      ...(search.range ? rangeIso(search.range) : {}),
+      ...(before ? { beforeAt: atOf(before), beforeN: before.n ?? Number.MAX_SAFE_INTEGER } : {}),
+    });
+    return { messages: page.messages.map(fromRow), more: page.more };
+  }
+
+  private takeRows(rows: ApiChatMessage[]): boolean {
+    const merged = mergeRows(this.chat, rows, this.chatOut);
+    if (merged === this.chat) return false;
+    this.chat = merged;
     return true;
+  }
+
+  // Изменение переписки на экране: новые и измененные сообщения (нажатые
+  // кнопки) — в очередь на сервер. Пришедшие с сервера, которых экран
+  // еще не получил, не теряются
+  private commitChat(prev: ChatMessage[], next: ChatMessage[]) {
+    const before = new Map(prev.map((message) => [message.id, message]));
+    const known = new Map(this.chat.map((message) => [message.id, message]));
+    const seen = new Set([...prev, ...next].map((message) => message.id));
+    const arrived = this.chat.filter((message) => !seen.has(message.id));
+    const list = next.map((message) => {
+      const had = known.get(message.id);
+      // Не менялось — то же сообщение, что уже у хранилища (с at и n)
+      if (before.get(message.id) === message && had) return had;
+      if (message.who !== "sms") this.chatOut.add(message.id);
+      const at = message.at ?? had?.at ?? new Date().toISOString();
+      const n = message.n ?? had?.n;
+      return { ...message, at, ...(n === undefined ? {} : { n }) };
+    });
+    this.chat = sortChat([...list, ...arrived]).slice(-CHAT_KEEP);
+    writeJson(chatKey(this.user.id), this.chat);
+    writeJson(chatOutKey(this.user.id), [...this.chatOut]);
+    void this.flushChat().catch(() => undefined);
+  }
+
+  // Свои сообщения — на сервер по 20. Нет связи — останутся в очереди
+  // до следующей догрузки; сервер отверг — повтор не поможет
+  private async flushChat() {
+    if (this.chatSending || this.offline) return;
+    this.chatSending = true;
+    try {
+      for (let round = 0; round < 50 && this.chatOut.size; round++) {
+        const have = new Map(this.chat.map((message) => [message.id, message]));
+        for (const id of this.chatOut) if (!have.has(id)) this.chatOut.delete(id);
+        const batch = this.chat.filter((message) => this.chatOut.has(message.id)).slice(0, 20);
+        if (!batch.length) break;
+        try {
+          await chatApi.save(batch.map((message) => ({ id: message.id, who: message.who === "me" ? "me" : "bot", at: atOf(message), body: bodyOf(message) })));
+        } catch (error) {
+          if (!(error instanceof ApiError) || ![400, 413].includes(error.status)) throw error;
+        }
+        // Изменилось, пока шла отправка, — уйдет следующим заходом
+        const now = new Map(this.chat.map((message) => [message.id, message]));
+        for (const message of batch) if (now.get(message.id) === message) this.chatOut.delete(message.id);
+        writeJson(chatOutKey(this.user.id), [...this.chatOut]);
+      }
+    } finally {
+      this.chatSending = false;
+    }
   }
 
   // Дождаться записей из очереди: после них догрузка увидит все

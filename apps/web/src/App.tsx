@@ -45,6 +45,7 @@ import { language, locale, setLanguage, t } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
 import type { ServerStore } from "./server";
+import { chatKeys } from "./chat";
 import { scrollScreen } from "./zoom";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
@@ -108,7 +109,8 @@ export default function App({
           : "main",
   );
   const [team, setTeam] = useState<Team>(initialTeam);
-  // Помощник: кнопка в центре меню начинает запись, второе нажатие
+  // Помощник: кнопка в центре меню начинает запись (или только открывает
+  // чат — настройка «Запись с первого нажатия»), следующее нажатие
   // останавливает ее и отправляет.
   const [recording, setRecording] = useState(false);
   const [voiceSent, setVoiceSent] = useState(0);
@@ -287,9 +289,11 @@ export default function App({
       navigate("assistant");
       return;
     }
+    // Запись с первого нажатия — сразу; иначе первое нажатие открывает
+    // чат, запись — со второго
     if (screen !== "assistant") {
       navigate("assistant");
-      setRecording(true);
+      if (state.preferences.voiceOnOpen) setRecording(true);
     } else if (recording) {
       setRecording(false);
       setVoiceSent((count) => count + 1);
@@ -491,11 +495,10 @@ export default function App({
     notify(t("app.exported"));
   }
 
-  // Переписка с помощником пока в браузере: на чужом устройстве не оставляем
+  // Переписка хранится в аккаунте: копию на устройстве при выходе стираем
   const forgetChat = (userId: number) => {
     try {
-      localStorage.removeItem(`evercoin-chat-${userId}`);
-      localStorage.removeItem(`evercoin-sms-${userId}`);
+      for (const key of chatKeys(userId)) localStorage.removeItem(key);
     } catch {
       // Нечего удалять
     }
@@ -567,6 +570,8 @@ export default function App({
   }
   const assistantServer: AssistantServer | undefined = store && {
     ask: (text, history) => ai.ask(store.bookId, text, history),
+    page: (search, before) => store.chatPage(search, before),
+    poll: () => void store.pollChat(),
     voice: aiInfo?.voice ?? false,
     transcribe: (audio, seconds) => ai.transcribe(audio, seconds),
     act: (actionId, what) => ai.act(actionId, what),

@@ -170,6 +170,12 @@ export type AlertKey =
 export interface Preferences {
   // Кнопка в центре меню: помощник или «Добавить» без ИИ.
   center: "assistant" | "add";
+  // Помощник: первое нажатие открывает чат и сразу начинает запись;
+  // выключено — запись со второго нажатия, в чате.
+  voiceOnOpen: boolean;
+  // Что помощник делает только после «Подтвердить»; остальное — сразу,
+  // с «Отменить». Действует для ИИ на сервере
+  confirm: Record<ConfirmKey, boolean>;
   // Сервис ИИ, на котором сейчас работает помощник.
   aiProvider: string;
   // Основная валюта: в ней итоги главной, ленты и статистики.
@@ -196,6 +202,10 @@ export interface ChatMessage {
   who: "me" | "bot" | "sms";
   date: string;
   time: string;
+  // Момент сообщения (ISO) и порядок на сервере: по ним переписка
+  // складывается с разных устройств
+  at?: string;
+  n?: number;
   text?: string;
   // Отправитель SMS банка
   sender?: string;
@@ -888,9 +898,43 @@ export function applyTemplate(
   return { ...state, items: [...keep, ...added] };
 }
 
+// Действия помощника, для которых можно включить «Подтвердить»
+export const CONFIRM_KEYS = [
+  "record",
+  "editOne",
+  "editMany",
+  "deleteOps",
+  "itemNew",
+  "itemEdit",
+  "itemDelete",
+  "tagEdit",
+  "tagMerge",
+  "repeat",
+  "settings",
+  "template",
+] as const;
+export type ConfirmKey = (typeof CONFIRM_KEYS)[number];
+// Как на сервере: удаления, правка пачкой, слияние меток и шаблон
+export const DEFAULT_CONFIRM: Record<ConfirmKey, boolean> = {
+  record: false,
+  editOne: false,
+  editMany: true,
+  deleteOps: true,
+  itemNew: false,
+  itemEdit: false,
+  itemDelete: true,
+  tagEdit: false,
+  tagMerge: true,
+  repeat: false,
+  settings: false,
+  template: true,
+};
+
 export function defaultPreferences(): Preferences {
   return {
     center: "assistant",
+    voiceOnOpen: true,
+    confirm: { ...DEFAULT_CONFIRM },
     aiProvider: "openai",
     currency: "RUB",
     // Новое демо — на языке браузера или последнем выбранном
@@ -1101,6 +1145,9 @@ export function loadState(): FinanceState {
     )
       return createInitialState();
     if (!isCurrency(state.preferences.currency)) state.preferences.currency = "RUB";
+    // Сохранено до настройки «Запись с первого нажатия»
+    if (typeof state.preferences.voiceOnOpen !== "boolean") state.preferences.voiceOnOpen = true;
+    state.preferences.confirm = { ...DEFAULT_CONFIRM, ...state.preferences.confirm };
     return state;
   } catch {
     return createInitialState();

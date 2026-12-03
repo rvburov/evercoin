@@ -2,8 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
 import { defaultPreferences, type FinanceState } from "./data";
-import { emptySnapshot, mergeChanges, planChanges, smsChat, toState, type Snapshot } from "./server";
-import type { ImportedSms } from "./api";
+import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
 
 const BOOK: ApiBook = { id: "b1", name: "Мой учет", timezone: "Europe/Moscow", role: "owner", rev: 5 };
 const { password: _p, gracePeriod: _g, biometric: _b, ...settings } = defaultPreferences();
@@ -202,56 +201,5 @@ describe("изменения экрана — запросы к API", () => {
   it("без изменений учета — ни одного запроса (например, только переписка)", () => {
     const prev = base();
     expect(planChanges(snapshot(), prev, { ...prev, chat: [] })).toEqual([]);
-  });
-});
-
-describe("SMS из импорта в переписке", () => {
-  const sms = (id: number, status: ImportedSms["status"], extra: Partial<ImportedSms> = {}): ImportedSms => ({
-    id,
-    sender: "900",
-    text: "Покупка 250р",
-    receivedAt: "2026-12-02T09:15:00.000Z",
-    status,
-    reason: null,
-    reply: null,
-    operationId: null,
-    updatedAt: "2026-12-02T09:15:01.000Z",
-    ...extra,
-  });
-
-  it("каждая SMS — в переписке, под ней ответ: записал, вопрос, почему не записал или ждет разбора", () => {
-    const recorded = sms(1, "recorded", {
-      operationId: "op1",
-      reply: { kind: "record", title: "Записал расход из SMS", facts: [["Сумма", "−250 ₽", "minus"]], actionId: "a1", undo: true },
-    });
-    const asked = sms(2, "asked", { reply: { kind: "ask", text: "С какой карты?" } });
-    const waiting = sms(3, "unparsed", { reason: "no_key" });
-    const code = sms(4, "skipped", { text: "Код •••• для входа", reason: "code" });
-    const none = sms(5, "skipped", { reason: "none", reply: { kind: "text", text: "Это остаток — записывать нечего" } });
-    const added = smsChat([recorded, asked, waiting, code, none], []);
-    expect(added.map((message) => message.id)).toEqual([
-      "sms-1",
-      "sms-1-recorded",
-      "sms-2",
-      "sms-2-asked",
-      "sms-3",
-      "sms-3-unparsed",
-      "sms-4",
-      "sms-4-skipped",
-      "sms-5",
-      "sms-5-skipped",
-    ]);
-    expect(added[0]).toMatchObject({ who: "sms", sender: "900", text: "Покупка 250р" });
-    expect(added[1]).toMatchObject({ who: "bot", title: "Записал расход из SMS", entryId: "op1", action: { id: "a1", kind: "undo" } });
-    expect(added[3]?.text).toBe("С какой карты?");
-    expect(added[5]?.text).toContain("нет ключа ИИ");
-    expect(added[6]?.text).toBe("Код •••• для входа");
-    expect(added[7]?.text).toContain("код");
-    expect(added[9]?.text).toBe("Это остаток — записывать нечего");
-    // Та же выдача второй раз ничего не добавит; SMS, разобранная позже, —
-    // только новый ответ, сама SMS уже в переписке
-    expect(smsChat([recorded, asked], added)).toEqual([]);
-    const later = smsChat([sms(3, "recorded", { reply: { kind: "record", title: "Записал" } })], added);
-    expect(later.map((message) => message.id)).toEqual(["sms-3-recorded"]);
   });
 });
