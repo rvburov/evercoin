@@ -101,6 +101,55 @@ test("демо: выдуманные данные, экран загрузки �
   expect(errors).toEqual([]);
 });
 
+// Полоса под часами (#top-strip, src/topColor.ts): Safari 26 красит ее в цвет
+// закрепленного элемента выше 10 px, который сверху всех. Цвет — верх экрана,
+// под окном снизу — с затемнением. Меню висит над списком без подложки,
+// полосы прокрутки нет
+test("демо: полоса под часами в цвет верха, меню над списком, «Помощь»", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.goto("/");
+  const strip = page.locator("#top-strip");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await expect(strip).toHaveCSS("background-color", "rgb(20, 104, 74)");
+  const box = await strip.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { top: rect.top, height: rect.height, z: Number(getComputedStyle(element).zIndex) };
+  });
+  expect(box.height).toBeGreaterThan(10);
+  expect(box.top + box.height).toBeLessThanOrEqual(6);
+  expect(box.z).toBeGreaterThan(200);
+
+  // «Листать по»: зеленый верх под затемнением
+  await page.locator(".home-screen .period-plate-title").click();
+  await expect(page.getByRole("dialog", { name: "Листать по" })).toBeVisible();
+  await expect(strip).toHaveCSS("background-color", "rgb(19, 69, 50)");
+  await page.keyboard.press("Escape");
+  await expect(strip).toHaveCSS("background-color", "rgb(20, 104, 74)");
+
+  // Под меню нет подложки, у экрана нет полосы прокрутки
+  const under = await page.evaluate(() => [
+    getComputedStyle(document.querySelector(".bottom-nav")!, "::before").content,
+    getComputedStyle(document.getElementById("root")!).getPropertyValue("scrollbar-width"),
+  ]);
+  expect(under).toEqual(["none", "none"]);
+
+  // Лента: прокрутили — сверху белая строка поиска, полоса тоже белая
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await page.evaluate(() => (document.getElementById("root")!.scrollTop = 900));
+  const header = await page.locator(".feed-header").first().evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect(strip).toHaveCSS("background-color", header);
+
+  // «Помощь» — карточки, кнопки как в приложении; верх светлый
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await expect(page.locator(".help-card")).toHaveCount(3);
+  await expect(page.locator(".help-card .st-primary")).toHaveText(["Добавить операцию", "Открыть помощника"]);
+  await expect(strip).not.toHaveCSS("background-color", "rgb(20, 104, 74)");
+  expect(errors).toEqual([]);
+});
+
 // Экран загрузки на iPhone 16 Pro: экран 874 точки, страница с экрана «Домой» —
 // под полосой с часами (54), заставка iPhone рисует значок по центру всего
 // экрана (437). Значок страницы встает туда же: 437 − 54 = 383 от верха

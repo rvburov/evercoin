@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeftRight, Banknote, ChevronRight, CloudOff, ShoppingCart } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Banknote,
+  ChevronRight,
+  CloudOff,
+  Mic,
+  PencilLine,
+  ShoppingCart,
+} from "lucide-react";
 import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
@@ -722,40 +730,46 @@ export default function App({
         />
       )}
       {screen === "help" && (
-        <div className="help-screen">
+        <section className="settings-screen st help-screen">
           <ScreenHeader title={t("help.title")} onBack={() => navigate("settings")} />
-          <section>
-            <h2>{t("help.howRecord")}</h2>
-            <p>
-              {t("help.howRecordText")}
-            </p>
-            <button className="full-button" onClick={() => openOperation()}>
-              {t("nav.addOperation")}
-            </button>
-            <h2>{t("help.howEdit")}</h2>
-            <p>
-              {t("help.howEditText")}
-            </p>
-            <h2>{t("help.assistant")}</h2>
-            <p>
-              {t("help.assistantText")}
-            </p>
-            <p>
-              {store
-                ? t("help.aiApp")
-                : t("help.aiDemo")}
-            </p>
-            <p>
-              {t("help.centerAdd")}
-            </p>
-            <button
-              className="full-button"
-              onClick={() => navigate("assistant")}
-            >
-              {t("help.openAssistant")}
-            </button>
-          </section>
-        </div>
+          <div className="st-scroll">
+            <article className="st-group help-card">
+              <h2>
+                <span className="st-icon">
+                  <ArrowLeftRight />
+                </span>
+                {t("help.howRecord")}
+              </h2>
+              <p>{t("help.howRecordText")}</p>
+              <button className="st-primary" onClick={() => openOperation()}>
+                {t("nav.addOperation")}
+              </button>
+            </article>
+            <article className="st-group help-card">
+              <h2>
+                <span className="st-icon">
+                  <PencilLine />
+                </span>
+                {t("help.howEdit")}
+              </h2>
+              <p>{t("help.howEditText")}</p>
+            </article>
+            <article className="st-group help-card">
+              <h2>
+                <span className="st-icon">
+                  <Mic />
+                </span>
+                {t("help.assistant")}
+              </h2>
+              <p>{t("help.assistantText")}</p>
+              <p>{store ? t("help.aiApp") : t("help.aiDemo")}</p>
+              <p>{t("help.centerAdd")}</p>
+              <button className="st-primary" onClick={() => navigate("assistant")}>
+                {t("help.openAssistant")}
+              </button>
+            </article>
+          </div>
+        </section>
       )}
     </>
   );

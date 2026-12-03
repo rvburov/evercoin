@@ -1,14 +1,18 @@
 // Цвет верха экрана для полосы под часами телефона и заголовка окна
 // установленного приложения: берется с того, что сейчас вверху экрана —
-// зеленая плашка периода, голубые доходы, светлая шапка.
+// зеленая плашка периода, светлая шапка, а под окном снизу — они же
+// с затемнением.
 // - theme-color — Chrome на Android, заголовок окна на Windows и macOS;
-// - Safari 26 на iPhone theme-color не читает: цвет полосы под часами он берет
-//   у закрепленного элемента во всю ширину у верхнего края, а без него
-//   показывает размытый край страницы. Такой элемент — #top-strip: сплошная
-//   полоса 8 px в цвет верха (стили — style.css). Safari перечитывает цвет,
-//   когда полоса появляется, поэтому при смене цвета ставим ее заново;
-// - --top-color — фон страницы в приложении с экрана «Домой» (style.css).
-// Окна снизу и затемнение под ними пропускаем: их фон полупрозрачный
+// - Safari 26 на iPhone — и в браузере, и с экрана «Домой» — theme-color
+//   не читает. Полосу под часами он красит в цвет самого верхнего
+//   закрепленного элемента у верхнего края: во всю ширину и выше 10 px.
+//   Без такого элемента — в цвет фона body, а полосу ниже 11 px читает
+//   по пикселям и не обновляет. Такой элемент — #top-strip (style.css):
+//   12 px, на экране из них 5, поверх всего, даже затемнения под окном.
+//   Однажды прочитанный элемент Safari не перечитывает, поэтому при смене
+//   цвета ставим полосу заново;
+// - --top-color — фон страницы на телефоне (style.css), запасной источник
+//   цвета для Safari
 export function watchTopColor(): () => void {
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!meta) {
@@ -55,30 +59,47 @@ export function watchTopColor(): () => void {
   };
 }
 
-// Первый непрозрачный фон в точке у верхнего края по центру экрана.
+type Rgba = [number, number, number, number];
+
+// Цвет в точке у верхнего края по центру экрана, как его видно: первый
+// непрозрачный фон и поверх него полупрозрачные — затемнение под окном снизу.
 // Цвет — в виде #rrggbb: color-mix() браузер отдает как color(srgb …),
 // а theme-color на iPhone понимает не всякую запись
 export function topColor(): string {
+  const layers: Rgba[] = [];
   for (const element of document.elementsFromPoint(innerWidth / 2, 1)) {
     if (element.id === "top-strip") continue;
-    const color = toHex(getComputedStyle(element).backgroundColor);
-    if (color) return color;
+    const color = toRgba(getComputedStyle(element).backgroundColor);
+    if (!color || color[3] === 0) continue;
+    layers.push(color);
+    if (color[3] < 0.98) continue;
+    // Снизу вверх: каждый полупрозрачный слой ложится на то, что под ним
+    let [red, green, blue] = color;
+    for (const [r, g, b, alpha] of layers.slice(0, -1).reverse()) {
+      red = r * alpha + red * (1 - alpha);
+      green = g * alpha + green * (1 - alpha);
+      blue = b * alpha + blue * (1 - alpha);
+    }
+    return toHex([red, green, blue]);
   }
   return "";
 }
 
+function toHex(parts: number[]): string {
+  return "#" + parts.map((part) => Math.round(part).toString(16).padStart(2, "0")).join("");
+}
+
 let canvas: CanvasRenderingContext2D | null | undefined;
-// Цвет → #rrggbb, если он непрозрачный; иначе пустая строка
-export function toHex(color: string): string {
-  if (!color || color === "transparent") return "";
+// Цвет → [r, g, b, a] через холст: так понятна любая запись цвета
+function toRgba(color: string): Rgba | null {
+  if (!color || color === "transparent") return null;
   if (canvas === undefined)
     canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  if (!canvas) return "";
+  if (!canvas) return null;
   canvas.clearRect(0, 0, 1, 1);
   canvas.fillStyle = "#000";
   canvas.fillStyle = color;
   canvas.fillRect(0, 0, 1, 1);
   const [red, green, blue, alpha] = canvas.getImageData(0, 0, 1, 1).data;
-  if (alpha < 250) return "";
-  return "#" + [red, green, blue].map((part) => part.toString(16).padStart(2, "0")).join("");
+  return [red, green, blue, alpha / 255];
 }

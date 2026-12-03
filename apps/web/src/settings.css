@@ -50,8 +50,9 @@
 
 /* Карточки как в окне операции: белые, тонкая рамка, скругление 16 px.
    Иконки — круги, мягко-зеленые. */
+/* Внизу — место над полосой «Домой» iPhone: последняя кнопка не у края */
 .st-scroll {
-  padding: 12px 12px 24px;
+  padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 .has-nav .st-scroll {
   padding-bottom: calc(var(--nav-space) + 16px);
