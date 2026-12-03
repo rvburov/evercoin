@@ -21,9 +21,7 @@ const wordmark = readFileSync(join(here, "icons/wordmark.svg"), "utf8")
 
 const icon = `<svg class="boot-icon" viewBox="0 0 512 512" width="112" height="112" aria-hidden="true">
 <rect width="512" height="512" rx="112" fill="${BOOT_COLOR}"/>
-<g class="boot-ring" stroke="#ffffff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".9">
-<path d="M256 86A170 170 0 1 1 108.8 171"/><path d="M68 186L108.8 171L117 214"/>
-</g>
+<path class="boot-ring" d="M256 86A170 170 0 1 1 108.8 171M68 186L108.8 171L117 214" stroke="#e8f0ed" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <circle cx="256" cy="256" r="112" fill="#fab219"/>
 <path d="M298 198h-72v116h72M226 256h58" stroke="${BOOT_COLOR}" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>`.replace(/\n/g, "");

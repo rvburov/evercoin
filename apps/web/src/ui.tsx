@@ -30,19 +30,17 @@ export function AppIcon({ size = 48, className }: { size?: number; className?: s
       focusable="false"
     >
       <rect width={512} height={512} rx={112} fill="var(--app-icon-bg)" />
-      {/* Кольцо-стрелка и монета. Экран загрузки рисует тот же значок сам — boot.mjs */}
-      <g
+      {/* Кольцо-стрелка одним путем сплошного цвета — без пятен на стыке, и монета.
+          Экран загрузки рисует тот же значок сам — boot.mjs */}
+      <path
         className="app-icon-ring"
+        d="M256 86A170 170 0 1 1 108.8 171M68 186L108.8 171L117 214"
         stroke="var(--app-icon-fg)"
         strokeWidth={24}
         strokeLinecap="round"
         strokeLinejoin="round"
         fill="none"
-        opacity={0.9}
-      >
-        <path d="M256 86A170 170 0 1 1 108.8 171" />
-        <path d="M68 186L108.8 171L117 214" />
-      </g>
+      />
       <g className="app-icon-coin">
         <circle cx={256} cy={256} r={112} fill="var(--app-icon-coin)" />
         <path
