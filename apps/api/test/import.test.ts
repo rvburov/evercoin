@@ -1,5 +1,6 @@
-// Импорт банковских SMS: ключ импорта, фильтр до ИИ, защита от дублей,
-// ожидание без ключа ИИ, разбор помощником. Сервис ИИ подменен
+// Импорт банковских SMS: ключ импорта, все SMS в переписке, код с закрытыми
+// цифрами, защита от дублей, ожидание без ключа ИИ, разбор помощником.
+// Сервис ИИ подменен
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { operations, smsMessages } from "../src/db/schema.js";
@@ -81,18 +82,30 @@ describe("импорт SMS", () => {
     expect((await env.app.inject({ method: "POST", url: "/api/v1/import/sms", payload: { text: PURCHASE } })).statusCode).toBe(401);
   });
 
-  it("коды, отказы, возвраты и пополнения отбрасываются и не хранятся", async () => {
+  it("код — с закрытыми цифрами, отказ и SMS без суммы — без помощника; все в переписке", async () => {
     for (const text of [
       "Код 482910 для оплаты покупки. Никому не сообщайте его",
       "Отказ: покупка 5000р в OZON, недостаточно средств",
-      "Возврат покупки 990р, магазин OZON",
-      "Пополнение счета на 10 000р. Баланс 25 000р",
       "Спасибо, что вы с нами",
     ])
-      expect((await sms(key, { text })).json(), text).toEqual({ status: "skipped" });
-    expect(skipReason(PURCHASE)).toBeNull();
-    expect(skipReason("Списание 1200р, оплата ЖКХ")).toBeNull();
-    expect(await env.ctx.db.select().from(smsMessages)).toHaveLength(0);
+      expect((await sms(key, { text })).json(), text).toMatchObject({ status: "skipped" });
+    // Покупки, возвраты и зачисления разбирает помощник
+    for (const text of [PURCHASE, "Списание 1200р, оплата ЖКХ", "Возврат покупки 990р, магазин OZON", "Пополнение счета на 10 000р"])
+      expect(skipReason(text), text).toBeNull();
+    const rows = (await env.ctx.db.select().from(smsMessages)).sort((a, b) => a.id - b.id);
+    expect(rows.map((row) => [row.status, row.reason])).toEqual([
+      ["skipped", "code"],
+      ["skipped", "decline"],
+      ["skipped", "no_amount"],
+    ]);
+    // Код не хранится нигде, даже в хеше от дублей
+    expect(rows[0]!.text).toBe("Код •••••• для оплаты покупки. Никому не сообщайте его");
+    expect(JSON.stringify(rows)).not.toContain("482910");
+    const feed = (await as("GET", "/api/v1/import/sms?since=2000-01-01T00:00:00Z")).json();
+    expect(feed.messages.map((message: { reason: string }) => message.reason)).toEqual(["code", "decline", "no_amount"]);
+    // Разобрать снова такую SMS нельзя: помощник ее не получит
+    expect((await as("POST", `/api/v1/import/sms/${rows[0]!.id}/parse`)).json()).toMatchObject({ status: "skipped", reason: "code" });
+    expect(sent).toHaveLength(0);
   });
 
   it("без ключа ИИ SMS ждет разбора, повтор той же SMS — дубль", async () => {
@@ -131,6 +144,22 @@ describe("импорт SMS", () => {
     // Для переписки: что поменялось после since
     const feed = (await as("GET", `/api/v1/import/sms?since=${encodeURIComponent(before)}`)).json();
     expect(feed.messages.map((message: { id: number }) => message.id)).toEqual([waiting.id]);
+  });
+
+  it("возврат — помощнику можно завести «Возвраты»; не операция — его ответ в переписке", async () => {
+    replies.push('{"action":"ask","text":"На какую карту пришел возврат?"}');
+    sent.length = 0;
+    const refund = (await sms(key, { text: "Возврат покупки 990р, магазин OZON" })).json();
+    expect(refund).toMatchObject({ status: "asked" });
+    const tools = sent[0]!.body.tools!.map((tool) => tool.function.name).sort();
+    expect(tools).toEqual(["balances", "create_item", "create_operation", "find_operations", "totals"]);
+    expect(sent[0]!.body.messages.at(-1)!.content).toContain("«Возвраты»");
+    replies.push('{"action":"reply","text":"Это остаток по карте — записывать нечего"}');
+    const notice = (await sms(key, { text: "Остаток по карте *1234: 15 000р" })).json();
+    expect(notice).toMatchObject({ status: "skipped" });
+    const [row] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, notice.id));
+    expect(row).toMatchObject({ reason: "none", reply: { kind: "text", text: "Это остаток по карте — записывать нечего" } });
+    expect((await as("DELETE", `/api/v1/import/sms/${refund.id}`)).statusCode).toBe(204);
   });
 
   it("не уверен — спрашивает; SMS можно удалить; отозванный ключ не принимается", async () => {

@@ -6,7 +6,7 @@ import { currentUser, requireUser } from "../session.js";
 import { SmsIn, deleteSms, dropKey, importSms, keyInfo, listSms, newKey, retrySms, userByKey } from "./sms.js";
 
 const KeyOut = z.object({ tail: z.string(), createdAt: z.string(), usedAt: z.string().nullable() });
-const Status = z.enum(["recorded", "asked", "unparsed"]);
+const Status = z.enum(["recorded", "asked", "unparsed", "skipped"]);
 const SmsOut = z.object({
   id: z.number(),
   sender: z.string(),
@@ -28,8 +28,9 @@ export const importRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         summary:
-          "Принять SMS банка о покупке. Ключ импорта — в заголовке Authorization: Bearer … или X-Evercoin-Key. " +
-          "Коды, отказы, возвраты и пополнения отбрасываются и не хранятся (skipped), повтор той же SMS — duplicate. " +
+          "Принять SMS банка. Ключ импорта — в заголовке Authorization: Bearer … или X-Evercoin-Key. " +
+          "Каждая SMS попадает в переписку помощника. Помощник записывает расход, доход, перевод или возврат либо спрашивает. " +
+          "SMS с кодом (цифры закрыты), без суммы и отказы банка — skipped, без помощника; повтор той же SMS — duplicate. " +
           "Если помощник думает дольше 20 с — pending, SMS дописывается сама",
         tags: ["import"],
         body: SmsIn,

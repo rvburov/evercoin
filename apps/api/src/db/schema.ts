@@ -533,8 +533,10 @@ export const smsMessages = pgTable(
     sender: text("sender").notNull().default(""),
     text: text("text").notNull(),
     receivedAt: at("received_at").notNull().defaultNow(),
-    status: text("status", { enum: ["recorded", "asked", "unparsed"] }).notNull(),
-    // Почему не разобрана: no_key, limit, unsure, failed
+    status: text("status", { enum: ["recorded", "asked", "unparsed", "skipped"] }).notNull(),
+    // unparsed — почему не разобрана: no_key, limit, unsure, failed, parsing;
+    // skipped — почему не записана: code (цифры закрыты), no_amount, decline,
+    // none (помощник ответил, что записывать нечего)
     reason: text("reason"),
     // Ответ помощника — карточка для переписки
     reply: jsonb("reply").$type<Record<string, unknown>>(),

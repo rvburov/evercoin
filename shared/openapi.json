@@ -6836,7 +6836,7 @@
     },
     "/api/v1/import/sms": {
       "post": {
-        "summary": "Принять SMS банка о покупке. Ключ импорта — в заголовке Authorization: Bearer … или X-Evercoin-Key. Коды, отказы, возвраты и пополнения отбрасываются и не хранятся (skipped), повтор той же SMS — duplicate. Если помощник думает дольше 20 с — pending, SMS дописывается сама",
+        "summary": "Принять SMS банка. Ключ импорта — в заголовке Authorization: Bearer … или X-Evercoin-Key. Каждая SMS попадает в переписку помощника. Помощник записывает расход, доход, перевод или возврат либо спрашивает. SMS с кодом (цифры закрыты), без суммы и отказы банка — skipped, без помощника; повтор той же SMS — duplicate. Если помощник думает дольше 20 с — pending, SMS дописывается сама",
         "tags": [
           "import"
         ],
@@ -6933,7 +6933,8 @@
               "enum": [
                 "recorded",
                 "asked",
-                "unparsed"
+                "unparsed",
+                "skipped"
               ]
             },
             "in": "query",
@@ -6971,7 +6972,8 @@
                             "enum": [
                               "recorded",
                               "asked",
-                              "unparsed"
+                              "unparsed",
+                              "skipped"
                             ]
                           },
                           "reason": {
@@ -7211,7 +7213,8 @@
                       "enum": [
                         "recorded",
                         "asked",
-                        "unparsed"
+                        "unparsed",
+                        "skipped"
                       ]
                     },
                     "reason": {
