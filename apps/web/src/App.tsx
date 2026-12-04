@@ -336,7 +336,7 @@ export default function App({
       notify(t("app.alreadyDeleted"));
       return;
     }
-    // Проценты после правки — обычная операция: черновиком помощника не становятся
+    // Проценты черновиком помощника не становятся: пометку вернет saveOperation
     const { targetAmount, origin, ...rest } = entry;
     openOperation(
       {
@@ -401,8 +401,13 @@ export default function App({
     if (saveLock.current) return;
     saveLock.current = true;
     const { targetAmount, ...rest } = draft;
+    // Проценты и после правки — «Автоначисление», как на сервере
+    const interest = state.entries.some(
+      (previous) => previous.id === editingEntryId && previous.origin === "interest",
+    );
     const entry: Entry = {
       ...rest,
+      ...(interest ? { origin: "interest" as const } : {}),
       id: editingEntryId || newId(),
       amount: Math.round(Number(draft.amount.replace(",", ".")) * 100),
       // Окно операции оставляет «Зачислено» только у перевода между валютами
@@ -478,9 +483,10 @@ export default function App({
     if (!pendingDelete) return;
     updateState({
       ...state,
+      // Счет в архиве процентов не получает, как на сервере
       items: state.items.map((item) =>
         item.id === pendingDelete.id
-          ? { ...item, archived: true, included: false }
+          ? { ...item, archived: true, included: false, interest: undefined }
           : item,
       ),
     });

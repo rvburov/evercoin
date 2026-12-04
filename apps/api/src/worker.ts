@@ -1,10 +1,11 @@
 // Фоновые задачи на pg-boss (очередь в той же PostgreSQL): раз в минуту — операции
-// по повторам и уведомления. Отдельный процесс: docker compose сервис worker, тот же образ, что api.
+// по повторам, проценты по счетам и уведомления. Отдельный процесс: docker compose сервис worker, тот же образ, что api.
 import { writeFile } from "node:fs/promises";
 import { PgBoss } from "pg-boss";
 import { loadConfig } from "./config.js";
 import { createCtx } from "./context.js";
 import { createDb } from "./db/client.js";
+import { runDueInterest } from "./modules/ledger/interest.js";
 import { runDueRepeats } from "./modules/ledger/repeats.js";
 import { cleanupPush, deliver, planDigests } from "./modules/push/service.js";
 import { cleanup } from "./modules/users.js";
@@ -28,6 +29,14 @@ await boss.work("repeats", async () => {
   const created = await runDueRepeats(ctx);
   if (created > 0) log("info", "операции по повторам", { created });
   await writeFile(HEARTBEAT, new Date().toISOString());
+});
+
+// Проценты по счетам: в день начисления по поясу книги, раз в месяц
+await boss.createQueue("interest", { policy: "exclusive", expireInSeconds: 300, retryLimit: 1 });
+await boss.schedule("interest", "* * * * *");
+await boss.work("interest", async () => {
+  const created = await runDueInterest(ctx);
+  if (created > 0) log("info", "проценты по счетам", { created });
 });
 
 // Уведомления: итоги и напоминание в 21:00 по поясу книги, затем отправка очереди.

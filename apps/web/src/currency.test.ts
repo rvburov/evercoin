@@ -118,6 +118,9 @@ describe("валюта и «Зачислено» на сервере", () => {
     archived: false,
     position: 0,
     budget: 0,
+    accountType: null,
+    interest: null,
+    system: null,
     rev: 1,
     deleted: false,
   });

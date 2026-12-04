@@ -7,7 +7,7 @@ import { items } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { bumpRev, type BookAccess } from "./books.js";
-import { listItems, usedItemIds } from "./items.js";
+import { hasInterest, listItems, systemOf, usedItemIds } from "./items.js";
 
 export type TemplateItem = [name: string, icon: string];
 
@@ -245,7 +245,7 @@ export function templatesIn(lang: "ru" | "en"): Template[] {
 
 // Цвета новых строк — как defaultColor в макете
 const EXPENSE_COLORS = ["s3", "s2", "s7", "s1", "sky", "s6", "s8", "s4", "brown", "graphite"];
-const colorFor = (kind: "income" | "account" | "expense", index: number) =>
+export const colorFor = (kind: "income" | "account" | "expense", index: number) =>
   kind === "income" ? "s1" : kind === "account" ? "s4" : (EXPENSE_COLORS[index % EXPENSE_COLORS.length] ?? "s3");
 
 export async function applyTemplate(ctx: Ctx, book: BookAccess, userId: number, templateId: string) {
@@ -256,7 +256,14 @@ export async function applyTemplate(ctx: Ctx, book: BookAccess, userId: number, 
     const rev = await bumpRev(tx, book.id);
     const all = await tx.select().from(items).where(and(eq(items.bookId, book.id), isNull(items.deletedAt)));
     const used = await usedItemIds(tx, book.id);
-    const keep = all.filter((item) => item.archived || used.has(item.id) || item.opening !== 0);
+    const kept = all.filter((item) => item.archived || used.has(item.id) || item.opening !== 0);
+    // Статья процентов остается, пока у оставшегося счета есть ставка
+    const needed = new Set(
+      kept
+        .filter((item) => !item.archived && item.interestRate !== null && hasInterest(item.accountType))
+        .map((item) => systemOf(item.accountType)),
+    );
+    const keep = all.filter((item) => kept.includes(item) || (item.system !== null && needed.has(item.system)));
     const drop = all.filter((item) => !keep.includes(item));
     if (drop.length > 0) {
       await tx

@@ -29,6 +29,7 @@ import {
   type Entry,
   type FinanceItem,
   type FinanceState,
+  type InterestSettings,
   type Preferences,
   type RepeatRule,
 } from "./data";
@@ -130,6 +131,20 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       archived: item.archived,
       ...(item.color ? { color: item.color } : {}),
       ...(item.kind === "account" && isCurrency(item.currency) ? { currency: item.currency } : {}),
+      ...(item.kind === "account" && item.accountType ? { accountType: item.accountType } : {}),
+      ...(item.kind === "account" && item.interest
+        ? {
+            interest: {
+              rate: item.interest.rate,
+              day: item.interest.day,
+              ...(item.interest.payoutId ? { payoutId: item.interest.payoutId } : {}),
+              ...(item.interest.until ? { until: item.interest.until } : {}),
+              since: item.interest.since,
+              ...(item.interest.last ? { last: item.interest.last } : {}),
+            },
+          }
+        : {}),
+      ...(item.system ? { system: item.system } : {}),
     }));
   const tagName = new Map(
     [...snap.tags.values()].filter((tag) => !tag.deleted).map((tag) => [tag.id, tag.name]),
@@ -150,7 +165,7 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       note: op.note,
       tags: op.tagIds.map((id) => tagName.get(id)).filter((name): name is string => !!name),
       repeat: ruleOf(snap, op),
-      ...(op.origin === "assistant" ? { origin: "assistant" as const } : {}),
+      ...(op.origin === "assistant" || op.origin === "interest" ? { origin: op.origin } : {}),
     }));
   return {
     version: 3,
@@ -178,6 +193,16 @@ function repeatIn(rule: RepeatRule): ApiRepeatIn {
   };
 }
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+// Ставка для сервера: начало и последнее начисление он ведет сам
+const interestIn = (interest?: InterestSettings) =>
+  interest
+    ? {
+        rate: interest.rate,
+        day: interest.day,
+        payoutId: interest.payoutId ?? null,
+        until: interest.until ?? null,
+      }
+    : null;
 const sameRepeat = (left: RepeatRule | null, right: RepeatRule | null) =>
   same(left && repeatIn(left), right && repeatIn(right));
 const tagKey = (name: string) => name.trim().toLowerCase();
@@ -241,6 +266,9 @@ export function planChanges(
           opening: item.opening,
           included: item.included,
           ...(item.kind === "account" && item.currency ? { currency: item.currency } : {}),
+          ...(item.kind === "account" && item.accountType ? { accountType: item.accountType } : {}),
+          ...(item.kind === "account" && item.interest ? { interest: interestIn(item.interest) } : {}),
+          ...(item.system ? { system: item.system } : {}),
           position: positions[item.kind],
           budget: item.budget,
         },
@@ -253,8 +281,10 @@ export function planChanges(
       continue;
     }
     const patch: Record<string, unknown> = {};
-    for (const key of ["name", "icon", "color", "opening", "included", "currency"] as const)
+    for (const key of ["name", "icon", "color", "opening", "included", "currency", "accountType"] as const)
       if (item[key] !== old[key] && item[key] !== undefined) patch[key] = item[key];
+    if (item.kind === "account" && !same(interestIn(item.interest), interestIn(old.interest)))
+      patch.interest = interestIn(item.interest);
     if (!item.archived && old.archived) patch.archived = false;
     if (Object.keys(patch).length) steps.push({ method: "PATCH", path, body: patch });
     if (item.budget !== old.budget)

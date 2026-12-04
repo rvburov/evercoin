@@ -178,7 +178,7 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
     } else if (rule) {
       const { date: startDate, ...ruleTemplate } = template;
       rule = await changeRule(tx, book, rule, rev, ruleTemplate, patch.repeat ?? undefined, startDate);
-    } else if (patch.repeat && op.origin !== "repeat") {
+    } else if (patch.repeat && op.origin !== "repeat" && op.origin !== "interest") {
       const { date: startDate, ...ruleTemplate } = template;
       rule = await createRule(tx, book, userId, rev, ruleTemplate, patch.repeat, startDate, defaultTime);
     }

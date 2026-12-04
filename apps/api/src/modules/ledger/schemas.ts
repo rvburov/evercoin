@@ -1,7 +1,7 @@
 // Схемы запросов и ответов учета. Суммы — целые копейки (центы) в пределах
 // безопасного целого JavaScript, даты — «ГГГГ-ММ-ДД».
 import { z } from "zod";
-import { isDate } from "@evercoin/domain";
+import { isDate, MAX_RATE } from "@evercoin/domain";
 import { TIME_RE } from "../me/settings.js";
 
 const MAX = Number.MAX_SAFE_INTEGER;
@@ -19,6 +19,9 @@ const Color = z.string().regex(/^[a-z0-9-]{1,20}$/);
 const Currency = z.string().regex(/^[A-Z]{3}$/);
 const Note = z.string().max(200);
 const TagIds = z.array(Uuid).max(20);
+export const ACCOUNT_TYPES = ["cash", "current", "deposit", "investment", "loan"] as const;
+const AccountType = z.enum(ACCOUNT_TYPES);
+const System = z.enum(["interest", "loan-interest"]);
 
 export const BookOut = z.object({
   id: Uuid,
@@ -43,6 +46,21 @@ export const ItemOut = z.object({
   position: z.number().int(),
   budget: z.number().int(),
   budgets: z.array(z.object({ month: z.string(), amount: z.number().int() })),
+  // Только у счета; null — текущий
+  accountType: AccountType.nullable(),
+  // Проценты счета: since — с какого дня, last — последнее начисление
+  interest: z
+    .object({
+      rate: z.number().int(),
+      day: z.number().int(),
+      payoutId: Uuid.nullable(),
+      until: z.string().nullable(),
+      since: z.string(),
+      last: z.string().nullable(),
+    })
+    .nullable(),
+  // Статья процентов, которую завело приложение
+  system: System.nullable(),
   rev: z.number().int(),
   deleted: z.boolean(),
 });
@@ -84,7 +102,7 @@ export const OperationOut = z.object({
   date: z.string(),
   note: z.string(),
   tagIds: z.array(Uuid),
-  origin: z.enum(["manual", "assistant", "repeat"]),
+  origin: z.enum(["manual", "assistant", "repeat", "interest"]),
   repeatRuleId: Uuid.nullable(),
   createdAt: z.string(),
   rev: z.number().int(),
@@ -106,9 +124,23 @@ export const ItemCreate = z.object({
   included: z.boolean().optional(),
   position: z.number().int().min(0).max(10_000).optional(),
   budget: z.number().int().min(0).max(MAX).optional(),
+  accountType: AccountType.optional(),
+  // Ставка годовых в сотых долях процента (16,5 % = 1650); null — без процентов.
+  // payoutId — только у вклада и вложений
+  interest: z
+    .object({
+      rate: z.number().int().min(1).max(MAX_RATE),
+      day: z.number().int().min(1).max(31),
+      payoutId: Uuid.nullable().optional(),
+      until: Day.nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  // Статья процентов: «interest» — доход, «loan-interest» — расход
+  system: System.optional(),
 });
 
-export const ItemPatch = ItemCreate.omit({ id: true, kind: true, budget: true })
+export const ItemPatch = ItemCreate.omit({ id: true, kind: true, budget: true, system: true })
   .partial()
   .extend({ archived: z.boolean().optional() });
 

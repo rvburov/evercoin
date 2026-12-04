@@ -225,6 +225,7 @@ export function accrueInterest(state: FinanceState, upTo: string): FinanceState 
         item.id === rule.payoutId &&
         item.kind === "account" &&
         !item.archived &&
+        accountTypeOf(item) !== "loan" &&
         currencyOf(item) === currencyOf(account),
     );
     let from = after;
@@ -1046,8 +1047,15 @@ export function applyTemplate(
   const used = new Set(
     state.entries.flatMap((entry) => [entry.sourceId, entry.targetId]),
   );
-  const keep = state.items.filter(
+  const kept = state.items.filter(
     (item) => item.archived || used.has(item.id) || item.opening !== 0,
+  );
+  // Статья процентов остается, пока у оставшегося счета есть ставка
+  const needed = new Set(
+    kept.filter(hasRate).map((item) => systemOf(interestSide(accountTypeOf(item)))),
+  );
+  const keep = state.items.filter(
+    (item) => kept.includes(item) || (item.system !== undefined && needed.has(item.system)),
   );
   const names = new Set(
     keep

@@ -362,6 +362,66 @@
               ]
             }
           },
+          "accountType": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "cash",
+              "current",
+              "deposit",
+              "investment",
+              "loan"
+            ]
+          },
+          "interest": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "day": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "payoutId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "until": {
+                "nullable": true,
+                "type": "string"
+              },
+              "since": {
+                "type": "string"
+              },
+              "last": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate",
+              "day",
+              "payoutId",
+              "until",
+              "since",
+              "last"
+            ]
+          },
+          "system": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "interest",
+              "loan-interest"
+            ]
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -384,6 +444,9 @@
           "position",
           "budget",
           "budgets",
+          "accountType",
+          "interest",
+          "system",
           "rev",
           "deleted"
         ]
@@ -597,7 +660,8 @@
             "enum": [
               "manual",
               "assistant",
-              "repeat"
+              "repeat",
+              "interest"
             ]
           },
           "repeatRuleId": {
@@ -1283,6 +1347,67 @@
               "additionalProperties": false
             }
           },
+          "accountType": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "cash",
+              "current",
+              "deposit",
+              "investment",
+              "loan"
+            ]
+          },
+          "interest": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "day": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "payoutId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "until": {
+                "nullable": true,
+                "type": "string"
+              },
+              "since": {
+                "type": "string"
+              },
+              "last": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate",
+              "day",
+              "payoutId",
+              "until",
+              "since",
+              "last"
+            ],
+            "additionalProperties": false
+          },
+          "system": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "interest",
+              "loan-interest"
+            ]
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -1305,6 +1430,9 @@
           "position",
           "budget",
           "budgets",
+          "accountType",
+          "interest",
+          "system",
           "rev",
           "deleted"
         ],
@@ -1521,7 +1649,8 @@
             "enum": [
               "manual",
               "assistant",
-              "repeat"
+              "repeat",
+              "interest"
             ]
           },
           "repeatRuleId": {
@@ -4103,6 +4232,53 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "accountType": {
+                    "type": "string",
+                    "enum": [
+                      "cash",
+                      "current",
+                      "deposit",
+                      "investment",
+                      "loan"
+                    ]
+                  },
+                  "interest": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "rate": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 99999
+                      },
+                      "day": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "payoutId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "until": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "rate",
+                      "day"
+                    ]
+                  },
+                  "system": {
+                    "type": "string",
+                    "enum": [
+                      "interest",
+                      "loan-interest"
+                    ]
                   }
                 },
                 "required": [
@@ -4202,6 +4378,46 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 10000
+                  },
+                  "accountType": {
+                    "type": "string",
+                    "enum": [
+                      "cash",
+                      "current",
+                      "deposit",
+                      "investment",
+                      "loan"
+                    ]
+                  },
+                  "interest": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "rate": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 99999
+                      },
+                      "day": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "payoutId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "until": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "rate",
+                      "day"
+                    ]
                   },
                   "archived": {
                     "type": "boolean"
@@ -5011,7 +5227,8 @@
                       "enum": [
                         "manual",
                         "assistant",
-                        "repeat"
+                        "repeat",
+                        "interest"
                       ]
                     },
                     "repeatRuleId": {
@@ -5122,7 +5339,8 @@
                       "enum": [
                         "manual",
                         "assistant",
-                        "repeat"
+                        "repeat",
+                        "interest"
                       ]
                     },
                     "repeatRuleId": {
@@ -5275,7 +5493,8 @@
                       "enum": [
                         "manual",
                         "assistant",
-                        "repeat"
+                        "repeat",
+                        "interest"
                       ]
                     },
                     "repeatRuleId": {
@@ -5523,7 +5742,8 @@
                       "enum": [
                         "manual",
                         "assistant",
-                        "repeat"
+                        "repeat",
+                        "interest"
                       ]
                     },
                     "repeatRuleId": {

@@ -1,6 +1,6 @@
 // Запросы к серверу /api/v1: сессия в httpOnly-cookie, ответы и ошибки в JSON.
 // Типы повторяют shared/openapi.json.
-import type { ConfirmKey } from "./data";
+import type { AccountType, ConfirmKey, InterestSystem } from "./data";
 import { hasText, t, textOf } from "./i18n";
 
 export interface ApiUser {
@@ -38,8 +38,21 @@ export interface ApiItem {
   archived: boolean;
   position: number;
   budget: number;
+  // Только у счета; null — текущий
+  accountType: AccountType | null;
+  interest: ApiInterest | null;
+  system: InterestSystem | null;
   rev: number;
   deleted: boolean;
+}
+// Проценты счета: since и last ставит сервер
+export interface ApiInterest {
+  rate: number;
+  day: number;
+  payoutId: string | null;
+  until: string | null;
+  since: string;
+  last: string | null;
 }
 export interface ApiTag {
   id: string;
@@ -77,7 +90,7 @@ export interface ApiOperation {
   date: string;
   note: string;
   tagIds: string[];
-  origin: "manual" | "assistant" | "repeat";
+  origin: "manual" | "assistant" | "repeat" | "interest";
   repeatRuleId: string | null;
   createdAt: string;
   rev: number;

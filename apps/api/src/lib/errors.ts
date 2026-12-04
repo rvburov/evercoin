@@ -38,6 +38,8 @@ export const MESSAGES: Record<string, string> = {
   "ledger.id_taken": "Этот идентификатор уже занят",
   "ledger.currency_locked": "Валюту счета с операциями не поменять",
   "ledger.currency_kind": "Валюта бывает только у счета",
+  "ledger.interest_linked": "Статья нужна для процентов по счету — сначала уберите у него ставку",
+  "ledger.system_taken": "Статья процентов уже есть",
   "ledger.repeat_until": "«Повторять до» раньше даты операции",
   "ledger.repeat_days": "Для повтора по неделям нужны дни недели",
   "ledger.timezone": "Неизвестный часовой пояс",

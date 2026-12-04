@@ -197,6 +197,24 @@ export const items = pgTable(
     included: boolean("included").notNull().default(true),
     archived: boolean("archived").notNull().default(false),
     position: integer("position").notNull().default(0),
+    // Только у счета: тип; null — текущий, так открываются счета до типов
+    accountType: text("account_type", { enum: ["cash", "current", "deposit", "investment", "loan"] }),
+    // Проценты вклада, вложений и кредита, раз в месяц только вперед (worker).
+    // Ставка годовых в сотых долях процента (16,5 % = 1650); null — без процентов
+    interestRate: integer("interest_rate"),
+    // Число месяца 1–31, в коротком месяце — последний день
+    interestDay: integer("interest_day"),
+    // Вклад и вложения: счет той же валюты для процентов; null — этот же
+    interestPayoutId: uuid("interest_payout_id").references((): AnyPgColumn => items.id, { onDelete: "set null" }),
+    // Последний день начислений; null — без срока
+    interestUntil: day("interest_until"),
+    // С этого дня: прошлые месяцы не досчитываются
+    interestSince: day("interest_since"),
+    // Последнее начисление: удаленная операция процентов не появится снова
+    interestLast: day("interest_last"),
+    // Статья процентов, которую заводит приложение: одна «Проценты» среди
+    // доходов на все вклады и вложения, одна «Проценты по кредиту» среди расходов
+    system: text("system", { enum: ["interest", "loan-interest"] }),
     rev: rev(),
     createdAt: at("created_at").notNull().defaultNow(),
     updatedAt: at("updated_at").notNull().defaultNow(),
@@ -205,6 +223,13 @@ export const items = pgTable(
   (table) => [
     index("items_book_rev_idx").on(table.bookId, table.rev),
     check("items_currency", sql`(${table.kind} = 'account') = (${table.currency} is not null)`),
+    check(
+      "items_interest",
+      sql`${table.interestRate} is null or (${table.kind} = 'account' and ${table.interestRate} between 1 and 99999 and ${table.interestDay} between 1 and 31 and ${table.interestSince} is not null)`,
+    ),
+    uniqueIndex("items_book_system_key")
+      .on(table.bookId, table.system)
+      .where(sql`${table.system} is not null and ${table.deletedAt} is null`),
   ],
 );
 
@@ -317,7 +342,8 @@ export const operations = pgTable(
     targetAmount: money("target_amount"),
     date: day("date").notNull(),
     note: text("note").notNull().default(""),
-    origin: text("origin", { enum: ["manual", "assistant", "repeat"] }).notNull().default("manual"),
+    // interest — проценты по счету, начислил worker
+    origin: text("origin", { enum: ["manual", "assistant", "repeat", "interest"] }).notNull().default("manual"),
     repeatRuleId: uuid("repeat_rule_id").references(() => repeatRules.id, { onDelete: "set null" }),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     rev: rev(),

@@ -943,6 +943,36 @@ test("счет в долларах и перевод с «Зачислено»: 
   expect(errors).toEqual([]);
 });
 
+test("депозитный счет со ставкой: сервер хранит тип и ставку, статья «Проценты» одна", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // Свое имя на каждый запуск: стенд мог остаться от прошлого
+  const name = `Вклад ${Date.now() % 100_000}`;
+
+  await page.getByRole("button", { name: "Добавить счет" }).first().click();
+  await page.getByPlaceholder("Введите название").fill(name);
+  await page.getByRole("button", { name: /Тип счета/ }).click();
+  await page.getByRole("radio", { name: /Депозитный счет/ }).click();
+  await page.getByLabel(/Ставка/).fill("14,5");
+  await expect(page.getByRole("button", { name: /День начисления/ })).toBeVisible();
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(nav).toBeVisible();
+  const [book] = await (await page.request.get("/api/v1/books")).json();
+  const items = await (await page.request.get(`/api/v1/books/${book.id}/items`)).json();
+  expect(items.find((item: { name: string }) => item.name === name)).toMatchObject({
+    accountType: "deposit",
+    interest: { rate: 1450, payoutId: null, last: null },
+  });
+  // Статья процентов одна на все вклады, сколько бы раз тест ни запускали
+  expect(items.filter((item: { system: string | null }) => item.system === "interest")).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 // Английский: переключение в настройках, все экраны без бокового скролла
 test("демо по-английски: язык в настройках, экраны на 360–430 px", async ({ page }) => {
   const errors = watchErrors(page);

@@ -20,6 +20,9 @@ const item = (id: string, kind: ApiItem["kind"], position: number, extra: Partia
   archived: false,
   position,
   budget: 0,
+  accountType: null,
+  interest: null,
+  system: null,
   rev: 1,
   deleted: false,
   ...extra,
@@ -185,6 +188,87 @@ describe("изменения экрана — запросы к API", () => {
     ]);
     expect(steps[0].body).toEqual({ name: "Продукты" });
     expect(steps[2].body).toMatchObject({ id: "gym", position: 2, budget: 0, color: "s2" });
+  });
+
+  it("проценты: тип и ставка счета, статья процентов; начало и последнее начисление ведет сервер", () => {
+    const snap = mergeChanges(snapshot(), {
+      book: BOOK,
+      rev: 6,
+      items: [
+        item("deposit", "account", 1, {
+          accountType: "deposit",
+          interest: { rate: 1400, day: 25, payoutId: "card", until: null, since: "2026-06-01", last: "2026-11-25" },
+        }),
+        item("interest", "income", 1, { system: "interest", icon: "percent" }),
+      ],
+      tags: [],
+      operations: [op("i1", { kind: "income", sourceId: "interest", targetId: "card", origin: "interest" })],
+      repeats: [],
+    });
+    const prev = toState(snap, DEVICE, []);
+    expect(prev.items.find((entry) => entry.id === "deposit")).toMatchObject({
+      accountType: "deposit",
+      interest: { rate: 1400, day: 25, payoutId: "card", since: "2026-06-01", last: "2026-11-25" },
+    });
+    expect(prev.items.find((entry) => entry.id === "deposit")!.interest).not.toHaveProperty("until");
+    expect(prev.items.find((entry) => entry.id === "interest")!.system).toBe("interest");
+    expect(prev.entries.find((entry) => entry.id === "i1")!.origin).toBe("interest");
+
+    const next: FinanceState = {
+      ...prev,
+      items: [
+        ...prev.items.map((entry) =>
+          entry.id === "deposit"
+            ? { ...entry, interest: { ...entry.interest!, rate: 1500, last: "2026-12-25" } }
+            : entry,
+        ),
+        {
+          id: "loan",
+          kind: "account",
+          name: "Кредит",
+          icon: "bank",
+          budget: 0,
+          opening: -100_000,
+          included: false,
+          goal: false,
+          accountType: "loan",
+          interest: { rate: 1800, day: 15, since: "2026-12-04" },
+        },
+        {
+          id: "loan-interest",
+          kind: "expense",
+          name: "Проценты по кредиту",
+          icon: "percent",
+          budget: 0,
+          opening: 0,
+          included: true,
+          goal: false,
+          system: "loan-interest",
+        },
+      ],
+    };
+    const steps = planChanges(snap, prev, next);
+    expect(steps.map((step) => `${step.method} ${step.path}`)).toEqual([
+      "PATCH /books/b1/items/deposit",
+      "POST /books/b1/items",
+      "POST /books/b1/items",
+    ]);
+    // Начисленное сервер знает сам: уходит только ставка
+    expect(steps[0].body).toEqual({ interest: { rate: 1500, day: 25, payoutId: "card", until: null } });
+    expect(steps[1].body).toMatchObject({
+      id: "loan",
+      accountType: "loan",
+      included: false,
+      interest: { rate: 1800, day: 15, payoutId: null, until: null },
+    });
+    expect(steps[2].body).toMatchObject({ id: "loan-interest", kind: "expense", system: "loan-interest" });
+
+    // Ставку убрали — interest: null
+    const off: FinanceState = {
+      ...prev,
+      items: prev.items.map((entry) => (entry.id === "deposit" ? { ...entry, interest: undefined } : entry)),
+    };
+    expect(planChanges(snap, prev, off)[0]?.body).toEqual({ interest: null });
   });
 
   it("настройки: на сервер — только общие, код-пароль остается на устройстве", () => {
