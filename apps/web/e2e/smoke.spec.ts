@@ -960,16 +960,27 @@ test("депозитный счет со ставкой: сервер храни
   await page.getByRole("button", { name: "Добавить", exact: true }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 
+  // Счет и статья уходят на сервер по очереди, перезагрузка оборвала бы
+  // вторую запись: сначала ждем обе. Статья одна на все вклады, сколько бы
+  // раз тест ни запускали
+  type Row = { name: string; system: string | null };
+  const [book] = await (await page.request.get("/api/v1/books")).json();
+  const serverItems = async (): Promise<Row[]> =>
+    (await page.request.get(`/api/v1/books/${book.id}/items`)).json();
+  await expect
+    .poll(async () => {
+      const rows = await serverItems();
+      return [rows.some((row) => row.name === name), rows.filter((row) => row.system === "interest").length];
+    })
+    .toEqual([true, 1]);
+
   await page.reload();
   await expect(nav).toBeVisible();
-  const [book] = await (await page.request.get("/api/v1/books")).json();
-  const items = await (await page.request.get(`/api/v1/books/${book.id}/items`)).json();
-  expect(items.find((item: { name: string }) => item.name === name)).toMatchObject({
+  expect((await serverItems()).find((row) => row.name === name)).toMatchObject({
     accountType: "deposit",
     interest: { rate: 1450, payoutId: null, last: null },
   });
-  // Статья процентов одна на все вклады, сколько бы раз тест ни запускали
-  expect(items.filter((item: { system: string | null }) => item.system === "interest")).toHaveLength(1);
+  await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
