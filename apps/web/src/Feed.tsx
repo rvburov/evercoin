@@ -47,8 +47,9 @@ interface FeedProps {
 
 // Один знак минуса во всей ленте: «−1 223к ₽», «−370 ₽», «+25 000 ₽».
 const minus = (text: string) => text.replace("-", "−");
+// Итоги дня — до рубля, как плашка периода
 function signed(value: number, currency?: string): string {
-  return (value < 0 ? "−" : value > 0 ? "+" : "") + money(Math.abs(value), currency);
+  return (value < 0 ? "−" : value > 0 ? "+" : "") + compactMoney(Math.abs(value), currency);
 }
 export default function Feed({
   state,
@@ -418,6 +419,7 @@ export default function Feed({
                   : t("feed.debited", { sum: money(entry.amount, sourceCurrency) })
                 : "";
               const meta = [
+                entry.origin === "interest" ? t("feed.interestAuto") : "",
                 second,
                 ...entry.tags.map((value) => "#" + value),
                 entry.note,

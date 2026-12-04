@@ -98,7 +98,7 @@ describe("счета в разных валютах", () => {
 
   it("знак валюты в суммах", () => {
     expect(money(12_500, "USD").replace(/ /g, " ")).toBe("125 $");
-    expect(money(-150, "EUR").replace(/ /g, " ")).toBe("-1,5 €");
+    expect(money(-150, "EUR").replace(/ /g, " ")).toBe("-1,50 €");
     expect(money(100)).toMatch(/₽$/);
   });
 });

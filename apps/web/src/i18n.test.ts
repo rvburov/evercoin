@@ -39,7 +39,7 @@ describe("перевод", () => {
     setToday("2026-11-25");
     setLanguage("en");
     expect(money(120000, "USD")).toBe("$1,200");
-    expect(money(-125050)).toBe("-₽1,250.5");
+    expect(money(-125050)).toBe("-₽1,250.50");
     expect(compactMoney(-123400000)).toBe("-₽1,234k");
     expect(dateLabel("2026-11-25")).toBe("Today, 25 November");
     expect(rangeLabel(["2026-11-23", "2026-11-29"])).toBe("23 – 29 November");

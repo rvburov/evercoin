@@ -153,6 +153,33 @@
   text-align: center;
   color: var(--kfg);
 }
+.item-editor-sign svg {
+  display: block;
+  margin: 0 auto;
+  stroke-width: 1.5;
+}
+/* Значение строки-кнопки: тип счета, валюта, день, куда, до */
+.item-editor-row b {
+  overflow: hidden;
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* «Проценты»: подзаголовок блока и пояснение под ним */
+.item-editor-group {
+  margin: 10px 4px 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--soft);
+}
+.item-editor-note {
+  margin: 0 4px;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--soft);
+}
 .item-editor-toggle b {
   font-size: var(--fs-md);
   font-weight: 500;
@@ -316,11 +343,14 @@
   font-size: var(--fs-xs);
   color: var(--soft);
 }
-.item-editor-currency b {
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  line-height: 1.3;
-}
 .item-editor-currency[aria-disabled="true"] {
   cursor: default;
+}
+
+/* День начисления: числа 1–31 сеткой календаря */
+.item-editor-days {
+  margin: 4px 16px 0;
+}
+.item-editor-types .st-cur svg {
+  display: block;
 }

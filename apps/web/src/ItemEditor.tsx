@@ -1,20 +1,29 @@
-import { isBalance } from "@evercoin/domain";
+import { addDays, isBalance, MAX_RATE } from "@evercoin/domain";
 import { useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import {
+  ACCOUNT_TYPES,
   CATEGORY_COLORS,
   CURRENCIES,
+  accountTypeOf,
   currencyName,
   colorCss,
   currencyOf,
+  hasInterest,
   iconMap,
+  interestItemOf,
+  interestSide,
   money,
   signOf,
+  today,
+  type AccountType,
   type Currency,
   type FinanceItem,
+  type InterestSettings,
   type ItemKind,
 } from "./data";
-import { BottomSheet } from "./ui";
+import { DateSheet, dayMonth } from "./OperationSheets";
+import { BottomSheet, Icon } from "./ui";
 import "./item-editor.css";
 import { language, t } from "./i18n";
 
@@ -80,8 +89,30 @@ const amountText = (kopeks: number, allowNegative: boolean) =>
       )
     : "";
 
+// Ставка в поле: «14» или «12,75»; в данных — сотые доли процента (1275)
+function rateText(rate: number): string {
+  if (!rate) return "";
+  const whole = Math.floor(rate / 100);
+  const part = rate % 100;
+  return part ? `${whole}${decimalMark()}${String(part).padStart(2, "0").replace(/0$/, "")}` : `${whole}`;
+}
+// Набор ставки: до трех цифр, запятая и две цифры после нее
+function formatRate(text: string): string {
+  const [whole, ...rest] = text.replace(/[^\d.,]/g, "").split(/[.,]/);
+  const digits = whole.replace(/^0+(?=\d)/, "").slice(0, 3);
+  return rest.length ? `${digits || "0"}${decimalMark()}${rest.join("").slice(0, 2)}` : digits;
+}
+function parseRate(text: string): number | null {
+  if (!text.trim()) return 0;
+  const value = Math.round(Number(text.replace(",", ".")) * 100);
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_RATE ? value : null;
+}
+type Sheet = "" | "type" | "day" | "payout" | "until";
+
 interface ItemEditorProps {
   item: FinanceItem;
+  // Все статьи: счета для процентов и название статьи процентов
+  items: FinanceItem[];
   balance: number;
   isNew: boolean;
   // У счета есть операции: валюту сменить нельзя, суммы уже в ней.
@@ -95,6 +126,7 @@ interface ItemEditorProps {
 
 export default function ItemEditor({
   item,
+  items,
   balance,
   isNew,
   used = false,
@@ -114,6 +146,31 @@ export default function ItemEditor({
   const [currency, setCurrency] = useState<Currency>(currencyOf(item));
   const [picker, setPicker] = useState(false);
   const [currencySheet, setCurrencySheet] = useState(false);
+  // Тип счета и проценты
+  const [type, setType] = useState<AccountType>(accountTypeOf(item));
+  const [rate, setRate] = useState(rateText(item.interest?.rate ?? 0));
+  const [day, setDay] = useState(item.interest?.day ?? Number(today.slice(8)));
+  const [payoutId, setPayoutId] = useState(item.interest?.payoutId ?? "");
+  const [until, setUntil] = useState(item.interest?.until ?? "");
+  const [sheet, setSheet] = useState<Sheet>("");
+  const withInterest = isAccount && hasInterest(type);
+  const side = interestSide(type);
+  const rateValue = parseRate(rate) ?? 0;
+  // Счета для процентов вклада: свои, той же валюты, не кредиты
+  const payouts = items.filter(
+    (other) =>
+      other.kind === "account" &&
+      !other.archived &&
+      other.id !== item.id &&
+      accountTypeOf(other) !== "loan" &&
+      currencyOf(other) === currency,
+  );
+  const payout = payouts.find((other) => other.id === payoutId);
+  const tile = interestItemOf(items, { ...item, accountType: type });
+  const tileName = tile && !tile.archived ? tile.name : t(side === "debt" ? "interest.expense" : "interest.income");
+  // Примерно за месяц, до рубля: остаток × ставка / 12
+  const base = Math.max((side === "debt" ? -1 : 1) * (parseAmount(amount) ?? 0), 0);
+  const estimate = Math.round((base * rateValue) / 10000 / 12 / 100) * 100;
   const SelectedIcon = iconMap[icon] || iconMap.money;
   const kind = item.kind;
   const vars = {
@@ -131,6 +188,23 @@ export default function ItemEditor({
       onError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : "RUB") }));
       return;
     }
+    if (withInterest && parseRate(rate) === null) {
+      onError(t("item.interest.rateError"));
+      return;
+    }
+    // Ставка появилась — считаем с сегодняшнего дня, только вперед
+    const before = item.interest && item.interest.rate > 0 ? item.interest : undefined;
+    const interest: InterestSettings | undefined =
+      withInterest && rateValue > 0
+        ? {
+            rate: rateValue,
+            day,
+            ...(side === "asset" && payout ? { payoutId: payout.id } : {}),
+            ...(until ? { until } : {}),
+            since: before?.since ?? today,
+            ...(before?.last ? { last: before.last } : {}),
+          }
+        : undefined;
     onSave(
       {
         ...item,
@@ -139,10 +213,19 @@ export default function ItemEditor({
         color: isAccount ? item.color : color,
         included,
         budget: isAccount ? item.budget : parsed,
-        ...(isAccount ? { currency } : {}),
+        ...(isAccount ? { currency, accountType: type, interest } : {}),
       },
       isAccount ? parsed : undefined,
     );
+  }
+  function pickType(next: AccountType) {
+    setType(next);
+    setSheet("");
+    // Новый счет: иконка типа, кредит не входит в общий баланс
+    if (isNew) {
+      setIcon(ACCOUNT_TYPES.find((entry) => entry.id === next)!.icon);
+      setIncluded(next !== "loan");
+    }
   }
 
   return (
@@ -175,6 +258,21 @@ export default function ItemEditor({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
+          {isAccount && (
+            <button
+              type="button"
+              className="item-editor-card item-editor-row"
+              onClick={() => setSheet("type")}
+            >
+              <span>
+                <small>{t("item.accountType.label")}</small>
+                <b>{t(`item.accountType.${type}`)}</b>
+              </span>
+              <em className="item-editor-sign" aria-hidden="true">
+                <Icon name={ACCOUNT_TYPES.find((entry) => entry.id === type)!.icon} size={24} />
+              </em>
+            </button>
+          )}
           <label className="item-editor-card item-editor-row">
             <span>
               <small>{isAccount ? t("plate.balance") : t("item.monthlyPlan")}</small>
@@ -206,6 +304,73 @@ export default function ItemEditor({
                 {signOf(currency)}
               </em>
             </button>
+          )}
+          {withInterest && (
+            <>
+              <h2 className="item-editor-group">{t("item.interest.title")}</h2>
+              <label className="item-editor-card item-editor-row">
+                <span>
+                  <small>{t("item.interest.rate")}</small>
+                  <input
+                    className="item-editor-amount"
+                    inputMode="decimal"
+                    value={rate}
+                    placeholder={t("item.interest.rateEmpty")}
+                    autoComplete="off"
+                    onChange={(event) => setRate(formatRate(event.target.value))}
+                  />
+                </span>
+                <em className="item-editor-sign">%</em>
+              </label>
+              {rateValue > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="item-editor-card item-editor-row"
+                    onClick={() => setSheet("day")}
+                  >
+                    <span>
+                      <small>{t("item.interest.day")}</small>
+                      <b>{t("item.interest.dayValue", { day })}</b>
+                    </span>
+                  </button>
+                  {side === "asset" && (
+                    <button
+                      type="button"
+                      className="item-editor-card item-editor-row"
+                      onClick={() => setSheet("payout")}
+                    >
+                      <span>
+                        <small>{t("item.interest.payout")}</small>
+                        <b>{payout ? payout.name : t("item.interest.payoutSame")}</b>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="item-editor-card item-editor-row"
+                    onClick={() => setSheet("until")}
+                  >
+                    <span>
+                      <small>{t("item.interest.until")}</small>
+                      <b>
+                        {until
+                          ? `${dayMonth(until)} ${until.slice(0, 4)}`
+                          : t("item.interest.untilNone")}
+                      </b>
+                    </span>
+                  </button>
+                </>
+              )}
+              <p className="item-editor-note">
+                {rateValue > 0
+                  ? `${t(side === "debt" ? "item.interest.summaryExpense" : "item.interest.summaryIncome", {
+                      sum: money(estimate, currency),
+                      name: tileName,
+                    })}. ${t("item.interest.auto")}`
+                  : t("item.interest.summaryNone")}
+              </p>
+            </>
           )}
           {isAccount ? (
             <button
@@ -270,6 +435,97 @@ export default function ItemEditor({
           </button>
         </footer>
       </form>
+      {sheet === "type" && (
+        <BottomSheet title={t("item.accountType.label")} className="st-sheet" onClose={() => setSheet("")}>
+          <div className="period-steps item-editor-types" role="radiogroup" aria-label={t("item.accountType.label")}>
+            {ACCOUNT_TYPES.map((option) => (
+              <button
+                type="button"
+                key={option.id}
+                role="radio"
+                aria-checked={option.id === type}
+                className={option.id === type ? "is-on" : ""}
+                onClick={() => pickType(option.id)}
+              >
+                <span className="period-step-radio" />
+                <span>
+                  <strong>{t(`item.accountType.${option.id}`)}</strong>
+                  <small>{t(`item.accountTypeHint.${option.id}`)}</small>
+                </span>
+                <b className="st-cur">
+                  <Icon name={option.icon} size={22} />
+                </b>
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
+      )}
+      {sheet === "day" && (
+        <BottomSheet title={t("item.interest.day")} className="st-sheet" onClose={() => setSheet("")}>
+          <div className="period-cal-grid item-editor-days" role="radiogroup" aria-label={t("item.interest.day")}>
+            {Array.from({ length: 31 }, (_, index) => index + 1).map((number) => (
+              <button
+                type="button"
+                key={number}
+                role="radio"
+                aria-checked={number === day}
+                className={`period-cal-day ${number === day ? "in start end" : ""}`}
+                onClick={() => {
+                  setDay(number);
+                  setSheet("");
+                }}
+              >
+                <b>{number}</b>
+              </button>
+            ))}
+          </div>
+          <p className="st-sheet-note">{t("item.interest.dayNote")}</p>
+        </BottomSheet>
+      )}
+      {sheet === "payout" && (
+        <BottomSheet title={t("item.interest.payout")} className="st-sheet" onClose={() => setSheet("")}>
+          <div className="period-steps" role="radiogroup" aria-label={t("item.interest.payout")}>
+            {[undefined, ...payouts].map((option) => (
+              <button
+                type="button"
+                key={option?.id ?? "same"}
+                role="radio"
+                aria-checked={(option?.id ?? "") === (payout?.id ?? "")}
+                className={(option?.id ?? "") === (payout?.id ?? "") ? "is-on" : ""}
+                onClick={() => {
+                  setPayoutId(option?.id ?? "");
+                  setSheet("");
+                }}
+              >
+                <span className="period-step-radio" />
+                <span>
+                  <strong>{option ? option.name : t("item.interest.payoutSame")}</strong>
+                </span>
+                <b className="st-cur">
+                  <Icon name={option ? option.icon : icon} size={22} />
+                </b>
+              </button>
+            ))}
+          </div>
+          <p className="st-sheet-note">{t("item.interest.payoutNote")}</p>
+        </BottomSheet>
+      )}
+      {sheet === "until" && (
+        <DateSheet
+          title={t("item.interest.until")}
+          value={until}
+          min={addDays(today, 1)}
+          onPick={(picked) => {
+            setUntil(picked);
+            setSheet("");
+          }}
+          onClear={() => {
+            setUntil("");
+            setSheet("");
+          }}
+          onClose={() => setSheet("")}
+        />
+      )}
       {currencySheet && (
         <BottomSheet title={t("item.accountCurrency")} className="st-sheet" onClose={() => setCurrencySheet(false)}>
           <div className="period-steps" role="radiogroup" aria-label={t("item.accountCurrency")}>

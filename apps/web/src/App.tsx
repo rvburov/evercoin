@@ -23,6 +23,8 @@ import {
   createInitialState,
   relabelDemo,
   defaultColor,
+  ensureInterestItems,
+  interestItemOf,
   defaultDraft,
   loadState,
   localDate,
@@ -334,10 +336,12 @@ export default function App({
       notify(t("app.alreadyDeleted"));
       return;
     }
-    const { targetAmount, ...rest } = entry;
+    // Проценты после правки — обычная операция: черновиком помощника не становятся
+    const { targetAmount, origin, ...rest } = entry;
     openOperation(
       {
         ...rest,
+        ...(origin === "assistant" ? { origin } : {}),
         amount: String(entry.amount / 100),
         ...(targetAmount !== undefined ? { targetAmount: String(targetAmount / 100) } : {}),
       },
@@ -439,13 +443,14 @@ export default function App({
     if (item.kind === "account" && desiredBalance !== undefined)
       saved.opening =
         item.opening + desiredBalance - accountBalance(item, state.entries);
+    // Счет со ставкой: статьи «Проценты» и «Проценты по кредиту» появляются сами
     updateState({
       ...state,
-      items: original
-        ? state.items.map((previous) =>
-            previous.id === item.id ? saved : previous,
-          )
-        : [...state.items, saved],
+      items: ensureInterestItems(
+        original
+          ? state.items.map((previous) => (previous.id === item.id ? saved : previous))
+          : [...state.items, saved],
+      ),
     });
     setEditor(null);
     notify(t("app.changesSaved"));
@@ -453,6 +458,18 @@ export default function App({
   function deleteItem(item: FinanceItem) {
     if (!state.items.some((previous) => previous.id === item.id)) {
       setEditor(null);
+      return;
+    }
+    // Статья процентов нужна, пока у счета есть ставка
+    const linked = state.items.find(
+      (account) =>
+        account.kind === "account" &&
+        !account.archived &&
+        (account.interest?.rate ?? 0) > 0 &&
+        interestItemOf(state.items, account)?.id === item.id,
+    );
+    if (linked) {
+      warn(t("interest.linked", { name: item.name, account: linked.name }));
       return;
     }
     setPendingDelete(item);
@@ -613,6 +630,7 @@ export default function App({
     <ItemEditor
       key={editor.id}
       item={editor}
+      items={state.items}
       balance={accountBalance(editor, state.entries)}
       isNew={!state.items.some((item) => item.id === editor.id)}
       used={state.entries.some(

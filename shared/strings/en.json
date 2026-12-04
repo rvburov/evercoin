@@ -329,7 +329,8 @@
     "show_other": "Show {{count}} operations",
     "credited": "credited {{sum}}",
     "debited": "debited {{sum}}",
-    "deleteOperation": "Delete operation"
+    "deleteOperation": "Delete operation",
+    "interestAuto": "Auto-accrued"
   },
   "plate": {
     "balance": "Balance",
@@ -418,7 +419,40 @@
       "expense": "Delete expense"
     },
     "monthlyPlan": "Monthly plan",
-    "icon": "Icon {{name}}"
+    "icon": "Icon {{name}}",
+    "accountType": {
+      "label": "Account type",
+      "cash": "Cash",
+      "current": "Current account",
+      "deposit": "Deposit account",
+      "investment": "Investments",
+      "loan": "Loans and credit"
+    },
+    "accountTypeHint": {
+      "cash": "Wallet, money at home",
+      "current": "Cards and everyday accounts",
+      "deposit": "Deposits and savings accounts",
+      "investment": "Brokerage, metals, money lent to others",
+      "loan": "Credit cards, loans, mortgage, debts"
+    },
+    "interest": {
+      "title": "Interest",
+      "rate": "Rate, % per year",
+      "rateEmpty": "No interest",
+      "rateError": "Rate must be 0.01–999.99 %",
+      "day": "Accrual day",
+      "dayValue": "Day {{day}}",
+      "dayNote": "If a month is shorter — on its last day",
+      "payout": "Pay to",
+      "payoutSame": "This account",
+      "payoutNote": "This account — interest is added to the balance and earns interest next month too",
+      "until": "Until",
+      "untilNone": "No end date",
+      "summaryIncome": "≈ {{sum}} a month goes to income “{{name}}”",
+      "summaryExpense": "≈ {{sum}} a month goes to expense “{{name}}”",
+      "summaryNone": "No rate — no interest",
+      "auto": "Once a month the app records it by itself — you can edit or delete it"
+    }
   },
   "stats": {
     "categories": "Categories",
@@ -1108,7 +1142,10 @@
       "sport": "Sport",
       "beauty": "Beauty",
       "gifts": "Gifts",
-      "tax": "Taxes"
+      "tax": "Taxes",
+      "loan": "Loan",
+      "interest": "Interest",
+      "loan-interest": "Loan interest"
     },
     "chat": {
       "fuel": "Fuel 2900 from my card",
@@ -1212,5 +1249,10 @@
       "no_amount": "No amount in the SMS — nothing to record.",
       "none": "Nothing to record."
     }
+  },
+  "interest": {
+    "income": "Interest",
+    "expense": "Loan interest",
+    "linked": "“{{name}}” is used for interest on “{{account}}” — remove its rate first"
   }
 }

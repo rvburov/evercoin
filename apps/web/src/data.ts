@@ -123,6 +123,131 @@ export interface FinanceItem {
   color?: string;
   // Только у счета; нет — рубль.
   currency?: Currency;
+  // Только у счета: тип и проценты
+  accountType?: AccountType;
+  interest?: InterestSettings;
+  // Статья процентов, которую завело приложение: одна на все вклады
+  // и вложения, одна на все кредиты
+  system?: InterestSystem;
+}
+// Тип счета; нет — текущий: так открываются счета, заведенные до типов
+export type AccountType = "cash" | "current" | "deposit" | "investment" | "loan";
+// Порядок окна «Тип счета» и иконка нового счета этого типа
+export const ACCOUNT_TYPES: { id: AccountType; icon: string }[] = [
+  { id: "cash", icon: "wallet" },
+  { id: "current", icon: "card" },
+  { id: "deposit", icon: "piggy" },
+  { id: "investment", icon: "chart" },
+  { id: "loan", icon: "bank" },
+];
+export const accountTypeOf = (item: Pick<FinanceItem, "accountType">): AccountType =>
+  item.accountType ?? "current";
+// Проценты бывают у вклада, вложений и кредита
+export const hasInterest = (type: AccountType) =>
+  type === "deposit" || type === "investment" || type === "loan";
+// Вклад и вложения — проценты на плюс, доход; кредит — на долг, расход
+export const interestSide = (type: AccountType): domain.InterestSide =>
+  type === "loan" ? "debt" : "asset";
+export type InterestSystem = "interest" | "loan-interest";
+const systemOf = (side: domain.InterestSide): InterestSystem =>
+  side === "debt" ? "loan-interest" : "interest";
+// Проценты счета. Ставка — годовых в сотых долях процента (16,5 % = 1650)
+export interface InterestSettings {
+  rate: number;
+  // Число месяца 1–31; в коротком месяце — последний день
+  day: number;
+  // Вклад и вложения: счет для процентов той же валюты; нет — этот же
+  payoutId?: string;
+  // Последний день начислений; нет — без срока
+  until?: string;
+  // С этого дня — только вперед: прошлые месяцы не досчитываются
+  since: string;
+  // Последнее начисление: удаленная операция не появится снова
+  last?: string;
+}
+// Статья процентов счета: «Проценты» среди доходов или «Проценты
+// по кредиту» среди расходов
+export const interestItemOf = (items: readonly FinanceItem[], account: FinanceItem) =>
+  items.find((item) => item.system === systemOf(interestSide(accountTypeOf(account))));
+const hasRate = (item: FinanceItem) =>
+  item.kind === "account" &&
+  !item.archived &&
+  hasInterest(accountTypeOf(item)) &&
+  domain.isRate(item.interest?.rate ?? 0);
+// Статьи процентов появляются сами у первого счета со ставкой; удаленная
+// возвращается на главную. Без изменений — тот же массив
+export function ensureInterestItems(items: FinanceItem[]): FinanceItem[] {
+  let result = items;
+  const need = new Set(items.filter(hasRate).map((item) => systemOf(interestSide(accountTypeOf(item)))));
+  for (const system of need) {
+    const found = result.find((item) => item.system === system);
+    if (found && !found.archived) continue;
+    if (found) {
+      result = result.map((item) => (item === found ? { ...item, archived: false, included: true } : item));
+      continue;
+    }
+    const kind = system === "interest" ? "income" : "expense";
+    result = [
+      ...result,
+      {
+        id: newId(),
+        kind,
+        name: t(system === "interest" ? "interest.income" : "interest.expense"),
+        icon: "percent",
+        budget: 0,
+        opening: 0,
+        included: true,
+        goal: false,
+        color: defaultColor(kind, result.filter((item) => item.kind === kind).length),
+        system,
+      },
+    ];
+  }
+  return result;
+}
+// Начисление процентов по дням начисления до upTo включительно: вклад —
+// доход «Проценты» на счет (или на счет для процентов), кредит — расход
+// со счета кредита, долг растет. Без изменений — то же состояние
+export function accrueInterest(state: FinanceState, upTo: string): FinanceState {
+  const items = ensureInterestItems(state.items);
+  const entries = [...state.entries];
+  let changed = items !== state.items;
+  const accounts = items.map((account) => {
+    const rule = account.interest;
+    if (!rule || !hasRate(account)) return account;
+    const after = rule.last ?? rule.since;
+    const dates = domain.accrualDates(rule.day, after, upTo, rule.until);
+    if (!dates.length) return account;
+    const side = interestSide(accountTypeOf(account));
+    const tile = interestItemOf(items, account)!;
+    const payout = items.find(
+      (item) =>
+        item.id === rule.payoutId &&
+        item.kind === "account" &&
+        !item.archived &&
+        currencyOf(item) === currencyOf(account),
+    );
+    let from = after;
+    for (const date of dates) {
+      const amount = domain.interestFor(account, entries, rule.rate, side, from, date);
+      from = date;
+      if (!amount) continue;
+      entries.push({
+        id: newId(),
+        sourceId: side === "debt" ? account.id : tile.id,
+        targetId: side === "debt" ? tile.id : (payout?.id ?? account.id),
+        amount,
+        date,
+        note: "",
+        tags: [],
+        repeat: null,
+        origin: "interest",
+      });
+    }
+    changed = true;
+    return { ...account, interest: { ...rule, last: dates[dates.length - 1] } };
+  });
+  return changed ? { ...state, items: accounts, entries } : state;
 }
 export interface RepeatRule {
   every: number;
@@ -145,7 +270,8 @@ export interface Entry {
   note: string;
   tags: string[];
   repeat: RepeatRule | null;
-  origin?: "assistant";
+  // interest — проценты, которые приложение начислило само
+  origin?: "assistant" | "interest";
 }
 export interface OperationDraft {
   sourceId: string;
@@ -355,14 +481,18 @@ function withSign(number: string, negative: boolean, currency: string) {
     ? `${minus}${signOf(currency)}${number}`
     : `${minus}${number} ${signOf(currency)}`;
 }
+// Копейки — всегда две цифры: «213 061,40», не «213 061,4»
 export function money(kopeks: number, currency: string = "RUB"): string {
+  const digits = kopeks % 100 ? 2 : 0;
   const number = new Intl.NumberFormat(locale(), {
-    maximumFractionDigits: kopeks % 100 ? 2 : 0,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(Math.abs(kopeks) / 100);
   return withSign(number, kopeks < 0, currency);
 }
+// Плитки и итоги дня — до рубля, как плашка периода: проценты дают копейки
 export function compactMoney(kopeks: number, currency: string = "RUB"): string {
-  if (Math.abs(kopeks) < 100000000) return money(kopeks, currency);
+  if (Math.abs(kopeks) < 100000000) return money(Math.round(kopeks / 100) * 100, currency);
   const thousands = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(
     Math.abs(kopeks) / 100000,
   );
@@ -391,7 +521,10 @@ export const monthName = (period: string) =>
   new Intl.DateTimeFormat(locale(), { month: "long" }).format(new Date(period.slice(0, 7) + "-15T12:00:00"));
 // Сумма без знака валюты: «1 200», «1,200»
 export const plainAmount = (kopeks: number) =>
-  new Intl.NumberFormat(locale(), { maximumFractionDigits: kopeks % 100 ? 2 : 0 }).format(kopeks / 100);
+  new Intl.NumberFormat(locale(), {
+    minimumFractionDigits: kopeks % 100 ? 2 : 0,
+    maximumFractionDigits: kopeks % 100 ? 2 : 0,
+  }).format(kopeks / 100);
 export function dateLabel(date: string): string {
   const label = new Intl.DateTimeFormat(locale(), {
     day: "numeric",
@@ -491,7 +624,9 @@ const incomeItems: Array<[string, string, number]> = [
   ["salary", "money", 95000],
   ["bonus", "money", 15000],
   ["freelance", "work", 10000],
-  ["cashback", "percent", 1000],
+  ["cashback", "coins", 1000],
+  // Статья процентов по вкладам: заводится сама у счета со ставкой
+  ["interest", "percent", 0],
 ];
 // Остаток на 25 ноября; у карт и наличных начальный остаток подбирается
 // под историю операций
@@ -501,7 +636,21 @@ const accountItems: Array<[string, string, number]> = [
   ["savings", "piggy", 205000],
   ["credit-card", "card", -18400],
   ["deposit", "bank", 300000],
+  ["loan", "bank", -250000],
 ];
+// Типы демосчетов и проценты с июня: накопления — на них же, вклад —
+// на карту, кредит — расход «Проценты по кредиту». Кредитку гасят целиком
+// в льготный период — ставки нет
+const demoAccounts: Record<string, Partial<Pick<FinanceItem, "accountType" | "interest" | "included">>> = {
+  card: { accountType: "current" },
+  cash: { accountType: "cash" },
+  savings: { accountType: "deposit", interest: { rate: 1200, day: 31, since: "2026-06-01" } },
+  "credit-card": { accountType: "loan" },
+  deposit: { accountType: "deposit", interest: { rate: 1400, day: 25, payoutId: "card", since: "2026-06-01" } },
+  loan: { accountType: "loan", interest: { rate: 1800, day: 15, since: "2026-06-01" }, included: false },
+};
+// Платеж по кредиту с карты 15 числа, ₽
+const LOAN_PAYMENT = 12000;
 // Расход: потрачено в ноябре и план в месяц, ₽
 const expenseItems: Array<[string, string, number, number]> = [
   ["food", "cart", 21400, 25000],
@@ -522,7 +671,9 @@ const expenseItems: Array<[string, string, number, number]> = [
   ["sport", "dumbbell", 3500, 3500],
   ["beauty", "scissors", 1800, 2500],
   ["gifts", "gift", 2500, 2000],
-  ["tax", "percent", 0, 0],
+  ["tax", "scale", 0, 0],
+  // Статья процентов по кредитам: заводится сама у кредита со ставкой
+  ["loan-interest", "percent", 0, 0],
 ];
 // Палитра цветов категорий. Выбор цвета появится в настройках категории.
 // Голубой sky вместо розового s5: розовый при дальтонизме сливался
@@ -727,6 +878,7 @@ function demoHistory(explicit: Entry[]): Entry[] {
       .filter((entry) => entry.date.startsWith(month) && entry.sourceId === "credit-card")
       .reduce((total, entry) => total + entry.amount, 0);
     if (owed) push("card", "credit-card", owed, `${month}-27`);
+    push("card", "loan", LOAN_PAYMENT * 100, `${month}-15`);
   }
   // Наличные снимают с карты первого числа — сколько за месяц уйдет наличными
   const cash = new Map<string, number>();
@@ -760,6 +912,7 @@ export function createInitialState(): FinanceState {
       included: true,
       goal: false,
       color: defaultColor("account", 0),
+      ...demoAccounts[id],
     })),
     ...expenseItems.map(([id, icon, , budget], index) => ({
       id,
@@ -817,13 +970,16 @@ export function createInitialState(): FinanceState {
     income("income3", "salary", 38000, "2026-11-20"),
     income("income2", "bonus", 15000, today),
     { ...income("save1", "card", 15000, "2026-11-05"), targetId: "savings" },
+    { ...income("loan1", "card", LOAN_PAYMENT, "2026-11-15"), targetId: "loan" },
   );
   entries.push(...demoHistory(entries));
   entries.sort((left, right) => left.date.localeCompare(right.date));
   // Остаток счета на сегодня — как в списке выше: начальный подбирается
-  for (const account of items)
+  for (const account of items) {
     if (account.kind === "account")
       account.opening -= domain.accountBalance({ ...account, opening: 0 }, entries);
+    if (account.id === "interest" || account.id === "loan-interest") account.system = account.id as InterestSystem;
+  }
   // Демо: повторные операции — зарплата, перевод в накопления, ЖКХ,
   // подписка, спортзал и раз в год обслуживание машины.
   const repeat = (entry: Entry | undefined, rule: Omit<RepeatRule, "until">) => {
@@ -840,6 +996,10 @@ export function createInitialState(): FinanceState {
     entries.find((entry) => entry.id === "save1"),
     monthly("2026-11-05"),
   );
+  repeat(
+    entries.find((entry) => entry.id === "loan1"),
+    monthly("2026-11-15"),
+  );
   repeat(on("home", "2026-11-10"), monthly("2026-11-10"));
   repeat(
     entries.find((entry) => entry.id === "e9"),
@@ -851,12 +1011,28 @@ export function createInitialState(): FinanceState {
   );
   const service = entries.filter((entry) => entry.targetId === "service").pop();
   if (service) repeat(service, { every: 1, unit: "year", anchor: service.date });
+  // Проценты с июня. Остаток счетов без ставки — снова как в списке выше:
+  // на карту пришли проценты вклада
+  const accrued = accrueInterest(
+    { version: 3, items, entries, preferences: defaultPreferences(), chat: [] },
+    today,
+  );
+  const target = new Map(accountItems.map(([id, , balance]) => [id, balance * 100]));
+  const finalItems = accrued.items.map((item) =>
+    item.kind === "account" && !item.interest && target.has(item.id)
+      ? {
+          ...item,
+          opening: target.get(item.id)! - domain.accountBalance({ ...item, opening: 0 }, accrued.entries),
+        }
+      : item,
+  );
+  const finalEntries = [...accrued.entries].sort((left, right) => left.date.localeCompare(right.date));
   return {
     version: 3,
-    items,
-    entries,
+    items: finalItems,
+    entries: finalEntries,
     preferences: defaultPreferences(),
-    chat: demoChat(entries),
+    chat: demoChat(finalEntries),
   };
 }
 
@@ -1090,8 +1266,8 @@ export function relabelDemo(state: FinanceState, from: Language): FinanceState {
   const chat = state.chat.map((message) => fresh.get(message.id) ?? message);
   return { ...state, items, chat };
 }
-// v8 — в переписке SMS банка: старое демо в браузере сбрасывается
-const storageKey = "evercoin-screenshot-mockup-v8";
+// v9 — типы счетов и проценты: старое демо в браузере сбрасывается
+const storageKey = "evercoin-screenshot-mockup-v9";
 export function loadState(): FinanceState {
   try {
     const value: unknown = JSON.parse(
