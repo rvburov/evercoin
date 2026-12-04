@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Delete, ScanFace } from "lucide-react";
 import { checkPin, pauseLeft, unlockBiometric } from "./lock";
-import { AppIcon } from "./ui";
+import { AppIcon, Toast, useToast } from "./ui";
 import "./lock.css";
 import { t } from "./i18n";
 
@@ -26,7 +26,8 @@ export default function LockScreen({
   onForgot: () => void;
 }) {
   const [code, setCode] = useState("");
-  const [message, setMessage] = useState("");
+  // Неверный код и пауза — общим сообщением снизу, как в приложении
+  const { toast, show } = useToast();
   const [wrong, setWrong] = useState(0);
   const [pause, setPause] = useState(() => pauseLeft(scope));
   const busy = useRef(false);
@@ -58,7 +59,6 @@ export default function LockScreen({
     if (key === "bio") return void face();
     if (key === "back") return setCode((value) => value.slice(0, -1));
     const next = code + key;
-    setMessage("");
     if (next.length < 4) return setCode(next);
     setCode(next);
     busy.current = true;
@@ -69,8 +69,8 @@ export default function LockScreen({
     setWrong((value) => value + 1);
     if (result.pause) {
       setPause(result.pause);
-      setMessage("");
-    } else setMessage(t("lock.wrong", { count: result.left }));
+      show("");
+    } else show(t("lock.wrong", { count: result.left }), { alert: true });
   }
 
   // Цифры с клавиатуры компьютера
@@ -104,9 +104,6 @@ export default function LockScreen({
             <i key={index} className={index < code.length ? "is-on" : ""} />
           ))}
         </div>
-        <p className="lock-message" role="alert">
-          {pause > 0 ? t("lock.pause", { seconds }) : message}
-        </p>
       </div>
       <div className="op-keys st-keys">
         {KEYS.map((key) =>
@@ -139,6 +136,7 @@ export default function LockScreen({
       <button type="button" className="lock-forgot" onClick={onForgot}>
         {t("lock.forgot")} {forgotLabel}
       </button>
+      {pause > 0 ? <Toast text={t("lock.pause", { seconds })} alert /> : toast}
     </section>
   );
 }

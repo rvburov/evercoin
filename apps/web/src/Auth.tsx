@@ -1,7 +1,7 @@
 // Вход на сервере: логин и пароль, код из приложения у администратора,
 // регистрация по коду приглашения, сброс пароля кодом, «Доступ закрыт».
 // Вид — как в макете (Settings.tsx), под формой — кнопка «Посмотреть демо».
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { LockKeyhole } from "lucide-react";
 import { ApiError, api, auth, type ApiUser } from "./api";
 import {
@@ -17,6 +17,7 @@ import {
   type Person,
 } from "./Settings";
 import { language, t } from "./i18n";
+import { useToast } from "./ui";
 
 type Step =
   | { kind: "login" }
@@ -51,8 +52,13 @@ export default function Auth({
   const [code, setCode] = useState("");
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [info, setInfo] = useState(notice || "");
+  // Ошибки и сообщения — общим сообщением снизу, как в приложении
+  const { toast, show } = useToast();
+  const setError = (text: string) => show(text, { alert: true });
+  const setInfo = (text: string) => show(text);
+  useEffect(() => {
+    if (notice) show(notice);
+  }, [notice, show]);
 
   // Переход между шагами очищает пароли и коды
   function go(next: Step, note = "") {
@@ -60,14 +66,12 @@ export default function Auth({
     setSecret2("");
     setCode("");
     setOtp("");
-    setError("");
     setInfo(note);
     setStep(next);
   }
   async function attempt(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
-    setError("");
     setInfo("");
     try {
       await action();
@@ -82,20 +86,7 @@ export default function Auth({
     }
   }
   const newPasswordOk = passwordOk(secret) && secret === secret2;
-  const status = (
-    <>
-      {error && (
-        <p className="au-error" role="alert">
-          {error}
-        </p>
-      )}
-      {info && !error && (
-        <p className="au-info" role="status">
-          {info}
-        </p>
-      )}
-    </>
-  );
+  const status = toast;
   const demo = (
     <div className="au-demo">
       <button type="button" className="au-demo-button" onClick={onDemo}>

@@ -1,5 +1,5 @@
-/* Экран блокировки код-паролем: как «Новый код-пароль», плюс сообщение
-   о неверном коде и строка «Забыли код?». */
+/* Экран блокировки код-паролем: как «Новый код-пароль», плюс строка
+   «Забыли код?». Неверный код — общим сообщением снизу. */
 .lock-screen {
   padding-top: env(safe-area-inset-top, 0px);
   background: var(--bg);
@@ -12,12 +12,6 @@
 }
 .lock-screen .st-keys button:disabled {
   opacity: 0.45;
-}
-.lock-message {
-  min-height: 1.4em;
-  margin: 10px 0 0;
-  font-size: var(--fs-sm);
-  color: var(--bad-ink);
 }
 .lock-forgot {
   align-self: center;

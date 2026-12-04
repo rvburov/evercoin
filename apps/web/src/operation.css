@@ -230,9 +230,6 @@
   text-align: center;
   color: var(--fg-3);
 }
-.op-amount small.is-error {
-  color: var(--bad-ink);
-}
 
 /* Переключатель: Вчера | Сегодня | Дата и единицы повтора. */
 .op-seg {
@@ -839,7 +836,7 @@
     font-size: var(--fs-xs);
   }
   /* Курс не помещается — его видно на экранах выше; ошибка остается */
-  .op-fx > small:not(.is-error) {
+  .op-fx > small {
     display: none;
   }
 }

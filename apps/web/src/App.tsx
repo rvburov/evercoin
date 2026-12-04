@@ -37,7 +37,7 @@ import {
   type Preferences,
   type ReportKind,
 } from "./data";
-import { ActionSheet, BottomSheet, ScreenHeader } from "./ui";
+import { ActionSheet, BottomSheet, ScreenHeader, useToast } from "./ui";
 import { reveal, spanFor, type Span } from "./period";
 import { ApiError, ai, auth, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
@@ -152,20 +152,16 @@ export default function App({
   const [pendingDelete, setPendingDelete] = useState<FinanceItem | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   // Сообщение снизу; undo — кнопка «Отменить» рядом с ним
-  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const { toast, show: showToast } = useToast();
   // Операция с повтором, удаляемая свайпом в ленте: сначала вопрос
   const [feedDelete, setFeedDelete] = useState<Entry | null>(null);
   const saveLock = useRef(false);
   const notify = useCallback(
-    (message: string, undo?: () => void) => setToast(message ? { text: message, undo } : null),
-    [],
+    (message: string, undo?: () => void) => showToast(message, { undo }),
+    [showToast],
   );
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.undo ? 5000 : 3200);
-    return () => clearTimeout(timer);
-  }, [toast]);
+  // Ошибка ввода на карточке и в операции — то же сообщение снизу
+  const warn = useCallback((message: string) => showToast(message, { alert: true }), [showToast]);
   useEffect(() => {
     document.documentElement.dataset.theme = "light";
   }, []);
@@ -611,6 +607,7 @@ export default function App({
       onSave={saveOperation}
       onDelete={deleteEntry}
       onClose={() => setOperation(null)}
+      onError={warn}
     />
   ) : editor ? (
     <ItemEditor
@@ -624,6 +621,7 @@ export default function App({
       onSave={saveItem}
       onDelete={() => deleteItem(editor)}
       onCancel={() => setEditor(null)}
+      onError={warn}
     />
   ) : (
     <>
@@ -940,24 +938,7 @@ export default function App({
           />
         );
       })()}
-      {toast && (
-        <div className={`toast ${toast.undo ? "has-action" : ""}`} role="status">
-          <span>{toast.text}</span>
-          {toast.undo && (
-            <button
-              type="button"
-              className="toast-action"
-              onClick={() => {
-                const undo = toast.undo!;
-                setToast(null);
-                undo();
-              }}
-            >
-              {t("app.undo")}
-            </button>
-          )}
-        </div>
-      )}
+      {toast}
     </div>
   );
 }

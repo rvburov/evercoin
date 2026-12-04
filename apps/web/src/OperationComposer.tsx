@@ -52,6 +52,8 @@ interface Props {
   // Корзина при правке: удалить операцию или только ее повтор.
   onDelete: (repeatOnly: boolean) => void;
   onClose: () => void;
+  // Ошибка ввода — общим сообщением снизу, как на главной
+  onError: (message: string) => void;
 }
 export type Intent = "expense" | "income" | "transfer";
 export type Panel =
@@ -139,10 +141,10 @@ export default function OperationComposer({
   onSave,
   onDelete,
   onClose,
+  onError,
 }: Props) {
   const [draft, setDraft] = useState<OperationDraft>(initialDraft);
   const [panel, setPanel] = useState<Panel>(initialPanel || null);
-  const [error, setError] = useState("");
   // Какое поле набирают цифры при переводе между валютами
   const [field, setField] = useState<"amount" | "targetAmount">("amount");
   const source = state.items.find((item) => item.id === draft.sourceId);
@@ -169,7 +171,6 @@ export default function OperationComposer({
 
   function update(values: Partial<OperationDraft>) {
     setDraft((previous) => ({ ...previous, ...values }));
-    setError("");
   }
   function press(key: string) {
     setDraft((previous) => {
@@ -187,7 +188,6 @@ export default function OperationComposer({
       }
       return { ...previous, [active]: amount };
     });
-    setError("");
   }
   // Цифры, запятая и стирание работают и с клавиатуры компьютера.
   const pressRef = useRef(press);
@@ -210,12 +210,12 @@ export default function OperationComposer({
 
   function save() {
     if (!isAmount(kopeks)) {
-      setError(t("composer.amountError", { max: rub(MAX_AMOUNT, currency) }));
+      onError(t("composer.amountError", { max: rub(MAX_AMOUNT, currency) }));
       setField("amount");
       return;
     }
     if (cross && !isAmount(targetKopeks)) {
-      setError(t("composer.creditedError", { sign: signOf(targetCurrency) }));
+      onError(t("composer.creditedError", { sign: signOf(targetCurrency) }));
       setField("targetAmount");
       return;
     }
@@ -227,11 +227,11 @@ export default function OperationComposer({
       target.kind === "income" ||
       (source.kind === "income" && target.kind !== "account")
     ) {
-      setError(t("composer.pickAccount"));
+      onError(t("composer.pickAccount"));
       return;
     }
     if (!isValidDate(draft.date)) {
-      setError(t("composer.pickDate"));
+      onError(t("composer.pickDate"));
       return;
     }
     onSave({
@@ -387,9 +387,8 @@ export default function OperationComposer({
               </output>
             </button>
           ))}
-          <small className={error ? "is-error" : ""} role={error ? "alert" : undefined}>
-            {error ||
-              rateText(kopeks, targetKopeks, currency, targetCurrency) ||
+          <small>
+            {rateText(kopeks, targetKopeks, currency, targetCurrency) ||
               t("composer.creditedHint", { sign: signOf(targetCurrency) })}
           </small>
         </div>
@@ -398,15 +397,7 @@ export default function OperationComposer({
         <output aria-label={t("composer.amountLabel")} aria-live="polite">
           {prettyAmount(draft.amount)} <span>{signOf(currency)}</span>
         </output>
-        {error ? (
-          <small className="is-error" role="alert">
-            {error}
-          </small>
-        ) : (
-          draft.origin === "assistant" && (
-            <small>{t("composer.draft")}</small>
-          )
-        )}
+        {draft.origin === "assistant" && <small>{t("composer.draft")}</small>}
       </div>
       )}
       <div className="op-seg op-dates" role="radiogroup" aria-label={t("composer.dateLabel")}>

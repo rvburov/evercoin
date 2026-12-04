@@ -632,6 +632,10 @@ svg {
 .app-shell:has(.item-editor-actions, .op-actions) .toast {
   bottom: calc(96px + env(safe-area-inset-bottom, 0px));
 }
+/* На карточке со строкой «Удалить …» — и выше нее */
+.app-shell:has(.item-editor-delete) .toast {
+  bottom: calc(140px + env(safe-area-inset-bottom, 0px));
+}
 /* Нет связи: полоса сверху, экраны ниже на ее высоту (--offline-h). */
 .app-shell.is-offline {
   --offline-h: 30px;

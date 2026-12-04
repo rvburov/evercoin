@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -10,6 +11,52 @@ import { ChevronLeft, X } from "lucide-react";
 import { iconMap } from "./data";
 import "./period.css";
 import { t } from "./i18n";
+
+// Сообщение снизу — одно на все экраны: черная плашка, исчезает сама.
+// undo — кнопка «Отменить» рядом; alert — ошибка, читается сразу.
+export interface ToastOptions {
+  undo?: () => void;
+  alert?: boolean;
+}
+export function Toast({
+  text,
+  undo,
+  alert,
+  onUndo,
+}: { text: string; onUndo?: () => void } & ToastOptions) {
+  return (
+    <div className={`toast ${undo ? "has-action" : ""}`} role={alert ? "alert" : "status"}>
+      <span>{text}</span>
+      {undo && (
+        <button type="button" className="toast-action" onClick={onUndo}>
+          {t("app.undo")}
+        </button>
+      )}
+    </div>
+  );
+}
+export function useToast() {
+  const [toast, setToast] = useState<({ text: string } & ToastOptions) | null>(null);
+  const show = useCallback(
+    (text: string, options: ToastOptions = {}) => setToast(text ? { text, ...options } : null),
+    [],
+  );
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), toast.undo ? 5000 : 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const element = toast && (
+    <Toast
+      {...toast}
+      onUndo={() => {
+        setToast(null);
+        toast.undo?.();
+      }}
+    />
+  );
+  return { toast: element, show };
+}
 
 export function Icon({ name, size = 24 }: { name: string; size?: number }) {
   const Component = iconMap[name] || iconMap.money;

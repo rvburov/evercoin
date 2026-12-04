@@ -1,6 +1,6 @@
 import { isBalance } from "@evercoin/domain";
 import { useState, type CSSProperties, type FormEvent } from "react";
-import { Check, ChevronRight, Pencil } from "lucide-react";
+import { Check, Pencil } from "lucide-react";
 import {
   CATEGORY_COLORS,
   CURRENCIES,
@@ -89,6 +89,8 @@ interface ItemEditorProps {
   onSave: (item: FinanceItem, desiredBalance?: number) => void;
   onDelete: () => void;
   onCancel: () => void;
+  // Ошибка ввода — общим сообщением снизу, как на главной
+  onError: (message: string) => void;
 }
 
 export default function ItemEditor({
@@ -99,6 +101,7 @@ export default function ItemEditor({
   onSave,
   onDelete,
   onCancel,
+  onError,
 }: ItemEditorProps) {
   const isAccount = item.kind === "account";
   const [name, setName] = useState(item.name);
@@ -111,7 +114,6 @@ export default function ItemEditor({
   const [currency, setCurrency] = useState<Currency>(currencyOf(item));
   const [picker, setPicker] = useState(false);
   const [currencySheet, setCurrencySheet] = useState(false);
-  const [error, setError] = useState("");
   const SelectedIcon = iconMap[icon] || iconMap.money;
   const kind = item.kind;
   const vars = {
@@ -121,12 +123,12 @@ export default function ItemEditor({
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) {
-      setError(t("item.enterName"));
+      onError(t("item.enterName"));
       return;
     }
     const parsed = parseAmount(amount);
     if (parsed === null || (!isAccount && parsed < 0)) {
-      setError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : "RUB") }));
+      onError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : "RUB") }));
       return;
     }
     onSave(
@@ -170,51 +172,45 @@ export default function ItemEditor({
               maxLength={60}
               placeholder={t("item.enterName")}
               autoComplete="off"
-              onChange={(event) => {
-                setName(event.target.value);
-                setError("");
-              }}
+              onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <label className="item-editor-card">
-            <small>{isAccount ? t("plate.balance") : t("item.monthlyPlan")}</small>
-            <span className="item-editor-amount">
+          <label className="item-editor-card item-editor-row">
+            <span>
+              <small>{isAccount ? t("plate.balance") : t("item.monthlyPlan")}</small>
               <input
+                className="item-editor-amount"
                 inputMode={isAccount ? "text" : "decimal"}
                 value={amount}
                 placeholder="0"
                 autoComplete="off"
-                onChange={(event) => {
-                  setAmount(formatAmount(event.target.value, isAccount));
-                  setError("");
-                }}
+                onChange={(event) => setAmount(formatAmount(event.target.value, isAccount))}
               />
-              <em>{signOf(isAccount ? currency : "RUB")}</em>
             </span>
+            <em className="item-editor-sign">{signOf(isAccount ? currency : "RUB")}</em>
           </label>
           {isAccount && (
             <button
               type="button"
-              className="item-editor-card item-editor-currency"
+              className="item-editor-card item-editor-row item-editor-currency"
               aria-disabled={used}
               onClick={() =>
-                used
-                  ? setError(t("item.currencyLocked"))
-                  : setCurrencySheet(true)
+                used ? onError(t("item.currencyLocked")) : setCurrencySheet(true)
               }
             >
               <span>
                 <small>{t("item.currency")}</small>
                 <b>{currencyName(currency)}</b>
               </span>
-              <em>{signOf(currency)}</em>
-              {!used && <ChevronRight aria-hidden="true" />}
+              <em className="item-editor-sign" aria-hidden="true">
+                {signOf(currency)}
+              </em>
             </button>
           )}
           {isAccount ? (
             <button
               type="button"
-              className="item-editor-card item-editor-toggle"
+              className="item-editor-card item-editor-row item-editor-toggle"
               role="switch"
               aria-checked={included}
               onClick={() => setIncluded(!included)}
@@ -257,11 +253,6 @@ export default function ItemEditor({
           )}
         </div>
         <footer className="item-editor-actions">
-          {error && (
-            <p className="item-editor-error" role="alert">
-              {error}
-            </p>
-          )}
           {!isNew && (
             <button
               type="button"
@@ -292,7 +283,6 @@ export default function ItemEditor({
                 onClick={() => {
                   setCurrency(option.id);
                   setCurrencySheet(false);
-                  setError("");
                 }}
               >
                 <span className="period-step-radio" />

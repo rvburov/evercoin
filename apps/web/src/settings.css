@@ -1248,23 +1248,6 @@
   color: var(--accent-ink);
 }
 
-/* Ответ сервера под формой: ошибка красным, сообщение зеленым. */
-.au-error,
-.au-info {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  font-size: var(--fs-sm);
-  line-height: 1.4;
-}
-.au-error {
-  background: var(--bad-soft);
-  color: var(--bad-ink);
-}
-.au-info {
-  background: var(--good-soft);
-  color: var(--good-ink);
-}
 /* Демо без входа: под формой, отделено линией. */
 .au-demo {
   display: flex;
