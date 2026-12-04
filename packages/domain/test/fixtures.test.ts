@@ -10,7 +10,7 @@ interface Case {
 }
 const fixtures = JSON.parse(readFileSync(new URL("../../../shared/fixtures/domain.json", import.meta.url), "utf8")) as {
   ledger: { items: LedgerItem[]; entries: LedgerEntry[] };
-  interest: { ledger: { items: LedgerItem[]; entries: LedgerEntry[] } } & Record<"accrualDates" | "interestFor", Case[]>;
+  interest: { ledger: { items: LedgerItem[]; entries: LedgerEntry[] } } & Record<"accrualDates" | "interestFor" | "totalDebt", Case[]>;
 } & Record<"dates" | "repeat" | "period" | "money" | "balance", Record<string, Case[]>>;
 
 const { items, entries } = fixtures.ledger;
@@ -34,16 +34,17 @@ for (const section of ["dates", "repeat", "period", "money", "balance"] as const
     }
   });
 
-// Проценты: своя книга — вклад, кредит и карта
+// Проценты и долги: своя книга — вклад, кредиты и карта
 describe("interest", () => {
   const { items: book, entries: moves } = fixtures.interest.ledger;
-  const interest: Record<"accrualDates" | "interestFor", (...args: never[]) => unknown> = {
+  const interest: Record<"accrualDates" | "interestFor" | "totalDebt", (...args: never[]) => unknown> = {
     accrualDates: (day: number, after: string, upTo: string, until: string | null) =>
       domain.accrualDates(day, after, upTo, until ?? undefined),
     interestFor: (id: string, rate: number, side: domain.InterestSide, from: string, to: string) =>
       domain.interestFor(book.find((item) => item.id === id)!, moves, rate, side, from, to),
+    totalDebt: (currency: string, date: string | null) => domain.totalDebt(book, moves, currency, date ?? undefined),
   };
-  for (const name of ["accrualDates", "interestFor"] as const)
+  for (const name of ["accrualDates", "interestFor", "totalDebt"] as const)
     it(name, () => {
       const fn = interest[name] as (...args: unknown[]) => unknown;
       for (const { args, expected } of fixtures.interest[name])

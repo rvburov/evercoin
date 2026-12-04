@@ -1,5 +1,5 @@
 {
-  "about": "Примеры расчетов Evercoin: веб и сервер (packages/domain), позже Swift и Kotlin должны давать те же ответы. Даты — «ГГГГ-ММ-ДД», суммы — целые копейки. Каждый случай: args — аргументы функции, expected — ответ. balance: args у accountBalance и itemTotal — [id, по какую дату или null], у totals — [валюта, [начало, конец]], у totalBalance — [валюта, на какую дату или null]; операции и статьи — ledger. interest: свой ledger; args у interestFor — [id счета, ставка в сотых долях процента, asset или debt, после какой даты, по какую включительно], у accrualDates — [число месяца, после какой даты, по какую, до какой даты или null].",
+  "about": "Примеры расчетов Evercoin: веб и сервер (packages/domain), позже Swift и Kotlin должны давать те же ответы. Даты — «ГГГГ-ММ-ДД», суммы — целые копейки. Каждый случай: args — аргументы функции, expected — ответ. balance: args у accountBalance и itemTotal — [id, по какую дату или null], у totals — [валюта, [начало, конец]], у totalBalance — [валюта, на какую дату или null]; операции и статьи — ledger. interest: свой ledger; args у interestFor — [id счета, ставка в сотых долях процента, asset или debt, после какой даты, по какую включительно], у accrualDates — [число месяца, после какой даты, по какую, до какой даты или null], у totalDebt — [валюта, на какую дату или null]: долг по счетам accountType loan, переплата и архив не считаются.",
   "dates": {
     "isDate": [
       {
@@ -1190,19 +1190,45 @@
           "id": "d1",
           "kind": "account",
           "opening": 30000000,
-          "included": true
+          "included": true,
+          "accountType": "deposit"
         },
         {
           "id": "l1",
           "kind": "account",
           "opening": -20000000,
-          "included": false
+          "included": false,
+          "accountType": "loan"
         },
         {
           "id": "c1",
           "kind": "account",
           "opening": 10000000,
-          "included": true
+          "included": true,
+          "accountType": "current"
+        },
+        {
+          "id": "k1",
+          "kind": "account",
+          "opening": 50000,
+          "included": true,
+          "accountType": "loan"
+        },
+        {
+          "id": "l2",
+          "kind": "account",
+          "opening": -100000,
+          "included": false,
+          "archived": true,
+          "accountType": "loan"
+        },
+        {
+          "id": "l3",
+          "kind": "account",
+          "opening": -3000000,
+          "included": false,
+          "currency": "USD",
+          "accountType": "loan"
         },
         {
           "id": "x1",
@@ -1374,6 +1400,43 @@
           "asset",
           "2026-11-25",
           "2026-11-25"
+        ],
+        "expected": 0
+      }
+    ],
+    "totalDebt": [
+      {
+        "args": [
+          "RUB",
+          null
+        ],
+        "expected": 19490000
+      },
+      {
+        "args": [
+          "RUB",
+          "2026-11-01"
+        ],
+        "expected": 20000000
+      },
+      {
+        "args": [
+          "RUB",
+          "2026-11-12"
+        ],
+        "expected": 19200000
+      },
+      {
+        "args": [
+          "USD",
+          null
+        ],
+        "expected": 3000000
+      },
+      {
+        "args": [
+          "EUR",
+          null
         ],
         "expected": 0
       }

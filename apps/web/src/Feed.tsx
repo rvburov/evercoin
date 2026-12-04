@@ -19,6 +19,7 @@ import {
   entriesIn,
   entryCurrency,
   money,
+  debtsText,
   otherCurrencies,
   otherCurrenciesText,
   type Entry,
@@ -319,6 +320,7 @@ export default function Feed({
         income={totalIncome}
         expense={totalExpense}
         currency={currency}
+        debts={debtsText(state, range[1])}
         other={otherText(periodEntries, range[1])}
         onStep={() => setSheet("step")}
       />

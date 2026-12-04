@@ -336,6 +336,7 @@
     "balance": "Balance",
     "income": "Income",
     "expense": "Spent",
+    "debts": "Debts: {{text}}",
     "other": "Not converted: {{text}}",
     "custom": "Custom period",
     "from": "Period start",

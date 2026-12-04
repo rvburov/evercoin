@@ -55,6 +55,7 @@ export function PeriodPlate({
   income,
   expense,
   currency = "RUB",
+  debts = "",
   other = "",
   onStep,
   onSum,
@@ -64,8 +65,10 @@ export function PeriodPlate({
   balance: number;
   income: number;
   expense: number;
-  // Основная валюта; other — счета в других валютах без пересчета
+  // Основная валюта; debts — долги по кредитам и займам, они не в балансе;
+  // other — счета в других валютах без пересчета
   currency?: string;
+  debts?: string;
   other?: string;
   onStep?: () => void;
   onSum?: (kind: SumKind) => void;
@@ -116,6 +119,7 @@ export function PeriodPlate({
           ),
         )}
       </div>
+      {debts && <p className="period-plate-more">{t("plate.debts", { text: debts })}</p>}
       {other && <p className="period-plate-more">{t("plate.other", { text: other })}</p>}
     </div>
   );

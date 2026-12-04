@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiSettings } from "./api";
 import {
   accountBalance,
+  debtsText,
   defaultPreferences,
   entriesIn,
   money,
@@ -86,6 +87,23 @@ describe("счета в разных валютах", () => {
     expect(other).toEqual([{ currency: "USD", balance: 20_500, income: 0, expense: 2_000 }]);
     expect(otherCurrenciesText(other).replace(/ /g, " ")).toBe("205 $ · расход −20 $");
     expect(otherCurrenciesText(other, false).replace(/ /g, " ")).toBe("расход −20 $");
+  });
+
+  it("долги: кредиты и займы по валютам, вне баланса тоже; переплата и архив — не долг", () => {
+    const s = state();
+    const plain = (text: string) => text.replace(/\s/g, " ");
+    expect(debtsText(s)).toBe("");
+    s.items.push(
+      { ...account("loan", "RUB", -25_000_000), accountType: "loan", included: false },
+      { ...account("credit", "RUB", 30_000), accountType: "loan" },
+      { ...account("usd-loan", "USD", -100_000), accountType: "loan", included: false },
+      { ...account("old", "RUB", -500_000), accountType: "loan", archived: true },
+    );
+    s.entries.push(entry("pay", "card", "loan", 1_200_000));
+    expect(plain(debtsText(s))).toBe("238 000 ₽ · 1 000 $");
+    expect(plain(debtsText(s, "2026-11-19"))).toBe("250 000 ₽ · 1 000 $");
+    // Кредит вне баланса в балансе не виден, переплата по кредитке — видна
+    expect(totalBalance(s)).toBe(5_830_000 - 1_200_000 + 30_000);
   });
 
   it("основная валюта — доллар: рубли уходят в строку «Без пересчета»", () => {
