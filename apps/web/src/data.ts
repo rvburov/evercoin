@@ -970,6 +970,8 @@ export function createInitialState(): FinanceState {
     income("income1", "salary", 57000, "2026-11-05"),
     income("income3", "salary", 38000, "2026-11-20"),
     income("income2", "bonus", 15000, today),
+    // Подработка за ноябрь пришла не вся: на главной видна волна плана
+    income("income4", "freelance", 4000, "2026-11-14"),
     { ...income("save1", "card", 15000, "2026-11-05"), targetId: "savings" },
     { ...income("loan1", "card", LOAN_PAYMENT, "2026-11-15"), targetId: "loan" },
   );

@@ -217,14 +217,15 @@ test.describe("экран загрузки", () => {
   });
 });
 
-test("демо: перенос счета на расход кругом, долгое нажатие — изменение главного экрана", async ({ page }) => {
+test("демо: перенос счета сразу вниз, вбок после удержания, режим изменения — через секунду", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
   await page.goto("/");
   const touch = await touches(page);
   const card = middle(await page.getByRole("button", { name: "Дебетовая карта", exact: true }).boundingBox());
   const food = middle(await page.getByRole("button", { name: "Продукты", exact: true }).boundingBox());
-  await touch.swipe(card, food, 320);
+  // Счет ведут вниз сразу, без удержания
+  await touch.swipe(card, food);
   // Окно операции: с карты на продукты
   await expect(page.getByText("Новый расход")).toBeVisible();
   await page.getByRole("button", { name: "Отмена" }).click();
@@ -238,9 +239,14 @@ test("демо: перенос счета на расход кругом, дол
   await touch.swipe(card, { x: card.x + 2, y: card.y + 30 }, 320);
   await expect(page.getByText("Новый перевод")).toHaveCount(0);
 
+  // Подержали счет и отпустили — плитка поднялась, но режим изменения не включился
+  await touch.hold(card, 800);
+  await expect(page.locator(".home-editing")).toHaveCount(0);
+  await expect(page.getByText("Новый перевод")).toHaveCount(0);
+
   // Долгое нажатие на расход — режим изменения, верх экрана не зеленый: плашки периода нет
   const cafe = middle(await page.getByRole("button", { name: "Кафе и рестораны", exact: true }).boundingBox());
-  await touch.hold(cafe, 800);
+  await touch.hold(cafe, 1200);
   await expect(page.locator(".home-editing")).toBeVisible();
   await expect(page.getByRole("button", { name: "Удалить Кафе и рестораны" })).toBeVisible();
   await expect(page.locator('meta[name="theme-color"]')).not.toHaveAttribute("content", "#14684a");
@@ -267,7 +273,7 @@ test("демо: счет с остатком удаляется только с 
   const sums = page.locator(".home-screen .period-plate-sums");
   const before = (await sums.textContent()) ?? "";
   const touch = await touches(page);
-  await touch.hold(middle(await page.getByRole("button", { name: "Наличные", exact: true }).boundingBox()), 800);
+  await touch.hold(middle(await page.getByRole("button", { name: "Наличные", exact: true }).boundingBox()), 1200);
   await expect(page.locator(".home-editing")).toBeVisible();
 
   // Кредитка с долгом: окно «Куда перенести долг», закрывается без изменений

@@ -458,8 +458,8 @@ svg {
   text-align: center;
 }
 .draggable {
-  /* Листание страниц пальцем — у браузера: плавно и с инерцией.
-     Перенос начинается после удержания, тогда Home гасит листание */
+  /* Листание страниц пальцем вбок — у браузера: плавно и с инерцией.
+     Вверх-вниз браузер не ведет — это сразу перенос (useFinanceDrag) */
   touch-action: pan-x;
 }
 /* Удержание: плитка заметно приподнимается — крупнее и с тенью.
@@ -474,10 +474,26 @@ svg {
     0 2px 4px rgba(16, 21, 17, 0.12),
     0 10px 20px -6px rgba(16, 21, 17, 0.38);
 }
+/* Во время переноса плитка-источник как была: круг на месте, несут его
+   копию. Название выделено — видно, откуда несут */
 .dragging-mode .tile-button.is-lifted .circle-icon {
   transform: none;
-  box-shadow: none;
-  opacity: 0.35;
+  box-shadow: 0 var(--orb-y) calc(2 * var(--orb-y)) calc(-1 * var(--orb-y))
+    color-mix(in srgb, var(--orb) 70%, transparent);
+}
+.dragging-mode .tile-button.is-lifted .tile-name {
+  color: var(--band-ink);
+  font-weight: 600;
+}
+/* Куда нельзя перенести — бледное: доход несут только на счет, счет —
+   на расход или на другой счет. Пунктира у целей нет: он у плюсика */
+.dragging-mode .tile-button {
+  transition: opacity 0.16s ease;
+}
+.drag-income :is(.income-band, .expense-band) .tile-button:not(.is-lifted),
+.drag-account .income-band .tile-button,
+.dragging-mode .add-tile .tile-button {
+  opacity: 0.32;
 }
 .tile-name {
   max-width: 100%;
@@ -593,6 +609,13 @@ svg {
 .circle-icon.income {
   --orb: var(--income);
   background: var(--income);
+}
+/* Доход до плана: серый круг, поступления наливают синюю волну */
+.circle-icon.income-fill {
+  --orb: var(--income);
+}
+.circle-icon.income-fill .wave-fill path {
+  fill: var(--income);
 }
 .circle-icon.account {
   --orb: var(--account);
@@ -777,14 +800,12 @@ svg {
   margin: 0;
   box-shadow: var(--shadow);
 }
-.targets-active .circle-icon {
-  outline: 1px dashed var(--fg-3);
-  outline-offset: 3px;
-}
+/* Цель под пальцем — «гнездо»: круг сжимается внутри зеленого кольца,
+   снаружи прежний размер, поэтому подписи не закрыты */
 .tile-button.drop-hover .circle-icon {
-  outline: 2px solid var(--accent);
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
-  transform: scale(1.06);
+  transform: scale(0.82);
 }
 .toast {
   position: fixed;

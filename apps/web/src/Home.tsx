@@ -119,15 +119,24 @@ export default function Home({
       item.kind === "expense" &&
       budget > 0 &&
       amount > budget;
-    const circleClass =
-      item.kind !== "expense"
-        ? item.kind
-        : amount === 0
-          ? "expense idle"
-          : isOver
-            ? "expense over"
-            : "expense under";
     const fill = budget ? Math.min(100, (amount / budget) * 100) : 100;
+    // Волна — доля плана: у расхода в пределах бюджета, у дохода до плана.
+    // Доход без поступлений серый, как пустой расход
+    const wave = item.kind !== "account" && amount > 0 && !isOver && fill < 97;
+    const circleClass =
+      item.kind === "account"
+        ? "account"
+        : item.kind === "income"
+          ? amount === 0
+            ? "idle"
+            : wave
+              ? "income-fill"
+              : "income"
+          : amount === 0
+            ? "expense idle"
+            : isOver
+              ? "expense over"
+              : "expense under";
     return (
       <div
         className="finance-tile"
@@ -165,9 +174,7 @@ export default function Home({
         >
           <span className="tile-name">{item.name}</span>
           <span className={`circle-icon ${circleClass} ${item.kind === "expense" && amount > 0 && !isOver && fill >= 97 ? "is-full" : ""}`}>
-            {item.kind === "expense" && amount > 0 && !isOver && fill < 97 && (
-              <WaveFill level={fill} />
-            )}
+            {wave && <WaveFill level={fill} />}
             <Icon name={item.icon} size={30} />
           </span>
           <span
@@ -221,7 +228,7 @@ export default function Home({
   return (
     <div
       ref={rootRef}
-      className={`home-screen ${editing ? "home-editing" : ""} ${drag ? "dragging-mode" : ""}`}
+      className={`home-screen ${editing ? "home-editing" : ""} ${drag ? `dragging-mode drag-${drag.kind}` : ""}`}
     >
       {!editing && (
         <PeriodPlate
@@ -275,7 +282,7 @@ export default function Home({
       <section className="account-band" aria-label={t("home.accounts")}>
         <BandTab kind="account" />
         <div
-          className={`account-pages ${drag?.kind === "income" ? "targets-active" : ""}`}
+          className="account-pages"
           ref={accountRef}
           onScroll={(event) =>
             setAccountPage(
@@ -308,10 +315,7 @@ export default function Home({
       </section>
       <section className="expense-band" aria-label={t("home.expenses")}>
         <BandTab kind="expense" />
-        <div
-          className={`expense-scroll ${drag?.kind === "account" ? "targets-active" : ""}`}
-          data-autoscroll
-        >
+        <div className="expense-scroll" data-autoscroll>
           <div className="expense-grid item-grid">
             {expenses.map(tile)}
             {addTile("expense")}

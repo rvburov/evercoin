@@ -30,11 +30,13 @@ function canDrop(source: DragSource, target: HTMLElement | null | undefined): ta
   if (source.kind === "income") return target.dataset.drop === "account";
   return target.dataset.drop === "expense" || (target.dataset.drop === "account" && target.dataset.id !== source.id);
 }
-// Нажатие держат: через ARM_MS плитка приподнимается — дальше движение
-// пальца переносит ее. Держат не двигая до EDIT_MS — режим изменения
-// главного экрана, как на iPhone.
+// Доход или счет ведут сразу: пальцем вверх или вниз, мышью — в любую
+// сторону. Вбок палец листает страницы, поэтому вбок ведут после
+// удержания: через ARM_MS плитка приподнимается. Держат не двигая
+// EDIT_MS — режим изменения главного экрана, как на iPhone. Это заметно
+// дольше подъема, чтобы режим не включался, когда хотят перенести.
 const ARM_MS = 230;
-const EDIT_MS = 650;
+const EDIT_MS = 1000;
 const MOVE_PX = 8;
 
 // Круг под пальцем: чуть выше пальца, чтобы его было видно
@@ -88,7 +90,11 @@ export function useFinanceDrag(
 
     function startDrag(x: number, y: number) {
       if (!source) return;
+      clearTimeout(armTimer);
       clearTimeout(editTimer);
+      armed = true;
+      holding.current = true;
+      tileElement.classList.add("is-lifted");
       active.current = { ...source, x, y };
       setDrag(active.current);
     }
@@ -181,8 +187,10 @@ export function useFinanceDrag(
       const moved = Math.hypot(last.x - start.x, last.y - start.y) > MOVE_PX;
       if (!active.current) {
         if (!moved) return;
-        // Повели сразу — это листание или прокрутка, не перенос
-        if (!armed) return cancel();
+        // Повели сразу: вверх-вниз пальцем или мышью в любую сторону —
+        // перенос; вбок пальцем и у расходов — листание или прокрутка
+        const vertical = Math.abs(last.y - start.y) > Math.abs(last.x - start.x);
+        if (!armed && !(source && (pointer.pointerType === "mouse" || vertical))) return cancel();
         startDrag(last.x, last.y);
       }
       pointer.preventDefault();
