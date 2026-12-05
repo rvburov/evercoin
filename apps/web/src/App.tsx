@@ -16,6 +16,7 @@ import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page,
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
 import OperationComposer, { DeleteSheet, type Intent } from "./OperationComposer";
+import { RemainderSheet } from "./OperationSheets";
 import { repeatSummary } from "./RepeatSheet";
 import {
   accountBalance,
@@ -31,6 +32,7 @@ import {
   newId,
   saveState,
   setToday,
+  today,
   type Entry,
   type FinanceItem,
   type FinanceState,
@@ -479,20 +481,49 @@ export default function App({
     }
     setPendingDelete(item);
   }
+  // Счет в архиве процентов не получает, как на сервере. «Учитывать
+  // в общем балансе» остается: в прошлых периодах деньги на счете были
+  const archive = (item: FinanceItem): FinanceItem =>
+    item.kind === "account" ? { ...item, archived: true, interest: undefined } : { ...item, archived: true };
   function confirmDelete() {
     if (!pendingDelete) return;
     updateState({
       ...state,
-      // Счет в архиве процентов не получает, как на сервере
-      items: state.items.map((item) =>
-        item.id === pendingDelete.id
-          ? { ...item, archived: true, included: false, interest: undefined }
-          : item,
-      ),
+      items: state.items.map((item) => (item.id === pendingDelete.id ? archive(item) : item)),
     });
     setPendingDelete(null);
     setEditor(null);
     notify(t("app.removedFromHome"));
+  }
+  // Непустой счет: остаток или долг одной операцией сегодня уходит на other,
+  // счет становится пустым и уходит в архив. «Отменить» возвращает оба
+  function moveRest(account: FinanceItem, other: FinanceItem) {
+    const rest = accountBalance(account, state.entries);
+    const entry: Entry = {
+      id: newId(),
+      sourceId: rest > 0 ? account.id : other.id,
+      targetId: rest > 0 ? other.id : account.id,
+      amount: Math.abs(rest),
+      date: today,
+      note: t("remainder.note", { name: account.name }),
+      tags: [],
+      repeat: null,
+    };
+    updateState({
+      ...state,
+      items: state.items.map((item) => (item.id === account.id ? archive(item) : item)),
+      entries: [...state.entries, entry],
+    });
+    setPendingDelete(null);
+    setEditor(null);
+    notify(t(rest > 0 ? "remainder.done" : "remainder.doneDebt"), () => {
+      updateWith((current) => ({
+        ...current,
+        items: current.items.map((item) => (item.id === account.id ? account : item)),
+        entries: current.entries.filter((item) => item.id !== entry.id),
+      }));
+      notify(t("remainder.undone"));
+    });
   }
   function download(href: string, name: string) {
     const anchor = document.createElement("a");
@@ -875,7 +906,14 @@ export default function App({
           </p>
         </BottomSheet>
       )}
-      {pendingDelete && (
+      {pendingDelete?.kind === "account" && accountBalance(pendingDelete, state.entries) !== 0 ? (
+        <RemainderSheet
+          state={state}
+          account={pendingDelete}
+          onPick={(other) => moveRest(pendingDelete, other)}
+          onClose={() => setPendingDelete(null)}
+        />
+      ) : pendingDelete && (
         <ActionSheet
           title={t("app.deleteItemQ", { name: pendingDelete.name })}
           onClose={() => setPendingDelete(null)}

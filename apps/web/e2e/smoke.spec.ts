@@ -255,6 +255,43 @@ test("демо: перенос счета на расход кругом, дол
   expect(errors).toEqual([]);
 });
 
+test("демо: счет с остатком удаляется только с переносом, баланс тот же, «Отменить» возвращает", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Без качания плиток: кнопки режима изменения стоят на месте
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const sums = page.locator(".home-screen .period-plate-sums");
+  const before = (await sums.textContent()) ?? "";
+  const touch = await touches(page);
+  await touch.hold(middle(await page.getByRole("button", { name: "Наличные", exact: true }).boundingBox()), 800);
+  await expect(page.locator(".home-editing")).toBeVisible();
+
+  // Кредитка с долгом: окно «Куда перенести долг», закрывается без изменений
+  await page.getByRole("button", { name: "Удалить Кредитная карта" }).click();
+  const debt = page.getByRole("dialog", { name: "Куда перенести долг" });
+  await expect(debt).toContainText(/На счете «Кредитная карта» −\d/);
+  await expect(debt.getByRole("heading", { name: "Списать доходом" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(debt).toHaveCount(0);
+
+  // Наличные: остаток переводом на карту, счет пропадает, баланс тот же
+  await page.getByRole("button", { name: "Удалить Наличные" }).click();
+  const sheet = page.getByRole("dialog", { name: "Куда перенести остаток" });
+  await expect(sheet.getByRole("heading", { name: "Списать в расход" })).toBeVisible();
+  await sheet.getByRole("button", { name: /^Дебетовая карта/ }).click();
+  await expect(page.getByRole("status")).toContainText("Остаток перенесен");
+  await expect(page.getByRole("button", { name: "Наличные", exact: true })).toHaveCount(0);
+  // Плашка видна снова после «Готово»; «Отменить» висит 5 с
+  await page.getByRole("button", { name: "Готово" }).click();
+  await expect(sums).toHaveText(before);
+  await page.getByRole("button", { name: "Отменить" }).click();
+  await expect(page.getByRole("status")).toContainText("Счет и остаток возвращены");
+  await expect(page.getByRole("button", { name: "Наличные", exact: true })).toHaveCount(1);
+  await expect(sums).toHaveText(before);
+  expect(errors).toEqual([]);
+});
+
 test("демо: лента — свайп влево, корзина и «Отменить»", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));

@@ -642,13 +642,13 @@ const accountItems: Array<[string, string, number]> = [
 // Типы демосчетов и проценты с июня: накопления — на них же, вклад —
 // на карту, кредит — расход «Проценты по кредиту». Кредитку гасят целиком
 // в льготный период — ставки нет
-const demoAccounts: Record<string, Partial<Pick<FinanceItem, "accountType" | "interest" | "included">>> = {
+const demoAccounts: Record<string, Partial<Pick<FinanceItem, "accountType" | "interest">>> = {
   card: { accountType: "current" },
   cash: { accountType: "cash" },
   savings: { accountType: "deposit", interest: { rate: 1200, day: 31, since: "2026-06-01" } },
   "credit-card": { accountType: "loan" },
   deposit: { accountType: "deposit", interest: { rate: 1400, day: 25, payoutId: "card", since: "2026-06-01" } },
-  loan: { accountType: "loan", interest: { rate: 1800, day: 15, since: "2026-06-01" }, included: false },
+  loan: { accountType: "loan", interest: { rate: 1800, day: 15, since: "2026-06-01" } },
 };
 // Платеж по кредиту с карты 15 числа, ₽
 const LOAN_PAYMENT = 12000;

@@ -402,6 +402,11 @@
   color: var(--fg-3);
   opacity: 1;
 }
+.op-sheet-text {
+  margin: 0 0 10px;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
 .op-empty {
   margin: 12px 0;
   font-size: var(--fs-sm);

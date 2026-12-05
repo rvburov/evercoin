@@ -369,6 +369,19 @@
     "createTag": "Create “{{tag}}”",
     "doneSelected": "Done · {{count}} selected"
   },
+  "remainder": {
+    "title": "Move the balance",
+    "titleDebt": "Move the debt",
+    "hint": "“{{name}}” has {{sum}}. Only an empty account can be deleted — choose where to move it.",
+    "toAccount": "To your account",
+    "asExpense": "Write off as an expense",
+    "asIncome": "Write off as income",
+    "nowhere": "Nowhere to move it: add an account or a category.",
+    "note": "Closing “{{name}}”",
+    "done": "Balance moved, account removed from home",
+    "doneDebt": "Debt moved, account removed from home",
+    "undone": "Account and balance restored"
+  },
   "item": {
     "enterName": "Enter a name",
     "chooseIcon": "Choose icon",

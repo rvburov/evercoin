@@ -221,11 +221,8 @@ export default function ItemEditor({
   function pickType(next: AccountType) {
     setType(next);
     setSheet("");
-    // Новый счет: иконка типа, кредит не входит в общий баланс
-    if (isNew) {
-      setIcon(ACCOUNT_TYPES.find((entry) => entry.id === next)!.icon);
-      setIncluded(next !== "loan");
-    }
+    // Новый счет: иконка типа. Кредит в общем балансе, как все счета, — минусом
+    if (isNew) setIcon(ACCOUNT_TYPES.find((entry) => entry.id === next)!.icon);
   }
 
   return (

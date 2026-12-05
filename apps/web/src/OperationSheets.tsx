@@ -180,6 +180,84 @@ export function PartySheet({
   );
 }
 
+// Удалить можно только пустой счет. Остаток или долг сначала уходит:
+// на свой счет той же валюты переводом (так и рефинансирование — долг
+// на новый кредит) или списывается: остаток в расход, долг доходом.
+export function RemainderSheet({
+  state,
+  account,
+  onPick,
+  onClose,
+}: {
+  state: FinanceState;
+  account: FinanceItem;
+  onPick: (item: FinanceItem) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const currency = currencyOf(account);
+  const rest = accountBalance(account, state.entries);
+  const debt = rest < 0;
+  const live = state.items.filter((item) => !item.archived && item.id !== account.id);
+  let groups: Array<[string, FinanceItem[]]> = [
+    [t("remainder.toAccount"), live.filter((item) => item.kind === "account" && currencyOf(item) === currency)],
+    [
+      debt ? t("remainder.asIncome") : t("remainder.asExpense"),
+      live.filter((item) => item.kind === (debt ? "income" : "expense")),
+    ],
+  ];
+  const search = query.trim().toLowerCase();
+  if (search)
+    groups = groups.map(([heading, items]) => [
+      heading,
+      items.filter((item) => item.name.toLowerCase().includes(search)),
+    ]);
+  const count = groups.reduce((sum, [, items]) => sum + items.length, 0);
+  return (
+    <BottomSheet
+      title={debt ? t("remainder.titleDebt") : t("remainder.title")}
+      className="op-sheet op-pick"
+      onClose={onClose}
+    >
+      <p className="op-sheet-text">
+        {t("remainder.hint", { name: account.name, sum: rub(rest, currency) })}
+      </p>
+      {(count > 8 || !!search) && (
+        <label className="op-search">
+          <Search aria-hidden="true" />
+          <input
+            aria-label={t("sheets.findByName")}
+            placeholder={t("sheets.findByName")}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      )}
+      <div className="op-pick-list" data-scroll>
+        {groups.map(([heading, items]) =>
+          items.length ? (
+            <section key={heading}>
+              <h3 className="op-sheet-h">{heading}</h3>
+              {items.map((item) => (
+                <button type="button" key={item.id} onClick={() => onPick(item)}>
+                  <ItemCircle item={item} />
+                  <span>
+                    <strong>{item.name}</strong>
+                    {item.kind === "account" && (
+                      <small>{t("sheets.left", { sum: rub(accountBalance(item, state.entries), currency) })}</small>
+                    )}
+                  </span>
+                </button>
+              ))}
+            </section>
+          ) : null,
+        )}
+        {!count && <p className="op-empty">{search ? t("sheets.nothingFound") : t("remainder.nowhere")}</p>}
+      </div>
+    </BottomSheet>
+  );
+}
+
 // Календарь как в окне «Период», один день. Нажатие на число выбирает
 // его и закрывает окно; дату можно ввести цифрами.
 export function DateSheet({
