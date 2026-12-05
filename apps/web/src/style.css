@@ -235,10 +235,13 @@ svg {
     var(--name-lh) + var(--value-lh) + var(--budget-lh) + 8px
   );
   --c: 50px;
-  /* Вкладка поля: высота, ширина (одна у всех трех), скругления */
+  /* Полоса над полем, где лежит верхняя половина капсулы с названием;
+     капсула (одной ширины у всех трех) заходит в поле на --label-in;
+     скругление правого верхнего угла поля */
   --tab: 24px;
-  --tab-w: 112px;
-  --tab-r: 12px;
+  --label-w: 88px;
+  --label-h: 22px;
+  --label-in: 10px;
   --band-r: 20px;
   --band-in: color-mix(in srgb, var(--info-soft) 55%, var(--surface));
   --band-acc: color-mix(in srgb, var(--warn-soft) 60%, var(--surface));
@@ -256,10 +259,11 @@ svg {
   }
 }
 /* Поля — папки, вложенные друг в друга: зеленая плашка периода, доходы
-   на голубом, счета на кремовом, расходы на белом. Сверху у поля вкладка
-   с названием, она наезжает на поле выше; от вкладки к полю — плавный
-   изгиб, правый верхний угол поля скруглен, в нем виден цвет поля выше.
-   Точки страниц стоят в полосе вкладки следующего поля. */
+   на голубом, счета на кремовом, расходы на белом. Название поля — белая
+   капсула на верхнем краю поля, половина на поле выше; капсула упирается
+   в левый край экрана, левый бок срезан. Правый верхний угол поля
+   скруглен, в нем виден цвет поля выше. Точки страниц стоят в полосе
+   над следующим полем, по центру. */
 .home-screen > .period-plate {
   flex: none;
   padding-bottom: calc(8px + var(--tab));
@@ -271,10 +275,10 @@ svg {
   display: flex;
   flex-direction: column;
   margin-top: calc(-1 * var(--tab));
-  /* Цвет поля — ниже полосы вкладки */
+  /* Цвет поля — ниже полосы над ним */
   background: linear-gradient(var(--band), var(--band)) 0 var(--tab) / 100% 100%
     no-repeat;
-  /* Полоса вкладки пропускает нажатия к точкам страниц поля выше */
+  /* Полоса над полем пропускает нажатия к точкам страниц поля выше */
   pointer-events: none;
 }
 .income-band {
@@ -300,17 +304,20 @@ svg {
 .income-band,
 .account-band {
   flex: none;
-  height: calc(var(--tab) + 6px + var(--c) + var(--text-h) + 4px + var(--tab));
+  height: calc(
+    var(--tab) + var(--label-in) + 6px + var(--c) + var(--text-h) + 4px +
+      var(--tab)
+  );
   padding-bottom: calc(4px + var(--tab));
 }
 /* У счетов нет строки плана — поле ниже на нее */
 .account-band {
   height: calc(
-    var(--tab) + 6px + var(--c) + var(--text-h) - var(--budget-lh) + 4px +
-      var(--tab)
+    var(--tab) + var(--label-in) + 6px + var(--c) + var(--text-h) -
+      var(--budget-lh) + 4px + var(--tab)
   );
 }
-/* В режиме изменения плашки периода нет: доходы — верх экрана, вкладка
+/* В режиме изменения плашки периода нет: доходы — верх экрана, капсула
    не уходит под полосу с часами */
 .home-editing .income-band {
   --band-above: var(--surface);
@@ -318,8 +325,8 @@ svg {
   margin-top: 0;
   padding-top: var(--edit-top);
   height: calc(
-    var(--edit-top) + var(--tab) + 6px + var(--c) + var(--text-h) + 4px +
-      var(--tab)
+    var(--edit-top) + var(--tab) + var(--label-in) + 6px + var(--c) +
+      var(--text-h) + 4px + var(--tab)
   );
   background-position: 0 calc(var(--edit-top) + var(--tab));
 }
@@ -331,36 +338,28 @@ svg {
 .band-tab {
   position: relative;
   flex: none;
-  height: var(--tab);
+  height: calc(var(--tab) + var(--label-in));
 }
+/* Капсула с названием: середина — на верхнем краю поля */
 .band-tab > span {
   position: absolute;
   left: 0;
-  bottom: 0;
-  width: var(--tab-w);
-  height: 100%;
+  top: calc(var(--tab) - var(--label-h) / 2);
+  width: var(--label-w);
+  height: var(--label-h);
   display: grid;
-  place-items: center;
-  border-radius: var(--tab-r) var(--tab-r) 0 0;
-  background: var(--band);
+  place-items: center start;
+  padding-left: 16px;
+  border-radius: 0 999px 999px 0;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 3px 8px -4px rgba(16, 21, 17, 0.3);
   font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
   color: var(--band-ink);
-}
-/* Плавный изгиб от вкладки к полю */
-.band-tab > span::after {
-  content: "";
-  position: absolute;
-  right: calc(-1 * var(--tab-r));
-  bottom: 0;
-  width: var(--tab-r);
-  height: var(--tab-r);
-  background: radial-gradient(
-    circle at 100% 0,
-    transparent calc(var(--tab-r) - 0.5px),
-    var(--band) var(--tab-r)
-  );
 }
 /* Скругленный правый верхний угол поля: снаружи — цвет поля выше.
    Уголок лежит поверх плиток, прокрученные расходы уходят под него */
@@ -711,8 +710,8 @@ svg {
   left: calc(50% + var(--c) / 2 - 11px);
 }
 
-/* Точки страниц доходов и счетов — в полосе вкладки следующего поля,
-   справа от вкладки. Нажимаются только сами точки */
+/* Точки страниц доходов и счетов — в полосе над следующим полем,
+   по центру, правее его капсулы. Нажимаются только сами точки */
 .income-page-control,
 .account-page-control {
   position: absolute;

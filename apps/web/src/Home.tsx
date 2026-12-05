@@ -364,7 +364,7 @@ const BAND_TITLE = {
   expense: "home.expenses",
 } as const;
 
-// Вкладка поля, как у папки: одной ширины у доходов, счетов и расходов
+// Название поля — капсула на верхнем краю поля, одной ширины у всех трех
 function BandTab({ kind }: { kind: ItemKind }) {
   return (
     <div className="band-tab" aria-hidden="true">

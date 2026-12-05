@@ -334,7 +334,8 @@
     "credited": "зачислено {{sum}}",
     "debited": "списано {{sum}}",
     "deleteOperation": "Удалить операцию",
-    "interestAuto": "Автоначисление"
+    "interestAuto": "Автоначисление",
+    "transfer": "Перевод между счетами"
   },
   "plate": {
     "balance": "Баланс",

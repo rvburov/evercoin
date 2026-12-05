@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { CalendarDays, Search, Trash2, X } from "lucide-react";
+import { ArrowRight, CalendarDays, Search, Trash2, X } from "lucide-react";
 import {
   accountBalance,
   colorCss,
@@ -77,6 +77,30 @@ export default function Feed({
     () => new Map(state.items.map((item) => [item.id, item])),
     [state.items],
   );
+  // Белый день зашел под скругленный низ зеленой шапки: уголки шапки
+  // красим белым, иначе строки выглядывают из-под углов
+  const screenRef = useRef<HTMLDivElement>(null);
+  const [underHeader, setUnderHeader] = useState(false);
+  useEffect(() => {
+    const root = document.getElementById("root");
+    const screen = screenRef.current;
+    if (!root || !screen) return;
+    const check = () => {
+      const header = screen.querySelector(".feed-header");
+      const day = screen.querySelector(".feed-day");
+      setUnderHeader(
+        Boolean(
+          header &&
+            day &&
+            day.getBoundingClientRect().top <
+              header.getBoundingClientRect().bottom,
+        ),
+      );
+    };
+    check();
+    root.addEventListener("scroll", check, { passive: true });
+    return () => root.removeEventListener("scroll", check);
+  }, []);
 
   useEffect(() => {
     if (!filtersOpen) return;
@@ -126,7 +150,11 @@ export default function Feed({
       money(entry.amount, entryCurrency(itemsById, entry)),
       String(entry.amount / 100),
       dateLabel(entry.date),
-      isIncome(entry) ? t("feed.searchIncome") : isExpense(entry) ? t("feed.searchExpense") : "",
+      isIncome(entry)
+        ? t("feed.searchIncome")
+        : isExpense(entry)
+          ? t("feed.searchExpense")
+          : t("feed.transfer"),
     ]
       .join(" ")
       .toLowerCase();
@@ -311,7 +339,7 @@ export default function Feed({
   }
 
   return (
-    <div className="feed-screen view-feed">
+    <div className="feed-screen view-feed" ref={screenRef}>
       <PeriodPlate
         span={span}
         onSpan={onSpan}
@@ -322,7 +350,9 @@ export default function Feed({
         other={otherText(periodEntries, range[1])}
         onStep={() => setSheet("step")}
       />
-      <header className="feed-header">
+      <header
+        className={`feed-header${underHeader || filtersOpen ? " on-white" : ""}`}
+      >
         <div className="feed-filter-box">
           <Search size={16} className="feed-search-icon" aria-hidden="true" />
           {selectedItem && (
@@ -402,9 +432,11 @@ export default function Feed({
                 isExpense(entry) ||
                 (selectedItem?.kind === "account" &&
                   entry.sourceId === selectedItem.id);
-              // Крупно — на что или откуда деньги, мелко — счет.
+              // Крупно — на что или откуда деньги, мелко — счет. У перевода
+              // крупно «Перевод между счетами», мелко — откуда → куда
               const main = isIncome(entry) ? source : target;
               const via = isIncome(entry) ? target : source;
+              const transfer = source.kind === "account" && target.kind === "account";
               // Сумма в валюте счета. Перевод между валютами: крупно — сколько
               // пришло, мелко — сколько списано; по счету-источнику — наоборот
               const sourceCurrency = currencyOf(source);
@@ -449,8 +481,16 @@ export default function Feed({
                     <Icon name={main.icon} size={20} />
                   </span>
                   <div className="feed-operation-names">
-                    <strong>{main.name}</strong>
-                    <small>{via.name}</small>
+                    <strong>{transfer ? t("feed.transfer") : main.name}</strong>
+                    {transfer ? (
+                      <small className="feed-route">
+                        <span>{source.name}</span>
+                        <ArrowRight size={12} aria-hidden="true" />
+                        <span>{target.name}</span>
+                      </small>
+                    ) : (
+                      <small>{via.name}</small>
+                    )}
                   </div>
                   <div className="feed-operation-values">
                     <strong

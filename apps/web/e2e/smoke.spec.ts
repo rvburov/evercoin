@@ -135,11 +135,14 @@ test("демо: полоса под часами в цвет верха, мен�
   ]);
   expect(under).toEqual(["none", "none"]);
 
-  // Лента: прокрутили — сверху белая строка поиска, полоса тоже белая
+  // Лента: прокрутили — сверху зеленая строка поиска, полоса тоже зеленая;
+  // под скругленный низ шапки зашел белый день — уголки белые
   await nav.getByRole("button", { name: "Лента" }).click();
+  await expect(page.locator(".feed-header")).not.toHaveClass(/on-white/);
   await page.evaluate(() => (document.getElementById("root")!.scrollTop = 900));
   const header = await page.locator(".feed-header").first().evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(strip).toHaveCSS("background-color", header);
+  await expect(page.locator(".feed-header")).toHaveClass(/on-white/);
 
   // «Помощь» — карточки, кнопки как в приложении; верх светлый
   await nav.getByRole("button", { name: "Настройки" }).click();
@@ -258,7 +261,7 @@ test("демо: перенос счета сразу вниз, вбок посл
   const band = await pages.boundingBox();
   await touch.swipe({ x: band!.x + band!.width - 30, y: band!.y + 50 }, { x: band!.x + 30, y: band!.y + 52 });
   await expect.poll(() => pages.evaluate((element) => element.scrollLeft / element.clientWidth)).toBe(1);
-  // Точки страниц стоят в полосе вкладки «Расходы» и нажимаются сквозь нее
+  // Точки страниц стоят в полосе над расходами и нажимаются сквозь нее
   await page.getByRole("button", { name: "Счета, страница 1" }).click();
   await expect.poll(() => pages.evaluate((element) => element.scrollLeft)).toBe(0);
   expect(errors).toEqual([]);

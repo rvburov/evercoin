@@ -330,7 +330,8 @@
     "credited": "credited {{sum}}",
     "debited": "debited {{sum}}",
     "deleteOperation": "Delete operation",
-    "interestAuto": "Auto-accrued"
+    "interestAuto": "Auto-accrued",
+    "transfer": "Transfer between accounts"
   },
   "plate": {
     "balance": "Balance",
