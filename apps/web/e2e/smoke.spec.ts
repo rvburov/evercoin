@@ -238,7 +238,7 @@ test("демо: перенос счета на расход кругом, дол
   await touch.swipe(card, { x: card.x + 2, y: card.y + 30 }, 320);
   await expect(page.getByText("Новый перевод")).toHaveCount(0);
 
-  // Долгое нажатие на расход — режим изменения, верх экрана голубой
+  // Долгое нажатие на расход — режим изменения, верх экрана не зеленый: плашки периода нет
   const cafe = middle(await page.getByRole("button", { name: "Кафе и рестораны", exact: true }).boundingBox());
   await touch.hold(cafe, 800);
   await expect(page.locator(".home-editing")).toBeVisible();
@@ -252,6 +252,9 @@ test("демо: перенос счета на расход кругом, дол
   const band = await pages.boundingBox();
   await touch.swipe({ x: band!.x + band!.width - 30, y: band!.y + 50 }, { x: band!.x + 30, y: band!.y + 52 });
   await expect.poll(() => pages.evaluate((element) => element.scrollLeft / element.clientWidth)).toBe(1);
+  // Точки страниц стоят в полосе вкладки «Расходы» и нажимаются сквозь нее
+  await page.getByRole("button", { name: "Счета, страница 1" }).click();
+  await expect.poll(() => pages.evaluate((element) => element.scrollLeft)).toBe(0);
   expect(errors).toEqual([]);
 });
 

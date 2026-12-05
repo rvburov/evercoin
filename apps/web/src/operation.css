@@ -47,6 +47,7 @@
   text-overflow: ellipsis;
 }
 .op-circle {
+  --orb: var(--dc, var(--idle));
   flex: none;
   width: 40px;
   height: 40px;
@@ -701,10 +702,12 @@
   color: var(--fg-2);
 }
 .op-del-icon.is-income {
+  --orb: var(--income);
   background: var(--income);
   color: var(--accent-fg);
 }
 .op-del-icon.is-account {
+  --orb: var(--account);
   background: var(--account);
   color: var(--accent-fg);
 }

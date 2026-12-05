@@ -10,7 +10,6 @@ import {
   money,
   otherCurrencies,
   otherCurrenciesText,
-  signOf,
   totalBalance,
   totals,
   type FinanceItem,
@@ -178,7 +177,7 @@ export default function Home({
           </span>
           {item.kind !== "account" && (
             <span className="tile-budget">
-              {budget > 0 ? money(budget, main).replace(` ${signOf(main)}`, "") : " "}
+              {budget > 0 ? money(budget, main) : " "}
             </span>
           )}
         </button>
@@ -211,7 +210,7 @@ export default function Home({
           aria-label={t(`home.add.${kind}`)}
           onClick={() => onAdd(kind)}
         >
-          <span className="tile-name">&nbsp;</span>
+          <span className="tile-name">{t(BAND_TITLE[kind])}</span>
           <span className="circle-icon add-circle">
             <Plus size={27} />
           </span>
@@ -238,6 +237,7 @@ export default function Home({
         />
       )}
       <section className="income-band" aria-label={t("home.incomes")}>
+        <BandTab kind="income" />
         <div
           className="income-pages"
           ref={incomeRef}
@@ -273,6 +273,7 @@ export default function Home({
         )}
       </section>
       <section className="account-band" aria-label={t("home.accounts")}>
+        <BandTab kind="account" />
         <div
           className={`account-pages ${drag?.kind === "income" ? "targets-active" : ""}`}
           ref={accountRef}
@@ -306,6 +307,7 @@ export default function Home({
         </div>
       </section>
       <section className="expense-band" aria-label={t("home.expenses")}>
+        <BandTab kind="expense" />
         <div
           className={`expense-scroll ${drag?.kind === "account" ? "targets-active" : ""}`}
           data-autoscroll
@@ -318,7 +320,7 @@ export default function Home({
       </section>
       {editing && (
         <footer className="home-footer">
-          <button className="home-edit-done" onClick={onDone}>
+          <button type="button" className="home-edit-done" onClick={onDone}>
             {t("common.done")}
           </button>
         </footer>
@@ -348,6 +350,21 @@ export default function Home({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+const BAND_TITLE = {
+  income: "home.incomes",
+  account: "home.accounts",
+  expense: "home.expenses",
+} as const;
+
+// Вкладка поля, как у папки: одной ширины у доходов, счетов и расходов
+function BandTab({ kind }: { kind: ItemKind }) {
+  return (
+    <div className="band-tab" aria-hidden="true">
+      <span>{t(BAND_TITLE[kind])}</span>
     </div>
   );
 }

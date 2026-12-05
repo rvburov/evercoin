@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -492,7 +492,7 @@ export default function Stats({
               <div key={row.item.id} className="stats-cat">
                 <span
                   className="circle-icon"
-                  style={{ background: color(row.item.id) }}
+                  style={{ background: color(row.item.id), "--orb": color(row.item.id) } as CSSProperties}
                   aria-hidden="true"
                 >
                   <Icon name={row.item.icon} size={24} />

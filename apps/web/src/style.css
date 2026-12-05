@@ -228,13 +228,20 @@ svg {
    длинное название обрезается многоточием. Доходы и счета листаются вбок,
    расходы прокручиваются вниз под нижним меню. */
 .home-screen {
-  --name-lh: 13px;
-  --value-lh: 14px;
-  --budget-lh: 12px;
+  --name-lh: 15px;
+  --value-lh: 17px;
+  --budget-lh: 14px;
   --text-h: calc(
-    var(--name-lh) + var(--value-lh) + var(--budget-lh) + 6px
+    var(--name-lh) + var(--value-lh) + var(--budget-lh) + 8px
   );
-  --c: 42px;
+  --c: 50px;
+  /* Вкладка поля: высота, ширина (одна у всех трех), скругления */
+  --tab: 24px;
+  --tab-w: 112px;
+  --tab-r: 12px;
+  --band-r: 20px;
+  --band-in: color-mix(in srgb, var(--info-soft) 55%, var(--surface));
+  --band-acc: color-mix(in srgb, var(--warn-soft) 60%, var(--surface));
   height: calc(var(--app-h) - var(--offline-h, 0px));
   /* Ниже — список расходов сжимается, но экран не прокручивается целиком */
   min-height: 420px;
@@ -245,40 +252,142 @@ svg {
 }
 @media (max-height: 700px) {
   .home-screen {
-    --c: 38px;
+    --c: 44px;
   }
 }
-/* Четыре поля разделены цветом, без линий: сверху зеленая плашка периода
-   (как в ленте), доходы на голубом, счета на кремовом, расходы на белом. */
+/* Поля — папки, вложенные друг в друга: зеленая плашка периода, доходы
+   на голубом, счета на кремовом, расходы на белом. Сверху у поля вкладка
+   с названием, она наезжает на поле выше; от вкладки к полю — плавный
+   изгиб, правый верхний угол поля скруглен, в нем виден цвет поля выше.
+   Точки страниц стоят в полосе вкладки следующего поля. */
 .home-screen > .period-plate {
   flex: none;
+  padding-bottom: calc(8px + var(--tab));
+}
+.income-band,
+.account-band,
+.expense-band {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-top: calc(-1 * var(--tab));
+  /* Цвет поля — ниже полосы вкладки */
+  background: linear-gradient(var(--band), var(--band)) 0 var(--tab) / 100% 100%
+    no-repeat;
+  /* Полоса вкладки пропускает нажатия к точкам страниц поля выше */
+  pointer-events: none;
+}
+.income-band {
+  --band: var(--band-in);
+  --band-ink: var(--income-ink);
+  --band-above: var(--accent);
+  z-index: 1;
+}
+.account-band {
+  --band: var(--band-acc);
+  --band-ink: var(--account-ink);
+  --band-above: var(--band-in);
+  z-index: 2;
+}
+.expense-band {
+  --band: var(--surface);
+  --band-ink: var(--accent-ink);
+  --band-above: var(--band-acc);
+  z-index: 3;
+  flex: 1;
+  min-height: 0;
 }
 .income-band,
 .account-band {
+  flex: none;
+  height: calc(var(--tab) + 6px + var(--c) + var(--text-h) + 4px + var(--tab));
+  padding-bottom: calc(4px + var(--tab));
+}
+/* У счетов нет строки плана — поле ниже на нее */
+.account-band {
+  height: calc(
+    var(--tab) + 6px + var(--c) + var(--text-h) - var(--budget-lh) + 4px +
+      var(--tab)
+  );
+}
+/* В режиме изменения плашки периода нет: доходы — верх экрана, вкладка
+   не уходит под полосу с часами */
+.home-editing .income-band {
+  --band-above: var(--surface);
+  --edit-top: calc(6px + env(safe-area-inset-top, 0px));
+  margin-top: 0;
+  padding-top: var(--edit-top);
+  height: calc(
+    var(--edit-top) + var(--tab) + 6px + var(--c) + var(--text-h) + 4px +
+      var(--tab)
+  );
+  background-position: 0 calc(var(--edit-top) + var(--tab));
+}
+.income-pages,
+.account-pages,
+.expense-scroll {
+  pointer-events: auto;
+}
+.band-tab {
   position: relative;
   flex: none;
-  height: calc(var(--c) + var(--text-h) + 18px);
-  padding: 8px 0 10px;
+  height: var(--tab);
 }
-.income-band {
-  background: color-mix(in srgb, var(--info-soft) 55%, var(--surface));
+.band-tab > span {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--tab-w);
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border-radius: var(--tab-r) var(--tab-r) 0 0;
+  background: var(--band);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--band-ink);
 }
-/* В режиме изменения плашки периода нет: доходы — верх экрана, их подписи
-   не уходят под полосу с часами */
-.home-editing .income-band {
-  height: calc(var(--c) + var(--text-h) + 18px + env(safe-area-inset-top, 0px));
-  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+/* Плавный изгиб от вкладки к полю */
+.band-tab > span::after {
+  content: "";
+  position: absolute;
+  right: calc(-1 * var(--tab-r));
+  bottom: 0;
+  width: var(--tab-r);
+  height: var(--tab-r);
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent calc(var(--tab-r) - 0.5px),
+    var(--band) var(--tab-r)
+  );
 }
-.account-band {
-  background: color-mix(in srgb, var(--warn-soft) 60%, var(--surface));
+/* Скругленный правый верхний угол поля: снаружи — цвет поля выше.
+   Уголок лежит поверх плиток, прокрученные расходы уходят под него */
+.income-band::after,
+.account-band::after,
+.expense-band::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  top: var(--tab);
+  right: 0;
+  width: var(--band-r);
+  height: var(--band-r);
+  background: radial-gradient(
+    circle at 0 100%,
+    transparent calc(var(--band-r) - 0.5px),
+    var(--band-above) var(--band-r)
+  );
+  pointer-events: none;
+}
+.home-editing .income-band::after {
+  top: calc(var(--edit-top) + var(--tab));
 }
 .item-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   width: 100%;
-}
-.income-band > .item-grid {
-  height: 100%;
 }
 .income-pages,
 .account-pages {
@@ -295,7 +404,9 @@ svg {
 }
 .income-pages,
 .account-pages {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+  padding-top: 6px;
 }
 .income-pages > .item-grid,
 .account-pages > .item-grid {
@@ -305,17 +416,14 @@ svg {
   /* Один свайп — одна страница, без проскока */
   scroll-snap-stop: always;
 }
-.expense-band {
+.expense-scroll {
   flex: 1;
   min-height: 0;
-}
-.expense-scroll {
-  height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: none;
-  padding: 12px 0 calc(var(--nav-space) + 12px);
+  padding: 6px 0 calc(var(--nav-space) + 12px);
 }
 .expense-scroll::-webkit-scrollbar {
   display: none;
@@ -381,12 +489,76 @@ svg {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.circle-icon {
+/* ---------- Круг значка ----------
+   Один вид у кругов доходов, счетов и расходов на всех экранах: свет
+   сверху и мягкая тень в цвете круга. Цвет тени — --orb, его задает круг
+   вместе с фоном; --orb-y — высота тени, у мелких кругов меньше. */
+:where(
+    .circle-icon,
+    .feed-op-icon,
+    .op-circle,
+    .op-del-icon,
+    .st-rec-icon,
+    .st-tpl-icons > i,
+    .st-tpl-item > i,
+    .item-editor-icon > span,
+    .icon-sheet-grid > button,
+    .as-add-icon
+  ) {
+  --orb: var(--fg-3);
+  --orb-y: 6px;
   position: relative;
+  box-shadow: 0 var(--orb-y) calc(2 * var(--orb-y)) calc(-1 * var(--orb-y))
+    color-mix(in srgb, var(--orb) 70%, transparent);
+}
+:where(
+    .circle-icon,
+    .feed-op-icon,
+    .op-circle,
+    .op-del-icon,
+    .st-rec-icon,
+    .st-tpl-icons > i,
+    .st-tpl-item > i,
+    .item-editor-icon > span,
+    .icon-sheet-grid > button,
+    .as-add-icon
+  )::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: linear-gradient(
+    165deg,
+    rgb(255 255 255 / 0.3),
+    rgb(255 255 255 / 0) 48%,
+    rgb(0 0 0 / 0.07)
+  );
+}
+/* Значок поверх света, волна заполнения — под ним */
+:where(
+    .circle-icon,
+    .feed-op-icon,
+    .op-circle,
+    .op-del-icon,
+    .st-rec-icon,
+    .st-tpl-icons > i,
+    .st-tpl-item > i,
+    .item-editor-icon > span,
+    .icon-sheet-grid > button,
+    .as-add-icon
+  )
+  > svg:not(.wave-fill) {
+  position: relative;
+  z-index: 1;
+}
+.circle-icon {
+  --orb: var(--idle);
+  --orb-y: 7px;
   flex: none;
   width: var(--c);
   height: var(--c);
-  margin: 3px 0;
+  margin: 4px 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -396,10 +568,13 @@ svg {
   overflow: hidden;
 }
 .circle-icon svg {
-  position: relative;
-  width: calc(var(--c) * 0.6);
-  height: calc(var(--c) * 0.6);
-  stroke-width: 1.4;
+  width: calc(var(--c) * 0.5);
+  height: calc(var(--c) * 0.5);
+  stroke-width: 1.5;
+}
+.circle-icon.is-full,
+.circle-icon.under {
+  --orb: var(--positive);
 }
 .circle-icon.is-full {
   background: var(--positive);
@@ -416,30 +591,53 @@ svg {
   fill: var(--positive);
 }
 .circle-icon.income {
+  --orb: var(--income);
   background: var(--income);
 }
 .circle-icon.account {
+  --orb: var(--account);
   background: var(--account);
 }
 .circle-icon.over {
+  --orb: var(--expense);
   background: var(--expense);
 }
 .circle-icon.idle {
   background: var(--idle);
 }
+/* Плюсик: пунктирный круг в цвете поля, над ним — название поля */
 .circle-icon.add-circle {
-  background: transparent;
-  color: var(--line-strong);
-  border: 1px solid var(--line-strong);
+  color: var(--band-ink);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border: 1.5px dashed currentColor;
+  box-shadow: none;
+}
+.income-band .add-circle {
+  color: var(--income);
+}
+.expense-band .add-circle {
+  color: var(--accent);
+}
+.circle-icon.add-circle::after {
+  display: none;
 }
 .circle-icon.add-circle svg {
-  stroke-width: 1.2;
+  width: calc(var(--c) * 0.42);
+  height: calc(var(--c) * 0.42);
+  stroke-width: 1.8;
+}
+.add-tile .tile-name {
+  font-weight: 500;
+  color: var(--band-ink);
+}
+.expense-band .add-tile .tile-name {
+  color: var(--accent);
 }
 .tile-value {
   height: var(--value-lh);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: var(--value-lh);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   color: var(--positive-ink);
 }
@@ -454,7 +652,7 @@ svg {
 }
 .tile-budget {
   height: var(--budget-lh);
-  font-size: 0.625rem;
+  font-size: var(--fs-2xs);
   line-height: var(--budget-lh);
   color: var(--fg-3);
   white-space: nowrap;
@@ -490,25 +688,25 @@ svg {
   left: calc(50% + var(--c) / 2 - 11px);
 }
 
-/* Точки страниц доходов и счетов. */
-.income-page-control,
-.account-page-control {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
+/* Точки страниц доходов и счетов — в полосе вкладки следующего поля,
+   справа от вкладки. Нажимаются только сами точки */
 .income-page-control,
 .account-page-control {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 10px;
+  height: var(--tab);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
 }
 .income-page-control button,
 .account-page-control button {
   width: 18px;
   height: 100%;
+  pointer-events: auto;
   display: grid;
   place-items: center;
 }
@@ -532,22 +730,20 @@ svg {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* «Готово» — обычная зеленая кнопка, как «Добавить» в окне операции */
 .home-footer {
   flex: none;
-  border-top: 1px solid var(--line);
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   background: var(--surface);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .home-edit-done {
   width: 100%;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-display);
-  font-size: var(--fs-lg);
+  height: 52px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--fs-md);
   font-weight: 600;
-  color: var(--accent);
 }
 
 /* ---------- Перетаскивание и уведомления ---------- */

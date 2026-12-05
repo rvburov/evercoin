@@ -43,6 +43,8 @@
 }
 /* Кольцо вокруг значка белое на всех трех фонах. */
 .item-editor-icon > span {
+  /* Тень круга — темнее цвета экрана: круг в белом кольце */
+  --orb: color-mix(in srgb, var(--kc) 55%, black);
   width: 100%;
   height: 100%;
   display: grid;
@@ -50,7 +52,9 @@
   border-radius: 50%;
   background: var(--ic);
   color: var(--accent-fg);
-  box-shadow: 0 0 0 4px var(--accent-fg);
+  box-shadow:
+    0 0 0 4px var(--accent-fg),
+    0 12px 22px -10px color-mix(in srgb, var(--orb) 70%, transparent);
 }
 .item-editor-icon > span svg {
   width: 46px;
@@ -314,6 +318,8 @@
   gap: 10px 8px;
 }
 .icon-sheet-grid > button {
+  --orb: color-mix(in srgb, var(--kc) 60%, black);
+  --orb-y: 4px;
   width: 100%;
   max-width: 48px;
   aspect-ratio: 1;
@@ -326,7 +332,9 @@
 }
 /* Выбранная иконка того же цвета, что остальные: только белое кольцо. */
 .icon-sheet-grid > button.is-on {
-  box-shadow: 0 0 0 3px var(--accent-fg);
+  box-shadow:
+    0 0 0 3px var(--accent-fg),
+    0 4px 8px -4px color-mix(in srgb, var(--orb) 70%, transparent);
 }
 .icon-sheet-grid svg {
   width: 54%;

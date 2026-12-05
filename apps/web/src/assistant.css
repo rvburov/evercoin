@@ -622,10 +622,12 @@
   color: var(--fg-2);
 }
 .as-add-icon.is-income {
+  --orb: var(--income);
   background: var(--income);
   color: var(--accent-fg);
 }
 .as-add-icon.is-transfer {
+  --orb: var(--account);
   background: var(--account);
   color: var(--accent-fg);
 }

@@ -283,10 +283,12 @@
   color: var(--fg-2);
 }
 .st-rec-icon.is-income {
+  --orb: var(--income);
   background: var(--income);
   color: var(--accent-fg);
 }
 .st-rec-icon.is-account {
+  --orb: var(--account);
   background: var(--account);
   color: var(--accent-fg);
 }
@@ -1632,6 +1634,7 @@ img.au-qr {
 }
 .st-tpl-icons > i,
 .st-tpl-item > i {
+  --orb-y: 4px;
   flex: none;
   display: grid;
   place-items: center;
@@ -1657,11 +1660,13 @@ img.au-qr {
 }
 .st-tpl-icons > i.is-income,
 .st-tpl-item > i.is-income {
+  --orb: var(--income);
   background: var(--income);
   color: var(--accent-fg);
 }
 .st-tpl-icons > i.is-account,
 .st-tpl-item > i.is-account {
+  --orb: var(--account);
   background: var(--account);
   color: var(--accent-fg);
 }
