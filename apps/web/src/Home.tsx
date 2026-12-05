@@ -8,7 +8,6 @@ import {
   entriesIn,
   itemTotal,
   money,
-  debtsText,
   otherCurrencies,
   otherCurrenciesText,
   signOf,
@@ -233,7 +232,6 @@ export default function Home({
           income={summary.income}
           expense={summary.expense}
           currency={main}
-          debts={debtsText(state, range[1])}
           other={other}
           onStep={() => setSheet("step")}
           onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}

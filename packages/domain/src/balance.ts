@@ -12,8 +12,6 @@ export interface LedgerItem {
   archived?: boolean;
   // Только у счета; нет — рубль
   currency?: string;
-  // Только у счета: тип; loan — кредиты и займы, их минус — долг
-  accountType?: string;
 }
 
 export interface LedgerEntry {
@@ -78,18 +76,6 @@ export function totals(items: readonly LedgerItem[], entries: readonly LedgerEnt
 
 // Остаток на счетах одной валюты, включенных в общий баланс; с датой —
 // на конец этого дня
-// Долг по кредитам и займам одной валюты на конец дня date: минус на счете —
-// сколько должны, плюс (переплата по кредитке) долгом не считается. Входит
-// и счет вне общего баланса: долг есть, даже если его не вычитают из баланса
-export function totalDebt(items: readonly LedgerItem[], entries: readonly LedgerEntry[], currency: string, date?: string): number {
-  const upTo = date ? entries.filter((entry) => entry.date <= date) : entries;
-  return items
-    .filter(
-      (item) => item.kind === "account" && item.accountType === "loan" && !item.archived && currencyOf(item) === currency,
-    )
-    .reduce((total, item) => total + Math.max(-accountBalance(item, upTo), 0), 0);
-}
-
 export function totalBalance(items: readonly LedgerItem[], entries: readonly LedgerEntry[], currency: string, date?: string): number {
   const upTo = date ? entries.filter((entry) => entry.date <= date) : entries;
   return items

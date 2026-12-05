@@ -10,7 +10,6 @@ import {
   entriesBetween,
   money,
   entriesIn,
-  debtsText,
   otherCurrencies,
   otherCurrenciesText,
   today,
@@ -414,7 +413,6 @@ export default function Stats({
         income={sums.income}
         expense={sums.expense}
         currency={state.preferences.currency}
-        debts={debtsText(state, range[1])}
         other={otherCurrenciesText(
           otherCurrencies(state, entriesBetween(state.entries, range), range[1]),
         )}

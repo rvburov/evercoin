@@ -589,16 +589,6 @@ export function otherCurrencies(state: FinanceState, entries: Entry[], date?: st
     ...totals(state, entries, id),
   }));
 }
-// Долги по кредитам и займам на конец дня date, сначала в основной валюте:
-// «268 400 ₽ · 1 000 $». Пусто — долгов нет
-export function debtsText(state: FinanceState, date?: string): string {
-  const main = state.preferences.currency;
-  return [main, ...CURRENCIES.map(({ id }) => id).filter((id) => id !== main)]
-    .map((currency) => [currency, domain.totalDebt(state.items, state.entries, currency, date)] as const)
-    .filter(([, debt]) => debt > 0)
-    .map(([currency, debt]) => compactMoney(debt, currency))
-    .join(" · ");
-}
 // «1 200 $ · расход −20 $» — строка под итогами
 export function otherCurrenciesText(
   list: ReturnType<typeof otherCurrencies>,

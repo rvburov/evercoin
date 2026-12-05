@@ -36,10 +36,6 @@ for (const width of widths) {
 
     // Главная стоит ровно по видимой области: палец вверх-вниз и вбок ее не сдвигает
     await nav.getByRole("button", { name: "Главная" }).click();
-    // Кредиты не в балансе — их долг строкой под суммами, в одну строку
-    const debts = page.locator(".home-screen .period-plate-more").filter({ hasText: /^Долги: \d/ });
-    await expect(debts).toHaveCount(1);
-    expect(await debts.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
     const touch = await touches(page);
     const plate = await page.locator(".home-screen .period-plate").boundingBox();
     await touch.swipe({ x: width / 2, y: plate!.y + 40 }, { x: width / 2 + 60, y: plate!.y + 300 });
@@ -937,7 +933,7 @@ test("счет в долларах и перевод с «Зачислено»: 
   await page.locator(".op-add").click();
   await expect(page.getByRole("status").filter({ hasText: "Операция записана" })).toBeVisible();
   await nav.getByRole("button", { name: "Главная" }).click();
-  await expect(page.locator(".period-plate-more").filter({ hasText: /^Без пересчета/ })).toContainText("$");
+  await expect(page.locator(".period-plate-more")).toContainText("$");
 
   await page.reload();
   await expect(nav).toBeVisible();
