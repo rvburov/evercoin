@@ -1,5 +1,5 @@
 {
-  "about": "Примеры расчетов Evercoin: веб и сервер (packages/domain), позже Swift и Kotlin должны давать те же ответы. Даты — «ГГГГ-ММ-ДД», суммы — целые копейки. Каждый случай: args — аргументы функции, expected — ответ. balance: args у accountBalance и itemTotal — [id, по какую дату или null], у totals — [валюта, [начало, конец]], у totalBalance — [валюта, на какую дату или null]; операции и статьи — ledger. interest: свой ledger; args у interestFor — [id счета, ставка в сотых долях процента, asset или debt, после какой даты, по какую включительно], у accrualDates — [число месяца, после какой даты, по какую, до какой даты или null].",
+  "about": "Примеры расчетов Evercoin: веб и сервер (packages/domain), позже Swift и Kotlin должны давать те же ответы. Даты — «ГГГГ-ММ-ДД», суммы — целые копейки. Каждый случай: args — аргументы функции, expected — ответ. balance: args у accountBalance и itemTotal — [id, по какую дату или null], у totals — [валюта, [начало, конец]], у totalBalance — [валюта, на какую дату или null] (архивный счет считается: в архив уходит пустой счет, а раньше деньги на нем были); операции и статьи — ledger. interest: свой ledger; args у interestFor — [id счета, ставка в сотых долях процента, asset или debt, после какой даты, по какую включительно], у accrualDates — [число месяца, после какой даты, по какую, до какой даты или null].",
   "dates": {
     "isDate": [
       {
@@ -1152,14 +1152,14 @@
           "RUB",
           null
         ],
-        "expected": 4850000
+        "expected": 4920000
       },
       {
         "args": [
           "RUB",
           "2026-11-30"
         ],
-        "expected": 4880000
+        "expected": 4950000
       },
       {
         "args": [

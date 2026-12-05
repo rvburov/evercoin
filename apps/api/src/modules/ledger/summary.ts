@@ -35,8 +35,9 @@ export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: stri
     return row;
   };
   for (const row of accounts.rows) {
-    // В общий баланс — счета с «Учитывать в общем балансе», не из архива
-    if (row.included && !row.archived) total(row.currency).balance += num(row.balance);
+    // В общий баланс — счета с «Учитывать в общем балансе». Архивный тоже:
+    // в архив уходит пустой счет, а на конец прошлого периода деньги на нем были
+    if (row.included) total(row.currency).balance += num(row.balance);
   }
   for (const row of categories.rows) {
     const line = total(row.currency);

@@ -4,7 +4,10 @@
 // одна на книгу и не удаляется, пока у счета есть ставка.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accrualDates, addDays, interestFor, localNow } from "@evercoin/domain";
+import { eq } from "drizzle-orm";
+import { items as itemRows } from "../src/db/schema.js";
 import { runDueInterest } from "../src/modules/ledger/interest.js";
+import { accountRest } from "../src/modules/ledger/items.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -222,6 +225,15 @@ describe("проценты по счетам", () => {
       body: { accountType: "loan", interest: { rate: 1800, day: 1 } },
     });
     expect(back.json().interest).toMatchObject({ rate: 1800 });
+    // С долгом счет не удалить: баланс изменился бы без операции
+    const full = await m({ method: "DELETE", url: url(`/items/${ids.loan}`) });
+    expect(full.statusCode).toBe(409);
+    expect(full.json().error).toBe("ledger.account_not_empty");
+    const [row] = await env.ctx.db.select().from(itemRows).where(eq(itemRows.id, ids.loan));
+    const debt = -(await accountRest(env.ctx.db, row!));
+    expect(debt).toBeGreaterThan(0);
+    const pay = await m({ url: url("/operations"), body: { sourceId: ids.card, targetId: ids.loan, amount: debt, date: today() } });
+    expect(pay.statusCode, pay.body).toBe(201);
     const removed = await m({ method: "DELETE", url: url(`/items/${ids.loan}`) });
     expect(removed.json()).toMatchObject({ result: "archived", item: { interest: null } });
   });

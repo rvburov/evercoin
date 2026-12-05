@@ -284,7 +284,10 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
     if (!isAccount && patch.accountType !== undefined) throw invalid("accountType");
     if (!isAccount && patch.interest) throw invalid("interest");
     const archiving = patch.archived === true && !item.archived;
-    if (archiving) await checkInterestLink(tx, item);
+    if (archiving) {
+      await checkInterestLink(tx, item);
+      await checkEmpty(tx, item);
+    }
     const accountType = patch.accountType ?? item.accountType;
     // Счет в архиве процентов не получает; вернули — ставку задают заново
     const interest = !isAccount
@@ -332,12 +335,33 @@ export async function setBudget(ctx: Ctx, book: BookAccess, itemId: string, mont
   });
 }
 
-// С операциями или повтором — в архив, пустой — удаляется
+// Остаток счета по всем операциям, с «Зачислено» у перевода между валютами
+export async function accountRest(db: Exec, item: Item): Promise<number> {
+  const [row] = (
+    await db.execute<{ rest: string | null }>(sql`
+      select sum(case when ${operations.targetId} = ${item.id} then coalesce(${operations.targetAmount}, ${operations.amount}) else 0 end)
+           - sum(case when ${operations.sourceId} = ${item.id} then ${operations.amount} else 0 end) as rest
+      from ${operations}
+      where ${operations.deletedAt} is null and (${operations.sourceId} = ${item.id} or ${operations.targetId} = ${item.id})`)
+  ).rows;
+  return item.opening + Number(row?.rest ?? 0);
+}
+
+// Удалить можно только пустой счет: иначе баланс изменился бы без операции.
+// Остаток сначала переводят на свой счет или списывают в расход, долг — доходом
+async function checkEmpty(db: Exec, item: Item) {
+  if (item.kind === "account" && (await accountRest(db, item)) !== 0)
+    throw new AppError(409, "ledger.account_not_empty");
+}
+
+// С операциями или повтором — в архив, пустой — удаляется. Архивный счет
+// остается в общем балансе прошлых периодов: «Учитывать» не снимаем
 export async function removeItem(ctx: Ctx, book: BookAccess, itemId: string) {
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const item = await itemFor(tx, book.id, itemId);
     await checkInterestLink(tx, item);
+    await checkEmpty(tx, item);
     const used = (await itemUsed(tx, item.id)) || item.opening !== 0;
     // Удаленный и архивный счет процентов не получает
     const interest = item.kind === "account" ? NO_INTEREST : {};
@@ -345,7 +369,7 @@ export async function removeItem(ctx: Ctx, book: BookAccess, itemId: string) {
       .update(items)
       .set(
         used
-          ? { archived: true, included: false, ...interest, rev, updatedAt: new Date() }
+          ? { archived: true, ...interest, rev, updatedAt: new Date() }
           : { deletedAt: new Date(), ...interest, rev, updatedAt: new Date() },
       )
       .where(eq(items.id, item.id))

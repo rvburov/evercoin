@@ -57,7 +57,7 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 |---|---|
 | `GET /api/v1/books`, `PATCH /api/v1/books/:bookId` | книги (первая создается сама), название и часовой пояс |
 | `GET /api/v1/templates`, `POST …/templates/:id/apply` | пять шаблонов главного экрана; применение оставляет все с операциями, повтором или остатком |
-| `GET`, `POST …/items`, `PATCH`, `DELETE …/items/:id` | доходы, счета, расходы. Удаление: с операциями — в архив, пустая — совсем |
+| `GET`, `POST …/items`, `PATCH`, `DELETE …/items/:id` | доходы, счета, расходы. Удаление: с операциями — в архив, пустая — совсем; счет — только с остатком 0 (409 `ledger.account_not_empty`), «Учитывать в общем балансе» у архивного остается (`docs/MONEY.md`) |
 | `PUT …/items/:id/budgets/:month` | план в месяц с месяца `ГГГГ-ММ`, история сохраняется |
 | `GET`, `POST …/tags`, `PATCH`, `DELETE …/tags/:id` | метки с числом операций; удаление снимает метку с операций и повторов |
 | `GET …/operations` | лента: `from`, `to`, `itemId`, `tagId`, `kind`, `q`, `limit`, `offset` |

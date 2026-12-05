@@ -75,10 +75,11 @@ export function totals(items: readonly LedgerItem[], entries: readonly LedgerEnt
 }
 
 // Остаток на счетах одной валюты, включенных в общий баланс; с датой —
-// на конец этого дня
+// на конец этого дня. Кредит — минусом. Архивный счет тоже считается:
+// в архив уходит только пустой счет, а в прошлых периодах деньги на нем были
 export function totalBalance(items: readonly LedgerItem[], entries: readonly LedgerEntry[], currency: string, date?: string): number {
   const upTo = date ? entries.filter((entry) => entry.date <= date) : entries;
   return items
-    .filter((item) => item.kind === "account" && item.included && !item.archived && currencyOf(item) === currency)
+    .filter((item) => item.kind === "account" && item.included && currencyOf(item) === currency)
     .reduce((total, item) => total + accountBalance(item, upTo), 0);
 }

@@ -286,6 +286,19 @@ describe("удаление строк, шаблоны, экспорт", () => {
     expect(restored.json().archived).toBe(false);
   });
 
+  it("счет удаляется только пустым: остаток сначала переводят, «Учитывать в общем балансе» остается", async () => {
+    const box = await item("box", { kind: "account", name: "Копилка", icon: "piggy", opening: 300_000 });
+    expect(box.included).toBe(true);
+    const removing = await m({ method: "DELETE", url: url(`/items/${ids.box}`) });
+    expect(removing.statusCode).toBe(409);
+    expect(removing.json().error).toBe("ledger.account_not_empty");
+    const archiving = await m({ method: "PATCH", url: url(`/items/${ids.box}`), body: { archived: true } });
+    expect(archiving.json().error).toBe("ledger.account_not_empty");
+    await op({ sourceId: ids.box, targetId: ids.cash, amount: 300_000, date: "2026-11-20" });
+    const removed = await m({ method: "DELETE", url: url(`/items/${ids.box}`) });
+    expect(removed.json()).toMatchObject({ result: "archived", item: { archived: true, included: true } });
+  });
+
   it("шаблон: остается все с операциями, пустое заменяется", async () => {
     const templates = (await m({ method: "GET", url: "/api/v1/templates" })).json();
     expect(templates.map((row: { id: string }) => row.id)).toContain("base");

@@ -27,7 +27,7 @@ import { AppError } from "../../lib/errors.js";
 import { getSettings, updateSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
-import { createItem, currentMonth, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
+import { accountRest, createItem, currentMonth, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
@@ -649,6 +649,19 @@ const itemArg = (agent: Agent, value: unknown, kinds?: Item["kind"][]) => {
   if (kinds && !kinds.includes(item.kind)) throw new ToolError(`${String(value)} — не ${kinds.join(" или ")}`);
   return item;
 };
+// Удалить и убрать в архив можно только пустой счет — подсказка, как его обнулить
+async function checkEmpty(agent: Agent, item: Item) {
+  if (item.kind !== "account") return;
+  const rest = await accountRest(agent.ctx.db, item);
+  if (rest > 0)
+    throw new ToolError(
+      `на счете остаток ${money(agent, rest, item.currency ?? undefined)}: удалить можно только пустой счет — сначала переведите остаток на свой счет той же валюты или спишите в расход (create_operation)`,
+    );
+  if (rest < 0)
+    throw new ToolError(
+      `на счете долг ${money(agent, -rest, item.currency ?? undefined)}: удалить можно только пустой счет — сначала погасите его переводом со своего счета той же валюты или спишите доходом (create_operation)`,
+    );
+}
 const tagArg = (agent: Agent, value: unknown) => {
   const uuid = byUuid(value);
   const tag = uuid ? agent.tags.find((row) => row.id === uuid) : typeof value === "string" ? agent.tagAliases.get(value.trim()) : undefined;
@@ -1115,6 +1128,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (typeof args.icon === "string" && ICONS.includes(args.icon)) patch.icon = args.icon;
       if (typeof args.color === "string" && COLORS.includes(args.color)) patch.color = args.color;
       if (typeof args.archived === "boolean") patch.archived = args.archived;
+      if (patch.archived && !item.archived) await checkEmpty(agent, item);
       const facts: Fact[] = [[say.itemChanged, patch.name && patch.name !== item.name ? `${item.name} → ${patch.name}` : item.name]];
       if (plan !== null) facts.push([say.plan, plan ? money(agent, plan) : "—"]);
       if (patch.archived !== undefined) facts.push([say.archived, patch.archived ? say.yes : say.no]);
@@ -1132,12 +1146,13 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   delete_item: {
     spec: {
       name: "delete_item",
-      description: "Удалить статью; если у нее есть операции, она уйдет в архив. Может вернуть карточку «Подтвердить»",
+      description: "Удалить статью; если у нее есть операции, она уйдет в архив. Счет — только пустой. Может вернуть карточку «Подтвердить»",
       parameters: { type: "object", properties: { item: { type: "string" } }, required: ["item"] },
     },
     async run(agent, args) {
       const item = itemArg(agent, args.item);
       const say = T[agent.lang];
+      await checkEmpty(agent, item);
       const [used] = await agent.ctx.db
         .select({ count: sql<number>`count(*)::int` })
         .from(operations)

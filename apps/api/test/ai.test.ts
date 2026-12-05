@@ -571,6 +571,17 @@ describe("агент", () => {
     expect(await names()).toEqual(before);
   });
 
+  it("непустой счет помощник не удаляет и не убирает в архив — объясняет модели, как его обнулить", async () => {
+    replies.push(
+      { tools: [["delete_item", { item: "a1" }], ["change_item", { item: "a1", archived: true }]] },
+      '{"action":"reply","text":"Сначала переведите остаток"}',
+    );
+    expect((await say(admin.cookie, "удали сбер")).json()).toEqual({ kind: "text", text: "Сначала переведите остаток" });
+    const [removing, archiving] = toolResults();
+    expect(removing.error).toMatch(/на счете остаток .+ только пустой счет/);
+    expect(archiving.error).toMatch(/только пустой счет/);
+  });
+
   it("ошибка в аргументах — модели, а не человеку; шагов не больше шести", async () => {
     replies.push({ tools: [["create_operation", { kind: "expense", amount: 100, source: "a1", target: "e99" }]] }, '{"action":"ask","text":"На какой расход?"}');
     expect((await say(admin.cookie, "100 на что-то")).json()).toEqual({ kind: "ask", text: "На какой расход?" });
