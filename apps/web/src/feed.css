@@ -122,6 +122,21 @@
   height: 14px;
   color: var(--fg-2);
 }
+/* Отбор из карточки помощника: «Из помощника · 23» */
+.feed-screen .feed-filter-chip.is-assistant {
+  flex: none;
+  gap: 2px;
+  padding: 0 2px 0 10px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.feed-filter-chip.is-assistant button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--accent-ink);
+}
 .feed-filter-box:has(.feed-filter-chip) input {
   width: 5px;
   flex: 1;

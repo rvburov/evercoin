@@ -61,7 +61,7 @@ function smsSkipped(sms: Pick<ImportedSms, "reason" | "reply">): string {
 // Ответ по SMS: «Записал … из SMS» с «Изменить», вопрос, почему
 // не записал или «ждет разбора». Текст — на языке экрана
 type SmsState = Pick<ImportedSms, "status" | "reason" | "reply" | "operationId">;
-export function smsReply(sms: SmsState): Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "action"> {
+export function smsReply(sms: SmsState): Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "action" | "card"> {
   const reply = sms.reply;
   if (sms.status === "recorded" && reply)
     return {
@@ -70,6 +70,9 @@ export function smsReply(sms: SmsState): Pick<ChatMessage, "title" | "text" | "f
       ...(reply.facts?.length ? { facts: reply.facts } : {}),
       ...(sms.operationId ? { entryId: sms.operationId } : {}),
       ...(reply.actionId && reply.undo ? { action: { id: reply.actionId, kind: "undo" as const } } : {}),
+      // Запись по SMS — строкой, как в ленте: операция могла записаться
+      // после «Подтвердить», тогда ее UUID — в operationId
+      ...(sms.operationId ? { card: { status: "recorded" as const, op: sms.operationId } } : {}),
     };
   // Человек просит подтверждать запись: карточка «Что сделаю» с «Подтвердить»
   if (sms.status === "asked" && reply?.kind === "confirm" && reply.actionId)
@@ -77,9 +80,10 @@ export function smsReply(sms: SmsState): Pick<ChatMessage, "title" | "text" | "f
       ...(reply.title ? { title: reply.title } : {}),
       ...(reply.text ? { text: reply.text } : {}),
       ...(reply.facts?.length ? { facts: reply.facts } : {}),
+      ...(reply.card ? { card: reply.card } : {}),
       action: { id: reply.actionId, kind: "confirm" as const },
     };
-  if (sms.status === "asked") return { text: reply?.text ?? "" };
+  if (sms.status === "asked") return { text: reply?.text ?? "", ...(reply?.card ? { card: reply.card } : {}) };
   if (sms.status === "skipped") return { text: smsSkipped(sms) };
   return { text: t("sms.chatWaiting", { reason: smsReason(sms) }) };
 }

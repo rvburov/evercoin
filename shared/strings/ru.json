@@ -75,7 +75,8 @@
       "model_unknown": "У сервиса нет такой модели",
       "unavailable": "Сервис ИИ сейчас не отвечает, повторите позже",
       "no_voice": "Для распознавания голоса нужен ключ ChatGPT",
-      "audio": "Не получилось прочитать запись"
+      "audio": "Не получилось прочитать запись",
+      "choose": "Выберите в карточке, куда перенести остаток"
     },
     "ledger": {
       "direction": "Так деньги не ходят: доход — на счет, расход — со счета, перевод — между своими счетами",
@@ -335,7 +336,8 @@
     "debited": "списано {{sum}}",
     "deleteOperation": "Удалить операцию",
     "interestAuto": "Автоначисление",
-    "transfer": "Перевод между счетами"
+    "transfer": "Перевод между счетами",
+    "fromAssistant": "Из помощника · {{count}}"
   },
   "plate": {
     "balance": "Баланс",
@@ -785,6 +787,48 @@
       "removeKind": "Убрать отбор «{{kind}}»",
       "removePeriod": "Убрать период {{period}}",
       "clear": "Очистить поиск"
+    },
+    "card": {
+      "status": {
+        "ask": "Уточняю",
+        "idea": "Предлагаю",
+        "wait": "Ждет подтверждения",
+        "recorded": "Записано",
+        "edited": "Изменено",
+        "deleted": "Удалено",
+        "done": "Сделано",
+        "cancelled": "Отменено",
+        "undone": "Отменено",
+        "refused": "Не сделаю"
+      },
+      "tag": {
+        "delete": "Удалю",
+        "archive": "В архив",
+        "choose": "Выбрать"
+      },
+      "more_one": "И еще {{count}} · Показать все",
+      "more_few": "И еще {{count}} · Показать все",
+      "more_many": "И еще {{count}} · Показать все",
+      "feed_one": "Показать {{count}} в ленте",
+      "feed_few": "Показать все {{count}} в ленте",
+      "feed_many": "Показать все {{count}} в ленте",
+      "until": "до {{date}}",
+      "stats": "Открыть статистику",
+      "fromSms": "из SMS",
+      "other": "Другое…",
+      "understood": "Как понял",
+      "barLabel": "{{name}} за {{month}}",
+      "barValue": "{{spent}} из {{plan}}",
+      "feedFailed": "Не получилось открыть ленту — попробуйте еще раз",
+      "feedGone": "Этих операций в учете уже нет",
+      "rankLabel": "Расходы за {{month}}",
+      "rankSay": "Больше всего — {{name}}, {{percent}}% расходов.",
+      "rankRest_one": "Еще {{count}} статья — {{sum}}",
+      "rankRest_few": "Еще {{count}} статьи — {{sum}}",
+      "rankRest_many": "Еще {{count}} статей — {{sum}}",
+      "more_other": "И еще {{count}} · Показать все",
+      "feed_other": "Показать все {{count}} в ленте",
+      "rankRest_other": "Еще {{count}} статей — {{sum}}"
     }
   },
   "fact": {

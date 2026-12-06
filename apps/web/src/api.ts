@@ -1,6 +1,6 @@
 // Запросы к серверу /api/v1: сессия в httpOnly-cookie, ответы и ошибки в JSON.
 // Типы повторяют shared/openapi.json.
-import type { AccountType, ConfirmKey, InterestSystem } from "./data";
+import type { AccountType, ChatCard, ConfirmKey, InterestSystem } from "./data";
 import { hasText, t, textOf } from "./i18n";
 
 export interface ApiUser {
@@ -262,6 +262,7 @@ export interface AssistantAnswer {
   undo?: boolean;
   rows?: { id: string; date: string; title: string; sub: string; amount: string; tone?: "plus" | "minus" }[];
   settings?: boolean;
+  card?: ChatCard;
 }
 
 // Импорт из SMS: ключ импорта и пришедшие SMS
@@ -340,8 +341,11 @@ export const ai = {
   ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[]) =>
     api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history }),
   // Кнопки под ответом: «Подтвердить», «Отмена», «Отменить»
-  act: (actionId: string, what: "confirm" | "cancel" | "undo") =>
-    api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/${what}`),
+  // choices — выбор в карточке: куда остаток счета
+  act: (actionId: string, what: "confirm" | "cancel" | "undo", choices?: Record<string, string>) =>
+    api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/${what}`, choices ? { choices } : undefined),
+  // «Показать в ленте»: операции из карточки
+  operations: (actionId: string) => api.get<{ ids: string[] }>(`/ai/actions/${encodeURIComponent(actionId)}/operations`),
   fileUrl: (actionId: string) => `/api/v1/ai/actions/${encodeURIComponent(actionId)}/file`,
   team: () => api.get<{ people: AiPerson[] }>("/admin/ai"),
   access: (userId: number, open: boolean, limitMicro: number) =>

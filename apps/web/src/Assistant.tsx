@@ -38,9 +38,11 @@ import {
   totalBalance,
   totals,
   type ChatAction,
+  type ChatCard,
   type ChatDraft,
   type ChatFact,
   type ChatMessage,
+  type ChatOption,
   type Entry,
   type FinanceState,
 } from "./data";
@@ -50,12 +52,13 @@ import { NO_SEARCH, clockOf, searchLocal, searching, type ChatSearch } from "./c
 import { capital, monthRange, rangeLabel, shiftDays, spanFor, spanRange, type Span } from "./period";
 import { QUESTION, complete, findItems, live, normalize, parse } from "./phrases";
 import "./assistant.css";
+import { CardBody, CardFoot, cardAfter, cardFor, type CardAct } from "./AssistantCard";
 import { language, t } from "./i18n";
 import { BottomSheet } from "./ui";
 import { scrollScreen } from "./zoom";
 
 type Action = "connect" | "add" | "manual";
-type Reply = Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "ask">;
+type Reply = Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "ask" | "card">;
 
 // Распознавание речи браузера: Chrome и Safari, нужен доступ к микрофону.
 interface SpeechEvent {
@@ -96,13 +99,28 @@ const MONTH_PATTERNS = [
   /ноябр|november|\bnov\b/,
   /декабр|december|\bdec\b/,
 ];
+// Варианты ответа на уточнение: статьи или счета, которыми пользуются
+// чаще, до шести, и «Другое…»
+function choices(state: FinanceState, kind: "income" | "account" | "expense"): ChatOption[] {
+  const live = state.items.filter((item) => item.kind === kind && !item.archived);
+  const used = (id: string) => state.entries.filter((entry) => entry.sourceId === id || entry.targetId === id).length;
+  const top = [...live].sort((a, b) => used(b.id) - used(a.id)).slice(0, 6);
+  return [
+    ...top.map((item) => ({ label: item.name, item: item.id })),
+    ...(live.length > top.length ? [{ label: t("assistant.card.other") }] : []),
+  ];
+}
+
 // Чего не хватает — спрашиваем, хватает всего — записываем.
 function respond(
   draft: ChatDraft,
   state: FinanceState,
 ): { reply: Reply; entry?: Entry } {
   const sum = draft.amount ? money(draft.amount) : "";
-  const ask = (text: string) => ({ reply: { text, ask: draft } });
+  const ask = (text: string, kind?: "income" | "account" | "expense") => {
+    const options = kind ? choices(state, kind) : [];
+    return { reply: { text, ask: draft, card: { status: "ask" as const, ...(options.length ? { options } : {}) } } };
+  };
   if (!draft.amount)
     return ask(
       draft.kind === "income"
@@ -112,19 +130,21 @@ function respond(
           : t("assistant.askExpense"),
     );
   if (draft.kind === "expense" && !draft.targetId)
-    return ask(t("assistant.askCategory", { sum }));
-  if (draft.kind === "income" && !draft.sourceId) return ask(t("assistant.askSource"));
+    return ask(t("assistant.askCategory", { sum }), "expense");
+  if (draft.kind === "income" && !draft.sourceId) return ask(t("assistant.askSource"), "income");
   if (!draft.sourceId)
     return ask(
       draft.kind === "transfer"
         ? t("assistant.askFromTransfer", { sum })
         : t("assistant.askFrom", { sum }),
+      "account",
     );
   if (!draft.targetId)
     return ask(
       draft.kind === "transfer"
         ? t("assistant.askToTransfer", { sum })
         : t("assistant.askTo", { sum }),
+      "account",
     );
   const name = (id: string) =>
     state.items.find((item) => item.id === id)?.name || "";
@@ -162,7 +182,7 @@ function respond(
             date,
           ];
   const title = t(`assistant.recorded.${draft.kind}`);
-  return { reply: { title, facts, entryId: entry.id }, entry };
+  return { reply: { title, facts, entryId: entry.id, card: { status: "recorded", op: entry.id } }, entry };
 }
 
 // Вопрос о деньгах: за месяц из вопроса или за текущий.
@@ -184,7 +204,36 @@ function answer(text: string, state: FinanceState): Reply {
   const index = found >= 0 ? found : Number(today.slice(5, 7)) - 1;
   const year = Number(today.slice(0, 4)) - (index + 1 > Number(today.slice(5, 7)) ? 1 : 0);
   const month = `${year}-${String(index + 1).padStart(2, "0")}`;
-  const entries = entriesIn(state, entriesBetween(state.entries, monthRange(month)));
+  const range = monthRange(month);
+  const entries = entriesIn(state, entriesBetween(state.entries, range));
+  const stats = { from: range[0], to: range[1] };
+  // На что ушло больше всего — список с долями, как в статистике
+  if (/больше всего|на что (ушло|ушли|потратил)|куда ушл|топ|most|biggest|\btop\b/.test(lower)) {
+    const sums = state.items
+      .filter((entry) => entry.kind === "expense")
+      .map((entry) => ({ item: entry, amount: itemTotal(entry.id, entries) }))
+      .filter((row) => row.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+    const total = sums.reduce((value, row) => value + row.amount, 0);
+    if (sums.length > 1 && total) {
+      const rest = sums.slice(5);
+      const first = sums[0]!;
+      return {
+        text: t("assistant.card.rankSay", { name: first.item.name, percent: Math.round((first.amount / total) * 100) }),
+        card: {
+          rank: {
+            label: t("assistant.card.rankLabel", { month: monthName(month) }),
+            total: money(total),
+            rows: sums.slice(0, 5).map((row) => ({ item: row.item.id, name: row.item.name, sum: money(row.amount), share: row.amount / total })),
+            ...(rest.length
+              ? { rest: t("assistant.card.rankRest", { count: rest.length, sum: money(rest.reduce((value, row) => value + row.amount, 0)) }) }
+              : {}),
+          },
+          stats: { ...stats, kind: "expense" },
+        },
+      };
+    }
+  }
   const item = findItems(
     state.items.filter((entry) => entry.kind !== "account" && !entry.archived),
     lower,
@@ -208,7 +257,11 @@ function answer(text: string, state: FinanceState): Reply {
             : [t("fact.left"), money(item.budget - spent), "plus"],
         );
     }
-    return { title: `${item.name}, ${monthName(month)}`, facts };
+    return {
+      title: `${item.name}, ${monthName(month)}`,
+      facts,
+      card: { bar: { item: item.id, month }, stats: { ...stats, kind: item.kind === "income" ? "income" : "expense" } },
+    };
   }
   const { income, expense } = totals(state, entries);
   const net = income - expense;
@@ -219,6 +272,7 @@ function answer(text: string, state: FinanceState): Reply {
       [t("home.expenses"), "−" + money(expense), "minus"],
       [t("plate.total"), (net < 0 ? "−" : "+") + money(Math.abs(net)), net < 0 ? "minus" : "plus"],
     ],
+    card: { stats },
   };
 }
 
@@ -285,14 +339,24 @@ const alerts = (): Record<"nokey" | "limit", Alert> => ({
 
 function Bubble({
   msg,
+  state,
+  busy,
   onEdit,
   onAct,
+  onOption,
+  onFeed,
+  onStats,
   fileUrl,
 }: {
   msg: ChatMessage;
+  state: FinanceState;
+  busy: boolean;
   onEdit: (entryId: string) => void;
   // Кнопки агента: «Подтвердить», «Отмена», «Отменить»
-  onAct?: (msg: ChatMessage, what: "confirm" | "cancel" | "undo") => void;
+  onAct?: (msg: ChatMessage, what: CardAct, choices?: Record<string, string>) => void;
+  onOption: (option: ChatOption) => void;
+  onFeed?: (msg: ChatMessage) => void;
+  onStats?: (stats: NonNullable<ChatCard["stats"]>) => void;
   fileUrl?: (actionId: string) => string;
 }) {
   if (msg.who === "me")
@@ -324,6 +388,26 @@ function Bubble({
     );
   const action = msg.action;
   const open = action && !action.state;
+  const card = cardFor(msg, state);
+  if (card)
+    return (
+      <div className={`as-bot as-card ${open && action.kind === "confirm" ? "is-wait" : ""}`}>
+        <CardBody
+          msg={msg}
+          card={card}
+          state={state}
+          open={Boolean(open && action.kind === "confirm")}
+          busy={busy}
+          onEdit={onEdit}
+          onAct={onAct}
+          onOption={onOption}
+          onFeed={onFeed}
+          onStats={onStats}
+        />
+        {msg.rows && <FoundRows msg={msg} onEdit={onEdit} />}
+        <CardFoot msg={msg} card={card} state={state} onEdit={onEdit} onAct={onAct} />
+      </div>
+    );
   return (
     <div className={`as-bot ${msg.facts || msg.rows ? "has-facts" : ""} ${action?.kind === "confirm" ? "is-confirm" : ""}`}>
       {msg.title && (
@@ -347,24 +431,7 @@ function Bubble({
           ))}
         </dl>
       )}
-      {msg.rows && (
-        <ul className="as-rows">
-          {msg.rows.map((row) => (
-            <li key={row.id}>
-              <button type="button" onClick={() => onEdit(row.id)}>
-                <span className="as-row-main">
-                  <b>{row.title}</b>
-                  <small>
-                    {dayMonth(row.date)}
-                    {row.sub ? ` · ${row.sub}` : ""}
-                  </small>
-                </span>
-                <span className={`as-row-sum ${row.tone ? "is-" + row.tone : ""}`}>{row.amount}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {msg.rows && <FoundRows msg={msg} onEdit={onEdit} />}
       {open && action.kind === "confirm" && onAct && (
         <div className="as-actions">
           <button type="button" className="as-act is-main" onClick={() => onAct(msg, "confirm")}>
@@ -410,6 +477,28 @@ function Bubble({
   );
 }
 
+// Найденные операции списком: нажатие открывает операцию
+function FoundRows({ msg, onEdit }: { msg: ChatMessage; onEdit: (entryId: string) => void }) {
+  return (
+    <ul className="as-rows">
+      {(msg.rows ?? []).map((row) => (
+        <li key={row.id}>
+          <button type="button" onClick={() => onEdit(row.id)}>
+            <span className="as-row-main">
+              <b>{row.title}</b>
+              <small>
+                {dayMonth(row.date)}
+                {row.sub ? ` · ${row.sub}` : ""}
+              </small>
+            </span>
+            <span className={`as-row-sum ${row.tone ? "is-" + row.tone : ""}`}>{row.amount}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // Ответ агента — сообщение в переписке с кнопками
 function fromAnswer(answer: AssistantAnswer): ChatMessage {
   const action: ChatAction | undefined = !answer.actionId
@@ -431,6 +520,7 @@ function fromAnswer(answer: AssistantAnswer): ChatMessage {
     ...(answer.operationId ? { entryId: answer.operationId } : {}),
     ...(action ? { action } : {}),
     ...(answer.rows?.length ? { rows: answer.rows } : {}),
+    ...(answer.card ? { card: answer.card } : {}),
   };
 }
 
@@ -477,7 +567,13 @@ type History = { role: "user" | "assistant"; text: string }[];
 function asText(msg: ChatMessage): string {
   if (msg.who === "sms") return t("sms.quote", { sender: msg.sender || "SMS", text: msg.text ?? "" }).slice(0, 600);
   const facts = (msg.facts ?? []).map(([key, value]) => `${key}: ${value}`).join("; ");
-  return [msg.title, msg.text, facts].filter(Boolean).join(". ").slice(0, 600);
+  const card = msg.card;
+  const rank = card?.rank ? `${card.rank.label}: ${card.rank.total}; ${card.rank.rows.map((row) => `${row.name}: ${row.sum}`).join("; ")}` : "";
+  const options = card?.options?.length ? card.options.map((option) => option.label).join(" / ") : "";
+  return [card?.title && card.title !== msg.title ? card.title : "", msg.title, msg.text, facts, rank, options]
+    .filter(Boolean)
+    .join(". ")
+    .slice(0, 600);
 }
 
 export interface AssistantServer {
@@ -487,7 +583,9 @@ export interface AssistantServer {
   // Чат открыт: новые SMS и ответы с сервера
   poll: () => void;
   // Кнопки под ответом агента и файл выгрузки
-  act: (actionId: string, what: "confirm" | "cancel" | "undo") => Promise<AssistantAnswer>;
+  act: (actionId: string, what: CardAct, choices?: Record<string, string>) => Promise<AssistantAnswer>;
+  // «Показать в ленте»: операции из карточки
+  operations: (actionId: string) => Promise<string[]>;
   fileUrl: (actionId: string) => string;
   // Агент изменил учет: подтянуть с сервера; settings — и настройки
   onChanged: (settings: boolean) => Promise<void>;
@@ -522,6 +620,9 @@ interface Props {
   onConnect: () => void;
   onUseAdd: () => void;
   onManual: () => void;
+  // «Показать в ленте» и «Открыть статистику» из карточки
+  onShowFeed: (ids: string[]) => void;
+  onOpenStats: (stats: NonNullable<ChatCard["stats"]>) => void;
   notify: (message: string) => void;
 }
 
@@ -537,6 +638,8 @@ export default function Assistant({
   onConnect,
   onUseAdd,
   onManual,
+  onShowFeed,
+  onOpenStats,
   notify,
 }: Props) {
   const [text, setText] = useState("");
@@ -606,33 +709,82 @@ export default function Assistant({
     }
   }
 
-  // «Подтвердить», «Отмена» и «Отменить»: кнопки гаснут сразу, ответ —
-  // новым сообщением
+  // «Подтвердить», «Отмена» и «Отменить»: кнопки гаснут сразу. Карточка
+  // с блоками меняет статус на месте, прежняя — ответ новым сообщением
   const acting = useRef(false);
-  async function act(msg: ChatMessage, what: "confirm" | "cancel" | "undo") {
+  const [busy, setBusy] = useState(false);
+  async function act(msg: ChatMessage, what: CardAct, choices?: Record<string, string>) {
     if (!server || !msg.action || acting.current) return;
     acting.current = true;
-    const state: ChatAction["state"] = what === "confirm" ? "done" : what === "cancel" ? "cancelled" : "undone";
-    const mark = (current: FinanceState) => ({
-      ...current,
-      chat: current.chat.map((item) => (item.id === msg.id && item.action ? { ...item, action: { ...item.action, state } } : item)),
+    setBusy(true);
+    const pressed: ChatAction["state"] = what === "confirm" ? "done" : what === "cancel" ? "cancelled" : "undone";
+    const card = cardFor(msg, state);
+    // Запись до «Отменить»: итог карточки — статья и сумма
+    const entry = card?.op ? state.entries.find((item) => item.id === card.op) : undefined;
+    const before = entry ? { title: msg.title ?? "", sum: msg.facts?.[0]?.[1] ?? money(entry.amount) } : undefined;
+    const mark = (list: FinanceState) => ({
+      ...list,
+      chat: list.chat.map((item) => (item.id === msg.id && item.action ? { ...item, action: { ...item.action, state: pressed } } : item)),
     });
-    onChange(mark);
-    setWaiting(what !== "cancel");
+    // С блоками «Подтвердить» ждет ответа: карточка меняется, когда сделано
+    if (!card || what !== "confirm") onChange(mark);
+    setWaiting(what !== "cancel" && !card);
     try {
-      const answer = await server.act(msg.action.id, what);
+      const answer = await server.act(msg.action.id, what, choices);
       if (what !== "cancel") await server.onChanged(Boolean(answer.settings)).catch(() => undefined);
-      onChange((current) => ({ ...current, chat: [...current.chat, fromAnswer(answer)] }));
+      if (card && answer.card) {
+        const next = cardAfter(card, what, answer.card, before);
+        const done = what === "confirm" && answer.kind === "done";
+        onChange((list) => ({
+          ...list,
+          chat: list.chat.map((item) =>
+            item.id !== msg.id
+              ? item
+              : {
+                  ...item,
+                  card: next,
+                  ...(done && answer.title ? { title: answer.title } : {}),
+                  ...(done && answer.facts?.length ? { facts: answer.facts } : {}),
+                  ...(done && answer.operationId ? { entryId: answer.operationId } : {}),
+                  action:
+                    done && answer.actionId && answer.undo
+                      ? { id: answer.actionId, kind: "undo" as const }
+                      : { ...msg.action!, state: what === "confirm" ? "cancelled" : pressed },
+                },
+          ),
+        }));
+      } else onChange((list) => ({ ...mark(list), chat: [...mark(list).chat, fromAnswer(answer)] }));
     } catch (error) {
       // Не получилось — кнопки возвращаются
-      onChange((current) => ({
-        ...current,
-        chat: current.chat.map((item) => (item.id === msg.id && item.action ? { ...item, action: { id: item.action.id, kind: item.action.kind } } : item)),
+      onChange((list) => ({
+        ...list,
+        chat: list.chat.map((item) => (item.id === msg.id && item.action ? { ...item, action: { id: item.action.id, kind: item.action.kind } } : item)),
       }));
       notify(error instanceof Error ? error.message : t("common.tryAgain"));
     } finally {
       acting.current = false;
+      setBusy(false);
       setWaiting(false);
+    }
+  }
+
+  // Вариант ответа: нажатие отправляет, «…» в конце — подставляет в поле
+  function pickOption(option: ChatOption) {
+    if (option.label.endsWith("…")) {
+      setText(option.label === t("assistant.card.other") ? "" : option.label.slice(0, -1).trimEnd() + " ");
+      field.current?.focus();
+      return;
+    }
+    send(option.label);
+  }
+
+  // «Показать в ленте»: операции карточки — с сервера по действию
+  async function showFeed(msg: ChatMessage) {
+    if (!server || !msg.action) return;
+    try {
+      onShowFeed(await server.operations(msg.action.id));
+    } catch {
+      notify(t("assistant.card.feedFailed"));
     }
   }
 
@@ -961,8 +1113,13 @@ export default function Assistant({
       <Bubble
         key={msg.id}
         msg={msg}
+        state={state}
+        busy={busy}
         onEdit={onEdit}
         onAct={server ? act : undefined}
+        onOption={pickOption}
+        onFeed={server ? showFeed : undefined}
+        onStats={onOpenStats}
         fileUrl={server?.fileUrl}
       />,
     );

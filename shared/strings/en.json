@@ -75,7 +75,8 @@
       "model_unknown": "The service has no such model",
       "unavailable": "The AI service is not responding, try again later",
       "no_voice": "Voice recognition needs a ChatGPT key",
-      "audio": "Could not read the recording"
+      "audio": "Could not read the recording",
+      "choose": "Choose in the card where the balance goes"
     },
     "ledger": {
       "direction": "Money doesn't move this way: income goes to an account, expenses come from an account, transfers go between your own accounts",
@@ -331,7 +332,8 @@
     "debited": "debited {{sum}}",
     "deleteOperation": "Delete operation",
     "interestAuto": "Auto-accrued",
-    "transfer": "Transfer between accounts"
+    "transfer": "Transfer between accounts",
+    "fromAssistant": "From assistant · {{count}}"
   },
   "plate": {
     "balance": "Balance",
@@ -755,6 +757,42 @@
       "removeKind": "Remove the “{{kind}}” filter",
       "removePeriod": "Remove the period {{period}}",
       "clear": "Clear search"
+    },
+    "card": {
+      "status": {
+        "ask": "Clarifying",
+        "idea": "Suggestion",
+        "wait": "Waiting for confirmation",
+        "recorded": "Recorded",
+        "edited": "Changed",
+        "deleted": "Deleted",
+        "done": "Done",
+        "cancelled": "Cancelled",
+        "undone": "Undone",
+        "refused": "Won't do"
+      },
+      "tag": {
+        "delete": "Delete",
+        "archive": "Archive",
+        "choose": "Choose"
+      },
+      "more_one": "{{count}} more · Show all",
+      "more_other": "{{count}} more · Show all",
+      "feed_one": "Show {{count}} in the feed",
+      "feed_other": "Show all {{count}} in the feed",
+      "until": "until {{date}}",
+      "stats": "Open statistics",
+      "fromSms": "from SMS",
+      "other": "Other…",
+      "understood": "How I understood",
+      "barLabel": "{{name}}, {{month}}",
+      "barValue": "{{spent}} of {{plan}}",
+      "feedFailed": "Couldn't open the feed — please try again",
+      "feedGone": "These operations are no longer in the books",
+      "rankLabel": "Expenses, {{month}}",
+      "rankSay": "Most went on {{name}}, {{percent}}% of expenses.",
+      "rankRest_one": "{{count}} more item — {{sum}}",
+      "rankRest_other": "{{count}} more items — {{sum}}"
     }
   },
   "fact": {

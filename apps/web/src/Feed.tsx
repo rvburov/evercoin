@@ -39,6 +39,9 @@ interface FeedProps {
   span: Span;
   filterId: string | null;
   onFilter: (id: string | null) => void;
+  // Только операции из карточки помощника: метка «Из помощника · N»
+  onlyIds?: string[] | null;
+  onClearOnly?: () => void;
   onSpan: (span: Span) => void;
   onSelectEntry: (entry: Entry) => void;
   // Свайп влево и корзина: удалить без окна операции
@@ -56,6 +59,8 @@ export default function Feed({
   span,
   filterId,
   onFilter,
+  onlyIds,
+  onClearOnly,
   onSpan,
   onSelectEntry,
   onDeleteEntry,
@@ -86,9 +91,11 @@ export default function Feed({
     return () => window.removeEventListener("keydown", close);
   }, [filtersOpen]);
 
+  const only = useMemo(() => (onlyIds ? new Set(onlyIds) : null), [onlyIds]);
   const filteredEntries = state.entries.filter(
     (entry) =>
-      !filterId || entry.sourceId === filterId || entry.targetId === filterId,
+      (!filterId || entry.sourceId === filterId || entry.targetId === filterId) &&
+      (!only || only.has(entry.id)),
   );
   const range = spanRange(span);
   const periodEntries = entriesBetween(filteredEntries, range);
@@ -328,6 +335,14 @@ export default function Feed({
       <header className="feed-header">
         <div className="feed-filter-box">
           <Search size={16} className="feed-search-icon" aria-hidden="true" />
+          {only && (
+            <span className="feed-filter-chip is-assistant">
+              <span className="feed-chip-name">{t("feed.fromAssistant", { count: filteredEntries.length })}</span>
+              <button type="button" aria-label={t("feed.removeFilter")} onClick={() => onClearOnly?.()}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </span>
+          )}
           {selectedItem && (
             <button
               className="feed-filter-chip"
@@ -350,7 +365,7 @@ export default function Feed({
           )}
           <input
             aria-label={t("feed.searchAndFilter")}
-            placeholder={selectedItem ? "" : t("feed.searchAndFilter")}
+            placeholder={selectedItem || only ? "" : t("feed.searchAndFilter")}
             value={query}
             onFocus={() => setFiltersOpen(true)}
             onChange={(event) => {

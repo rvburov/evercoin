@@ -42,7 +42,7 @@ import {
   type ReportKind,
 } from "./data";
 import { ActionSheet, BottomSheet, ScreenHeader, useToast } from "./ui";
-import { reveal, spanFor, type Span } from "./period";
+import { fromRange, reveal, spanFor, type Span } from "./period";
 import { ApiError, ai, auth, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
 import { language, locale, setLanguage, t } from "./i18n";
@@ -128,6 +128,8 @@ export default function App({
   // Период плашки общий для главной, ленты и статистики.
   const [span, setSpan] = useState<Span>(() => spanFor(state.preferences.period));
   const [filterId, setFilterId] = useState<string | null>(null);
+  // Лента с отбором из карточки помощника: «Показать в ленте»
+  const [feedIds, setFeedIds] = useState<string[] | null>(null);
   const [report, setReport] = useState<ReportKind | undefined>();
   const [editing, setEditing] = useState(false);
   const [editor, setEditor] = useState<FinanceItem | null>(null);
@@ -270,6 +272,7 @@ export default function App({
   // Лента — операции по дням, Статистика — категории, график и таблица.
   function openFeed(id?: string) {
     setFilterId(id || null);
+    setFeedIds(null);
     setReport(undefined);
     navigate("feed");
   }
@@ -277,6 +280,21 @@ export default function App({
     setFilterId(null);
     setReport(kind);
     navigate("stats");
+  }
+  // Из карточки помощника: лента только с ее операциями, период — от первой
+  // до последней из них
+  function showFeedIds(ids: string[]) {
+    const dates = state.entries.filter((entry) => ids.includes(entry.id)).map((entry) => entry.date).sort();
+    if (!dates.length) return notify(t("assistant.card.feedGone"));
+    setFilterId(null);
+    setFeedIds(ids);
+    setSpan((current) => fromRange(current, dates[0]!, dates[dates.length - 1]!));
+    navigate("feed");
+  }
+  // «Открыть статистику» за период ответа
+  function openStatsFor(stats: { from: string; to: string; kind?: "expense" | "income" }) {
+    setSpan((current) => fromRange(current, stats.from, stats.to));
+    openStats(stats.kind);
   }
   function pressAssistant() {
     if (state.preferences.center === "add") {
@@ -624,7 +642,8 @@ export default function App({
     poll: () => void store.pollChat(),
     voice: aiInfo?.voice ?? false,
     transcribe: (audio, seconds) => ai.transcribe(audio, seconds),
-    act: (actionId, what) => ai.act(actionId, what),
+    act: (actionId, what, choices) => ai.act(actionId, what, choices),
+    operations: async (actionId) => (await ai.operations(actionId)).ids,
     fileUrl: (actionId) => ai.fileUrl(actionId),
     // Операцию записали или учет изменили: подтянуть с сервера, чтобы
     // «Изменить» ее нашло; настройки — отдельным запросом
@@ -714,6 +733,8 @@ export default function App({
           span={span}
           filterId={filterId}
           onFilter={setFilterId}
+          onlyIds={feedIds}
+          onClearOnly={() => setFeedIds(null)}
           onSpan={setSpan}
           onSelectEntry={(entry) => editEntry(entry.id)}
           onDeleteEntry={(entry) => (entry.repeat ? setFeedDelete(entry) : removeEntry(entry))}
@@ -784,6 +805,8 @@ export default function App({
             notify(t("app.centerAdd"));
           }}
           onManual={() => setAddSheet(true)}
+          onShowFeed={showFeedIds}
+          onOpenStats={openStatsFor}
           notify={notify}
         />
       )}

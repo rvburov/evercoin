@@ -1,0 +1,569 @@
+/* Карточка ответа помощника с блоками (AssistantCard.tsx). Круги статей —
+   общий «Круг значка» (op-circle), здесь только размеры. */
+.as-bot.as-card {
+  width: 86%;
+  padding-top: 10px;
+}
+.as-bot.as-card.is-wait {
+  border-color: var(--warn);
+}
+.as-card .op-circle {
+  width: 36px;
+  height: 36px;
+  --orb-y: 4px;
+}
+.as-card .op-circle svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Статус: плашка сверху */
+.as-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0 0 6px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 99px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.as-status span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.as-status svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.as-status.is-ok {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.as-status.is-wait {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.as-status.is-off {
+  background: var(--surface-2);
+  color: var(--fg-2);
+}
+.as-status.is-no {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+
+/* Итог: что сделаю, сколько объектов, на какую сумму */
+.as-card-title {
+  display: block;
+  margin-bottom: 4px;
+}
+/* Сумма не рвется: «₽» не уходит на новую строку */
+.as-card-title > span > span,
+.as-step-t > span {
+  white-space: nowrap;
+}
+.as-card-title .is-minus {
+  color: var(--bad-ink);
+}
+.as-card-title .is-plus {
+  color: var(--good-ink);
+}
+.as-card-title .is-muted {
+  font-weight: 500;
+  color: var(--fg-3);
+}
+.as-note {
+  margin: 2px 0 6px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.as-say {
+  margin-top: 8px;
+}
+.as-status + .as-say {
+  margin-top: 2px;
+}
+
+/* Как понял: условие отбора метками */
+.as-cond {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 8px;
+  color: var(--fg-3);
+}
+.as-cond svg {
+  width: 14px;
+  height: 14px;
+}
+.as-cond i {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-style: normal;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+
+/* Строка на объект: как строка ленты */
+.as-op {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0;
+  text-align: left;
+  color: var(--fg);
+}
+.as-op-names {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.as-op-names b,
+.as-op-names small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.as-op-names b {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.3;
+}
+.as-op-names small {
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--fg-3);
+}
+.as-op-sum {
+  flex: none;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.as-op-sum.is-minus {
+  color: var(--bad-ink);
+}
+.as-op-sum.is-plus {
+  color: var(--good-ink);
+}
+/* У записи подпись «счет · дата» переносится, а не обрезается */
+.as-card > .as-op .as-op-names small {
+  white-space: normal;
+}
+.as-list {
+  border-top: 1px solid var(--line);
+}
+.as-list .as-op {
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+}
+.as-list .op-circle {
+  width: 30px;
+  height: 30px;
+  --orb-y: 3px;
+}
+.as-list .op-circle svg {
+  width: 17px;
+  height: 17px;
+}
+.as-list .as-op-names b,
+.as-list .as-op-sum {
+  font-size: var(--fs-sm);
+}
+.as-list.is-faded {
+  opacity: 0.6;
+}
+
+/* Справа в строке: было → стало или метка действия */
+.as-chg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.as-chg s,
+.as-chg svg {
+  color: var(--fg-3);
+}
+.as-chg svg {
+  width: 13px;
+  height: 13px;
+}
+.as-chg b {
+  font-weight: 600;
+}
+.as-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.as-tag.is-delete {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+.as-tag.is-archive {
+  background: var(--surface-2);
+  color: var(--fg-2);
+}
+.as-tag.is-choose {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.as-more {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.as-more svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* План статьи полосой */
+.as-bar {
+  margin-top: 6px;
+}
+.as-bar p {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.as-bar b {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+.as-bar.is-over b {
+  color: var(--bad-ink);
+}
+.as-bar i {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+.as-bar em {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--positive);
+}
+.as-bar.is-income em {
+  background: var(--income);
+}
+.as-bar.is-over em {
+  background: var(--bad);
+}
+
+/* Было → стало у правки */
+.as-diff {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+}
+.as-diff span {
+  margin-right: auto;
+  color: var(--fg-3);
+}
+.as-diff s,
+.as-diff svg {
+  color: var(--fg-3);
+}
+.as-diff svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.as-diff b {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* Ответ по группам: итог крупно, доли полосами */
+.as-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+.as-total span {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.as-total b {
+  font: 600 var(--fs-xl) / 1.2 var(--font-display);
+  white-space: nowrap;
+}
+.as-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+.as-rank .op-circle {
+  width: 28px;
+  height: 28px;
+  --orb-y: 3px;
+}
+.as-rank .op-circle svg {
+  width: 16px;
+  height: 16px;
+}
+.as-rank-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.as-rank-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+}
+.as-rank-top b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.as-rank-top span {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.as-rank-main i {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+.as-rank-main em {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.as-rank-row small {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.as-rest {
+  margin: 8px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+
+/* Шаги: несколько действий одной карточкой */
+.as-steps {
+  display: grid;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.as-steps li {
+  display: flex;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.as-steps li > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.as-step-n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+.as-step-t {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.as-step-t .is-minus {
+  color: var(--bad-ink);
+}
+.as-step-t .is-plus {
+  color: var(--good-ink);
+}
+.as-step-s {
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+.as-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+}
+.as-move > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--fg-3);
+}
+.as-move .op-circle,
+.as-chip .op-circle {
+  width: 22px;
+  height: 22px;
+  --orb-y: 2px;
+}
+.as-move .op-circle svg,
+.as-chip .op-circle svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Что мешает: выбор, как быть */
+.as-warn {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+}
+.as-warn > p {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--warn-ink);
+}
+.as-warn > p svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+.as-warn b {
+  font-weight: 600;
+}
+.as-warn-group small {
+  display: block;
+  margin: 8px 0 -2px;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--warn-ink);
+}
+
+/* Варианты ответа и выбора */
+.as-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.as-options {
+  margin-top: 10px;
+}
+.as-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 12px 0 6px;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--fg);
+}
+.as-chip.is-plain {
+  padding-left: 12px;
+  color: var(--fg-2);
+}
+.as-chip.is-on {
+  gap: 4px;
+  padding-left: 8px;
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-fg);
+}
+.as-chip.is-on > svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.6;
+}
+
+/* Кнопки: глагол и число, удаление — красная */
+.as-act.is-danger {
+  background: var(--bad);
+  color: var(--accent-fg);
+}
+.as-act:disabled {
+  opacity: 0.45;
+}
+.as-bot .as-actions.is-one {
+  grid-template-columns: 1fr;
+}
+.as-actions.is-one .as-act {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.as-foot-acts {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.as-until {
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  color: var(--fg-3);
+}

@@ -874,11 +874,17 @@ test("помощник-агент: «Подтвердить», «Отменит�
   const answers = [
     {
       kind: "confirm",
-      title: "Что сделаю",
-      facts: [
-        ["Действие", "Удалить операции"],
-        ["Затронет", "1 операцию"],
-      ],
+      title: "Удалить 1 операцию",
+      card: {
+        status: "wait",
+        title: "Удалить 1 операцию",
+        sum: "−3 500 ₽",
+        tone: "minus",
+        cond: ["метка «тест»"],
+        rows: [{ name: "Продукты", sub: "Карта · 28 нояб.", sum: "−3 500 ₽", tone: "minus" }],
+        button: "Удалить 1",
+        danger: true,
+      },
       actionId: id(1),
     },
     { kind: "file", title: "Выгрузка: 2 операции", actionId: id(2) },
@@ -896,8 +902,14 @@ test("помощник-агент: «Подтвердить», «Отменит�
     await route.fulfill({
       json:
         what === "confirm"
-          ? { kind: "done", title: "Удалил 1 операцию", actionId: id(1), undo: true }
-          : { kind: "text", text: "Отменил: все как было." },
+          ? {
+              kind: "done",
+              title: "1 операция",
+              actionId: id(1),
+              undo: true,
+              card: { status: "deleted", title: "1 операция", sum: "−3 500 ₽", tone: "minus" },
+            }
+          : { kind: "text", text: "Отменил: все как было.", card: { status: "undone" } },
     });
   });
   await signIn(page);
@@ -930,15 +942,22 @@ test("помощник-агент: «Подтвердить», «Отменит�
   await expect(field).toHaveValue("Удали все операции с меткой тест");
   await page.getByRole("button", { name: "Отправить" }).click();
 
-  // Карточка «Что сделаю»: «Подтвердить» гаснет, ниже «Готово» с «Отменить»
-  await expect(page.getByText("Затронет:")).toBeVisible();
-  await page.getByRole("button", { name: "Подтвердить" }).click();
-  await expect(page.getByText("Удалил 1 операцию")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Подтвердить" })).toHaveCount(0);
-  await expect(page.getByText("Подтверждено")).toBeVisible();
-  await page.getByRole("button", { name: "Отменить" }).click();
-  await expect(page.getByText("Отменил: все как было.")).toBeVisible();
+  // Карточка с блоками: «Ждет подтверждения», как понял, строка, красная
+  // кнопка с числом. После нажатия та же карточка меняет статус на месте
+  const card = page.locator(".as-card").last();
+  await expect(card.getByText("Ждет подтверждения")).toBeVisible();
+  await expect(card.getByText("метка «тест»")).toBeVisible();
+  await expect(card.getByText("Продукты")).toBeVisible();
+  const bubbles = await page.locator(".as-bot").count();
+  await card.getByRole("button", { name: "Удалить 1" }).click();
+  await expect(card.getByText("Удалено")).toBeVisible();
+  await expect(card.getByText("1 операция")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Удалить 1" })).toHaveCount(0);
+  await expect(card.getByText(/^до \d/)).toBeVisible();
+  await card.getByRole("button", { name: "Отменить" }).click();
+  await expect(card.getByText("Отменено")).toBeVisible();
   await expect(page.getByRole("button", { name: "Отменить" })).toHaveCount(0);
+  expect(await page.locator(".as-bot").count()).toBe(bubbles);
   expect(acted).toEqual(["confirm", "undo"]);
 
   // Выгрузка — ссылка на файл, найденные операции — списком
@@ -964,9 +983,8 @@ test("помощник-агент: «Подтвердить», «Отменит�
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await page.getByRole("button", { name: "Открыть помощника" }).click();
   await expect(page.locator(".as-me", { hasText: "Удали все операции с меткой тест" })).toBeVisible();
-  await expect(page.getByText("Удалил 1 операцию")).toBeVisible();
-  await expect(page.getByText("Отменено")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Подтвердить" })).toHaveCount(0);
+  await expect(page.locator(".as-card", { hasText: "1 операция" }).getByText("Отменено")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Удалить 1" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Продукты.*−3 500 ₽/ })).toBeVisible();
   expect(errors).toEqual([]);
 });

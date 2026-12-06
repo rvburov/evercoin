@@ -349,11 +349,78 @@ export interface ChatMessage {
   action?: ChatAction;
   // Найденные операции списком
   rows?: ChatRow[];
+  // Карточка с блоками (вариант В, docs/ASSISTANT.md): статус, итог,
+  // как понял, строки на объект, шаги, что мешает, варианты, кнопки
+  card?: ChatCard;
 }
 export interface ChatAction {
   id: string;
   kind: "confirm" | "undo" | "file";
   state?: "done" | "cancelled" | "undone";
+}
+export type ChatCardStatus =
+  | "ask"
+  | "idea"
+  | "wait"
+  | "recorded"
+  | "edited"
+  | "deleted"
+  | "done"
+  | "cancelled"
+  | "undone"
+  | "refused";
+// Строка на объект: операция (op), статья (item — ее круг) или группа
+export interface ChatCardRow {
+  op?: string;
+  item?: string;
+  name: string;
+  sub?: string;
+  was?: string;
+  now?: string;
+  tag?: "delete" | "archive" | "choose";
+  sum?: string;
+  tone?: "plus" | "minus";
+}
+// Вариант ответа: нажатие отправляет label, «…» в конце — в поле ввода.
+// В выборе «Что мешает» value — что выбрано
+export interface ChatOption {
+  label: string;
+  item?: string;
+  value?: string;
+}
+export interface ChatChoose {
+  key: string;
+  text: string;
+  groups: { title?: string; options: ChatOption[] }[];
+}
+export interface ChatCard {
+  status?: ChatCardStatus;
+  title?: string;
+  sum?: string;
+  tone?: "plus" | "minus";
+  note?: string;
+  cond?: string[];
+  rows?: ChatCardRow[];
+  // «Показать все N в ленте»
+  feed?: number;
+  diff?: { label: string; was?: string; now: string }[];
+  steps?: { title: string; sum?: string; tone?: "plus" | "minus"; sub?: string; move?: [string, string] }[];
+  choose?: ChatChoose[];
+  // Выбрано в «Что мешает»: ключ → value
+  chosen?: Record<string, string>;
+  options?: ChatOption[];
+  rank?: {
+    label: string;
+    total: string;
+    rows: { item?: string; name: string; sum: string; share: number; count?: number }[];
+    rest?: string;
+  };
+  // Операция строкой, как в ленте, и план ее статьи — из книги
+  op?: string;
+  bar?: { item: string; month: string };
+  stats?: { from: string; to: string; kind?: "expense" | "income" };
+  button?: string;
+  danger?: boolean;
 }
 export interface ChatRow {
   id: string;
@@ -1206,6 +1273,7 @@ function demoChat(entries: Entry[]): ChatMessage[] {
       date: yesterday,
       time: "21:12",
       title: t("demo.chat.cafeTitle", { name: item("cafe") }),
+      card: { bar: { item: "cafe", month: "2026-11" }, stats: { from: "2026-11-01", to: "2026-11-30", kind: "expense" } },
       facts: [
         [t("fact.spent"), money(cafe)],
         [t("fact.plan"), money(plan)],
