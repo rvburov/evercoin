@@ -584,9 +584,13 @@
   gap: 8px;
   margin-top: 12px;
 }
+/* Подпись кнопки — в одну строку: рядом две кнопки — по слову */
 .as-act {
   min-height: 44px;
   padding: 0 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 12px;
   background: var(--surface-3);
   font-size: var(--fs-md);

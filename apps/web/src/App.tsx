@@ -462,20 +462,18 @@ export default function App({
       ),
     });
   }
-  // Перестановка плиток в режиме изменения: плитка встает на место цели
-  // (вперед — после нее, назад — перед ней), на плюсик — в конец поля
-  function moveItem(id: string, targetId: string | null) {
+  // Перестановка плиток в режиме изменения: плитки поля встают в порядке
+  // ids на те же места в общем списке
+  function orderItems(kind: ItemKind, ids: string[]) {
     updateWith((current) => {
-      const item = current.items.find((other) => other.id === id);
-      if (!item) return current;
-      const same = current.items.filter((other) => other.kind === item.kind && !other.archived);
-      const from = same.indexOf(item);
-      const to = targetId ? same.findIndex((other) => other.id === targetId) : same.length - 1;
-      if (to < 0 || to === from) return current;
-      const items = current.items.filter((other) => other.id !== id);
-      const at = items.indexOf(same[to]) + (to > from ? 1 : 0);
-      items.splice(at, 0, item);
-      return { ...current, items };
+      const byId = new Map(current.items.map((item) => [item.id, item]));
+      const slots = current.items.flatMap((item, index) =>
+        item.kind === kind && !item.archived && ids.includes(item.id) ? [index] : [],
+      );
+      if (slots.length !== ids.length) return current;
+      const items = [...current.items];
+      slots.forEach((slot, index) => (items[slot] = byId.get(ids[index])!));
+      return items.every((item, index) => item === current.items[index]) ? current : { ...current, items };
     });
   }
   function saveItem(item: FinanceItem, desiredBalance?: number) {
@@ -728,7 +726,7 @@ export default function App({
           onRemove={deleteItem}
           onDone={() => setEditing(false)}
           onEditMode={() => setEditing(true)}
-          onMove={moveItem}
+          onOrder={orderItems}
           onDraft={openOperation}
           notify={notify}
         />

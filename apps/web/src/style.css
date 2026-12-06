@@ -292,6 +292,9 @@ svg {
   --tab-w: 100px;
   --tab-r: 12px;
   --tab-wave: 46px;
+  /* Отступ от верха поля до названий плиток и от сумм до следующей папки */
+  --band-top: 14px;
+  --band-bottom: 12px;
   --band-r: 20px;
   --shade: color-mix(in srgb, var(--fg) 14%, transparent);
   --shade-on-accent: color-mix(in srgb, var(--fg) 34%, transparent);
@@ -346,15 +349,16 @@ svg {
 .account-band {
   flex: none;
   height: calc(
-    var(--tab) + 6px + var(--c) + var(--text-h) + 4px + var(--tab)
+    var(--tab) + var(--band-top) + var(--c) + var(--text-h) + var(--band-bottom) +
+      var(--tab)
   );
-  padding-bottom: calc(4px + var(--tab));
+  padding-bottom: calc(var(--band-bottom) + var(--tab));
 }
 /* У счетов нет строки плана — поле ниже на нее */
 .account-band {
   height: calc(
-    var(--tab) + 6px + var(--c) + var(--text-h) - var(--budget-lh) + 4px +
-      var(--tab)
+    var(--tab) + var(--band-top) + var(--c) + var(--text-h) - var(--budget-lh) +
+      var(--band-bottom) + var(--tab)
   );
 }
 /* В режиме изменения плашки периода нет: доходы — верх экрана, вкладка
@@ -367,8 +371,8 @@ svg {
   margin-top: 0;
   padding-top: var(--edit-top);
   height: calc(
-    var(--edit-top) + var(--tab) + 6px + var(--c) + var(--text-h) + 4px +
-      var(--tab)
+    var(--edit-top) + var(--tab) + var(--band-top) + var(--c) + var(--text-h) +
+      var(--band-bottom) + var(--tab)
   );
   background-position: 0 calc(var(--edit-top) + var(--tab));
 }
@@ -485,7 +489,7 @@ svg {
 .account-pages {
   flex: 1;
   min-height: 0;
-  padding-top: 6px;
+  padding-top: var(--band-top);
 }
 .income-pages > .item-grid,
 .account-pages > .item-grid {
@@ -502,7 +506,7 @@ svg {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: none;
-  padding: 6px 0 calc(var(--nav-space) + 12px);
+  padding: var(--band-top) 0 calc(var(--nav-space) + 12px);
 }
 .expense-scroll::-webkit-scrollbar {
   display: none;
@@ -541,26 +545,17 @@ svg {
      Вверх-вниз браузер не ведет — это сразу перенос (useFinanceDrag) */
   touch-action: pan-x;
 }
-/* Удержание: плитка заметно приподнимается — крупнее и с тенью.
-   Дальше ее можно вести пальцем */
+/* Удержание и перенос: плитка как была, круг не растет и не закрывает
+   подписи — несут его копию. Название выделено: видно, что плитку взяли */
 .tile-button .circle-icon {
   transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1.2), box-shadow 0.18s ease,
     opacity 0.16s ease;
 }
 .tile-button.is-lifted .circle-icon {
-  transform: translateY(-3px) scale(1.18);
-  box-shadow:
-    0 2px 4px rgba(16, 21, 17, 0.12),
-    0 10px 20px -6px rgba(16, 21, 17, 0.38);
-}
-/* Во время переноса плитка-источник как была: круг на месте, несут его
-   копию. Название выделено — видно, откуда несут */
-.dragging-mode .tile-button.is-lifted .circle-icon {
-  transform: none;
   box-shadow: 0 var(--orb-y) calc(2 * var(--orb-y)) calc(-1 * var(--orb-y))
     color-mix(in srgb, var(--orb) 70%, transparent);
 }
-.dragging-mode .tile-button.is-lifted .tile-name {
+.tile-button.is-lifted .tile-name {
   color: var(--band-ink);
   font-weight: 600;
 }
@@ -577,13 +572,8 @@ svg {
 /* Перестановка в режиме изменения: место поднятой плитки — бледный круг,
    под пальцем едет копия; плитки других полей бледные, сюда не поставить */
 .reorder-mode .tile-button.is-lifted .circle-icon {
-  transform: none;
   opacity: 0.35;
   box-shadow: none;
-}
-.reorder-mode .tile-button.is-lifted .tile-name {
-  color: var(--band-ink);
-  font-weight: 600;
 }
 .reorder-mode .finance-tile:has(.is-lifted) :is(.tile-delete, .tile-edit) {
   visibility: hidden;
@@ -811,19 +801,31 @@ svg {
 
 /* Точки страниц доходов и счетов — в полосе вкладки следующего поля,
    по центру, правее вкладки. Нажимаются только сами точки */
-/* Точки — в полосе вкладки следующего поля, справа от вкладки с волной:
-   под вкладку не заходят; страниц много — точки ближе друг к другу */
+/* Точки — в полосе вкладки следующего поля, по центру экрана. Страниц
+   много — группа сдвигается вправо, но под вкладку с волной не заходит
+   (левая распорка не уже вкладки), а точки становятся ближе друг к другу */
 .income-page-control,
 .account-page-control {
   position: absolute;
-  left: calc(var(--tab-w) + var(--tab-wave));
-  right: 8px;
+  left: 0;
+  right: 0;
   bottom: 0;
   height: var(--tab);
   display: flex;
   align-items: center;
-  justify-content: center;
   pointer-events: none;
+}
+.income-page-control::before,
+.account-page-control::before,
+.income-page-control::after,
+.account-page-control::after {
+  content: "";
+  flex: 1 1 0;
+  min-width: 8px;
+}
+.income-page-control::before,
+.account-page-control::before {
+  min-width: calc(var(--tab-w) + var(--tab-wave));
 }
 .income-page-control button,
 .account-page-control button {

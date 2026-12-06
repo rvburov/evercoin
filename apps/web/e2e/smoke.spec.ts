@@ -70,6 +70,16 @@ async function touches(page: Page) {
       await page.waitForTimeout(ms);
       await send("touchEnd");
     },
+    // По шагам: палец лежит, пока не вызовут up()
+    async down(at: { x: number; y: number }) {
+      await send("touchStart", at.x, at.y);
+    },
+    async move(to: { x: number; y: number }) {
+      await send("touchMove", to.x, to.y);
+    },
+    async up() {
+      await send("touchEnd");
+    },
   };
 }
 const middle = (box: { x: number; y: number; width: number; height: number } | null) => ({
@@ -293,6 +303,23 @@ test("демо: перенос счета сразу вниз, вбок посл
   await expect.poll(order).toEqual(expected);
   await expect(page.locator(".item-editor")).toHaveCount(0);
   await expect(page.locator(".home-editing")).toBeVisible();
+  // Соседи сдвигаются, только если задержать палец над местом: прошли
+  // мимо — стоят; задержали — плитка уже там, пока палец лежит
+  const row = await order();
+  const last = row[5]!;
+  const target = middle(await page.getByRole("button", { name: row[2]!, exact: true }).boundingBox());
+  const start = middle(await page.getByRole("button", { name: last, exact: true }).boundingBox());
+  await touch.down(start);
+  await page.waitForTimeout(400);
+  await touch.move({ x: start.x + 12, y: start.y });
+  await touch.move(target);
+  expect(await order()).toEqual(row);
+  const shifted = [...row];
+  shifted.splice(5, 1);
+  shifted.splice(2, 0, last);
+  await expect.poll(order, { timeout: 2000 }).toEqual(shifted);
+  await touch.up();
+  await expect.poll(order).toEqual(shifted);
   await page.getByRole("button", { name: "Готово" }).click();
   await expect(page.locator(".home-editing")).toHaveCount(0);
 
@@ -752,7 +779,7 @@ test("помощник без ключа: карточка с действиям
   await nav.getByRole("button", { name: /Помощник/ }).click();
   await expect(page.getByText("Помощнику нужен ИИ")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Сообщение помощнику" })).toBeDisabled();
-  await page.getByRole("button", { name: "Подключить свой ключ" }).click();
+  await page.getByRole("button", { name: "Подключить", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Подключить ИИ" })).toBeVisible();
   // Ответ 409 «нет ключа» браузер пишет в консоль — это ожидаемо
   expect(errors.filter((error) => !/status of 409/.test(error))).toEqual([]);

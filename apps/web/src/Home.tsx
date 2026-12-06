@@ -39,8 +39,8 @@ interface HomeProps {
   onDone: () => void;
   // Долгое нажатие на плитку — режим изменения главного экрана
   onEditMode: () => void;
-  // В режиме изменения плитку переставили на место другой (null — в конец)
-  onMove: (id: string, targetId: string | null) => void;
+  // В режиме изменения плитки поля переставили: новый порядок
+  onOrder: (kind: ItemKind, ids: string[]) => void;
   onDraft: (draft: Partial<OperationDraft>) => void;
   notify: (message: string) => void;
 }
@@ -56,7 +56,7 @@ export default function Home({
   onRemove,
   onDone,
   onEditMode,
-  onMove,
+  onOrder,
   onDraft,
   notify,
 }: HomeProps) {
@@ -67,7 +67,7 @@ export default function Home({
   const accountRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode);
-  const reorder = useReorder(onMove);
+  const reorder = useReorder(onOrder);
   const lifted = reorder.lifted;
   // Поднятая плитка: палец не листает страницы и не прокручивает расходы.
   // Слушатель стоит заранее и не пассивный — иначе браузер начнет прокрутку сам
@@ -90,15 +90,18 @@ export default function Home({
   const main = state.preferences.currency;
   const mainEntries = entriesIn(state, periodEntries);
   const other = otherCurrenciesText(otherCurrencies(state, periodEntries, range[1]));
-  const incomes = state.items.filter(
-    (item) => item.kind === "income" && !item.archived,
-  );
-  const accounts = state.items.filter(
-    (item) => item.kind === "account" && !item.archived,
-  );
-  const expenses = state.items.filter(
-    (item) => item.kind === "expense" && !item.archived,
-  );
+  // Пока плитку переставляют, поле идет в порядке перестановки
+  const field = (kind: ItemKind) => {
+    const list = state.items.filter((item) => item.kind === kind && !item.archived);
+    const order = reorder.order;
+    if (order?.kind !== kind) return list;
+    const byId = new Map(list.map((item) => [item.id, item]));
+    return order.ids.flatMap((id) => byId.get(id) ?? []);
+  };
+  const incomes = field("income");
+  const accounts = field("account");
+  const expenses = field("expense");
+  const fields = { income: incomes, account: accounts, expense: expenses };
   const incomePages = Math.max(1, Math.ceil((incomes.length + 1) / 4));
   const accountPages = Math.max(1, Math.ceil((accounts.length + 1) / 4));
   function selectPage(kind: "account" | "income", index: number) {
@@ -147,13 +150,15 @@ export default function Home({
       <div
         className="finance-tile"
         key={item.id}
+        data-id={item.id}
+        data-kind={item.kind}
         // Дрожание в режиме изменения: у соседних плиток разная фаза
         style={{ "--jiggle": `${-((index * 0.13) % 0.3).toFixed(2)}s` } as CSSProperties}
         // Долгое нажатие на iPhone не открывает системное меню
         onContextMenu={(event) => event.preventDefault()}
       >
         <button
-          className={`tile-button ${item.kind !== "expense" ? "draggable" : ""}`}
+          className={`tile-button ${item.kind !== "expense" ? "draggable" : ""} ${lifted?.id === item.id ? "is-lifted" : ""}`}
           aria-label={item.name}
           data-drop={
             item.kind === "account"
@@ -165,7 +170,8 @@ export default function Home({
           data-id={item.id}
           data-kind={item.kind}
           onPointerDown={(event) => {
-            if (editing) return reorder.begin(event, item);
+            if (editing)
+              return reorder.begin(event, item, fields[item.kind].map((other) => other.id));
             beginHold(
               event,
               item.kind !== "expense"
@@ -363,16 +369,13 @@ export default function Home({
         </>
       )}
       {lifted && (
+        // Внутри — копия круга плитки, ее вставляет useReorder
         <div
           className="drag-ghost"
           ref={reorder.ghost}
           style={{ transform: ghostTransform(lifted.x, lifted.y) }}
           aria-hidden="true"
-        >
-          <span className={lifted.circle}>
-            <Icon name={lifted.icon} size={30} />
-          </span>
-        </div>
+        />
       )}
     </div>
   );

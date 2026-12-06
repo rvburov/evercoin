@@ -701,9 +701,9 @@
     "demoLimitTitle": "The limit for November is used up",
     "demoLimitText": "$1.00 of $1 has been spent on the administrator's keys. The assistant will work again on 1 December or when the administrator raises the limit.",
     "action": {
-      "connect": "Connect your own key",
-      "add": "Turn on the “Add” button",
-      "manual": "Record manually"
+      "connect": "Connect",
+      "add": "Manually",
+      "manual": "Manually"
     },
     "connectFirst": "Connect AI first",
     "limitThisMonth": "This month's limit is used up",
