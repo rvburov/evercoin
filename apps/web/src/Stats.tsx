@@ -1,10 +1,5 @@
-import { useRef, useState, type CSSProperties } from "react";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import {
   colorCss,
   entriesBetween,
@@ -205,6 +200,33 @@ interface Slice {
   value: number;
   color: string;
 }
+interface Ring {
+  rows: Row[];
+  total: number;
+  slices: Slice[];
+}
+// Кольцо периода: семь крупных долей в цвете категории, остальные — одна
+// серая доля.
+function ringOf(state: FinanceState, kind: Kind, range: [string, string]): Ring {
+  const rows = categoryRows(state, kind, range);
+  const total = rows.reduce((value, row) => value + row.amount, 0);
+  const rest = rows.slice(TOP).reduce((value, row) => value + row.amount, 0);
+  const slices: Slice[] = [
+    ...rows.slice(0, TOP).map((row) => ({
+      id: row.item.id,
+      value: row.amount,
+      color: colorCss(row.item.color),
+    })),
+    ...(rest ? [{ id: "rest", value: rest, color: "var(--idle)" }] : []),
+  ];
+  return { rows, total, slices };
+}
+const shiftBy = (span: Span, steps: number): Span => {
+  let next = span;
+  for (let i = 0; i < Math.abs(steps); i++)
+    next = shiftSpan(next, steps < 0 ? -1 : 1);
+  return next;
+};
 // Кольцо без выбора доли: доли со скругленными углами и узким зазором,
 // в центре общая сумма.
 const RING = { outer: 86, inner: 66, corner: 4, gap: 3 };
@@ -275,6 +297,173 @@ function Donut({ slices }: { slices: Slice[] }) {
   );
 }
 
+// Кольца соседних периодов видны по краям, меньше и бледнее, — вместо
+// стрелок. Палец ведет все кольца сразу: текущее уезжает, соседнее
+// въезжает следом и растет. Отпустили дальше трети шага или быстрым
+// движением — кольцо доезжает и период меняется, иначе возвращается.
+// Нажатие на соседнее кольцо листает так же. Колец пять: при переходе
+// следующее за соседним уже на краю.
+const STEP = 196; // между центрами колец, px
+const NEAR = 0.7; // размер соседнего кольца
+const FADE = 0.55; // насколько бледнее соседнее кольцо
+const SLIDE_MS = 240;
+function RingCarousel({
+  rings,
+  label,
+  currency,
+  labels: [back, next],
+  onShift,
+}: {
+  rings: Ring[];
+  label: string;
+  currency: string;
+  labels: [string, string];
+  onShift: (direction: 1 | -1) => void;
+}) {
+  const [offset, setOffset] = useState(0);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    moved: boolean;
+    // Последние точки — для скорости в конце движения
+    trail: Array<[number, number]>;
+  } | null>(null);
+  const frame = useRef(0);
+  const moving = useRef(false);
+  // После свайпа отпускание пальца на соседнем кольце не нажимает его
+  const swiped = useRef(false);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // Довести кольца до сдвига to; на соседнем периоде — сменить период
+  function settle(from: number, to: number) {
+    const direction = to > 0 ? -1 : to < 0 ? 1 : 0;
+    const finish = () => {
+      moving.current = false;
+      if (direction) onShift(direction);
+      setOffset(0);
+    };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || from === to) {
+      finish();
+      return;
+    }
+    moving.current = true;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / SLIDE_MS);
+      const eased = 1 - (1 - p) ** 3;
+      if (p < 1) {
+        setOffset(from + (to - from) * eased);
+        frame.current = requestAnimationFrame(tick);
+      } else finish();
+    };
+    frame.current = requestAnimationFrame(tick);
+  }
+
+  const bodies = useMemo(
+    () =>
+      rings.map((ring, index) => (
+        <span key={index} className="stats-ring-body">
+          <Donut slices={ring.slices} />
+          <span className="stats-ring-center">
+            <small>{label}</small>
+            <b className={ring.total >= 100000000 ? "is-long" : ""}>
+              {rub(ring.total, currency)}
+            </b>
+          </span>
+        </span>
+      )),
+    [rings, label, currency],
+  );
+
+  return (
+    <div
+      className="stats-ring-row"
+      onPointerDown={(event) => {
+        if (moving.current || !event.isPrimary) return;
+        swiped.current = false;
+        drag.current = {
+          x: event.clientX,
+          y: event.clientY,
+          moved: false,
+          trail: [[event.timeStamp, event.clientX]],
+        };
+      }}
+      onPointerMove={(event) => {
+        const state = drag.current;
+        if (!state) return;
+        const dx = event.clientX - state.x;
+        const dy = event.clientY - state.y;
+        if (!state.moved) {
+          // Вертикальное движение — прокрутка экрана, ее не трогаем
+          if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+            drag.current = null;
+            return;
+          }
+          if (Math.abs(dx) < 8) return;
+          state.moved = true;
+          swiped.current = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        state.trail = [...state.trail, [event.timeStamp, event.clientX] as [number, number]].filter(
+          ([time]) => event.timeStamp - time < 120,
+        );
+        setOffset(Math.max(-STEP, Math.min(STEP, dx)));
+      }}
+      onPointerUp={(event) => {
+        const state = drag.current;
+        drag.current = null;
+        if (!state?.moved) return;
+        const dx = Math.max(-STEP, Math.min(STEP, event.clientX - state.x));
+        const [time, x] = state.trail[0];
+        const speed = (event.clientX - x) / Math.max(1, event.timeStamp - time);
+        const flick = Math.abs(speed) > 0.4 && Math.sign(speed) === Math.sign(dx);
+        settle(dx, Math.abs(dx) > STEP / 3 || flick ? Math.sign(dx) * STEP : 0);
+      }}
+      onPointerCancel={() => {
+        const state = drag.current;
+        drag.current = null;
+        if (state?.moved) settle(offset, 0);
+      }}
+    >
+      {bodies.map((body, index) => {
+        const place = index - 2;
+        const x = place * STEP + offset;
+        const far = Math.min(1, Math.abs(x) / STEP);
+        const style: CSSProperties = {
+          transform: `translateX(${x}px) scale(${1 - (1 - NEAR) * far})`,
+          opacity: 1 - FADE * far,
+        };
+        if (Math.abs(place) !== 1)
+          return (
+            <div
+              key={place}
+              className="stats-ring-chart"
+              style={style}
+              aria-hidden={place !== 0 || undefined}
+            >
+              {body}
+            </div>
+          );
+        return (
+          <button
+            key={place}
+            type="button"
+            className="stats-ring-chart"
+            style={style}
+            aria-label={place < 0 ? back : next}
+            onClick={() => {
+              if (swiped.current || moving.current) return;
+              settle(0, -place * STEP);
+            }}
+          >
+            {body}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 type PartSums = Part & { income: number; expense: number };
 // Столбики доходов и расходов по частям периода, как в таблице под ними.
 // Значения есть в таблице, поэтому для чтения с экрана график скрыт.
@@ -286,7 +475,10 @@ function Bars({ parts }: { parts: PartSums[] }) {
   const height = (value: number) =>
     value ? `max(3px, ${(value / max) * 100}%)` : "0px";
   return (
-    <div className="stats-chart" aria-hidden="true">
+    <div
+      className={`stats-chart ${parts.length > 7 ? "is-many" : ""}`}
+      aria-hidden="true"
+    >
       {parts.map((part) => (
         <div
           key={part.key}
@@ -374,22 +566,14 @@ export default function Stats({
   const [kind, setKind] = useState<Kind>(initialKind);
   const [sheet, setSheet] = useState<SheetKind>("none");
   const [allRows, setAllRows] = useState(false);
-  // Свайп по кольцу листает период, как стрелки на плашке.
-  const swipe = useRef<{ x: number; y: number } | null>(null);
-  const [back, next] = arrowLabels(span);
   const sums = totals(state, entriesBetween(state.entries, range));
 
-  const rows = categoryRows(state, kind, range);
-  const total = rows.reduce((value, row) => value + row.amount, 0);
-  const rest = rows.slice(TOP).reduce((value, row) => value + row.amount, 0);
-  const slices: Slice[] = [
-    ...rows.slice(0, TOP).map((row) => ({
-      id: row.item.id,
-      value: row.amount,
-      color: colorCss(row.item.color),
-    })),
-    ...(rest ? [{ id: "rest", value: rest, color: "var(--idle)" }] : []),
-  ];
+  // Текущий период и по два соседних с каждой стороны — для карусели колец
+  const rings = useMemo(
+    () => [-2, -1, 0, 1, 2].map((steps) => ringOf(state, kind, spanRange(shiftBy(span, steps)))),
+    [state, kind, span],
+  );
+  const { rows, total, slices } = rings[2];
   // Цвет значка — цвет доли в кольце; категории из серой доли серые.
   const color = (id: string) =>
     slices.find((slice) => slice.id === id)?.color ?? "var(--idle)";
@@ -430,48 +614,13 @@ export default function Stats({
           {t("stats.categoriesCount", { count: rows.length })}
         </span>
         <div className="stats-ring">
-          <div
-            className="stats-ring-row"
-            onPointerDown={(event) => {
-              swipe.current = { x: event.clientX, y: event.clientY };
-            }}
-            onPointerCancel={() => {
-              swipe.current = null;
-            }}
-            onPointerUp={(event) => {
-              const from = swipe.current;
-              swipe.current = null;
-              if (!from) return;
-              const dx = event.clientX - from.x;
-              const dy = event.clientY - from.y;
-              if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5)
-                onSpan(shiftSpan(span, dx < 0 ? 1 : -1));
-            }}
-          >
-            <button
-              className="stats-ring-arrow"
-              aria-label={back}
-              onClick={() => onSpan(shiftSpan(span, -1))}
-            >
-              <ChevronLeft size={22} aria-hidden="true" />
-            </button>
-            <div className="stats-ring-chart">
-              <Donut slices={slices} />
-              <div className="stats-ring-center">
-                <small>{kind === "expense" ? t("home.expenses") : t("home.incomes")}</small>
-                <b className={total >= 100000000 ? "is-long" : ""}>
-                  {rub(total, state.preferences.currency)}
-                </b>
-              </div>
-            </div>
-            <button
-              className="stats-ring-arrow"
-              aria-label={next}
-              onClick={() => onSpan(shiftSpan(span, 1))}
-            >
-              <ChevronRight size={22} aria-hidden="true" />
-            </button>
-          </div>
+          <RingCarousel
+            rings={rings}
+            label={kind === "expense" ? t("home.expenses") : t("home.incomes")}
+            currency={state.preferences.currency}
+            labels={arrowLabels(span)}
+            onShift={(direction) => onSpan(shiftSpan(span, direction))}
+          />
           <Seg
             label={t("stats.whatToShow")}
             options={kinds()}

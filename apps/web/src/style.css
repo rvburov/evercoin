@@ -189,14 +189,38 @@ svg {
   justify-content: center;
   text-align: center;
 }
+/* Шапка экрана — зеленая, как плашка периода. Под ней светлый лист
+   со скругленным верхом, как папки на главной: край листа нарисован
+   внизу самой шапки, поэтому у закрепленной шапки он на месте, а строки
+   при прокрутке уходят под него. Так же — шапка помощника (.as-top)
+   и окна операции (.op-bar). --sheet — цвет листа, фон экрана */
+.screen-topbar,
+.as-top,
+.op-bar {
+  --sheet-r: 16px;
+  position: relative;
+  padding-bottom: var(--sheet-r);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.screen-topbar::after,
+.as-top::after,
+.op-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: calc(var(--sheet-r) + 1px);
+  border-radius: calc(var(--sheet-r) + 1px) calc(var(--sheet-r) + 1px) 0 0;
+  background: var(--sheet, var(--bg));
+  pointer-events: none;
+}
 .screen-topbar {
-  min-height: 52px;
+  min-height: calc(52px + var(--sheet-r));
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr) 64px;
   align-items: center;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  position: relative;
 }
 .screen-topbar h1,
 .screen-topbar h2 {
@@ -206,7 +230,7 @@ svg {
   letter-spacing: -0.01em;
   line-height: 1.25;
   text-align: center;
-  color: var(--fg);
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

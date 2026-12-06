@@ -8,15 +8,20 @@
   background: var(--bg);
   color: var(--fg);
 }
+/* Зеленая шапка с листом снизу — общие правила у .screen-topbar
+   (style.css); внутренняя строка с названием — без своего листа */
 .as-top {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
 }
 .as-top > .screen-topbar {
-  border-bottom: 0;
+  min-height: 52px;
+  padding-bottom: 0;
+  background: none;
+}
+.as-top > .screen-topbar::after {
+  content: none;
 }
 .as.is-finding .as-chat {
   padding-bottom: calc(var(--nav-space) + 16px);
@@ -42,7 +47,7 @@
   align-items: center;
   padding: 0 34px 0 36px;
   border-radius: 10px;
-  background: var(--surface-2);
+  background: var(--surface);
 }
 .as-find-icon {
   position: absolute;
@@ -93,13 +98,15 @@
 .as-find-cal {
   width: 40px;
   min-width: 40px;
-  color: var(--fg-3);
+  border-radius: 12px;
+  color: var(--accent-fg);
 }
 .as-find-cal svg {
   width: 26px;
   height: 26px;
 }
 .as-find-cal.is-on {
+  background: var(--surface);
   color: var(--accent);
 }
 .as-find-dim {
@@ -108,8 +115,10 @@
   z-index: 9;
   background: color-mix(in srgb, var(--fg) 24%, transparent);
 }
+/* Поверх края листа под шапкой */
 .as-find-panel {
   position: absolute;
+  z-index: 1;
   top: 100%;
   left: 0;
   right: 0;
@@ -670,7 +679,7 @@
 .as-top .as-help svg {
   width: 24px;
   height: 24px;
-  color: var(--fg-2);
+  color: var(--accent-fg);
 }
 .as-bot.is-confirm {
   border-color: var(--accent);

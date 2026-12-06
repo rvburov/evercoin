@@ -1,26 +1,26 @@
-/* Окно операции: светлый экран, откуда → куда, цифры во всю ширину. */
+/* Окно операции: зеленая шапка с листом (style.css), ниже светлый экран:
+   откуда → куда, цифры во всю ширину. */
 .operation-screen {
   height: calc(var(--app-h) - var(--offline-h, 0px));
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top, 0px) 0
-    calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 0 0 calc(12px + env(safe-area-inset-bottom, 0px));
   background: var(--bg);
   color: var(--fg);
 }
 .op-bar {
-  position: relative;
+  --bar: 56px;
   flex: none;
-  height: 56px;
+  height: calc(var(--bar) + var(--sheet-r) + env(safe-area-inset-top, 0px));
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 16px;
+  padding: env(safe-area-inset-top, 0px) 16px var(--sheet-r);
 }
 /* При правке справа от заголовка корзина. */
 .op-trash {
   position: absolute;
-  top: 50%;
+  top: calc(env(safe-area-inset-top, 0px) + var(--bar) / 2);
   right: 8px;
   width: 44px;
   height: 44px;
@@ -28,7 +28,7 @@
   place-items: center;
   border-radius: 50%;
   transform: translateY(-50%);
-  color: var(--fg-3);
+  color: var(--accent-fg);
 }
 .op-trash svg {
   width: 22px;
@@ -652,8 +652,10 @@
 
 /* Низкий экран (iPhone SE): все помещается без прокрутки. */
 @media (max-height: 700px) {
+  /* Шапка с листом на 8 px выше прежней — столько же отдают цифры */
   .op-bar {
-    height: 48px;
+    --bar: 44px;
+    --sheet-r: 12px;
   }
   .op-amount {
     flex-basis: 56px;
@@ -663,7 +665,7 @@
     padding-block: 6px;
   }
   .op-keys {
-    grid-template-rows: repeat(4, 50px);
+    grid-template-rows: repeat(4, 48px);
   }
   .op-until {
     margin-top: 8px;

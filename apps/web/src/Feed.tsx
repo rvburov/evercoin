@@ -77,31 +77,6 @@ export default function Feed({
     () => new Map(state.items.map((item) => [item.id, item])),
     [state.items],
   );
-  // Белый день зашел под скругленный низ зеленой шапки: уголки шапки
-  // красим белым, иначе строки выглядывают из-под углов
-  const screenRef = useRef<HTMLDivElement>(null);
-  const [underHeader, setUnderHeader] = useState(false);
-  useEffect(() => {
-    const root = document.getElementById("root");
-    const screen = screenRef.current;
-    if (!root || !screen) return;
-    const check = () => {
-      const header = screen.querySelector(".feed-header");
-      const day = screen.querySelector(".feed-day");
-      setUnderHeader(
-        Boolean(
-          header &&
-            day &&
-            day.getBoundingClientRect().top <
-              header.getBoundingClientRect().bottom,
-        ),
-      );
-    };
-    check();
-    root.addEventListener("scroll", check, { passive: true });
-    return () => root.removeEventListener("scroll", check);
-  }, []);
-
   useEffect(() => {
     if (!filtersOpen) return;
     const close = (event: KeyboardEvent) => {
@@ -339,7 +314,7 @@ export default function Feed({
   }
 
   return (
-    <div className="feed-screen view-feed" ref={screenRef}>
+    <div className="feed-screen view-feed">
       <PeriodPlate
         span={span}
         onSpan={onSpan}
@@ -350,9 +325,7 @@ export default function Feed({
         other={otherText(periodEntries, range[1])}
         onStep={() => setSheet("step")}
       />
-      <header
-        className={`feed-header${underHeader || filtersOpen ? " on-white" : ""}`}
-      >
+      <header className="feed-header">
         <div className="feed-filter-box">
           <Search size={16} className="feed-search-icon" aria-hidden="true" />
           {selectedItem && (
@@ -505,7 +478,7 @@ export default function Feed({
                       {positive ? "+" : negative ? "−" : ""}
                       {shown}
                     </strong>
-                    {meta && <small>{meta}</small>}
+                    {meta && <small className={cross ? "is-fx" : undefined}>{meta}</small>}
                   </div>
                 </SwipeRow>
               );

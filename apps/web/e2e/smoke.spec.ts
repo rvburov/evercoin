@@ -135,14 +135,15 @@ test("демо: полоса под часами в цвет верха, мен�
   ]);
   expect(under).toEqual(["none", "none"]);
 
-  // Лента: прокрутили — сверху зеленая строка поиска, полоса тоже зеленая;
-  // под скругленный низ шапки зашел белый день — уголки белые
+  // Лента на зеленом фоне, дни — белые блоки с зеленым по бокам.
+  // Прокрутили — сверху зеленая строка поиска, полоса тоже зеленая
   await nav.getByRole("button", { name: "Лента" }).click();
-  await expect(page.locator(".feed-header")).not.toHaveClass(/on-white/);
+  await expect(page.locator(".feed-screen")).toHaveCSS("background-color", "rgb(20, 104, 74)");
+  const side = await page.locator(".feed-day").first().evaluate((day) => day.getBoundingClientRect().left);
+  expect(side).toBeGreaterThan(8);
   await page.evaluate(() => (document.getElementById("root")!.scrollTop = 900));
   const header = await page.locator(".feed-header").first().evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(strip).toHaveCSS("background-color", header);
-  await expect(page.locator(".feed-header")).toHaveClass(/on-white/);
 
   // Статистика: кнопок шага нет, шаг — нажатием на название периода, пять
   // шагов, как на главной; у дня только «Категории», без графика
@@ -158,13 +159,21 @@ test("демо: полоса под часами в цвет верха, мен�
   await expect(page.locator(".stats-screen > section")).toHaveCount(1);
   await pickStep(/^Месяц/);
   await expect(page.getByRole("region", { name: "По неделям" })).toBeVisible();
+  // Кольцо: вместо стрелок соседние месяцы по краям; нажатие — переход
+  const title = page.locator(".stats-screen .period-plate-title");
+  const before = await title.textContent();
+  await page.locator(".stats-ring-row").getByRole("button", { name: "Предыдущий месяц" }).click();
+  await expect(title).not.toHaveText(before!);
+  await page.locator(".stats-ring-row").getByRole("button", { name: "Следующий месяц" }).click();
+  await expect(title).toHaveText(before!);
 
-  // «Помощь» — карточки, кнопки как в приложении; верх светлый
+  // «Помощь» — карточки, кнопки как в приложении; шапка зеленая,
+  // полоса под часами тоже
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await expect(page.locator(".help-card")).toHaveCount(3);
   await expect(page.locator(".help-card .st-primary")).toHaveText(["Добавить операцию", "Открыть помощника"]);
-  await expect(strip).not.toHaveCSS("background-color", "rgb(20, 104, 74)");
+  await expect(strip).toHaveCSS("background-color", "rgb(20, 104, 74)");
   expect(errors).toEqual([]);
 });
 

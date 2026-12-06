@@ -26,10 +26,10 @@
   border: 0;
   color: var(--fg-3);
 }
-/* Лента на сером фоне. Поиск и календарь — на зеленом, одним блоком
-   с плашкой периода; низ блока скруглен */
+/* Лента на зеленом фоне, как плашка периода, — экран одного цвета.
+   Поиск и календарь — на зеленом под плашкой, закреплены сверху */
 .feed-screen.view-feed {
-  background: var(--surface-2);
+  background: var(--accent);
 }
 .view-feed > .period-plate {
   padding-bottom: 2px;
@@ -43,29 +43,7 @@
   gap: 8px;
   height: calc(62px + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) 10px 6px 16px;
-  border-radius: 0 0 24px 24px;
   background: var(--accent);
-}
-/* Уголки под скругленным низом — в цвет того, что под шапкой: серого
-   фона, а когда под нее зашел белый день или открыт поиск — белые.
-   Иначе из-под углов выглядывают строки */
-.feed-header::before {
-  --under: var(--surface-2);
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 24px;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 100% 0, transparent 23.5px, var(--under) 24px)
-      0 0 / 24px 24px no-repeat,
-    radial-gradient(circle at 0 0, transparent 23.5px, var(--under) 24px)
-      100% 0 / 24px 24px no-repeat;
-}
-.feed-header.on-white::before {
-  --under: var(--surface);
 }
 .feed-screen .feed-header .icon-button {
   color: var(--accent-fg);
@@ -175,24 +153,31 @@
   text-align: center;
   padding: 48px 12px;
   font-size: var(--fs-md);
-  color: var(--fg-3);
+  color: color-mix(in srgb, var(--accent-fg) 80%, var(--accent));
 }
 /* ---------- Лента ----------
    Сверху плашка периода (PeriodPlate.tsx), под ней поиск и календарь.
-   День — белый блок со скругленными углами, между днями серый промежуток.
+   День — белый блок со скругленными углами, по бокам и между днями
+   видно зеленый фон.
    Внутри: дата, операции и строка из четырех ячеек под линией.
    flow-root — чтобы отрицательный отступ даты не утянул весь день вверх */
 .feed-day {
   display: flow-root;
-  margin-top: 30px;
+  margin: 26px 10px 0;
   border-radius: 20px;
   background: var(--surface);
 }
 .feed-header + .feed-day,
 .feed-search-dim + .feed-day {
-  margin-top: 28px;
+  margin-top: 13px;
 }
-/* Дата — белая капсула на верхнем краю дня, половина на сером */
+/* Узкий экран: зеленого по бокам меньше, строкам — место */
+@media (max-width: 370px) {
+  .feed-day {
+    margin-inline: 8px;
+  }
+}
+/* Дата — белая капсула на верхнем краю дня, половина на зеленом */
 .feed-day h2 {
   position: relative;
   width: fit-content;
@@ -203,9 +188,7 @@
   padding: 0 16px;
   border-radius: 999px;
   background: var(--surface);
-  box-shadow:
-    0 0 0 1px var(--line),
-    0 3px 8px -4px rgba(16, 21, 17, 0.3);
+  box-shadow: 0 3px 8px -4px rgba(16, 21, 17, 0.35);
   font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 1;
@@ -247,14 +230,15 @@
   touch-action: pan-y;
   will-change: transform;
 }
+/* Поля строки 12 px: день и так отступает от края экрана */
 .feed-screen .feed-operation {
   position: relative;
   width: 100%;
   min-height: 60px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
+  gap: 10px;
+  padding: 10px 12px;
   background: var(--surface);
   text-align: left;
 }
@@ -262,7 +246,7 @@
   content: "";
   position: absolute;
   top: 0;
-  left: 64px;
+  left: 58px;
   right: 0;
   height: 1px;
   background: var(--line);
@@ -295,7 +279,7 @@
 }
 .feed-operation-names {
   min-width: 0;
-  max-width: 55%;
+  max-width: 52%;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -344,6 +328,40 @@
   align-self: stretch;
   contain: inline-size;
   text-align: right;
+}
+/* Перевод между валютами: «списано …» видно целиком. Сетка: название
+   перевода — до суммы, «откуда → куда» — до «списано …» */
+.feed-screen .feed-operation:has(.is-fx) {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+.feed-operation:has(.is-fx) .feed-op-icon {
+  grid-row: 1 / 3;
+}
+.feed-operation:has(.is-fx) .feed-operation-names,
+.feed-operation:has(.is-fx) .feed-operation-values {
+  display: contents;
+}
+.feed-operation:has(.is-fx) .feed-operation-names > strong {
+  grid-column: 2 / 4;
+}
+.feed-operation:has(.is-fx) .feed-route {
+  grid-column: 2;
+  grid-row: 2;
+}
+.feed-operation:has(.is-fx) .feed-operation-values > strong {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+}
+.feed-operation:has(.feed-route) .feed-operation-values > small.is-fx {
+  grid-column: 3 / 5;
+  grid-row: 2;
+  max-width: 12em;
+  contain: none;
+  justify-self: end;
 }
 .feed-operation-values {
   flex: 1;
