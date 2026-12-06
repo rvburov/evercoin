@@ -227,15 +227,34 @@ describe("разбор фраз", () => {
     const end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
     replies.push(`{"action":"query","metric":"expense","item":"e1","from":"${month}-01","to":"${month}-${end}"}`);
     const spent = (await say(admin.cookie, "сколько ушло на продукты?")).json();
-    expect(spent.kind).toBe("answer");
-    expect(spent.facts).toEqual([
-      ["Потрачено", "5 000 ₽"],
-      ["План", "30 000 ₽"],
-      ["Осталось", "25 000 ₽", "plus"],
-      ["Операций", "1"],
-    ]);
+    // Шаблон «Итог по статье»: сумма крупно, число операций, план полосой,
+    // «Показать в ленте» и «Открыть статистику»
+    expect(spent).toMatchObject({
+      kind: "answer",
+      card: {
+        total: { label: expect.stringMatching(/^Продукты · /), value: "5 000 ₽" },
+        note: "1 операция · план 30 000 ₽",
+        bar: { item: ids.food, month },
+        feed: 1,
+        stats: { from: `${month}-01`, to: `${month}-${end}`, kind: "expense" },
+      },
+    });
+    expect(spent.facts).toBeUndefined();
+    expect((await as(admin.cookie)({ method: "GET", url: `/api/v1/ai/actions/${spent.actionId}/operations` })).json().ids).toHaveLength(1);
     replies.push(`{"action":"query","metric":"balance","item":"a1","from":"${today}","to":"${today}"}`);
-    expect((await say(admin.cookie, "сколько на сбере?")).json()).toEqual({ kind: "answer", title: "Сбер", facts: [["Остаток", "5 000 ₽"]] });
+    expect((await say(admin.cookie, "сколько на сбере?")).json()).toEqual({
+      kind: "answer",
+      title: "Сбер: 5 000 ₽",
+      card: {
+        total: { label: "Сбер · остаток", value: "5 000 ₽" },
+        rows: [{ item: ids.card, name: "Сбер", sub: "Текущий счет", sum: "5 000 ₽" }],
+      },
+    });
+    // Итог месяца — четыре суммы, как на плашке
+    replies.push(`{"action":"query","metric":"total","from":"${month}-01","to":"${month}-${end}"}`);
+    const period = (await say(admin.cookie, "сколько потратил в этом месяце?")).json();
+    expect(period.card.plate.map((cell: { label: string }) => cell.label)).toEqual(["Баланс", "Доход", "Расход", "Итог"]);
+    expect(period.card.plate[2]).toEqual({ label: "Расход", value: "−5 000 ₽", tone: "minus" });
     replies.push('{"action":"reply","text":"Привет! Я записываю расходы и отвечаю о деньгах."}');
     expect((await say(admin.cookie, "привет")).json()).toEqual({ kind: "text", text: "Привет! Я записываю расходы и отвечаю о деньгах." });
   });
@@ -355,15 +374,186 @@ describe("агент", () => {
     );
     sent.length = 0;
     const reply = (await say(admin.cookie, "на что я трачу больше всего?")).json();
-    expect(reply).toEqual({ kind: "answer", title: "Расходы", facts: [["Продукты", "5 000 ₽"]], text: "Больше всего — продукты" });
+    // Два разных поиска и ответ словами — свободный ответ с «Как посчитал»
+    expect(reply).toEqual({ kind: "answer", text: "Больше всего — продукты", card: { basis: ["по статьям", "операции: Продукты"] } });
     const [totals, found] = plain(toolResults());
     expect(totals.groups[0]).toMatchObject({ name: "Продукты", sum: "5 000 ₽", count: 1, average: "5 000 ₽" });
     expect(found).toMatchObject({ count: 1, total: ["−5 000 ₽"], operations: [{ ref: "o1", amount: "−5 000 ₽", from: "Сбер", to: "Продукты" }] });
-    // Список найденных операций — строки из базы, не из текста модели
-    replies.push({ tools: [["find_operations", { filter: { kind: "expense" } }]] }, '{"action":"list","title":"Расходы","ops":["o1","o9"]}');
+    // Список найденных операций — шаблон: заголовок и «Как понял» пишет
+    // сервер, строки — из базы, как в ленте, а не из текста модели
+    replies.push({ tools: [["find_operations", { filter: { kind: "expense" } }]] }, '{"action":"list","title":"Мои траты","ops":["o1","o9"]}');
     const list = (await say(admin.cookie, "покажи расходы")).json();
-    expect(list).toMatchObject({ kind: "list", title: "Расходы", rows: [{ title: "Продукты", sub: "Сбер · Пятерочка", amount: "−5 000 ₽", tone: "minus" }] });
-    expect(list.rows).toHaveLength(1);
+    expect(list).toMatchObject({
+      kind: "list",
+      title: "1 расход",
+      card: {
+        title: "1 расход",
+        sum: "−5 000 ₽",
+        tone: "minus",
+        cond: ["расходы"],
+        rows: [{ item: ids.food, name: "Продукты", sum: "−5 000 ₽", tone: "minus" }],
+        feed: 1,
+      },
+    });
+    expect(list.card.rows[0].sub).toMatch(/^Сбер · /);
+    expect((await as(admin.cookie)({ method: "GET", url: `/api/v1/ai/actions/${list.actionId}/operations` })).json().ids).toHaveLength(1);
+  });
+
+  it("переводы — «Перевод между счетами», мелко «откуда → куда»", async () => {
+    const res = await as(admin.cookie)({
+      url: `/api/v1/books/${book}/operations`,
+      body: { sourceId: ids.card, targetId: ids.cash, amount: 120_000, date: today, note: "" },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    replies.push({ tools: [["find_operations", { filter: { kind: "transfer", items: ["a1"] } }]] }, '{"action":"show","view":"list","text":""}');
+    const list = (await say(admin.cookie, "переводы")).json();
+    expect(list.card).toMatchObject({
+      title: "1 перевод",
+      sum: "1 200 ₽",
+      cond: ["переводы", "Сбер"],
+      rows: [{ item: ids.card, name: "Перевод между счетами", sum: "1 200 ₽" }],
+    });
+    expect(list.card.rows[0].sub).toMatch(/^Сбер → Наличные · /);
+    await as(admin.cookie)({ method: "DELETE", url: `/api/v1/books/${book}/operations/${res.json().id}` });
+  });
+
+  it("шаблоны: итог за период, остатки, планы, повторы, сравнение; свободный ответ — с «Как посчитал»", async () => {
+    const month = today.slice(0, 7);
+    const prev = shiftMonth(month, -1);
+    const endOf = (value: string) => `${value}-${new Date(Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)), 0)).getUTCDate()}`;
+    const ask = async (tools: [string, Record<string, unknown>][], final: string) => {
+      replies.push({ tools }, final);
+      return (await say(admin.cookie, "вопрос")).json();
+    };
+    const period = await ask([["totals", { filter: { from: `${month}-01`, to: endOf(month) }, group: "none" }]], '{"action":"show","view":"period","text":""}');
+    expect(period.card.plate).toHaveLength(4);
+    expect(period.card.stats).toEqual({ from: `${month}-01`, to: endOf(month) });
+
+    const balances = await ask([["balances", {}]], '{"action":"show","view":"balances","text":"Почти все на Сбере."}');
+    expect(balances).toMatchObject({ kind: "answer", text: "Почти все на Сбере.", card: { total: { label: "Баланс · сегодня" } } });
+    expect(balances.card.rows.map((row: { name: string }) => row.name)).toEqual(["Сбер", "Наличные"]);
+
+    const plans = await ask([["plans", {}]], '{"action":"show","view":"plans","text":""}');
+    expect(plans.card).toMatchObject({
+      title: expect.stringMatching(/^Планы · /),
+      note: "Потрачено 5 000 из 30 000 ₽ · 1 статья",
+      rows: [{ item: ids.food, name: "Продукты", sub: "5 000 из 30 000 ₽", sum: "17%", bar: 0.167 }],
+    });
+
+    const repeats = await ask([["list_repeats", {}]], '{"action":"show","view":"repeats","text":""}');
+    expect(repeats.card.title).toMatch(/^Повтор/);
+
+    // Два итога — сравнение: строки с полосой и разница
+    const compare = await ask(
+      [
+        ["totals", { filter: { kind: "expense", items: ["e1"], from: `${prev}-01`, to: endOf(prev) }, group: "none" }],
+        ["totals", { filter: { kind: "expense", items: ["e1"], from: `${month}-01`, to: endOf(month) }, group: "none" }],
+      ],
+      '{"action":"show","view":"compare","text":""}',
+    );
+    expect(compare.card.title).toMatch(/^Продукты · .+ и .+/);
+    expect(compare.card.rows.map((row: { sum: string; bar: number }) => [row.sum, row.bar])).toEqual([
+      ["0 ₽", 0],
+      ["5 000 ₽", 1],
+    ]);
+    expect(compare.card.diff).toEqual([{ label: "Разница", now: "+5 000 ₽" }]);
+
+    // Вопрос не по шаблону — фразы модели и на чем они основаны
+    const free = await ask([["balances", {}], ["plans", {}]], '{"action":"answer","text":"Должно хватить: на счетах больше, чем осталось по планам."}');
+    expect(free).toEqual({
+      kind: "answer",
+      text: "Должно хватить: на счетах больше, чем осталось по планам.",
+      card: { basis: ["остатки на сегодня", expect.stringMatching(/^планы: /)] },
+    });
+  });
+
+  it("новый счет: тип, остаток и ставка — по одному с кнопками; карточка со всеми параметрами; имя проверяет сервер", async () => {
+    const create = async (args: Record<string, unknown>) => {
+      replies.push({ tools: [["create_item", { kind: "account", ...args }]] }, '{"action":"reply","text":""}');
+      return (await say(admin.cookie, "заведи счет")).json();
+    };
+    const type = await create({ name: "Кредитка Озон" });
+    expect(type).toEqual({
+      kind: "ask",
+      text: "Какой это счет?",
+      card: {
+        status: "ask",
+        options: [
+          { label: "Наличные", icon: "wallet" },
+          { label: "Текущий счет", icon: "card" },
+          { label: "Депозитный счет", icon: "piggy" },
+          { label: "Финансовые вложения", icon: "chart" },
+          { label: "Кредиты и займы", icon: "bank" },
+        ],
+      },
+    });
+    expect(toolResults()[0]).toMatchObject({ asked_user: "Какой это счет?" });
+    expect(await create({ name: "Кредитка Озон", account_type: "loan" })).toMatchObject({
+      kind: "ask",
+      text: "Какой долг по кредиту?",
+      card: { options: [{ label: "Долга нет" }, { label: "Другое…" }] },
+    });
+    expect(await create({ name: "Кредитка Озон", account_type: "loan", balance: 5800 })).toMatchObject({ text: "Какая ставка?" });
+    const day = Number(today.slice(8, 10));
+    const done = await create({ name: "Кредитка Озон", account_type: "loan", balance: 5800, rate: 29.9 });
+    expect(done.card).toMatchObject({
+      status: "done",
+      title: "Новый счет «Кредитка Озон»",
+      rows: [{ name: "Кредитка Озон", sub: `Кредит · 29,9% · ${day}-го`, sum: "−5 800 ₽", tone: "minus" }],
+      diff: [
+        { label: "Тип", now: "Кредиты и займы" },
+        { label: "Валюта", now: expect.stringMatching(/рубль/) },
+        { label: "Долг", now: "5 800 ₽" },
+        { label: "Ставка", now: `29,9% · начисление ${day}-го` },
+        { label: "В общем балансе", now: "да" },
+      ],
+    });
+    expect(done.card.item).toBe(done.card.rows[0].item);
+    const items = (await as(admin.cookie)({ method: "GET", url: `/api/v1/books/${book}/items` })).json() as {
+      id: string;
+      accountType: string;
+      opening: number;
+      interest: { rate: number; day: number } | null;
+    }[];
+    expect(items.find((item) => item.id === done.card.item)).toMatchObject({ accountType: "loan", opening: -580_000, interest: { rate: 2990, day } });
+    // Такой счет уже есть — ошибка модели, второй не появится
+    replies.push({ tools: [["create_item", { kind: "account", name: "кредитка озон", account_type: "loan", balance: 0, rate: 0 }]] }, '{"action":"reply","text":"Такой счет уже есть"}');
+    await say(admin.cookie, "заведи кредитку озон");
+    expect(toolResults()[0].error).toContain("уже есть");
+    expect((await undo(done.actionId)).json().card).toEqual({ status: "undone" });
+
+    // Повтор подряд — «Уточняю» с исправленным именем, ничего не создано
+    expect(await create({ name: "Кредитка Сбера Кредитка Сбера Кредитка Сбера", account_type: "current", balance: 0 })).toEqual({
+      kind: "ask",
+      text: "В названии повтор: «Кредитка Сбера Кредитка Сбера Кредитка Сбера». Назвать «Кредитка Сбера»?",
+      card: { status: "ask", options: [{ label: "Кредитка Сбера" }, { label: "Другое…" }] },
+    });
+    replies.push({ tools: [["change_item", { item: "a1", name: "Сбер  Сбер" }]] }, '{"action":"reply","text":""}');
+    expect((await say(admin.cookie, "переименуй сбер")).json().text).toBe("В названии повтор: «Сбер Сбер». Назвать «Сбер»?");
+    // Переименование счета: его строка и «было → стало»
+    replies.push({ tools: [["change_item", { item: "a2", name: "Кошелек" }]] }, '{"action":"reply","text":""}');
+    const renamed = (await say(admin.cookie, "переименуй наличные в кошелек")).json();
+    expect(renamed.card).toMatchObject({
+      status: "edited",
+      rows: [{ item: ids.cash, name: "Кошелек", sub: "Текущий счет" }],
+      diff: [{ label: "Название", was: "Наличные", now: "Кошелек" }],
+    });
+    await undo(renamed.actionId);
+  });
+
+  it("экран: имя счета с повтором, длиннее 40 знаков или как у другого счета — ошибка; прежние имена правкам не мешают", async () => {
+    const post = (name: string) => as(admin.cookie)({ url: `/api/v1/books/${book}/items`, body: { kind: "account", name, icon: "card" } });
+    expect((await post("сбер")).json().error).toBe("ledger.name_taken");
+    expect((await post("Вклад Вклад")).json()).toMatchObject({ error: "ledger.name_repeat" });
+    expect((await post("Очень длинное название счета, которое не влезет")).json().error).toBe("ledger.name_long");
+    const patch = (body: Record<string, unknown>) => as(admin.cookie)({ method: "PATCH", url: `/api/v1/books/${book}/items/${ids.card}`, body });
+    expect((await patch({ name: "Наличные" })).json().error).toBe("ledger.name_taken");
+    // Тот же «Сбер» с другим полем — можно
+    expect((await patch({ name: "Сбер", included: true })).statusCode).toBe(200);
+    // Расход может называться как счет
+    const expense = await as(admin.cookie)({ url: `/api/v1/books/${book}/items`, body: { kind: "expense", name: "Сбер", icon: "cart" } });
+    expect(expense.statusCode).toBe(201);
+    await as(admin.cookie)({ method: "DELETE", url: `/api/v1/books/${book}/items/${expense.json().id}` });
   });
 
   it("удаление — только после «Подтвердить», «Отменить» возвращает", async () => {

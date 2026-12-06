@@ -31,6 +31,8 @@ const ConfirmPayload = z.object({
 });
 const ChangePayload = z.object({ steps: z.array(Step) });
 const ExportPayload = z.object({ ids: z.array(z.string()), name: z.string() });
+// Операции ответа-списка или итога: «Показать в ленте»
+const ListPayload = z.object({ ids: z.array(z.string()) });
 
 export interface ActionReply {
   kind: "done" | "text";
@@ -207,6 +209,8 @@ export async function actionOperations(ctx: Ctx, user: User, id: string): Promis
     const payload = ConfirmPayload.safeParse(action.payload).data;
     for (const plan of payload?.plans ?? (payload?.plan ? [payload.plan] : []))
       if (plan.tool === "change_operations" || plan.tool === "delete_operations") for (const op of plan.ids) ids.add(op);
+  } else if (action.kind === "list") {
+    for (const op of ListPayload.safeParse(action.payload).data?.ids ?? []) ids.add(op);
   } else if (action.kind === "change") {
     for (const step of ChangePayload.safeParse(action.payload).data?.steps ?? []) {
       if (step.t === "op.before") ids.add(step.row.id);

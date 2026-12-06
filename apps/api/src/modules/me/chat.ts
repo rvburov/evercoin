@@ -73,7 +73,7 @@ export function searchable(text: string): string {
 // Служебное в теле сообщения: идентификаторы, состояния и числа карточки
 const HIDDEN = new Set([
   "id", "entryId", "operationId", "actionId", "action", "ask", "kind", "state", "status", "reason", "tone", "undo", "date", "settings",
-  "op", "item", "bar", "move", "value", "share", "count", "feed", "key", "stats", "danger", "tag",
+  "op", "item", "bar", "move", "value", "share", "count", "feed", "key", "stats", "danger", "tag", "icon",
 ]);
 export function searchText(body: unknown): string {
   const parts: string[] = [];

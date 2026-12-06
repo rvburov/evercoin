@@ -30,12 +30,18 @@ export const CardRow = z.object({
   tag: z.enum(["delete", "archive", "choose"]).optional(),
   sum: z.string().optional(),
   tone: Tone.optional(),
+  // Полоса под названием: доля плана или от большего (0–1), over — перерасход
+  bar: z.number().optional(),
+  over: z.boolean().optional(),
+  // Счет в архиве — серым
+  muted: z.boolean().optional(),
 });
 export type CardRow = z.infer<typeof CardRow>;
 
 // Вариант ответа: нажатие отправляет label; «…» в конце — подставляет
 // в поле ввода. В выборе «Что мешает» value — UUID выбранной статьи
-export const CardOption = z.object({ label: z.string(), item: z.string().optional(), value: z.string().optional() });
+// icon — значок приложения в круге счета: тип счета в вопросе «Какой это счет?»
+export const CardOption = z.object({ label: z.string(), item: z.string().optional(), value: z.string().optional(), icon: z.string().optional() });
 export type CardOption = z.infer<typeof CardOption>;
 
 // Что мешает: объект, с которым так нельзя, и выбор, как с ним быть
@@ -68,6 +74,10 @@ export const CardRank = z.object({
 });
 export type CardRank = z.infer<typeof CardRank>;
 
+// Сумма с подписью: итог крупно и ячейка плашки периода
+export const CardValue = z.object({ label: z.string(), value: z.string(), tone: Tone.optional() });
+export type CardValue = z.infer<typeof CardValue>;
+
 export const Card = z.object({
   status: CardStatus.optional(),
   title: z.string().optional(),
@@ -77,6 +87,16 @@ export const Card = z.object({
   note: z.string().optional(),
   // Как понял: условие отбора
   cond: z.array(z.string()).optional(),
+  // Как посчитал: на чем основан свободный ответ
+  basis: z.array(z.string()).optional(),
+  // Итог крупно: «Кафе · ноябрь 14 950 ₽», «Баланс · сегодня»
+  total: CardValue.optional(),
+  // Четыре суммы, как на плашке периода: Баланс | Доход | Расход | Итог
+  plate: z.array(CardValue).optional(),
+  // Строка под строками: «Без пересчета: $1 200 · Доллары»
+  rest: z.string().optional(),
+  // Статья или счет карточки: «Изменить» открывает его карточку
+  item: z.string().optional(),
   rows: z.array(CardRow).optional(),
   // «Показать все N в ленте»: сколько операций, их UUID — по действию
   feed: z.number().optional(),
@@ -124,6 +144,8 @@ export const Part = z.object({
   accounts: z.boolean().optional(),
   // План, одинаковый у всех: «План 5 000 ₽ · 4 статьи»
   plan: z.string().optional(),
+  // Новая статья или счет: «Изменить» открывает его карточку
+  item: z.string().optional(),
 });
 export type Part = z.infer<typeof Part>;
 
@@ -248,6 +270,7 @@ export function cardOf(parts: Part[], mode: "wait" | "idea" | "done" | "after", 
             ...(one.feed && status !== "deleted" ? { feed: one.feed } : {}),
             ...(one.diff?.length ? { diff: one.diff } : {}),
             ...(one.sub && !one.rows?.length ? { note: one.sub } : {}),
+            ...(one.item && mode === "done" ? { item: one.item } : {}),
           }),
       ...(before && choose.length ? { choose } : {}),
       ...(before ? { button: one.button, ...(one.danger ? { danger: true } : {}) } : {}),

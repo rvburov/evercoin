@@ -5,7 +5,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
-import { localNow, monthStart } from "@evercoin/domain";
+import { cleanName as tidyName, localNow, monthStart, nameIssue } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { bumpRev, type BookAccess } from "./books.js";
@@ -59,6 +59,30 @@ const cleanName = (raw: string) => {
   if (!name) throw new AppError(400, "common.validation", { field: "name" });
   return name;
 };
+
+// Название с экрана — та же проверка, что у помощника (packages/domain,
+// names.ts): без повтора подряд, до 40 знаков, счет — не как другой счет.
+// Только новое или измененное: прежние названия правкам не мешают
+export async function checkName(db: Exec, bookId: string, kind: ItemKind, raw: string, before?: Item) {
+  const name = tidyName(raw);
+  if (before && name === tidyName(before.name)) return;
+  const others =
+    kind === "account"
+      ? (
+          await db
+            .select({ id: items.id, name: items.name })
+            .from(items)
+            .where(and(eq(items.bookId, bookId), eq(items.kind, "account"), eq(items.archived, false), isNull(items.deletedAt)))
+        )
+          .filter((row) => row.id !== before?.id)
+          .map((row) => row.name)
+      : [];
+  const issue = nameIssue(name, others);
+  if (!issue) return;
+  if (issue.issue === "empty") throw new AppError(400, "common.validation", { field: "name" });
+  if (issue.issue === "taken") throw new AppError(409, "ledger.name_taken");
+  throw new AppError(400, issue.issue === "repeat" ? "ledger.name_repeat" : "ledger.name_long", { fixed: issue.fixed });
+}
 
 export function publicItem(item: Item, history: Budget[], thisMonth: string) {
   const own = history.filter((row) => row.itemId === item.id).sort((a, b) => a.month.localeCompare(b.month));

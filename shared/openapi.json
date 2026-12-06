@@ -6867,6 +6867,67 @@
                             "type": "string"
                           }
                         },
+                        "basis": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "plus",
+                                "minus"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "plate": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rest": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "type": "string"
+                        },
                         "rows": {
                           "type": "array",
                           "items": {
@@ -6907,6 +6968,15 @@
                                   "plus",
                                   "minus"
                                 ]
+                              },
+                              "bar": {
+                                "type": "number"
+                              },
+                              "over": {
+                                "type": "boolean"
+                              },
+                              "muted": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -7015,6 +7085,9 @@
                                           },
                                           "value": {
                                             "type": "string"
+                                          },
+                                          "icon": {
+                                            "type": "string"
                                           }
                                         },
                                         "required": [
@@ -7051,6 +7124,9 @@
                                 "type": "string"
                               },
                               "value": {
+                                "type": "string"
+                              },
+                              "icon": {
                                 "type": "string"
                               }
                             },
@@ -7381,6 +7457,67 @@
                             "type": "string"
                           }
                         },
+                        "basis": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "plus",
+                                "minus"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "plate": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rest": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "type": "string"
+                        },
                         "rows": {
                           "type": "array",
                           "items": {
@@ -7421,6 +7558,15 @@
                                   "plus",
                                   "minus"
                                 ]
+                              },
+                              "bar": {
+                                "type": "number"
+                              },
+                              "over": {
+                                "type": "boolean"
+                              },
+                              "muted": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -7529,6 +7675,9 @@
                                           },
                                           "value": {
                                             "type": "string"
+                                          },
+                                          "icon": {
+                                            "type": "string"
                                           }
                                         },
                                         "required": [
@@ -7565,6 +7714,9 @@
                                 "type": "string"
                               },
                               "value": {
+                                "type": "string"
+                              },
+                              "icon": {
                                 "type": "string"
                               }
                             },
@@ -7929,6 +8081,67 @@
                             "type": "string"
                           }
                         },
+                        "basis": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "plus",
+                                "minus"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "plate": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rest": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "type": "string"
+                        },
                         "rows": {
                           "type": "array",
                           "items": {
@@ -7969,6 +8182,15 @@
                                   "plus",
                                   "minus"
                                 ]
+                              },
+                              "bar": {
+                                "type": "number"
+                              },
+                              "over": {
+                                "type": "boolean"
+                              },
+                              "muted": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -8077,6 +8299,9 @@
                                           },
                                           "value": {
                                             "type": "string"
+                                          },
+                                          "icon": {
+                                            "type": "string"
                                           }
                                         },
                                         "required": [
@@ -8113,6 +8338,9 @@
                                 "type": "string"
                               },
                               "value": {
+                                "type": "string"
+                              },
+                              "icon": {
                                 "type": "string"
                               }
                             },
@@ -8423,6 +8651,67 @@
                             "type": "string"
                           }
                         },
+                        "basis": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "plus",
+                                "minus"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "plate": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rest": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "type": "string"
+                        },
                         "rows": {
                           "type": "array",
                           "items": {
@@ -8463,6 +8752,15 @@
                                   "plus",
                                   "minus"
                                 ]
+                              },
+                              "bar": {
+                                "type": "number"
+                              },
+                              "over": {
+                                "type": "boolean"
+                              },
+                              "muted": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -8571,6 +8869,9 @@
                                           },
                                           "value": {
                                             "type": "string"
+                                          },
+                                          "icon": {
+                                            "type": "string"
                                           }
                                         },
                                         "required": [
@@ -8607,6 +8908,9 @@
                                 "type": "string"
                               },
                               "value": {
+                                "type": "string"
+                              },
+                              "icon": {
                                 "type": "string"
                               }
                             },

@@ -506,7 +506,8 @@ export const aiActions = pgTable(
     bookId: uuid("book_id")
       .notNull()
       .references(() => books.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["confirm", "change", "export"] }).notNull(),
+    // list — найденные операции ответа: «Показать в ленте»
+    kind: text("kind", { enum: ["confirm", "change", "export", "list"] }).notNull(),
     status: text("status", { enum: ["pending", "done", "cancelled", "undone"] }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: at("created_at").notNull().defaultNow(),

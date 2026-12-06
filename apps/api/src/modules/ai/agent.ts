@@ -22,19 +22,23 @@ import {
   type Tag,
   type User,
 } from "../../db/schema.js";
-import { addDays, daysIn, isDate, monthStart, shiftMonths, toCents as centsOf } from "@evercoin/domain";
+import { MAX_RATE, addDays, cleanName, daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings, updateSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
-import { accountRest, createItem, currentMonth, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
+import { accountRest, createItem, currentMonth, hasInterest, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
 import { createTag, deleteTag, renameTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
-import type { CardChoose, CardDiff, CardRow, Part } from "./card.js";
+import type { CardChoose, CardDiff, CardOption, CardRow, Part } from "./card.js";
+import { ACCOUNT_TYPES, TYPE_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName } from "./rows.js";
+import type { View } from "./views.js";
 import type { ToolSpec } from "./providers.js";
+
+export { cash };
 
 type Tone = "plus" | "minus";
 export type Fact = [string, string] | [string, string, Tone];
@@ -138,20 +142,6 @@ export const Plan = z.discriminatedUnion("tool", [
 export type Plan = z.infer<typeof Plan>;
 
 // ---------- тексты ----------
-
-const SYMBOLS: Record<string, string> = { RUB: "₽", USD: "$", EUR: "€", GBP: "£", CNY: "¥" };
-
-// 500000 → «5 000 ₽», 35050 → «350,50 ₽»; по-английски «₽5,000», «$350.50»
-export function cash(cents: number, currency = "RUB", lang: Lang = "ru"): string {
-  const abs = Math.abs(cents);
-  const whole = new Intl.NumberFormat(lang === "en" ? "en-GB" : "ru-RU").format(Math.floor(abs / 100));
-  const rest = abs % 100;
-  const number = `${whole}${rest ? `${lang === "en" ? "." : ","}${String(rest).padStart(2, "0")}` : ""}`;
-  const symbol = SYMBOLS[currency];
-  if (lang === "en") return symbol ? `${symbol}${number}` : `${number} ${currency}`;
-  // Знак валюты не отрывается от числа: неразрывный пробел
-  return `${number} ${symbol ?? currency}`;
-}
 
 const T = {
   ru: {
@@ -274,6 +264,24 @@ const T = {
     settingsDone: "Изменил настройки",
     settingNames: { currency: "Валюта", language: "Язык", period: "Период", repeatTime: "Время повторов", center: "Кнопка в центре" } as Record<string, string>,
     record: { income: "Записать доход", transfer: "Записать перевод", expense: "Записать расход" },
+    // Новый счет: вопросы по одному и параметры
+    askType: "Какой это счет?",
+    askBalance: "Сколько сейчас на счете?",
+    askDebt: "Какой долг по кредиту?",
+    noDebt: "Долга нет",
+    askRate: "Какая ставка?",
+    noRate: "Без процентов",
+    other: "Другое…",
+    nameRepeat: (name: string, fixed: string) => `В названии повтор: «${name}». Назвать «${fixed}»?`,
+    nameLong: (fixed: string) => `Название длиннее 40 знаков. Назвать «${fixed}»?`,
+    pType: "Тип",
+    pCurrency: "Валюта",
+    pBalance: "Остаток",
+    pDebt: "Долг",
+    pRate: "Ставка",
+    pUntil: "Действует до",
+    pIncluded: "В общем балансе",
+    rateDay: (rate: string, day: number) => `${rate} · начисление ${day}-го`,
   },
   en: {
     confirmTitle: "What I'll do",
@@ -391,16 +399,28 @@ const T = {
     settingsDone: "Changed settings",
     settingNames: { currency: "Currency", language: "Language", period: "Period", repeatTime: "Repeat time", center: "Center button" } as Record<string, string>,
     record: { income: "Record income", transfer: "Record transfer", expense: "Record expense" },
+    askType: "What kind of account is it?",
+    askBalance: "How much is in the account now?",
+    askDebt: "How much is owed on the loan?",
+    noDebt: "No debt",
+    askRate: "What is the rate?",
+    noRate: "No interest",
+    other: "Other…",
+    nameRepeat: (name: string, fixed: string) => `The name repeats itself: “${name}”. Call it “${fixed}”?`,
+    nameLong: (fixed: string) => `The name is longer than 40 characters. Call it “${fixed}”?`,
+    pType: "Type",
+    pCurrency: "Currency",
+    pBalance: "Balance",
+    pDebt: "Debt",
+    pRate: "Rate",
+    pUntil: "Until",
+    pIncluded: "In total balance",
+    rateDay: (rate: string, day: number) => `${rate} · accrued on day ${day}`,
   },
 };
 
-function plural(count: number, forms: [string, string, string]): string {
-  const tens = count % 100;
-  const ones = count % 10;
-  return tens >= 11 && tens <= 14 ? forms[2] : ones === 1 ? forms[0] : ones >= 2 && ones <= 4 ? forms[1] : forms[2];
-}
 
-const monthEndOf = (date: string) =>
+export const monthEndOf = (date: string) =>
   `${date.slice(0, 7)}-${String(daysIn(Number(date.slice(0, 4)), Number(date.slice(5, 7)))).padStart(2, "0")}`;
 
 // ---------- книга для агента ----------
@@ -441,6 +461,12 @@ export interface Agent {
   pending: { plan: Plan; part: Part; facts: Fact[] }[];
   // Последний подсчет по группам — список с долями в ответе
   lastTotals?: Totals;
+  // Что нашли инструменты чтения: из этого сервер собирает ответ по шаблону
+  views: View[];
+  // Вопрос, который задал сам сервер: тип счета, имя с повтором
+  asking?: { text: string; options: CardOption[] };
+  // Основная валюта: итоги и баланс
+  currency: string;
   // Что человек просит подтверждать; confirmed — вызов после «Подтвердить»
   confirmOn: Settings["confirm"];
   confirmed: boolean;
@@ -460,8 +486,11 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
     .from(tags)
     .where(and(eq(tags.bookId, book.id), isNull(tags.deletedAt)))
     .orderBy(asc(tags.name));
-  const confirmOn = (await getSettings(ctx, user.id)).confirm;
+  const settings = await getSettings(ctx, user.id);
+  const confirmOn = settings.confirm;
   const agent: Agent = {
+    views: [],
+    currency: settings.currency,
     ctx,
     user,
     book,
@@ -537,21 +566,13 @@ export function bookLines(agent: Agent): string {
   ].join("\n");
 }
 
-const money = (agent: Agent, cents: number, currency = "RUB") => cash(cents, currency, agent.lang);
+export const money = (agent: Agent, cents: number, currency = "RUB") => cash(cents, currency, agent.lang);
 // Дата на карточке: «3 декабря», другого года — «3 декабря 2025»
-const dayText = (agent: Agent, date: string) =>
-  new Intl.DateTimeFormat(agent.lang === "en" ? "en-GB" : "ru-RU", {
-    day: "numeric",
-    month: "long",
-    ...(date.slice(0, 4) !== agent.today.slice(0, 4) ? { year: "numeric" as const } : {}),
-    timeZone: "UTC",
-  })
-    .format(new Date(`${date}T00:00:00Z`))
-    .replace(" г.", "");
-const itemById = (agent: Agent, id: string) => agent.items.find((item) => item.id === id);
-const nameOf = (agent: Agent, id: string) => itemById(agent, id)?.name ?? "?";
+export const dayText = (agent: Agent, date: string) => dayOf(agent, date);
+export const itemById = (agent: Agent, id: string) => agent.items.find((item) => item.id === id);
+export const nameOf = (agent: Agent, id: string) => itemById(agent, id)?.name ?? "?";
 // Валюта операции — валюта счета: зачисления у дохода, списания у расхода и перевода
-const currencyOf = (agent: Agent, op: Pick<Operation, "kind" | "sourceId" | "targetId">) =>
+export const currencyOf = (agent: Agent, op: Pick<Operation, "kind" | "sourceId" | "targetId">) =>
   itemById(agent, op.kind === "income" ? op.targetId : op.sourceId)?.currency ?? "RUB";
 
 // «5 000», 5000.5, «5000,50» → копейки; null — суммы нет или она неверная
@@ -564,7 +585,7 @@ export function toCents(value: unknown): number | null {
 
 // ---------- отбор операций ----------
 
-const Filter = z
+export const Filter = z
   .object({
     from: z.string().nullish(),
     to: z.string().nullish(),
@@ -608,7 +629,7 @@ interface Found {
 
 class ToolError extends Error {}
 
-async function findOps(agent: Agent, raw: unknown, limit = EXPORT_LIMIT): Promise<Found> {
+export async function findOps(agent: Agent, raw: unknown, limit = EXPORT_LIMIT): Promise<Found> {
   const parsed = Filter.safeParse(raw ?? {});
   if (!parsed.success) throw new ToolError("неверное условие отбора");
   const filter = parsed.data;
@@ -677,7 +698,7 @@ const hasCondition = (raw: unknown) => {
   );
 };
 
-function sumsByCurrency(agent: Agent, rows: Operation[], signed = true) {
+export function sumsByCurrency(agent: Agent, rows: Operation[], signed = true) {
   const sums = new Map<string, number>();
   for (const op of rows) {
     const currency = currencyOf(agent, op);
@@ -732,15 +753,16 @@ export async function listRows(agent: Agent, refs: string[]) {
 // ---------- части карточки ----------
 
 // Сумма операций со знаком, по валютам: «−1 480 ₽» или «−1 480 ₽ · +$20»
-function sumOf(agent: Agent, rows: Operation[]): Pick<Part, "sum" | "tone"> {
-  const sums = sumsByCurrency(agent, rows);
+export function sumOf(agent: Agent, rows: Operation[]): Pick<Part, "sum" | "tone"> {
+  // Переводы — без знака: деньги остались свои
+  const sums = sumsByCurrency(agent, rows, !rows.every((op) => op.kind === "transfer"));
   if (!sums.length) return {};
   const sum = sums.join(" · ");
   return { sum, ...(sum.startsWith("−") ? { tone: "minus" as const } : sum.startsWith("+") ? { tone: "plus" as const } : {}) };
 }
 
 // Операция строкой, как в ленте: круг статьи, статья, «счет · дата», сумма
-function opCardRow(agent: Agent, op: Operation): CardRow {
+export function opCardRow(agent: Agent, op: Operation): CardRow {
   const say = T[agent.lang];
   const main = op.kind === "income" ? op.sourceId : op.targetId;
   const via = op.kind === "income" ? op.targetId : op.sourceId;
@@ -777,7 +799,7 @@ function opsRows(agent: Agent, list: Operation[]): CardRow[] {
     }));
 }
 
-const monthYear = (agent: Agent, date: string, withYear = true) =>
+export const monthYear = (agent: Agent, date: string, withYear = true) =>
   new Intl.DateTimeFormat(agent.lang === "en" ? "en-GB" : "ru-RU", {
     month: "long",
     ...(withYear ? { year: "numeric" as const } : {}),
@@ -787,7 +809,7 @@ const monthYear = (agent: Agent, date: string, withYear = true) =>
     .replace(" г.", "");
 
 // Период строкой: «октябрь 2026», «2026», «3 – 9 ноября», «с 1 октября»
-function periodChip(agent: Agent, from?: string, to?: string): string | null {
+export function periodChip(agent: Agent, from?: string, to?: string): string | null {
   const say = T[agent.lang];
   if (from && to) {
     if (from === monthStart(from) && to === monthEndOf(from)) return monthYear(agent, from);
@@ -800,7 +822,7 @@ function periodChip(agent: Agent, from?: string, to?: string): string | null {
 }
 
 // Как понял: условие отбора по-человечески, каждое — отдельной меткой
-function condOf(agent: Agent, raw: unknown): string[] {
+export function condOf(agent: Agent, raw: unknown): string[] {
   const parsed = Filter.safeParse(raw ?? {});
   if (!parsed.success) return [];
   const filter = parsed.data;
@@ -853,7 +875,7 @@ function changeDiff(agent: Agent, set: Extract<Plan, { tool: "change_operations"
 }
 
 // План статьи на месяц: последний заданный не позже месяца
-async function planOf(agent: Agent, itemId: string, month: string): Promise<number> {
+export async function planOf(agent: Agent, itemId: string, month: string): Promise<number> {
   const [row] = await agent.ctx.db
     .select({ amount: budgets.amount })
     .from(budgets)
@@ -1009,6 +1031,80 @@ function deferred(agent: Agent, key: ConfirmKey, name: string, args: Record<stri
   return true;
 }
 
+// Новый счет: тип, остаток (долг кредита — минусом), валюта, проценты
+interface AccountParams {
+  type: NonNullable<Item["accountType"]>;
+  opening: number;
+  currency: string;
+  included: boolean;
+  interest: { rate: number; day: number; until: string | null } | null;
+}
+
+// Счет до записи — для строки карточки «Подтвердить»
+function accountDraft(agent: Agent, name: string, account: AccountParams): Item {
+  return {
+    id: "",
+    bookId: agent.book.id,
+    kind: "account",
+    name,
+    icon: TYPE_ICONS[account.type],
+    color: null,
+    currency: account.currency,
+    opening: account.opening,
+    included: account.included,
+    archived: false,
+    position: 0,
+    accountType: account.type,
+    interestRate: account.interest?.rate ?? null,
+    interestDay: account.interest?.day ?? null,
+    interestPayoutId: null,
+    interestUntil: account.interest?.until ?? null,
+    interestSince: null,
+    interestLast: null,
+    system: null,
+    rev: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    deletedAt: null,
+  };
+}
+
+// Все параметры карточки счета списком: тип, валюта, остаток, ставка, срок, баланс
+function accountParams(agent: Agent, account: AccountParams): CardDiff[] {
+  const say = T[agent.lang];
+  const currencyName = (() => {
+    try {
+      return new Intl.DisplayNames(agent.lang === "en" ? "en" : "ru", { type: "currency" }).of(account.currency) ?? account.currency;
+    } catch {
+      return account.currency;
+    }
+  })();
+  return [
+    { label: say.pType, now: typeName(agent.lang, account.type) },
+    { label: say.pCurrency, now: currencyName },
+    {
+      label: account.type === "loan" ? say.pDebt : say.pBalance,
+      now: account.type === "loan" ? money(agent, Math.abs(account.opening), account.currency) : `${account.opening < 0 ? "−" : ""}${money(agent, account.opening, account.currency)}`,
+    },
+    ...(account.interest ? [{ label: say.pRate, now: say.rateDay(rateText(agent.lang, account.interest.rate), account.interest.day) }] : []),
+    ...(account.interest?.until ? [{ label: say.pUntil, now: dayText(agent, account.interest.until) }] : []),
+    { label: say.pIncluded, now: account.included ? say.yes : say.no },
+  ];
+}
+
+// Вопрос задает сам сервер — с вариантами кнопками; модели дальше ничего
+// не вызывать
+function serverAsks(agent: Agent, text: string, options: CardOption[]) {
+  agent.asking = { text, options };
+  return { asked_user: text, note: "Сервер сам задал человеку этот вопрос. Больше ничего не вызывай, ответь reply с пустым text" };
+}
+
+// Имя с повтором подряд или длиннее 40 знаков — «Уточняю» с исправленным
+function askName(agent: Agent, issue: "repeat" | "long", name: string, fixed: string) {
+  const say = T[agent.lang];
+  return serverAsks(agent, issue === "repeat" ? say.nameRepeat(name, fixed) : say.nameLong(fixed), [{ label: fixed }, { label: say.other }]);
+}
+
 const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   find_operations: {
     spec: {
@@ -1032,6 +1128,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (sort === "big") rows.sort((a, b) => b.amount - a.amount);
       if (sort === "small") rows.sort((a, b) => a.amount - b.amount);
       const limit = Math.min(50, Math.max(1, Number(args.limit) || 15));
+      agent.views.push({ t: "list", filter: args.filter ?? {}, ids: rows.map((op) => op.id) });
       return {
         count: found.rows.length,
         total: sumsByCurrency(agent, found.rows),
@@ -1111,6 +1208,27 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
             }),
         };
       }
+      if (agent.lastTotals && ["item", "account", "tag"].includes(group)) agent.views.push({ t: "top", totals: agent.lastTotals });
+      else if (timeline)
+        agent.views.push({
+          t: "timeline",
+          filter: args.filter ?? {},
+          group,
+          rows: list.map((row) => ({ key: row.order, cents: row.cents, currency: row.currency, count: row.count })),
+        });
+      else {
+        // Итог по условию: крупная валюта — для сравнения
+        const byCurrency = [...groups.values()].sort((a, b) => b.cents - a.cents);
+        agent.views.push({
+          t: "total",
+          filter: args.filter ?? {},
+          ids: found.rows.map((op) => op.id),
+          cents: byCurrency[0]?.cents ?? 0,
+          currency: byCurrency[0]?.currency ?? agent.currency,
+          sums: sumsByCurrency(agent, found.rows, false).join(" · "),
+          count: found.rows.length,
+        });
+      }
       const top = Math.min(40, Math.max(1, Number(args.top) || 12));
       const shown = timeline ? list.slice(-top) : list.slice(0, top);
       return {
@@ -1137,6 +1255,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     async run(agent, args) {
       const date = typeof args.date === "string" && isDate(args.date) ? args.date : agent.today;
       const data = await summary(agent.ctx, agent.book, date, date);
+      agent.views.push({ t: "balances", date });
       return {
         date,
         accounts: data.accounts.map((row) => {
@@ -1165,6 +1284,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const month = typeof args.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month) ? `${args.month}-01` : monthStart(agent.today);
       const end = monthEndOf(month);
       const data = await summary(agent.ctx, agent.book, month, end);
+      agent.views.push({ t: "plans", month });
       const plans = await agent.ctx.db.execute<{ item_id: string; amount: string }>(sql`
         select distinct on (b.item_id) b.item_id, b.amount from budgets b
         where b.book_id = ${agent.book.id} and b.month <= ${month}
@@ -1206,6 +1326,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       parameters: { type: "object", properties: {} },
     },
     async run(agent) {
+      agent.views.push({ t: "repeats" });
       const rules = await agent.ctx.db
         .select()
         .from(repeatRules)
@@ -1449,14 +1570,25 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   create_item: {
     spec: {
       name: "create_item",
-      description: "Новый источник дохода, счет или категория расхода",
+      description:
+        "Новый источник дохода, счет или категория расхода. У счета — тип, остаток или долг, валюта, у вклада, вложений и кредита — ставка. Чего человек не сказал — не выдумывай: сервер сам спросит по одному",
       parameters: {
         type: "object",
         properties: {
           kind: { type: "string", enum: ["income", "account", "expense"] },
-          name: { type: "string" },
+          name: { type: "string", description: "Название, как сказал человек" },
           plan: { type: "number", description: "План в месяц для дохода или расхода" },
-          balance: { type: "number", description: "Остаток счета на начало учета" },
+          account_type: {
+            type: "string",
+            enum: ACCOUNT_TYPES,
+            description: "Тип счета: cash — наличные, current — карта или текущий, deposit — вклад или накопительный, investment — вложения, loan — кредит, кредитка, заем",
+          },
+          balance: { type: "number", description: "Сколько на счете сейчас; у кредита — долг положительным числом. Не сказали — не указывай" },
+          currency: { type: "string", description: "Валюта счета ISO: USD, EUR…; не сказали — основная" },
+          rate: { type: "number", description: "Ставка годовых в процентах, 25.9; 0 — без процентов. Только вклад, вложения и кредит" },
+          interest_day: { type: "integer", description: "День начисления процентов 1–31, по умолчанию сегодняшнее число" },
+          until: { type: "string", description: "Проценты до даты ГГГГ-ММ-ДД: срок вклада" },
+          in_total: { type: "boolean", description: "Учитывать в общем балансе, по умолчанию да" },
           icon: { type: "string", description: ICON_HINT },
           color: { type: "string", enum: COLORS },
         },
@@ -1465,23 +1597,61 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     },
     async run(agent, args) {
       const kind = args.kind === "income" || args.kind === "account" ? args.kind : "expense";
-      const name = text(args.name, 60);
+      const say = T[agent.lang];
+      const name = cleanName(text(args.name, 120));
       if (!name) throw new ToolError("нужно название");
-      if (agent.items.some((item) => item.kind === kind && !item.archived && item.name.toLowerCase() === name.toLowerCase()))
+      const accounts = agent.items.filter((item) => item.kind === "account" && !item.archived).map((item) => item.name);
+      const issue = nameIssue(name, kind === "account" ? accounts : []);
+      if (issue?.issue === "repeat" || issue?.issue === "long") return askName(agent, issue.issue, name, issue.fixed);
+      if (issue?.issue === "taken" || agent.items.some((item) => item.kind === kind && !item.archived && item.name.toLowerCase() === name.toLowerCase()))
         throw new ToolError(`«${name}» уже есть`);
-      const icon = typeof args.icon === "string" && ICONS.includes(args.icon) ? args.icon : kind === "income" ? "money" : kind === "account" ? "card" : "cart";
       const color = typeof args.color === "string" && COLORS.includes(args.color) ? args.color : null;
       const plan = kind === "account" ? null : toCents(args.plan);
-      const balance = kind === "account" && args.balance !== undefined ? Math.round(Number(args.balance) * 100) : 0;
       const position = agent.items.filter((item) => item.kind === kind).length;
-      const say = T[agent.lang];
+      let account: AccountParams | null = null;
+      if (kind === "account") {
+        // Чего нет — вопрос по одному: тип, остаток или долг, у вклада и кредита ставка
+        const type = ACCOUNT_TYPES.find((value) => value === args.account_type);
+        if (!type) return serverAsks(agent, say.askType, ACCOUNT_TYPES.map((value) => ({ label: typeName(agent.lang, value), icon: TYPE_ICONS[value] })));
+        const balance = args.balance === undefined || args.balance === null || args.balance === "" ? null : Number(String(args.balance).replace(",", "."));
+        if (balance === null || !Number.isFinite(balance))
+          return serverAsks(agent, type === "loan" ? say.askDebt : say.askBalance, [{ label: type === "loan" ? say.noDebt : money(agent, 0) }, { label: say.other }]);
+        const rate = args.rate === undefined || args.rate === null || args.rate === "" ? null : Number(String(args.rate).replace(",", "."));
+        if (hasInterest(type) && (rate === null || !Number.isFinite(rate))) return serverAsks(agent, say.askRate, [{ label: say.noRate }, { label: say.other }]);
+        const opening = Math.round((type === "loan" ? -Math.abs(balance) : balance) * 100);
+        if (!Number.isSafeInteger(opening)) throw new ToolError("неверный остаток");
+        const currency = typeof args.currency === "string" && /^[A-Z]{3}$/.test(args.currency.trim().toUpperCase()) ? args.currency.trim().toUpperCase() : agent.currency;
+        const hundredths = hasInterest(type) && rate ? Math.round(Math.abs(rate) * 100) : 0;
+        if (hundredths > MAX_RATE) throw new ToolError("слишком большая ставка");
+        const day = Number(args.interest_day);
+        const until = typeof args.until === "string" && isDate(args.until) && args.until > agent.today ? args.until : null;
+        account = {
+          type,
+          opening,
+          currency,
+          included: args.in_total !== false,
+          interest: hundredths ? { rate: hundredths, day: Number.isInteger(day) && day >= 1 && day <= 31 ? day : Number(agent.today.slice(8, 10)), until } : null,
+        };
+      }
+      const icon =
+        typeof args.icon === "string" && ICONS.includes(args.icon)
+          ? args.icon
+          : kind === "income"
+            ? "money"
+            : account
+              ? TYPE_ICONS[account.type]
+              : "cart";
       const facts: Fact[] = [[say.name, name], ...(plan ? [[say.plan, money(agent, plan)] as Fact] : [])];
+      const draft = account ? accountDraft(agent, name, account) : null;
       const part: Part = {
         kind: "item.new",
         title: `${say.doItemNew[kind]} «${name}»`,
         doneTitle: `${say.newItemNamed[kind]} «${name}»`,
         status: "done",
-        rows: [{ name, sub: say.itemCreated[kind], ...(plan ? { now: money(agent, plan) } : {}) }],
+        rows: draft
+          ? [accountRow(agent, draft, account!.opening, agent.currency)]
+          : [{ name, sub: say.itemCreated[kind], ...(plan ? { now: money(agent, plan) } : {}) }],
+        ...(account ? { diff: accountParams(agent, account) } : {}),
         button: say.btnAdd,
         count: 1,
         ...(kind === "account" ? { accounts: true } : {}),
@@ -1493,7 +1663,15 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         icon,
         color,
         position,
-        ...(kind === "account" && Number.isSafeInteger(balance) ? { opening: balance } : {}),
+        ...(account
+          ? {
+              opening: account.opening,
+              currency: account.currency,
+              included: account.included,
+              accountType: account.type,
+              ...(account.interest ? { interest: { rate: account.interest.rate, day: account.interest.day, until: account.interest.until } } : {}),
+            }
+          : {}),
         ...(plan ? { budget: plan } : {}),
       });
       agent.steps.push({ t: "item.created", id: item.id });
@@ -1501,7 +1679,11 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (row) addItem(agent, row);
       agent.done.push([say.itemCreated[kind], name]);
       if (plan) agent.done.push([say.plan, money(agent, plan)]);
-      agent.parts.push({ ...part, rows: part.rows!.map((row) => ({ ...row, item: item.id })) });
+      agent.parts.push({
+        ...part,
+        rows: row && account ? [accountRow(agent, row, account.opening, agent.currency)] : part.rows!.map((line) => ({ ...line, item: item.id })),
+        item: item.id,
+      });
       return { done: true, ref: agent.itemAlias.get(item.id) };
     },
   },
@@ -1530,7 +1712,16 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (args.plan !== undefined && args.plan !== null && plan === null) throw new ToolError("неверный план");
       if (plan !== null && item.kind === "account") throw new ToolError("у счета нет плана");
       const patch: Parameters<typeof updateItem>[3] = {};
-      if (typeof args.name === "string" && args.name.trim()) patch.name = text(args.name, 60);
+      if (typeof args.name === "string" && args.name.trim()) {
+        const name = cleanName(text(args.name, 120));
+        if (name !== item.name) {
+          const others = item.kind === "account" ? agent.items.filter((row) => row.kind === "account" && !row.archived && row.id !== item.id).map((row) => row.name) : [];
+          const issue = nameIssue(name, others);
+          if (issue?.issue === "repeat" || issue?.issue === "long") return askName(agent, issue.issue, name, issue.fixed);
+          if (issue?.issue === "taken") throw new ToolError(`счет «${name}» уже есть`);
+        }
+        patch.name = name;
+      }
       if (typeof args.icon === "string" && ICONS.includes(args.icon)) patch.icon = args.icon;
       if (typeof args.color === "string" && COLORS.includes(args.color)) patch.color = args.color;
       if (typeof args.archived === "boolean") patch.archived = args.archived;
@@ -1543,16 +1734,31 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const other = Boolean(patch.icon || patch.color || patch.archived !== undefined);
       const planText = (cents: number) => (cents ? money(agent, cents) : say.none);
       const before = plan !== null ? await planOf(agent, item.id, currentMonth(agent.book.timezone)) : 0;
-      const row: CardRow = {
-        item: item.id,
-        name: renamed ?? item.name,
-        ...(renamed ? { sub: say.was(item.name) } : {}),
-        ...(plan !== null ? { was: planText(before), now: planText(plan) } : {}),
-      };
+      // Счет — его строкой (тип, ставка, остаток), имя — «было → стало»
+      const row: CardRow =
+        item.kind === "account" && plan === null
+          ? accountRow(agent, { ...item, name: renamed ?? item.name }, await accountRest(agent.ctx.db, item), agent.currency)
+          : {
+              item: item.id,
+              name: renamed ?? item.name,
+              ...(renamed ? { sub: say.was(item.name) } : {}),
+              ...(plan !== null ? { was: planText(before), now: planText(plan) } : {}),
+            };
       const accounts = item.kind === "account" ? { accounts: true } : {};
+      const nameDiff = renamed ? [{ label: say.name, was: item.name, now: renamed }] : [];
       const part: Part =
         renamed && plan === null && !other
-          ? { kind: "item.rename", title: say.renameNamed(item.name), doneTitle: say.renamedNamed(item.name), status: "edited", rows: [row], button: say.btnRename, count: 1, ...accounts }
+          ? {
+              kind: "item.rename",
+              title: say.renameNamed(item.name),
+              doneTitle: say.renamedNamed(item.name),
+              status: "edited",
+              rows: [row],
+              diff: nameDiff,
+              button: say.btnRename,
+              count: 1,
+              ...accounts,
+            }
           : plan !== null && !renamed && !other
             ? {
                 kind: "item.plan",
@@ -1570,7 +1776,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
                 doneTitle: say.editedNamed(item.name),
                 status: "edited",
                 rows: [row],
-                ...(patch.archived !== undefined ? { diff: [{ label: say.archived, now: patch.archived ? say.yes : say.no }] } : {}),
+                diff: [...nameDiff, ...(patch.archived !== undefined ? [{ label: say.archived, now: patch.archived ? say.yes : say.no }] : [])],
                 button: say.btnChange(1),
                 count: 1,
                 ...accounts,
@@ -2319,19 +2525,29 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
 // ---------- подсказка для модели ----------
 
 export const AGENT_RULES = `Ты можешь вызывать инструменты: они ищут и считают по базе и меняют учет. Числа о деньгах бери только из результатов инструментов, сам не считай и не выдумывай.
-Ответ человеку — карточка: сервер сам собирает ее из того, что нашли и сделали инструменты (статус, итог, как понял, строки на каждый объект, кнопки). Ты пишешь только одну фразу до 200 знаков: без Markdown, без списков и без советов, о которых не просили.
+Ответ человеку — карточка по шаблону: сервер сам собирает ее из того, что нашли и сделали инструменты (заголовок, как понял, строки, итог, кнопки). Ты выбираешь шаблон и пишешь одну фразу-вывод до 200 знаков: без Markdown, без списков, не пересказывай цифры карточки, без советов, о которых не просили.
+Шаблоны вопросов — что вызвать и какой view назвать в ответе show:
+- list — показать операции: find_operations с условием;
+- total — сколько по статье, счету или метке: totals с group none и filter.items или tags;
+- period — итог за период (баланс, доход, расход, итог): totals с group none и только from и to;
+- top — на что больше всего: totals с group item (account, tag);
+- compare — сравнить: два вызова totals с group none (два периода или две статьи) или totals с group month, week, day;
+- balances — сколько денег, остатки: balances;
+- plans — как с планами: plans;
+- repeats — какие повторы: list_repeats.
 Как работать:
-- Вопрос о деньгах — найди данные (totals, find_operations, balances, plans, list_repeats) и ответь answer. Сравнение периодов — два вызова totals. После totals с group item, account или tag список с долями карточка покажет сама: в facts не повторяй группы.
 - Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз, с вариантами ответа options: названия статей или счетов из списков, до 6.
+- Завести счет — create_item с тем, что сказал человек: тип, остаток или долг, ставка, валюта. Чего нет — не выдумывай: сервер спросит сам (asked_user), тогда ответь reply с пустым text. Название — как сказал человек, сервер его проверит.
 - Что можно спланировать, какие поставить планы — suggest_plans: средние считает сервер, человек нажмет «Поставить».
 - Изменения инструменты делают сразу или откладывают до «Подтвердить» — так решают настройки человека. needs_confirmation — действие ждет; можно продолжать: следующие изменения встанут в ту же карточку по порядку, одна кнопка и одно «Отменить» на все. Когда все вызвано — ответ reply с одной фразой или пустым text.
 - Удалить счет с остатком или долгом — delete_item; rest_to — только если человек сказал, куда остаток. Не сказал — карточка спросит сама.
 - Для правки и удаления передай условие в filter или o… из find_operations.
 - Удалять или менять все операции без условия нельзя — ответь refuse с подсказками options, как сузить: «За октябрь», «С меткой…», «Старше года», «Меньше 100 ₽».
 - Нельзя: пароль, вход, доступ участников, коды приглашения, ключи ИИ, удаление аккаунта — refuse: это делается в настройках вручную.
+- Вопрос не подходит ни к одному шаблону («хватит ли до зарплаты») — answer: до 3 коротких фраз с выводом, числа только из инструментов; что использовал, сервер покажет сам.
 Ответ после инструментов — один JSON-объект:
-{"action":"answer","title":"короткий заголовок","facts":[["подпись","значение"],...],"text":"одна фраза или пустая строка"} — значения копируй из результатов;
-{"action":"list","title":"заголовок","ops":["o1","o2"]} — показать найденные операции списком (до 30);
+{"action":"show","view":"list|total|period|top|compare|balances|plans|repeats","text":"одна фраза или пустая строка"};
+{"action":"answer","text":"свободный ответ до 3 фраз"};
 {"action":"ask","text":"один вопрос","options":["вариант",...]};
 {"action":"refuse","text":"почему нельзя и что можно","options":["подсказка",...]};
 {"action":"reply","text":"короткий ответ"}.

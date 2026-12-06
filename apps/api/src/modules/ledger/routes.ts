@@ -2,12 +2,14 @@
 // синхронизация, экспорт и шаблоны. Все — только для вошедших и только своя книга.
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { FastifyRequest } from "fastify";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { items } from "../../db/schema.js";
 import { errors } from "../schemas.js";
 import { currentUser, requireUser } from "../session.js";
 import { bookFor, listBooks, publicBook, updateBook } from "./books.js";
 import { exportCsv, exportJson } from "./export.js";
-import { createItem, listItems, removeItem, setBudget, updateItem } from "./items.js";
+import { checkName, createItem, itemFor, listItems, removeItem, setBudget, updateItem } from "./items.js";
 import { createOperation, deleteOperation, getOperation, listOperations, updateOperation } from "./operations.js";
 import { deleteRepeat, listRepeats, updateRepeat } from "./repeats.js";
 import {
@@ -180,7 +182,11 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const { item, created } = await createItem(ctx, await bookOf(req), userId(req), req.body);
+      const book = await bookOf(req);
+      // Статьи процентов называет приложение; повтор отправки — уже созданная
+      const [again] = req.body.id ? await ctx.db.select({ id: items.id }).from(items).where(eq(items.id, req.body.id)).limit(1) : [];
+      if (!req.body.system && !again) await checkName(ctx.db, book.id, req.body.kind, req.body.name);
+      const { item, created } = await createItem(ctx, book, userId(req), req.body);
       return reply.code(created ? 201 : 200).send(item);
     },
   );
@@ -196,7 +202,14 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
         response: { 200: ItemOut, ...errors },
       },
     },
-    async (req) => updateItem(ctx, await bookOf(req), req.params.itemId, req.body),
+    async (req) => {
+      const book = await bookOf(req);
+      if (req.body.name !== undefined) {
+        const before = await itemFor(ctx.db, book.id, req.params.itemId);
+        if (!before.system) await checkName(ctx.db, book.id, before.kind, req.body.name, before);
+      }
+      return updateItem(ctx, book, req.params.itemId, req.body);
+    },
   );
 
   app.delete(
