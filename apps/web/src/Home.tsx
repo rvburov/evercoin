@@ -18,7 +18,7 @@ import {
   type OperationDraft,
   type ReportKind,
 } from "./data";
-import { Icon } from "./ui";
+import { FolderTab, Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
 import { ghostTransform, useFinanceDrag } from "./useFinanceDrag";
@@ -243,7 +243,7 @@ export default function Home({
           onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}
         />
       )}
-      <section className="income-band" aria-label={t("home.incomes")}>
+      <section className="band income-band" aria-label={t("home.incomes")}>
         <BandTab kind="income" />
         <div
           className="income-pages"
@@ -279,7 +279,7 @@ export default function Home({
           </div>
         )}
       </section>
-      <section className="account-band" aria-label={t("home.accounts")}>
+      <section className="band account-band" aria-label={t("home.accounts")}>
         <BandTab kind="account" />
         <div
           className="account-pages"
@@ -313,7 +313,7 @@ export default function Home({
           ))}
         </div>
       </section>
-      <section className="expense-band" aria-label={t("home.expenses")}>
+      <section className="band expense-band" aria-label={t("home.expenses")}>
         <BandTab kind="expense" />
         <div className="expense-scroll" data-autoscroll>
           <div className="expense-grid item-grid">
@@ -364,13 +364,9 @@ const BAND_TITLE = {
   expense: "home.expenses",
 } as const;
 
-// Вкладка поля с названием, одной ширины у всех трех; волну и тень рисует CSS
+// Вкладка поля с названием, одной ширины у всех трех
 function BandTab({ kind }: { kind: ItemKind }) {
-  return (
-    <div className="band-tab" aria-hidden="true">
-      <span>{t(BAND_TITLE[kind])}</span>
-    </div>
-  );
+  return <FolderTab title={t(BAND_TITLE[kind])} />;
 }
 
 // Заполнение круга — доля использованного плана — с низкой мягкой волной

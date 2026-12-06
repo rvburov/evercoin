@@ -1,14 +1,62 @@
-/* Статистика: плашка периода как на главной и в ленте, шаг Неделя | Месяц |
-   Год, категории кольцом и списком, таблица по частям периода с итогом.
+/* Статистика: плашка периода как на главной и в ленте (нажатие
+   на название — «Листать по»), ниже папки, как на главной: белая
+   «Категории» с кольцом и списком, серая — график и таблица по частям
+   периода с итогом. Общие правила папок — в style.css (.band, .band-tab).
    Кнопки — с двумя классами в селекторе, чтобы сброс .feed-screen button
    не перебивал стили. */
 .stats-screen {
+  --tab-w: 116px;
+  display: flex;
+  flex-direction: column;
+}
+/* Отступ под нижнее меню — внутри последней папки, а не под ней */
+.feed-screen.stats-screen,
+.has-nav .feed-screen.stats-screen {
+  padding-bottom: 0;
+}
+.stats-categories {
+  --band: var(--surface);
+  --band-ink: var(--accent-ink);
+  --band-above: var(--accent);
+  --shade: var(--shade-on-accent);
+  --shade-blur: 5px;
+  z-index: 1;
+  /* Место под вкладку следующей папки */
+  padding-bottom: var(--tab);
+}
+.stats-parts {
+  --band: var(--surface-2);
+  --band-ink: var(--accent-ink);
+  --band-above: var(--surface);
+  z-index: 2;
+}
+/* Последняя папка — до низа экрана, под нижним меню ее цвет */
+.stats-screen > section:last-of-type {
+  flex: 1;
   padding-bottom: calc(var(--nav-space) + 16px);
 }
-.stats-steps {
-  padding: 10px 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+/* Содержимое папки — поверх полосы под вкладкой, что рисует тень */
+.stats-screen > .band > :not(.band-tab, .stats-aside) {
+  position: relative;
+}
+/* Подпись справа в полосе вкладки: число категорий, легенда графика */
+.stats-aside {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 16px;
+  max-width: calc(100% - var(--tab-w) - var(--tab-wave) - 24px);
+  height: var(--tab);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+.stats-categories > .stats-aside {
+  color: color-mix(in srgb, var(--accent-fg) 80%, var(--accent));
 }
 .stats-seg {
   height: 36px;
@@ -32,29 +80,6 @@
   font-weight: 600;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 16%, transparent);
 }
-/* Заголовок на сером поле: текст по высоте посередине. */
-.stats-h {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0;
-  padding: 12px 16px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--fg);
-}
-.stats-h > small {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--fs-xs);
-  font-weight: 400;
-  color: var(--fg-3);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 /* Кольцо: в центре общая сумма расходов или доходов, под ним переключатель. */
 .stats-ring {
   padding: 14px 16px;
@@ -230,11 +255,11 @@
 .stats-legend > i + i {
   margin-left: 8px;
 }
+/* График и таблица лежат на серой папке */
 .stats-chart {
   height: 172px;
   display: flex;
   padding: 12px;
-  background: var(--surface);
 }
 .stats-bar {
   flex: 1;
@@ -247,7 +272,7 @@
   border-radius: 10px;
 }
 .stats-bar.is-now {
-  background: var(--surface-2);
+  background: var(--surface);
 }
 .stats-bar-pair {
   flex: 1;
@@ -284,11 +309,7 @@
   color: var(--fg);
 }
 
-/* Таблица: части периода по порядку, текущая подсвечена, внизу итог.
-   Названия столбцов стоят на сером поле над таблицей. */
-.stats-table {
-  background: var(--surface);
-}
+/* Таблица: части периода по порядку, текущая подсвечена, внизу итог. */
 .stats-tr {
   min-height: 44px;
   display: grid;

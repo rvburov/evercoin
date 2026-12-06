@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -19,33 +19,30 @@ import {
   type FinanceState,
   type ReportKind,
 } from "./data";
-import { Icon } from "./ui";
-import { PeriodPlate } from "./PeriodPlate";
+import { FolderTab, Icon } from "./ui";
+import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import {
   arrowLabels,
   capital,
   monthRange,
+  periodParts,
   prorate,
   shiftDays,
-  shiftMonth,
   shiftSpan,
   spanRange,
   weekRange,
-  withStep,
+  type DateRange,
+  type PartUnit,
   type Span,
-  type Step,
 } from "./period";
 import "./feed.css";
 import "./stats.css";
 import { locale, t } from "./i18n";
 
-// Статистика: та же плашка периода, что на главной и в ленте, шаг
-// Неделя | Месяц | Год, категории кольцом и списком, ниже таблица
-// по частям периода с итогом.
+// Статистика: та же плашка периода, что на главной и в ленте, — нажатие
+// на название открывает «Листать по». Ниже папки, как на главной:
+// категории кольцом и списком, график и таблица по частям периода.
 type Kind = ReportKind;
-type StatsStep = Exclude<Step, "day">;
-const steps = (): Array<[StatsStep, string]> =>
-  (["week", "month", "year"] as const).map((step) => [step, t(`period.step.${step}`)]);
 const kinds = (): Array<[Kind, string]> => [
   ["expense", t("plate.expense")],
   ["income", t("plate.income")],
@@ -60,19 +57,16 @@ const monthTicks = () => t("format.monthsShort").split(",");
 // С воскресенья, как Date.getDay()
 const weekdayTicks = () => t("format.weekdaysShort").split(",");
 
-// Дня и своего периода в статистике нет: день показываем его неделей,
-// свой период — месяцем, в котором он начинается.
-export function statsSpan(span: Span): Span {
-  if (span.custom)
-    return { step: "month", anchor: span.custom[0], custom: null };
-  return span.step === "day" ? { ...span, step: "week" } : span;
-}
-
 const operations = (count: number) => t("stats.operations", { count });
 const rub = (kopeks: number, currency?: string) =>
   money(Math.round(kopeks / 100) * 100, currency);
 const dayMonth = (date: string) =>
   new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" }).format(
+    new Date(date + "T12:00:00"),
+  );
+// «28 сент.» — неделя на стыке месяцев помещается в строку таблицы
+const dayMonthShort = (date: string) =>
+  new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short" }).format(
     new Date(date + "T12:00:00"),
   );
 const monthName = (month: string) =>
@@ -116,55 +110,71 @@ interface Part {
 }
 const isNow = (range: [string, string]) =>
   range[0] <= today && today <= range[1];
-// Части периода целиком, по порядку: год — все месяцы, месяц — все недели
-// с понедельника (неполная неделя не выходит за месяц), неделя — все дни.
-// Будущие части тоже видны, с прочерками.
-function partsOf(span: Span): Part[] {
-  const [start, end] = spanRange(span);
-  const parts: Part[] = [];
-  if (span.step === "year") {
-    for (
-      let month = start.slice(0, 7);
-      month <= end.slice(0, 7);
-      month = shiftMonth(month, 1)
-    )
-      parts.push({
-        key: month,
-        label: capital(monthName(month)),
-        tick: monthTicks()[Number(month.slice(5)) - 1],
-        range: monthRange(month),
-      });
-  } else if (span.step === "month") {
-    for (let day = start; day <= end; ) {
-      const last = weekRange(day)[1];
-      const to = last < end ? last : end;
-      parts.push({
-        key: day,
-        label:
-          day === to
-            ? dayMonth(day)
-            : `${Number(day.slice(8))} – ${dayMonth(to)}`,
-        sub: t("stats.weekNumber", { number: weekNumber(day) }),
-        tick:
-          day === to
-            ? String(Number(day.slice(8)))
-            : `${Number(day.slice(8))}–${Number(to.slice(8))}`,
-        range: [day, to],
-      });
-      day = shiftDays(to, 1);
-    }
-  } else {
-    for (let day = start; day <= end; day = shiftDays(day, 1))
-      parts.push({
-        key: day,
-        label: dayMonth(day),
-        sub: weekday(day),
-        tick: weekdayTicks()[new Date(day + "T12:00:00").getDay()],
-        range: [day, day],
-      });
+// Части периода целиком, по порядку (period.ts — periodParts): год — все
+// месяцы, месяц — все недели с понедельника, неделя — все дни, свой
+// период — дни, недели, месяцы или годы. Будущие части тоже видны,
+// с прочерками.
+// many — столбиков больше 7: у недели под столбиком только первое число.
+function partOf(
+  unit: PartUnit,
+  [from, to]: DateRange,
+  span: Span,
+  many: boolean,
+): Part {
+  const day = (date: string) => String(Number(date.slice(8)));
+  if (unit === "year") {
+    const whole = from.slice(5) === "01-01" && to.slice(5) === "12-31";
+    return {
+      key: from,
+      label: from.slice(0, 4),
+      sub: whole ? undefined : `${dayMonth(from)} – ${dayMonth(to)}`,
+      tick: from.slice(0, 4),
+      range: [from, to],
+    };
   }
-  return parts;
+  if (unit === "month") {
+    const month = from.slice(0, 7);
+    const whole = from === monthRange(month)[0] && to === monthRange(month)[1];
+    const [start, end] = spanRange(span);
+    return {
+      key: from,
+      label: whole ? capital(monthName(month)) : `${day(from)} – ${dayMonth(to)}`,
+      // Свой период через Новый год — у месяцев год
+      sub: start.slice(0, 4) === end.slice(0, 4) ? undefined : month.slice(0, 4),
+      tick: monthTicks()[Number(month.slice(5)) - 1],
+      range: [from, to],
+    };
+  }
+  if (unit === "week")
+    return {
+      key: from,
+      label:
+        from === to
+          ? dayMonth(from)
+          : from.slice(0, 7) === to.slice(0, 7)
+            ? `${day(from)} – ${dayMonth(to)}`
+            : `${dayMonthShort(from)} – ${dayMonthShort(to)}`,
+      sub: t("stats.weekNumber", { number: weekNumber(from) }),
+      tick: from === to || many ? day(from) : `${day(from)}–${day(to)}`,
+      range: [from, to],
+    };
+  return {
+    key: from,
+    label: dayMonth(from),
+    sub: weekday(from),
+    // У недели — дни недели; у своего периода дни могут повторяться — числа
+    tick: span.custom
+      ? day(from)
+      : weekdayTicks()[new Date(from + "T12:00:00").getDay()],
+    range: [from, to],
+  };
 }
+const PART_TITLE = {
+  day: "stats.byDays",
+  week: "stats.byWeeks",
+  month: "stats.byMonths",
+  year: "stats.byYears",
+} as const;
 
 interface Row {
   item: FinanceItem;
@@ -326,14 +336,6 @@ function Seg<T extends string>({
     </div>
   );
 }
-function Heading({ title, aside }: { title: string; aside: ReactNode }) {
-  return (
-    <h2 className="stats-h">
-      <span>{title}</span>
-      <small>{aside}</small>
-    </h2>
-  );
-}
 // Доход | Расход | Итог строки таблицы; пустая ячейка — прочерк.
 function Sums({ income, expense }: { income: number; expense: number }) {
   const net = income - expense;
@@ -368,14 +370,13 @@ export default function Stats({
   onSpan: (span: Span) => void;
   initialKind: Kind;
 }) {
-  const view = statsSpan(span);
-  const step = view.step as StatsStep;
-  const range = spanRange(view);
+  const range = spanRange(span);
   const [kind, setKind] = useState<Kind>(initialKind);
+  const [sheet, setSheet] = useState<SheetKind>("none");
   const [allRows, setAllRows] = useState(false);
   // Свайп по кольцу листает период, как стрелки на плашке.
   const swipe = useRef<{ x: number; y: number } | null>(null);
-  const [back, next] = arrowLabels(view);
+  const [back, next] = arrowLabels(span);
   const sums = totals(state, entriesBetween(state.entries, range));
 
   const rows = categoryRows(state, kind, range);
@@ -393,22 +394,28 @@ export default function Stats({
   const color = (id: string) =>
     slices.find((slice) => slice.id === id)?.color ?? "var(--idle)";
 
-  const parts = partsOf(view).map((part) => ({
-    ...part,
-    ...totals(state, entriesBetween(state.entries, part.range)),
-  }));
-  const [partTitle, partColumn, totalLabel] =
-    step === "year"
-      ? [t("stats.byMonths"), t("period.step.month"), t("stats.totalYear", { year: view.anchor.slice(0, 4) })]
-      : step === "month"
-        ? [t("stats.byWeeks"), t("period.step.week"), t("stats.totalMonth", { month: monthName(view.anchor.slice(0, 7)) })]
-        : [t("stats.byDays"), t("period.step.day"), t("stats.totalWeek")];
+  // У дня графика и таблицы нет — только категории
+  const split = periodParts(span);
+  const parts = (split?.ranges ?? []).map((part) => {
+    const item = partOf(split!.unit, part, span, split!.ranges.length > 7);
+    return { ...item, ...totals(state, entriesBetween(state.entries, item.range)) };
+  });
+  const partTitle = split ? t(PART_TITLE[split.unit]) : "";
+  const partColumn = split ? t(`period.step.${split.unit}`) : "";
+  const totalLabel = span.custom
+    ? t("stats.totalPeriod")
+    : span.step === "year"
+      ? t("stats.totalYear", { year: span.anchor.slice(0, 4) })
+      : span.step === "month"
+        ? t("stats.totalMonth", { month: monthName(span.anchor.slice(0, 7)) })
+        : t("stats.totalWeek");
 
   return (
     <div className="feed-screen stats-screen">
       <PeriodPlate
-        span={view}
+        span={span}
         onSpan={onSpan}
+        onStep={() => setSheet("step")}
         balance={totalBalance(state, range[1])}
         income={sums.income}
         expense={sums.expense}
@@ -417,20 +424,11 @@ export default function Stats({
           otherCurrencies(state, entriesBetween(state.entries, range), range[1]),
         )}
       />
-      <div className="stats-steps">
-        <Seg
-          label={t("plate.browseBy")}
-          options={steps()}
-          value={step}
-          onChange={(value) => onSpan(withStep(view, value))}
-        />
-      </div>
-
-      <section className="stats-categories" aria-label={t("stats.categories")}>
-        <Heading
-          title={t("stats.categories")}
-          aside={t("stats.categoriesCount", { count: rows.length })}
-        />
+      <section className="band stats-categories" aria-label={t("stats.categories")}>
+        <FolderTab title={t("stats.categories")} />
+        <span className="stats-aside">
+          {t("stats.categoriesCount", { count: rows.length })}
+        </span>
         <div className="stats-ring">
           <div
             className="stats-ring-row"
@@ -447,13 +445,13 @@ export default function Stats({
               const dx = event.clientX - from.x;
               const dy = event.clientY - from.y;
               if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5)
-                onSpan(shiftSpan(view, dx < 0 ? 1 : -1));
+                onSpan(shiftSpan(span, dx < 0 ? 1 : -1));
             }}
           >
             <button
               className="stats-ring-arrow"
               aria-label={back}
-              onClick={() => onSpan(shiftSpan(view, -1))}
+              onClick={() => onSpan(shiftSpan(span, -1))}
             >
               <ChevronLeft size={22} aria-hidden="true" />
             </button>
@@ -469,7 +467,7 @@ export default function Stats({
             <button
               className="stats-ring-arrow"
               aria-label={next}
-              onClick={() => onSpan(shiftSpan(view, 1))}
+              onClick={() => onSpan(shiftSpan(span, 1))}
             >
               <ChevronRight size={22} aria-hidden="true" />
             </button>
@@ -531,18 +529,15 @@ export default function Stats({
         </div>
       </section>
 
-      <section className="stats-parts" aria-label={partTitle}>
-        <Heading
-          title={partTitle}
-          aside={
-            <span className="stats-legend">
-              <i className="stats-bar-in" />
-              {t("stats.legendIncome")}
-              <i className="stats-bar-out" />
-              {t("stats.legendExpense")}
-            </span>
-          }
-        />
+      {split && (
+      <section className="band stats-parts" aria-label={partTitle}>
+        <FolderTab title={partTitle} />
+        <span className="stats-aside stats-legend">
+          <i className="stats-bar-in" />
+          {t("stats.legendIncome")}
+          <i className="stats-bar-out" />
+          {t("stats.legendExpense")}
+        </span>
         <Bars parts={parts} />
         {/* Названия столбцов на сером поле вместо заголовка таблицы. */}
         <h2 className="stats-tr stats-head">
@@ -570,6 +565,15 @@ export default function Stats({
           </div>
         </div>
       </section>
+      )}
+      {sheet !== "none" && (
+        <PeriodSheet
+          kind={sheet}
+          span={span}
+          onSpan={onSpan}
+          onKind={setSheet}
+        />
+      )}
     </div>
   );
 }

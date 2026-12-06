@@ -1,4 +1,12 @@
-import { fromRange as fromRangeAt, weekRange, type Span, type Step } from "@evercoin/domain";
+import {
+  addDays,
+  fromRange as fromRangeAt,
+  monthRange,
+  spanRange,
+  weekRange,
+  type Span,
+  type Step,
+} from "@evercoin/domain";
 import { dateLabel, isValidDate, monthLabel, today } from "./data";
 import { locale, t } from "./i18n";
 
@@ -71,6 +79,55 @@ export function rangeLabel([start, end]: [string, string]): string {
   if (start.slice(0, 7) === end.slice(0, 7))
     return `${Number(start.slice(8))} – ${format(end, otherYear)}`;
   return `${format(start, crossYear)} – ${format(end, otherYear)}`;
+}
+
+// Части периода для графика и таблицы статистики — по порядку, крайние
+// обрезаны по краям периода; неделя — с понедельника.
+export type PartUnit = "day" | "week" | "month" | "year";
+export type DateRange = [string, string];
+// Столбиков у своего периода — не больше
+const MAX_PARTS = 14;
+// Больше limit частей — null, дальше не считаем.
+export function splitRange(
+  [start, end]: DateRange,
+  unit: PartUnit,
+  limit = Infinity,
+): DateRange[] | null {
+  const parts: DateRange[] = [];
+  for (let from = start; from <= end; ) {
+    const last =
+      unit === "day"
+        ? from
+        : unit === "week"
+          ? weekRange(from)[1]
+          : unit === "month"
+            ? monthRange(from.slice(0, 7))[1]
+            : from.slice(0, 4) + "-12-31";
+    const to = last < end ? last : end;
+    parts.push([from, to]);
+    if (parts.length > limit) return null;
+    from = addDays(to, 1);
+  }
+  return parts;
+}
+// Год — по месяцам, месяц — по неделям, неделя — по дням, у дня частей
+// нет. Свой период — самые мелкие части, которых не больше 14: дни,
+// недели, месяцы, иначе годы.
+export function periodParts(
+  span: Span,
+): { unit: PartUnit; ranges: DateRange[] } | null {
+  const range = spanRange(span);
+  if (span.custom) {
+    for (const unit of ["day", "week", "month"] as const) {
+      const ranges = splitRange(range, unit, MAX_PARTS);
+      if (ranges) return { unit, ranges };
+    }
+    return { unit: "year", ranges: splitRange(range, "year")! };
+  }
+  const unit = ({ year: "month", month: "week", week: "day", day: null } as const)[
+    span.step
+  ];
+  return unit ? { unit, ranges: splitRange(range, unit)! } : null;
 }
 
 // Месяц для графиков статистики и ответов помощника.

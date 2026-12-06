@@ -144,6 +144,21 @@ test("демо: полоса под часами в цвет верха, мен�
   await expect(strip).toHaveCSS("background-color", header);
   await expect(page.locator(".feed-header")).toHaveClass(/on-white/);
 
+  // Статистика: кнопок шага нет, шаг — нажатием на название периода, пять
+  // шагов, как на главной; у дня только «Категории», без графика
+  await nav.getByRole("button", { name: "Статистика" }).click();
+  await expect(page.locator(".stats-seg")).toHaveCount(1);
+  const pickStep = async (step: RegExp) => {
+    await page.locator(".stats-screen .period-plate-title").click();
+    const steps = page.getByRole("dialog", { name: "Листать по" }).getByRole("radio");
+    await expect(steps).toHaveCount(5);
+    await steps.filter({ hasText: step }).click();
+  };
+  await pickStep(/^День/);
+  await expect(page.locator(".stats-screen > section")).toHaveCount(1);
+  await pickStep(/^Месяц/);
+  await expect(page.getByRole("region", { name: "По неделям" })).toBeVisible();
+
   // «Помощь» — карточки, кнопки как в приложении; верх светлый
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();

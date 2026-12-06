@@ -285,3 +285,13 @@ export function BottomSheet({
     </div>
   );
 }
+
+// Вкладка папки с названием — главная и статистика. Волну и тень рисует
+// CSS (.band-tab); раздел подписан сам, поэтому вкладка скрыта от чтения
+export function FolderTab({ title }: { title: string }) {
+  return (
+    <div className="band-tab" aria-hidden="true">
+      <span>{title}</span>
+    </div>
+  );
+}

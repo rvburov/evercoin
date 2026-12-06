@@ -235,16 +235,6 @@ svg {
     var(--name-lh) + var(--value-lh) + var(--budget-lh) + 8px
   );
   --c: 50px;
-  /* Вкладка поля: высота, ширина (одна у всех трех), скругление слева,
-     ширина волны от вкладки к полю; скругление правого верхнего угла поля */
-  --tab: 24px;
-  --tab-w: 100px;
-  --tab-r: 12px;
-  --tab-wave: 46px;
-  --band-r: 20px;
-  /* Тень передней папки на заднюю */
-  --shade: color-mix(in srgb, var(--fg) 14%, transparent);
-  --shade-blur: 4px;
   --band-in: color-mix(in srgb, var(--info-soft) 55%, var(--surface));
   --band-acc: color-mix(in srgb, var(--warn-soft) 60%, var(--surface));
   height: calc(var(--app-h) - var(--offline-h, 0px));
@@ -260,26 +250,43 @@ svg {
     --c: 44px;
   }
 }
-/* Поля — папки, вложенные друг в друга: зеленая плашка периода, доходы
-   на голубом, счета на кремовом, расходы на белом. Сверху у поля вкладка
+/* Поля — папки, вложенные друг в друга (главная и статистика): под
+   зеленой плашкой периода папка за папкой. Сверху у папки вкладка
    с названием, она наезжает на поле выше; от вкладки к полю — пологая
    волна. Передняя папка отбрасывает мягкую тень на заднюю. Правый верхний
-   угол поля скруглен, в нем виден цвет поля выше. Точки страниц стоят
-   в полосе вкладки следующего поля, по центру. */
-.home-screen > .period-plate {
+   угол поля скруглен, в нем виден цвет поля выше.
+   Переменные: вкладка — высота, ширина, скругление слева, ширина волны;
+   скругление угла поля; тень — обычная и на зеленой плашке. */
+.home-screen,
+.stats-screen {
+  --tab: 24px;
+  --tab-w: 100px;
+  --tab-r: 12px;
+  --tab-wave: 46px;
+  --band-r: 20px;
+  --shade: color-mix(in srgb, var(--fg) 14%, transparent);
+  --shade-on-accent: color-mix(in srgb, var(--fg) 34%, transparent);
+  --shade-blur: 4px;
+}
+.home-screen > .period-plate,
+.stats-screen > .period-plate {
   flex: none;
   padding-bottom: calc(8px + var(--tab));
 }
-.income-band,
-.account-band,
-.expense-band {
+.band {
   position: relative;
-  display: flex;
-  flex-direction: column;
   margin-top: calc(-1 * var(--tab));
   /* Цвет поля — ниже полосы вкладки */
   background: linear-gradient(var(--band), var(--band)) 0 var(--tab) / 100% 100%
     no-repeat;
+}
+/* Главная: доходы на голубом, счета на кремовом, расходы на белом.
+   Точки страниц стоят в полосе вкладки следующего поля, по центру. */
+.income-band,
+.account-band,
+.expense-band {
+  display: flex;
+  flex-direction: column;
   /* Полоса вкладки пропускает нажатия к точкам страниц поля выше */
   pointer-events: none;
 }
@@ -288,7 +295,7 @@ svg {
   --band-ink: var(--income-ink);
   --band-above: var(--accent);
   /* На темно-зеленой плашке обычная тень не видна — здесь она темнее */
-  --shade: color-mix(in srgb, var(--fg) 34%, transparent);
+  --shade: var(--shade-on-accent);
   --shade-blur: 5px;
   z-index: 1;
 }
@@ -392,9 +399,7 @@ svg {
 }
 /* Скругленный правый верхний угол поля: снаружи — цвет поля выше.
    Уголок лежит поверх плиток, прокрученные расходы уходят под него */
-.income-band::after,
-.account-band::after,
-.expense-band::after {
+.band::after {
   content: "";
   position: absolute;
   z-index: 4;
@@ -412,9 +417,7 @@ svg {
 /* Тень в скругленном углу: уголок закрывает тень края поля, поэтому
    ее рисует круг того же радиуса. Размытие box-shadow вдвое уже, чем
    у drop-shadow с тем же числом, — берем двойное, тени сходятся без шва */
-.income-band::before,
-.account-band::before,
-.expense-band::before {
+.band::before {
   content: "";
   position: absolute;
   z-index: 5;
