@@ -6,8 +6,9 @@ import { bookFor } from "../ledger/books.js";
 import { getSettings } from "../me/settings.js";
 import { IdParams, errors } from "../schemas.js";
 import { currentUser, requireAdmin, requireUser } from "../session.js";
-import { actionFile, cancelAction, confirmAction, undoAction } from "./actions.js";
+import { actionFile, actionOperations, cancelAction, confirmAction, undoAction } from "./actions.js";
 import { AssistantIn, ask } from "./assistant.js";
+import { Card } from "./card.js";
 import { PROVIDER_IDS, transcribe } from "./providers.js";
 import { VOICE_MICRO_PER_SECOND } from "./prices.js";
 import {
@@ -38,7 +39,8 @@ const KeyOut = z.object({
 const Usage = z.object({ costMicro: z.number(), tokens: z.number(), requests: z.number() });
 const Fact = z.union([z.tuple([z.string(), z.string()]), z.tuple([z.string(), z.string(), z.enum(["plus", "minus"])])]);
 // Ответ помощника: карточка в переписке. actionId — для кнопок «Подтвердить»,
-// «Отменить» и «Скачать», rows — найденные операции списком
+// «Отменить» и «Скачать», rows — найденные операции списком, card — блоки
+// карточки (docs/ASSISTANT.md); title и facts — для поиска и прежних версий
 const AssistantOut = z.object({
   kind: z.enum(["record", "ask", "answer", "text", "confirm", "done", "list", "file"]),
   title: z.string().optional(),
@@ -60,6 +62,7 @@ const AssistantOut = z.object({
     )
     .optional(),
   settings: z.boolean().optional(),
+  card: Card.optional(),
 });
 const ActionParams = z.object({ id: z.uuid() });
 
@@ -186,13 +189,28 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
     "/ai/actions/:id/confirm",
     {
       schema: {
-        summary: "«Подтвердить»: выполнить предложенное помощником (удаление, правку пачкой, слияние меток)",
+        summary:
+          "«Подтвердить»: выполнить предложенное помощником по порядку. choices — выбор в карточке: «rest:UUID счета» → UUID счета или статьи, куда остаток",
         tags: ["ai"],
         params: ActionParams,
+        body: z.object({ choices: z.record(z.string().max(80), z.string().max(80)).optional() }).nullish(),
         response: { 200: AssistantOut, ...errors },
       },
     },
-    async (req) => confirmAction(ctx, currentUser(req).user, req.params.id),
+    async (req) => confirmAction(ctx, currentUser(req).user, req.params.id, req.body?.choices ?? {}),
+  );
+
+  app.get(
+    "/ai/actions/:id/operations",
+    {
+      schema: {
+        summary: "«Показать в ленте»: операции, которые изменит или изменило действие помощника",
+        tags: ["ai"],
+        params: ActionParams,
+        response: { 200: z.object({ ids: z.array(z.string()) }), ...errors },
+      },
+    },
+    async (req) => ({ ids: await actionOperations(ctx, currentUser(req).user, req.params.id) }),
   );
 
   app.post(

@@ -175,7 +175,7 @@ describe("импорт SMS", () => {
     const res = (await sms(key, { text: "Покупка 300р SHOKOLADNITSA, карта *1234" })).json();
     expect(res).toMatchObject({ status: "asked" });
     const [row] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, res.id));
-    expect(row).toMatchObject({ reason: "confirm", reply: { kind: "confirm", title: "Что сделаю" } });
+    expect(row).toMatchObject({ reason: "confirm", reply: { kind: "confirm", title: "Записать расход" } });
     const [, reply] = await smsChat(res.id);
     expect(reply).toMatchObject({ id: `sms-${res.id}-asked`, body: { sms: { status: "asked", reason: "confirm" } } });
     const actionId = (row!.reply as { actionId: string }).actionId;
@@ -216,7 +216,7 @@ describe("импорт SMS", () => {
     // Без времени SMS: та же SMS сразу же — дубль
     expect((await sms(key, { text: "Покупка 1 200р PYATEROCHKA, карта *9999" })).json()).toEqual({ status: "duplicate" });
     const [asked] = (await as("GET", "/api/v1/import/sms?status=asked")).json().messages;
-    expect(asked.reply).toEqual({ kind: "ask", text: "С какой карты оплата?" });
+    expect(asked.reply).toEqual({ kind: "ask", text: "С какой карты оплата?", card: { status: "ask" } });
     expect((await as("DELETE", `/api/v1/import/sms/${asked.id}`)).statusCode).toBe(204);
     expect((await as("GET", "/api/v1/import/sms?status=asked")).json().messages).toEqual([]);
     expect((await as("DELETE", "/api/v1/import/sms/key")).statusCode).toBe(204);

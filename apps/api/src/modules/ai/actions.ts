@@ -12,12 +12,23 @@ import { getSettings } from "../me/settings.js";
 import { bookFor } from "../ledger/books.js";
 import { exportCsv } from "../ledger/export.js";
 import { execute, isToolError, loadAgent, Plan, Step, undoSteps, type Agent, type Fact } from "./agent.js";
+import { Part, cardOf, type Card } from "./card.js";
 
 // «Подтвердить» действует час, «Отменить» — неделю
 const CONFIRM_MS = 60 * 60 * 1000;
 const UNDO_MS = 7 * 24 * 60 * 60 * 1000;
 
-const ConfirmPayload = z.object({ plan: Plan, title: z.string(), steps: z.array(Step).optional() });
+// plan — одно действие (прежние карточки), plans — по порядку; parts —
+// части карточки; before — сделанное сразу до карточки; steps — после
+// «Подтвердить», для «Отменить»
+const ConfirmPayload = z.object({
+  plan: Plan.optional(),
+  plans: z.array(Plan).optional(),
+  parts: z.array(Part).optional(),
+  title: z.string(),
+  before: z.array(Step).optional(),
+  steps: z.array(Step).optional(),
+});
 const ChangePayload = z.object({ steps: z.array(Step) });
 const ExportPayload = z.object({ ids: z.array(z.string()), name: z.string() });
 
@@ -31,6 +42,7 @@ export interface ActionReply {
   actionId?: string;
   undo?: boolean;
   settings?: boolean;
+  card?: Card;
 }
 
 const SAY = {
@@ -40,6 +52,7 @@ const SAY = {
     undone: "Отменил: все как было.",
     undonePart: (n: number) => `Отменил, но ${n} не вернулось: их успели изменить.`,
     noUndo: "Это уже не отменить.",
+    partly: (n: number) => `Не все: остановился на шаге ${n}`,
   },
   en: {
     gone: "This suggestion has expired — please ask again.",
@@ -47,6 +60,7 @@ const SAY = {
     undone: "Undone: everything is back.",
     undonePart: (n: number) => `Undone, but ${n} could not be restored: they changed since.`,
     noUndo: "This can no longer be undone.",
+    partly: (n: number) => `Not everything: stopped at step ${n}`,
   },
 };
 
@@ -78,15 +92,22 @@ async function agentFor(ctx: Ctx, user: User, action: AiAction) {
   return loadAgent(ctx, user, book, lang, localNow(book.timezone).date);
 }
 
-// «Подтвердить»: выполнить план. Ответ — карточка «Готово» с «Отменить»
-export async function confirmAction(ctx: Ctx, user: User, id: string): Promise<ActionReply> {
+// «Подтвердить»: выполнить действия по порядку. choices — выбор в карточке
+// («rest:UUID» → куда остаток счета). Ответ — та же карточка после:
+// статус и итог, «Отменить» — на все шаги разом
+export async function confirmAction(ctx: Ctx, user: User, id: string, choices: Record<string, string> = {}): Promise<ActionReply> {
   const action = await actionFor(ctx, user, id);
   const agent = await agentFor(ctx, user, action);
   const say = SAY[agent.lang];
   if (action.kind !== "confirm" || action.status !== "pending" || Date.now() - action.createdAt.getTime() > CONFIRM_MS)
     return { kind: "text", text: say.gone };
   const parsed = ConfirmPayload.safeParse(action.payload);
-  if (!parsed.success) return { kind: "text", text: say.gone };
+  const plans = parsed.data?.plans ?? (parsed.data?.plan ? [parsed.data.plan] : []);
+  if (!parsed.success || !plans.length) return { kind: "text", text: say.gone };
+  // Куда остаток счета — выбрано в карточке
+  const ready = plans.map((plan) => (plan.tool === "delete_item" && !plan.rest && choices[`rest:${plan.id}`] ? { ...plan, rest: choices[`rest:${plan.id}`] } : plan));
+  const asks = new Set((parsed.data.parts ?? []).flatMap((part) => (part.choose ? [part.choose.key] : [])));
+  if ([...asks].some((key) => !choices[key])) throw new AppError(400, "ai.choose");
   // Сначала занять: второе нажатие не выполнит план дважды
   const [taken] = await ctx.db
     .update(aiActions)
@@ -94,12 +115,23 @@ export async function confirmAction(ctx: Ctx, user: User, id: string): Promise<A
     .where(and(eq(aiActions.id, id), eq(aiActions.status, "pending")))
     .returning();
   if (!taken) return { kind: "text", text: say.gone };
-  try {
-    await execute(agent, parsed.data.plan);
-  } catch (error) {
-    // Отложенное действие уже не выполнить: статью или метку успели удалить
-    if (!isToolError(error) || agent.steps.length) throw error;
-    return { kind: "text", text: say.gone };
+  agent.steps.push(...(parsed.data.before ?? []));
+  let stopped = -1;
+  let failed = 0;
+  for (const [index, plan] of ready.entries()) {
+    try {
+      failed += (await execute(agent, plan)).failed;
+    } catch (error) {
+      // Шаг уже не выполнить: статью или метку успели удалить, остаток
+      // некуда перенести. Сделанное до него остается и отменяется
+      if (!isToolError(error) && !(error instanceof AppError)) throw error;
+      stopped = index;
+      break;
+    }
+  }
+  if (stopped === 0 && agent.steps.length === (parsed.data.before ?? []).length) {
+    await ctx.db.update(aiActions).set({ status: "cancelled", updatedAt: new Date() }).where(eq(aiActions.id, id));
+    return { kind: "text", text: say.gone, ...(parsed.data.parts ? { card: { status: "cancelled", note: say.gone } } : {}) };
   }
   await ctx.db
     .update(aiActions)
@@ -111,14 +143,24 @@ export async function confirmAction(ctx: Ctx, user: User, id: string): Promise<A
       .update(smsMessages)
       .set({ status: "recorded", reason: null, operationId: agent.recorded[0], updatedAt: new Date() })
       .where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${id}`));
+  const parts = parsed.data.parts;
+  const card: Card | undefined = parts?.length
+    ? {
+        ...cardOf(stopped >= 0 ? parts.slice(0, stopped) : parts, "after", agent.lang),
+        ...(stopped >= 0 ? { note: say.partly(stopped + 1) } : failed ? { note: agent.done.find((fact) => !fact[1])?.[0] ?? "" } : {}),
+        // Записанная операция — строкой, как в ленте
+        ...(agent.recorded.length === 1 && parts.every((part) => part.kind === "op.new") ? { status: "recorded" as const, op: agent.recorded[0] } : {}),
+      }
+    : undefined;
   return {
     kind: "done",
-    title: agent.done[0]?.[1] || undefined,
+    title: card?.title ?? (agent.done[0]?.[1] || undefined),
     facts: agent.done.slice(1),
     ...(agent.recorded.length === 1 ? { operationId: agent.recorded[0] } : {}),
     actionId: id,
     undo: agent.steps.length > 0,
     ...(agent.settingsChanged ? { settings: true } : {}),
+    ...(card ? { card } : {}),
   };
 }
 
@@ -129,7 +171,7 @@ export async function cancelAction(ctx: Ctx, user: User, id: string): Promise<Ac
     .update(aiActions)
     .set({ status: "cancelled", updatedAt: new Date() })
     .where(and(eq(aiActions.id, action.id), eq(aiActions.status, "pending")));
-  return { kind: "text", text: SAY[lang].cancelled };
+  return { kind: "text", text: SAY[lang].cancelled, card: { status: "cancelled" } };
 }
 
 // «Отменить»: вернуть снимки в обратном порядке
@@ -153,7 +195,25 @@ export async function undoAction(ctx: Ctx, user: User, id: string): Promise<Acti
     kind: "text",
     text: failed ? say.undonePart(failed) : say.undone,
     settings: steps.some((step) => step.t === "settings.before"),
+    card: { status: "undone", ...(failed ? { note: say.undonePart(failed) } : {}) },
   };
+}
+
+// «Показать в ленте»: операции карточки — что изменит или изменило действие
+export async function actionOperations(ctx: Ctx, user: User, id: string): Promise<string[]> {
+  const action = await actionFor(ctx, user, id);
+  const ids = new Set<string>();
+  if (action.kind === "confirm") {
+    const payload = ConfirmPayload.safeParse(action.payload).data;
+    for (const plan of payload?.plans ?? (payload?.plan ? [payload.plan] : []))
+      if (plan.tool === "change_operations" || plan.tool === "delete_operations") for (const op of plan.ids) ids.add(op);
+  } else if (action.kind === "change") {
+    for (const step of ChangePayload.safeParse(action.payload).data?.steps ?? []) {
+      if (step.t === "op.before") ids.add(step.row.id);
+      if (step.t === "op.created") ids.add(step.id);
+    }
+  }
+  return [...ids].slice(0, 5000);
 }
 
 // Файл выгрузки: CSV только с отобранными операциями

@@ -70,7 +70,11 @@ export function searchable(text: string): string {
 
 // Что видно в сообщении: тексты, факты, найденные строки, ответ по SMS.
 // Служебные поля (id, вид кнопки, черновик) в поиск не идут
-const HIDDEN = new Set(["id", "entryId", "operationId", "actionId", "action", "ask", "kind", "state", "status", "reason", "tone", "undo", "date", "settings"]);
+// Служебное в теле сообщения: идентификаторы, состояния и числа карточки
+const HIDDEN = new Set([
+  "id", "entryId", "operationId", "actionId", "action", "ask", "kind", "state", "status", "reason", "tone", "undo", "date", "settings",
+  "op", "item", "bar", "move", "value", "share", "count", "feed", "key", "stats", "danger", "tag",
+]);
 export function searchText(body: unknown): string {
   const parts: string[] = [];
   const walk = (value: unknown, depth: number) => {

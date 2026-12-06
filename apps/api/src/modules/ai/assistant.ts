@@ -3,7 +3,7 @@
 // функциями, что экраны. Простые фразы — сразу JSON с намерением: запись
 // операции или вопрос о сумме. Суммы в ответах — из базы на сервере,
 // идентификаторы строк ИИ не видит: вместо UUID — метки i1, a1, e1, t1, o1
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import { budgets, operations, type Item, type User } from "../../db/schema.js";
@@ -15,6 +15,7 @@ import { createOperation } from "../ledger/operations.js";
 import { summary } from "../ledger/summary.js";
 import { AGENT_RULES, TOOL_SPECS, bookLines, cash, listRows, loadAgent, runTool, toCents, type Agent, type Fact } from "./agent.js";
 import { saveAction } from "./actions.js";
+import { cardOf, type Card, type CardOption } from "./card.js";
 import { chat, type ChatMessage } from "./providers.js";
 import { recordUsage, resolveKey } from "./service.js";
 
@@ -55,6 +56,9 @@ export interface AssistantReply {
   rows?: ReplyRow[];
   // Изменились настройки: приложению перечитать их
   settings?: boolean;
+  // Карточка с блоками (card.ts); facts и title остаются для поиска
+  // и прежних версий приложения
+  card?: Card;
 }
 
 // Тексты ответов на языке человека
@@ -99,6 +103,17 @@ const SAY = {
     tooLong: "Не успел разобраться: спросите проще или по частям.",
     file: (n: number) => `Выгрузка: ${n} ${n % 10 === 1 && n % 100 !== 11 ? "операция" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "операции" : "операций"}`,
     nothing: "Ничего не нашлось.",
+    other: "Другое…",
+    total: "Всего",
+    over: (what: string, period: string) => `${what} за ${period}`,
+    more: (n: number, sum: string, group: string) =>
+      `Еще ${n} ${
+        group === "account"
+          ? n % 10 === 1 && n % 100 !== 11 ? "счет" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "счета" : "счетов"
+          : group === "tag"
+            ? n % 10 === 1 && n % 100 !== 11 ? "метка" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "метки" : "меток"
+            : n % 10 === 1 && n % 100 !== 11 ? "статья" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "статьи" : "статей"
+      } — ${sum}`,
   },
   en: {
     today: "Today",
@@ -140,6 +155,11 @@ const SAY = {
     tooLong: "I couldn't finish: please ask in simpler steps.",
     file: (n: number) => `Export: ${n} ${n === 1 ? "operation" : "operations"}`,
     nothing: "Nothing found.",
+    other: "Other…",
+    total: "Total",
+    over: (what: string, period: string) => `${what}, ${period}`,
+    more: (n: number, sum: string, group: string) =>
+      `${n} more ${group === "account" ? (n === 1 ? "account" : "accounts") : group === "tag" ? (n === 1 ? "tag" : "tags") : n === 1 ? "item" : "items"} — ${sum}`,
   },
 } as const;
 
@@ -215,7 +235,8 @@ const Intent = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("answer"), title: z.string().nullish(), facts: Facts.nullish(), text: z.string().nullish() }),
   z.object({ action: z.literal("list"), title: z.string().nullish(), ops: z.array(z.string()).max(60) }),
-  z.object({ action: z.literal("ask"), text: z.string() }),
+  z.object({ action: z.literal("ask"), text: z.string(), options: z.array(z.string()).max(12).nullish() }),
+  z.object({ action: z.literal("refuse"), text: z.string(), options: z.array(z.string()).max(12).nullish() }),
   z.object({ action: z.literal("reply"), text: z.string() }),
 ]);
 type Intent = z.infer<typeof Intent>;
@@ -276,42 +297,123 @@ export async function ask(
         : { error: `нет инструмента ${call.name}` };
       messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(output).slice(0, 12_000) });
     }
-    // Предложили удаление или правку пачкой — дальше решает человек
-    if (agent.confirm) final = "";
   }
   return finish(agent, final ?? "");
+}
+
+// Варианты ответа: названия статей и счетов — с кругом статьи. «Другое…»
+// подставляет пустое поле ввода
+function optionsOf(agent: Agent, labels: readonly string[] | null | undefined, other: boolean): CardOption[] {
+  const clean = [...new Set((labels ?? []).map((label) => label.trim().slice(0, 40)).filter(Boolean))].slice(0, 6);
+  const options = clean.map((label): CardOption => {
+    const item = agent.items.find((row) => !row.archived && row.name.toLowerCase() === label.toLowerCase());
+    return { label, ...(item ? { item: item.id } : {}) };
+  });
+  return other && options.length ? [...options, { label: SAY[agent.lang].other }] : options;
+}
+
+// Варианты из книги: статьи или счета, которыми пользуются чаще за 90 дней
+async function bookOptions(agent: Agent, kind: Item["kind"]): Promise<CardOption[]> {
+  const live = agent.items.filter((item) => item.kind === kind && !item.archived);
+  if (!live.length) return [];
+  const since = addDays(agent.today, -90);
+  const used = await agent.ctx.db.execute<{ id: string; n: number }>(sql`
+    select id, count(*)::int as n from (
+      select ${operations.sourceId} as id from ${operations}
+        where ${operations.bookId} = ${agent.book.id} and ${operations.deletedAt} is null and ${operations.date} >= ${since}
+      union all
+      select ${operations.targetId} from ${operations}
+        where ${operations.bookId} = ${agent.book.id} and ${operations.deletedAt} is null and ${operations.date} >= ${since}
+    ) used group by id`);
+  const count = new Map(used.rows.map((row) => [row.id, Number(row.n)]));
+  const top = [...live].sort((a, b) => (count.get(b.id) ?? 0) - (count.get(a.id) ?? 0)).slice(0, 6);
+  return [...top.map((item) => ({ label: item.name, item: item.id })), ...(live.length > top.length ? [{ label: SAY[agent.lang].other }] : [])];
+}
+
+// Список с долями из последнего подсчета по группам: пять крупных,
+// остальное строкой
+function rankCard(agent: Agent): Card | null {
+  const totals = agent.lastTotals;
+  if (!totals || totals.rows.length < 2 || totals.currencies !== 1) return null;
+  const say = SAY[agent.lang];
+  const money = (cents: number) => cash(cents, totals.currency, agent.lang);
+  const all = totals.cents || 1;
+  const rest = totals.rows.slice(5);
+  const base = totals.kind === "income" ? say.incomes : totals.kind === "expense" ? say.expenses : say.total;
+  const period = totals.from && totals.to ? periodText(totals.from, totals.to, agent.today, agent.lang) : "";
+  return {
+    rank: {
+      label: period ? say.over(base, period) : base,
+      total: money(totals.cents),
+      rows: totals.rows.slice(0, 5).map((row) => ({
+        ...(row.item ? { item: row.item } : {}),
+        name: row.name,
+        sum: money(row.cents),
+        // Доля от итога: полоса — от самой крупной, процент — от всех
+        share: Math.round((row.cents / all) * 100_000) / 100_000,
+        count: row.count,
+      })),
+      ...(rest.length ? { rest: say.more(rest.length, money(rest.reduce((total, row) => total + row.cents, 0)), totals.group) } : {}),
+    },
+    ...(totals.group === "item" && totals.from && totals.to
+      ? { stats: { from: totals.from, to: totals.to, ...(totals.kind === "income" || totals.kind === "expense" ? { kind: totals.kind } : {}) } }
+      : {}),
+  };
 }
 
 // Ответ из того, что сделали инструменты, и последнего сообщения модели
 async function finish(agent: Agent, content: string): Promise<AssistantReply> {
   const { ctx, lang } = agent;
   const say = SAY[lang];
-  if (agent.confirm) {
-    const actionId = await saveAction(ctx, agent, "confirm", "pending", { plan: agent.confirm.plan, title: agent.confirm.title });
+  const intent = parseIntent(content);
+  // Одна фраза модели под карточкой
+  const phrase = intent && "text" in intent && typeof intent.text === "string" ? intent.text.trim().slice(0, 300) : "";
+  if (agent.pending.length) {
+    const parts = agent.pending.map((entry) => entry.part);
+    const card = cardOf(parts, parts.every((part) => part.kind === "plans") ? "idea" : "wait", lang);
+    const actionId = await saveAction(ctx, agent, "confirm", "pending", {
+      plans: agent.pending.map((entry) => entry.plan),
+      parts,
+      title: card.title ?? "",
+      // Сделанное сразу до карточки: «Отменить» после «Подтвердить» вернет и его
+      ...(agent.steps.length ? { before: agent.steps } : {}),
+    });
     return {
       kind: "confirm",
-      title: agent.confirm.title,
-      facts: agent.confirm.facts,
-      ...(agent.confirm.text ? { text: agent.confirm.text } : {}),
+      title: card.title ?? "",
+      facts: agent.pending.flatMap((entry) => entry.facts).slice(0, 16),
+      ...(phrase && (intent?.action === "reply" || intent?.action === "answer") ? { text: phrase } : {}),
+      card,
       actionId,
     };
   }
-  const intent = parseIntent(content);
   let reply: AssistantReply;
   if (intent?.action === "operation") reply = await record(agent, intent);
   else if (intent?.action === "query") reply = await answer(agent, intent);
-  else if (intent?.action === "answer")
+  else if (intent?.action === "answer") {
+    const rank = rankCard(agent);
     reply = {
       kind: "answer",
       ...(intent.title ? { title: intent.title.slice(0, 120) } : {}),
-      ...(intent.facts?.length ? { facts: intent.facts.map((fact) => fact.map((part) => part.slice(0, 120)) as Fact) } : {}),
+      // Список с долями заменяет строки «ключ: значение»
+      ...(intent.facts?.length && !rank ? { facts: intent.facts.map((fact) => fact.map((part) => part.slice(0, 120)) as Fact) } : {}),
       ...(intent.text ? { text: intent.text.slice(0, 600) } : {}),
+      ...(rank ? { card: rank } : {}),
     };
-  else if (intent?.action === "list") {
+  } else if (intent?.action === "list") {
     const rows = await listRows(agent, intent.ops);
     reply = rows.length ? { kind: "list", title: (intent.title ?? "").slice(0, 120), rows } : { kind: "text", text: say.nothing };
-  } else if (intent?.action === "ask") reply = { kind: "ask", text: intent.text.slice(0, 400) };
-  else if (intent?.action === "reply") reply = { kind: "text", text: intent.text.slice(0, 600) || say.notUnderstood };
+  } else if (intent?.action === "ask")
+  {
+    const options = optionsOf(agent, intent.options, true);
+    reply = { kind: "ask", text: intent.text.slice(0, 400), card: { status: "ask", ...(options.length ? { options } : {}) } };
+  }
+  else if (intent?.action === "refuse")
+  {
+    const options = optionsOf(agent, intent.options, false);
+    reply = { kind: "text", text: intent.text.slice(0, 400) || say.notUnderstood, card: { status: "refused", ...(options.length ? { options } : {}) } };
+  }
+  else if (intent?.action === "reply") reply = { kind: "text", text: intent.text.slice(0, 600) || (agent.steps.length ? "" : say.notUnderstood) };
   // Модель ответила словами, а не JSON — показываем как есть
   else if (content.trim() && !content.trim().startsWith("{")) reply = { kind: "text", text: content.trim().slice(0, 600) };
   else reply = agent.steps.length || agent.exportIds ? { kind: "text" } : content.trim() ? notUnderstood(lang) : { kind: "text", text: say.tooLong };
@@ -329,7 +431,7 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
   const created = agent.steps.filter((step) => step.t === "op.created");
   if (agent.recorded.length === 1 && created.length === 1 && !agent.done.length) {
     const card = await recordCard(agent, agent.recorded[0]!);
-    if (card) return { ...card, ...extra };
+    if (card) return { ...card, ...(reply.text ? { text: reply.text } : {}), ...extra };
   }
   const cards = await Promise.all(agent.recorded.map((id) => recordCard(agent, id)));
   return {
@@ -338,18 +440,26 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
     facts: [...agent.done, ...cards.flatMap((card) => (card ? [[card.title ?? "", card.facts?.[0]?.[1] ?? ""] as Fact] : []))],
     ...(reply.text ? { text: reply.text } : {}),
     ...(agent.recorded.length === 1 ? { operationId: agent.recorded[0] } : {}),
+    ...(agent.parts.length ? { card: cardOf(agent.parts, "done", lang) } : {}),
     ...extra,
   };
 }
 
-// Карточка записанной операции: сумма, статья, счет, дата, заметка
+// Карточка записанной операции: строка, как в ленте, и план статьи — по op;
+// facts — для поиска и прежних версий
 async function recordCard(agent: Agent, opId: string): Promise<AssistantReply | null> {
   const [op] = await agent.ctx.db.select().from(operations).where(eq(operations.id, opId)).limit(1);
   if (!op) return null;
   const source = agent.items.find((item) => item.id === op.sourceId);
   const target = agent.items.find((item) => item.id === op.targetId);
   if (!source || !target) return null;
-  return { kind: "record", title: SAY[agent.lang].recorded[op.kind], facts: opFacts(agent, op.kind, op.amount, source, target, op.date, op.note), operationId: op.id };
+  return {
+    kind: "record",
+    title: SAY[agent.lang].recorded[op.kind],
+    facts: opFacts(agent, op.kind, op.amount, source, target, op.date, op.note),
+    operationId: op.id,
+    card: { status: "recorded", op: op.id },
+  };
 }
 
 function opFacts(agent: Agent, kind: "income" | "expense" | "transfer", amount: number, source: Item, target: Item, date: string, note: string): Fact[] {
@@ -385,15 +495,19 @@ async function record(agent: Agent, intent: Extract<Intent, { action: "operation
   if (only && kind === "expense" && !source) source = only;
   if (only && kind === "income" && !target) target = only;
   const sum = amount ? cash(amount, "RUB", lang) : "";
-  const question = (text: string): AssistantReply => ({ kind: "ask", text });
+  // Вопрос с вариантами ответа из книги
+  const question = async (text: string, pick?: Item["kind"]): Promise<AssistantReply> => {
+    const options = pick ? await bookOptions(agent, pick) : [];
+    return { kind: "ask", text, card: { status: "ask", ...(options.length ? { options } : {}) } };
+  };
 
   if (!amount)
     return question(kind === "income" ? say.howMuchIn : kind === "transfer" ? say.howMuchTransfer : say.howMuchSpent);
-  if (kind === "expense" && !target) return question(say.whichExpense(sum));
-  if (kind === "income" && !source) return question(say.whichIncome);
-  if (!source) return question(kind === "transfer" ? say.fromTransfer(sum) : say.fromExpense(sum));
-  if (!target) return question(kind === "transfer" ? say.toTransfer(sum) : say.toIncome(sum));
-  if (kind === "transfer" && source.id === target.id) return question(say.otherAccount(sum));
+  if (kind === "expense" && !target) return question(say.whichExpense(sum), "expense");
+  if (kind === "income" && !source) return question(say.whichIncome, "income");
+  if (!source) return question(kind === "transfer" ? say.fromTransfer(sum) : say.fromExpense(sum), "account");
+  if (!target) return question(kind === "transfer" ? say.toTransfer(sum) : say.toIncome(sum), "account");
+  if (kind === "transfer" && source.id === target.id) return question(say.otherAccount(sum), "account");
   if (kind === "transfer" && source.currency !== target.currency) return { kind: "text", text: say.currencies };
 
   // Дата — не позже чем через год и не раньше десяти лет назад
@@ -411,7 +525,13 @@ async function record(agent: Agent, intent: Extract<Intent, { action: "operation
     origin: "assistant",
   });
   agent.steps.push({ t: "op.created", id: operation.id });
-  return { kind: "record", title: say.recorded[kind], facts: opFacts(agent, kind, amount, source, target, date, note), operationId: operation.id };
+  return {
+    kind: "record",
+    title: say.recorded[kind],
+    facts: opFacts(agent, kind, amount, source, target, date, note),
+    operationId: operation.id,
+    card: { status: "recorded", op: operation.id },
+  };
 }
 
 // ---------- ответы по данным ----------
@@ -471,7 +591,16 @@ async function answer(agent: Agent, intent: Extract<Intent, { action: "query" }>
       }
     }
     facts.push([say.operations, String(count)]);
-    return { kind: "answer", title: `${item.name}, ${period}`, facts };
+    const month = from === monthStart(from) && to === monthEndOf(from);
+    return {
+      kind: "answer",
+      title: `${item.name}, ${period}`,
+      facts,
+      card: {
+        ...(month ? { bar: { item: item.id, month: from.slice(0, 7) } } : {}),
+        stats: { from, to, kind: item.kind === "income" ? "income" : "expense" },
+      },
+    };
   }
   const facts: Fact[] = [];
   const many = data.totals.length > 1;
@@ -482,6 +611,11 @@ async function answer(agent: Agent, intent: Extract<Intent, { action: "query" }>
     if (intent.metric === "total")
       facts.push([`${say.net}${tail}`, `${row.net < 0 ? "−" : "+"}${money(row.net, row.currency)}`, row.net < 0 ? "minus" : "plus"]);
   }
-  return { kind: "answer", title: capital(period), facts };
+  return {
+    kind: "answer",
+    title: capital(period),
+    facts,
+    card: { stats: { from, to, ...(intent.metric === "income" ? { kind: "income" as const } : intent.metric === "expense" ? { kind: "expense" as const } : {}) } },
+  };
 }
 
