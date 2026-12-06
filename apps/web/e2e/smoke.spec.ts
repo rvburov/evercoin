@@ -277,6 +277,22 @@ test("демо: перенос счета сразу вниз, вбок посл
   await expect(page.locator(".home-editing")).toBeVisible();
   await expect(page.getByRole("button", { name: "Удалить Кафе и рестораны" })).toBeVisible();
   await expect(page.locator('meta[name="theme-color"]')).not.toHaveAttribute("content", "#14684a");
+  // В режиме изменения плитку держат и ведут на место другой плитки своего
+  // поля: она встает туда, карточка не открывается
+  const order = () =>
+    page.locator(".expense-grid .tile-button[data-id]").evaluateAll((all) => all.map((element) => element.getAttribute("aria-label")));
+  const before = await order();
+  const from = before.indexOf("Кафе и рестораны");
+  const to = from === 0 ? 2 : 0;
+  const expected = [...before];
+  expected.splice(from, 1);
+  expected.splice(to, 0, "Кафе и рестораны");
+  const place = middle(await page.getByRole("button", { name: before[to]!, exact: true }).boundingBox());
+  const moving = middle(await page.getByRole("button", { name: "Кафе и рестораны", exact: true }).boundingBox());
+  await touch.swipe(moving, place, 400);
+  await expect.poll(order).toEqual(expected);
+  await expect(page.locator(".item-editor")).toHaveCount(0);
+  await expect(page.locator(".home-editing")).toBeVisible();
   await page.getByRole("button", { name: "Готово" }).click();
   await expect(page.locator(".home-editing")).toHaveCount(0);
 
@@ -846,11 +862,11 @@ test("импорт из SMS: ключ, памятка, код скрыт, пок
   expect((await send(late)).status).toBe("unparsed");
   await expect(page.locator(".as-sms", { hasText: late })).toBeVisible({ timeout: 20_000 });
 
+  // В настройках SMS не перечисляются — их могут быть сотни, они в переписке
   await openImport();
-  await page.getByRole("button", { name: purchase }).click();
-  await expect(page.locator(".op-date-lead", { hasText: purchase })).toBeVisible();
-  await page.getByRole("button", { name: "Удалить SMS" }).click();
+  await expect(page.getByRole("button", { name: "Отозвать ключ" })).toBeVisible();
   await expect(page.getByRole("button", { name: purchase })).toHaveCount(0);
+  await expect(page.getByText("Ждут разбора")).toHaveCount(0);
   await page.getByRole("button", { name: "Отозвать ключ" }).click();
   await expect(page.getByText("Ключ отозван", { exact: false })).toBeVisible();
   const revoked = await page.request.post("/api/v1/import/sms", { headers: { authorization: `Bearer ${key}` }, data: { text: purchase } });

@@ -462,6 +462,22 @@ export default function App({
       ),
     });
   }
+  // Перестановка плиток в режиме изменения: плитка встает на место цели
+  // (вперед — после нее, назад — перед ней), на плюсик — в конец поля
+  function moveItem(id: string, targetId: string | null) {
+    updateWith((current) => {
+      const item = current.items.find((other) => other.id === id);
+      if (!item) return current;
+      const same = current.items.filter((other) => other.kind === item.kind && !other.archived);
+      const from = same.indexOf(item);
+      const to = targetId ? same.findIndex((other) => other.id === targetId) : same.length - 1;
+      if (to < 0 || to === from) return current;
+      const items = current.items.filter((other) => other.id !== id);
+      const at = items.indexOf(same[to]) + (to > from ? 1 : 0);
+      items.splice(at, 0, item);
+      return { ...current, items };
+    });
+  }
   function saveItem(item: FinanceItem, desiredBalance?: number) {
     const original = state.items.find((previous) => previous.id === item.id);
     const saved = { ...item };
@@ -712,6 +728,7 @@ export default function App({
           onRemove={deleteItem}
           onDone={() => setEditing(false)}
           onEditMode={() => setEditing(true)}
+          onMove={moveItem}
           onDraft={openOperation}
           notify={notify}
         />
@@ -792,6 +809,10 @@ export default function App({
             notify(t("app.recordingCancelled"));
           }}
           onEdit={editEntry}
+          onEditItem={(id) => {
+            const item = state.items.find((entry) => entry.id === id);
+            if (item) setEditor(item);
+          }}
           onConnect={() => {
             setSettingsPage("connect");
             navigate("settings");

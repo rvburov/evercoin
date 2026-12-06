@@ -10,7 +10,6 @@ import {
 import { ArrowRight, CalendarDays, Search, Trash2, X } from "lucide-react";
 import {
   accountBalance,
-  colorCss,
   compactMoney,
   credited,
   currencyOf,
@@ -72,12 +71,13 @@ export default function Feed({
   const [query, setQuery] = useState("");
   // Лента: окна периода и фильтры поиска.
   const [sheet, setSheet] = useState<SheetKind>("none");
-  const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income">(
+  const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">(
     "all",
   );
   const [amountFrom, setAmountFrom] = useState("");
   const [amountTo, setAmountTo] = useState("");
-  const [allCategories, setAllCategories] = useState(false);
+  // Группы меток, раскрытые целиком: «Еще N»
+  const [expanded, setExpanded] = useState<FinanceItem["kind"][]>([]);
   const itemsById = useMemo(
     () => new Map(state.items.map((item) => [item.id, item])),
     [state.items],
@@ -155,7 +155,11 @@ export default function Feed({
     Number(amountTo.replace(/\s/g, "").replace(",", ".")) * 100 || Infinity;
   const matchesSearch = (entry: Entry) =>
     (typeFilter === "all" ||
-      (typeFilter === "income" ? isIncome(entry) : isExpense(entry))) &&
+      (typeFilter === "income"
+        ? isIncome(entry)
+        : typeFilter === "expense"
+          ? isExpense(entry)
+          : !isIncome(entry) && !isExpense(entry))) &&
     entry.amount >= amountMin &&
     entry.amount <= amountMax;
   const visibleEntries = periodEntries
@@ -210,12 +214,18 @@ export default function Feed({
         ).length,
       }))
       .sort((left, right) => right.count - left.count);
+  // Точка метки — в цвете вида: расходы зеленые, доходы синие, счета желтые
+  const KIND_COLOR: Record<FinanceItem["kind"], string> = {
+    expense: "var(--positive)",
+    income: "var(--income)",
+    account: "var(--account)",
+  };
   function searchChip({ item }: { item: FinanceItem }) {
     return (
       <button
         key={item.id}
         className={`feed-search-chip ${item.id === filterId ? "is-on" : ""}`}
-        style={{ "--chip": colorCss(item.color) } as CSSProperties}
+        style={{ "--chip": KIND_COLOR[item.kind] } as CSSProperties}
         aria-pressed={item.id === filterId}
         onClick={() => onFilter(item.id === filterId ? null : item.id)}
       >
@@ -224,14 +234,35 @@ export default function Feed({
       </button>
     );
   }
+  // Группа меток: с операциями за период — сверху, до восьми, остальное «Еще N»
+  function searchGroup(kind: FinanceItem["kind"], label: string) {
+    const rows = searchRows(kind);
+    if (!rows.length) return null;
+    const open = expanded.includes(kind) || needle !== "";
+    const shown = open ? rows : rows.filter((row) => row.count > 0 || row.item.id === filterId).slice(0, 8);
+    const hidden = rows.length - shown.length;
+    return (
+      <>
+        <p className="feed-search-label">{label}</p>
+        <div className="feed-search-chips">
+          {shown.map(searchChip)}
+          {hidden > 0 && (
+            <button className="feed-search-chip is-more" onClick={() => setExpanded((list) => [...list, kind])}>
+              {t("feed.more", { count: hidden })}
+            </button>
+          )}
+        </div>
+      </>
+    );
+  }
   function renderSearchPanel() {
-    const categories = searchRows("expense");
-    const accounts = searchRows("account");
-    const shown = allCategories
-      ? categories
-      : categories.filter((row) => row.count > 0).slice(0, 8);
-    const hidden = categories.length - shown.length;
     const found = visibleEntries.length;
+    // Группы по типу: у расходов — расходы и счета, у переводов — только счета
+    const groups = [
+      typeFilter === "all" || typeFilter === "expense" ? searchGroup("expense", t("home.expenses")) : null,
+      typeFilter === "all" || typeFilter === "income" ? searchGroup("income", t("home.incomes")) : null,
+      searchGroup("account", t("home.accounts")),
+    ];
     return (
       <div className="feed-search" role="dialog" aria-label={t("feed.searchAndFilter")}>
         <p className="feed-search-label">{t("feed.type")}</p>
@@ -241,6 +272,7 @@ export default function Feed({
               ["all", t("feed.typeAll")],
               ["expense", t("home.expenses")],
               ["income", t("home.incomes")],
+              ["transfer", t("feed.typeTransfer")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -254,27 +286,8 @@ export default function Feed({
             </button>
           ))}
         </div>
-        <p className="feed-search-label">{t("feed.category")}</p>
-        <div className="feed-search-chips">
-          {shown.map(searchChip)}
-          {hidden > 0 && (
-            <button
-              className="feed-search-chip is-more"
-              onClick={() => setAllCategories(true)}
-            >
-              {t("feed.more", { count: hidden })}
-            </button>
-          )}
-          {!categories.length && (
-            <span className="feed-search-empty">{t("feed.noCategories")}</span>
-          )}
-        </div>
-        {accounts.length > 0 && (
-          <>
-            <p className="feed-search-label">{t("feed.account")}</p>
-            <div className="feed-search-chips">{accounts.map(searchChip)}</div>
-          </>
-        )}
+        {groups}
+        {groups.every((group) => !group) && <span className="feed-search-empty">{t("feed.noCategories")}</span>}
         <p className="feed-search-label">{t("feed.amount")}</p>
         <div className="feed-search-amounts">
           <input
@@ -303,7 +316,7 @@ export default function Feed({
               setAmountFrom("");
               setAmountTo("");
               setQuery("");
-              setAllCategories(false);
+              setExpanded([]);
               onFilter(null);
             }}
           >
@@ -346,7 +359,7 @@ export default function Feed({
           {selectedItem && (
             <button
               className="feed-filter-chip"
-              style={{ "--chip": colorCss(selectedItem.color) } as CSSProperties}
+              style={{ "--chip": KIND_COLOR[selectedItem.kind] } as CSSProperties}
               onClick={() => setFiltersOpen(true)}
             >
               <span className="feed-chip-dot" aria-hidden="true">

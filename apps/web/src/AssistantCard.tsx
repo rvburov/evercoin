@@ -8,6 +8,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import {
   ArrowRight,
   Ban,
+  Calculator,
   ChartPie,
   Check,
   ChevronRight,
@@ -35,6 +36,7 @@ import {
 } from "./data";
 import { ItemCircle, dayMonth, monthTotal } from "./OperationSheets";
 import { shiftDays } from "./period";
+import { Icon } from "./ui";
 import "./assistant-card.css";
 import { locale, t } from "./i18n";
 
@@ -66,8 +68,8 @@ const STATUS_TONE: Record<NonNullable<ChatCard["status"]>, string> = {
   undone: "is-off",
   refused: "is-no",
 };
-// Строк на объект сразу видно три, остальное — «Показать все»
-const ROWS_SHOWN = 3;
+// Строк на объект сразу видно пять, остальное — «Показать все»
+const ROWS_SHOWN = 5;
 
 // Круг статьи из книги; статьи уже нет — серый круг
 function Orb({ item }: { item?: FinanceItem }) {
@@ -114,6 +116,11 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
       <span className="as-op-names">
         <b>{row.name}</b>
         {row.sub && <small>{row.sub}</small>}
+        {row.bar !== undefined && (
+          <i className={`as-row-bar ${row.over ? "is-over" : ""}`} aria-hidden="true">
+            <em style={{ width: `${Math.max(row.bar ? 2 : 0, Math.round(row.bar * 100))}%` }} />
+          </i>
+        )}
       </span>
       {right}
     </>
@@ -125,7 +132,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
       {body}
     </button>
   ) : (
-    <div className="as-op">{body}</div>
+    <div className={`as-op ${row.muted ? "is-muted" : ""}`}>{body}</div>
   );
 }
 
@@ -230,8 +237,24 @@ export function CardBody({
           </span>
         </p>
       )}
+      {card.total && (
+        <p className="as-total">
+          <span>{card.total.label}</span>
+          <b className={card.total.tone ? "is-" + card.total.tone : ""}>{card.total.value}</b>
+        </p>
+      )}
       {card.note && <p className="as-note">{card.note}</p>}
       {textFirst && say}
+      {card.plate?.length ? (
+        <div className="as-plate">
+          {card.plate.map((cell) => (
+            <span key={cell.label}>
+              <small>{cell.label}</small>
+              <b className={cell.tone ? "is-" + cell.tone : ""}>{cell.value}</b>
+            </span>
+          ))}
+        </div>
+      ) : null}
       {card.cond?.length ? (
         <p className="as-cond">
           <Filter aria-label={t("assistant.card.understood")} />
@@ -298,6 +321,7 @@ export function CardBody({
           ))}
         </div>
       )}
+      {card.rest && <p className="as-rest">{card.rest}</p>}
       {card.feed && onFeed && !faded ? (
         <button type="button" className="as-more" onClick={() => onFeed(msg)}>
           {t("assistant.card.feed", { count: card.feed })}
@@ -310,7 +334,8 @@ export function CardBody({
         </button>
       ) : null}
       {card.diff?.map((row, index) => (
-        <p className="as-diff" key={`${row.label}-${index}`}>
+        // Длинное «было → стало» — столбиком: имя целиком, без обрезки
+        <p className={`as-diff ${(row.was ?? "").length + row.now.length > 28 ? "is-col" : ""}`} key={`${row.label}-${index}`}>
           <span>{row.label}</span>
           {row.was && <s>{row.was}</s>}
           {row.was && <ArrowRight aria-hidden="true" />}
@@ -384,13 +409,26 @@ export function CardBody({
           </div>
         ))}
       {!textFirst && say}
+      {card.basis?.length ? (
+        <p className="as-cond is-basis">
+          <Calculator aria-label={t("assistant.card.basis")} />
+          {card.basis.map((chip) => (
+            <i key={chip}>{chip}</i>
+          ))}
+        </p>
+      ) : null}
       {card.options?.length && status !== "cancelled" ? (
         <div className="as-chips as-options">
           {card.options.map((option) => {
             const item = option.item ? state.items.find((entry) => entry.id === option.item) : undefined;
             return (
-              <button type="button" key={option.label} className={`as-chip ${item ? "" : "is-plain"}`} onClick={() => onOption(option)}>
+              <button type="button" key={option.label} className={`as-chip ${item || option.icon ? "" : "is-plain"}`} onClick={() => onOption(option)}>
                 {item && <Orb item={item} />}
+                {!item && option.icon && (
+                  <span className="op-circle" style={{ "--dc": "var(--account)" } as CSSProperties}>
+                    <Icon name={option.icon} size={13} />
+                  </span>
+                )}
                 {option.label}
               </button>
             );
@@ -430,25 +468,38 @@ export function CardFoot({
   card,
   state,
   onEdit,
+  onEditItem,
   onAct,
 }: {
   msg: ChatMessage;
   card: ChatCard;
   state: FinanceState;
   onEdit: (entryId: string) => void;
+  // Новый счет или статья: «Изменить» открывает его карточку
+  onEditItem?: (itemId: string) => void;
   onAct?: (msg: ChatMessage, what: CardAct) => void;
 }) {
   const action = msg.action;
   const undo = action?.kind === "undo" && !action.state && onAct;
   const entryId = card.op ?? msg.entryId;
   const edit = entryId && state.entries.some((entry) => entry.id === entryId) && card.status !== "undone" ? entryId : undefined;
+  const itemId =
+    !edit && card.item && onEditItem && card.status !== "undone" && state.items.some((item) => item.id === card.item && !item.archived)
+      ? card.item
+      : undefined;
   // «Отменить» действует неделю с ответа
   const until = dayMonth(shiftDays(msg.date, 7));
   return (
-    <div className={`as-bot-foot ${edit || undo ? "has-edit" : ""}`}>
+    <div className={`as-bot-foot ${edit || itemId || undo ? "has-edit" : ""}`}>
       <span className="as-foot-acts">
         {edit && (
           <button type="button" className="as-edit" onClick={() => onEdit(edit)}>
+            <Pencil aria-hidden="true" />
+            {t("assistant.edit")}
+          </button>
+        )}
+        {itemId && onEditItem && (
+          <button type="button" className="as-edit" onClick={() => onEditItem(itemId)}>
             <Pencil aria-hidden="true" />
             {t("assistant.edit")}
           </button>
@@ -459,7 +510,7 @@ export function CardFoot({
             {t("assistant.undo")}
           </button>
         )}
-        {undo && !edit && <span className="as-until">{t("assistant.card.until", { date: until })}</span>}
+        {undo && !edit && !itemId && <span className="as-until">{t("assistant.card.until", { date: until })}</span>}
       </span>
       <span className="as-time">{msg.time}</span>
     </div>

@@ -355,7 +355,8 @@ export interface ChatMessage {
 }
 export interface ChatAction {
   id: string;
-  kind: "confirm" | "undo" | "file";
+  // list — найденные операции ответа: «Показать в ленте»
+  kind: "confirm" | "undo" | "file" | "list";
   state?: "done" | "cancelled" | "undone";
 }
 export type ChatCardStatus =
@@ -380,6 +381,11 @@ export interface ChatCardRow {
   tag?: "delete" | "archive" | "choose";
   sum?: string;
   tone?: "plus" | "minus";
+  // Полоса под названием (0–1): доля плана или от большего; over — перерасход
+  bar?: number;
+  over?: boolean;
+  // Счет в архиве — серым
+  muted?: boolean;
 }
 // Вариант ответа: нажатие отправляет label, «…» в конце — в поле ввода.
 // В выборе «Что мешает» value — что выбрано
@@ -387,6 +393,14 @@ export interface ChatOption {
   label: string;
   item?: string;
   value?: string;
+  // Значок в круге счета: тип счета в вопросе «Какой это счет?»
+  icon?: string;
+}
+// Сумма с подписью: итог крупно и ячейка плашки периода
+export interface ChatValue {
+  label: string;
+  value: string;
+  tone?: "plus" | "minus";
 }
 export interface ChatChoose {
   key: string;
@@ -400,6 +414,15 @@ export interface ChatCard {
   tone?: "plus" | "minus";
   note?: string;
   cond?: string[];
+  // Как посчитал: на чем основан свободный ответ
+  basis?: string[];
+  // Итог крупно и четыре суммы, как на плашке периода
+  total?: ChatValue;
+  plate?: ChatValue[];
+  // Строка под строками: «Без пересчета: …»
+  rest?: string;
+  // Статья или счет карточки: «Изменить» открывает его карточку
+  item?: string;
   rows?: ChatCardRow[];
   // «Показать все N в ленте»
   feed?: number;

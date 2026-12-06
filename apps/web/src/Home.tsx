@@ -22,6 +22,7 @@ import { FolderTab, Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
 import { ghostTransform, useFinanceDrag } from "./useFinanceDrag";
+import { useReorder } from "./useReorder";
 import { t } from "./i18n";
 
 interface HomeProps {
@@ -38,6 +39,8 @@ interface HomeProps {
   onDone: () => void;
   // Долгое нажатие на плитку — режим изменения главного экрана
   onEditMode: () => void;
+  // В режиме изменения плитку переставили на место другой (null — в конец)
+  onMove: (id: string, targetId: string | null) => void;
   onDraft: (draft: Partial<OperationDraft>) => void;
   notify: (message: string) => void;
 }
@@ -53,6 +56,7 @@ export default function Home({
   onRemove,
   onDone,
   onEditMode,
+  onMove,
   onDraft,
   notify,
 }: HomeProps) {
@@ -63,17 +67,19 @@ export default function Home({
   const accountRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode);
+  const reorder = useReorder(onMove);
+  const lifted = reorder.lifted;
   // Поднятая плитка: палец не листает страницы и не прокручивает расходы.
   // Слушатель стоит заранее и не пассивный — иначе браузер начнет прокрутку сам
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     const block = (event: TouchEvent) => {
-      if (holding.current) event.preventDefault();
+      if (holding.current || reorder.holding.current) event.preventDefault();
     };
     root.addEventListener("touchmove", block, { passive: false });
     return () => root.removeEventListener("touchmove", block);
-  }, [holding]);
+  }, [holding, reorder.holding]);
   // Доходы и расходы — за период, счета — остаток на его конец,
   // месячный план пересчитан на длину периода.
   const range = spanRange(span);
@@ -157,8 +163,9 @@ export default function Home({
                 : undefined
           }
           data-id={item.id}
+          data-kind={item.kind}
           onPointerDown={(event) => {
-            if (editing) return;
+            if (editing) return reorder.begin(event, item);
             beginHold(
               event,
               item.kind !== "expense"
@@ -167,7 +174,7 @@ export default function Home({
             );
           }}
           onClick={() => {
-            if (!allowClick()) return;
+            if (!allowClick() || !reorder.allowClick()) return;
             if (editing) onEditor(item);
             else onFeed(item.id);
           }}
@@ -214,6 +221,7 @@ export default function Home({
       <div className="finance-tile add-tile">
         <button
           className="tile-button"
+          data-kind={kind}
           aria-label={t(`home.add.${kind}`)}
           onClick={() => onAdd(kind)}
         >
@@ -228,7 +236,7 @@ export default function Home({
   return (
     <div
       ref={rootRef}
-      className={`home-screen ${editing ? "home-editing" : ""} ${drag ? `dragging-mode drag-${drag.kind}` : ""}`}
+      className={`home-screen ${editing ? "home-editing" : ""} ${drag ? `dragging-mode drag-${drag.kind}` : ""} ${lifted ? `reorder-mode reorder-${lifted.kind}` : ""}`}
     >
       {!editing && (
         <PeriodPlate
@@ -353,6 +361,18 @@ export default function Home({
             </span>
           </div>
         </>
+      )}
+      {lifted && (
+        <div
+          className="drag-ghost"
+          ref={reorder.ghost}
+          style={{ transform: ghostTransform(lifted.x, lifted.y) }}
+          aria-hidden="true"
+        >
+          <span className={lifted.circle}>
+            <Icon name={lifted.icon} size={30} />
+          </span>
+        </div>
       )}
     </div>
   );

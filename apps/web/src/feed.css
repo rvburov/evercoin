@@ -469,9 +469,14 @@
 }
 .feed-screen .feed-search-types > button {
   flex: 1;
+  min-width: 0;
   height: 32px;
+  padding: 0 2px;
   border-radius: 9px;
   font-size: var(--fs-sm);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-weight: 500;
   color: var(--fg-2);
 }

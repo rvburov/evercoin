@@ -26,6 +26,7 @@ import {
 import { ApiError, type AssistantAnswer } from "./api";
 import {
   accountBalance,
+  accountTypeOf,
   dateLabel,
   currencyOf,
   entriesBetween,
@@ -44,6 +45,7 @@ import {
   type ChatMessage,
   type ChatOption,
   type Entry,
+  type FinanceItem,
   type FinanceState,
 } from "./data";
 import { dayMonth } from "./OperationSheets";
@@ -190,15 +192,41 @@ function answer(text: string, state: FinanceState): Reply {
   const lower = normalize(text);
   if (/баланс|остат|осталось на|на счете|на карте|balance|left on|on (the |my )?card/.test(lower)) {
     const account = findItems(live(state, "account"), lower)[0];
-    return account
-      ? {
-          title: account.name,
-          facts: [[t("fact.balance"), money(accountBalance(account, state.entries), currencyOf(account))]],
-        }
-      : {
-          title: t("assistant.accountsBalance"),
-          facts: [[t("fact.allAccounts"), money(totalBalance(state), state.preferences.currency)]],
-        };
+    const main = state.preferences.currency;
+    // Строка счета, как у помощника на сервере: тип, ставка, остаток
+    const row = (item: FinanceItem) => {
+      const balance = accountBalance(item, state.entries);
+      const type = accountTypeOf(item);
+      const rate = item.interest?.rate ? `${(item.interest.rate / 100).toLocaleString(language() === "en" ? "en-GB" : "ru-RU")}%` : "";
+      return {
+        item: item.id,
+        name: item.name,
+        sub: [t(`assistant.card.types.${type}`), rate, currencyOf(item) !== main ? currencyOf(item) : ""].filter(Boolean).join(" · "),
+        sum: `${balance < 0 ? "−" : ""}${money(Math.abs(balance), currencyOf(item))}`,
+        ...(balance < 0 ? { tone: "minus" as const } : {}),
+      };
+    };
+    if (account) {
+      const balance = accountBalance(account, state.entries);
+      const value = `${balance < 0 ? "−" : ""}${money(Math.abs(balance), currencyOf(account))}`;
+      return {
+        title: `${account.name}: ${value}`,
+        card: { total: { label: t("assistant.card.balanceOf", { name: account.name }), value }, rows: [row(account)] },
+      };
+    }
+    const accounts = live(state, "account").sort((a, b) => accountBalance(b, state.entries) - accountBalance(a, state.entries));
+    const own = accounts.filter((item) => currencyOf(item) === main);
+    const others = accounts.filter((item) => currencyOf(item) !== main);
+    const total = totalBalance(state);
+    const value = `${total < 0 ? "−" : ""}${money(Math.abs(total), main)}`;
+    return {
+      title: `${t("assistant.card.balanceToday")}: ${value}`,
+      card: {
+        total: { label: t("assistant.card.balanceToday"), value, ...(total < 0 ? { tone: "minus" as const } : {}) },
+        rows: own.map(row),
+        ...(others.length ? { rest: t("plate.other", { text: others.map((item) => `${row(item).sum} · ${item.name}`).join("; ") }) } : {}),
+      },
+    };
   }
   const found = MONTH_PATTERNS.findIndex((pattern) => pattern.test(lower));
   const index = found >= 0 ? found : Number(today.slice(5, 7)) - 1;
@@ -239,40 +267,37 @@ function answer(text: string, state: FinanceState): Reply {
     lower,
   )[0];
   if (item) {
-    const spent =
-      item.kind === "income"
-        ? entries
-            .filter((entry) => entry.sourceId === item.id)
-            .reduce((total, entry) => total + entry.amount, 0)
-        : itemTotal(item.id, entries);
-    const facts: ChatFact[] = [
-      [item.kind === "income" ? t("fact.received") : t("fact.spent"), money(spent)],
-    ];
-    if (item.budget) {
-      facts.push([t("fact.plan"), money(item.budget)]);
-      if (item.kind === "expense")
-        facts.push(
-          spent > item.budget
-            ? [t("fact.overPlan"), money(spent - item.budget), "minus"]
-            : [t("fact.left"), money(item.budget - spent), "plus"],
-        );
-    }
+    const own = entries.filter((entry) => (item.kind === "income" ? entry.sourceId : entry.targetId) === item.id);
+    const spent = item.kind === "income" ? own.reduce((total, entry) => total + entry.amount, 0) : itemTotal(item.id, entries);
+    const label = `${item.name} · ${monthName(month)}`;
+    // Шаблон «Итог по статье»: сумма крупно, число операций, план полосой
     return {
-      title: `${item.name}, ${monthName(month)}`,
-      facts,
-      card: { bar: { item: item.id, month }, stats: { ...stats, kind: item.kind === "income" ? "income" : "expense" } },
+      title: `${label}: ${money(spent)}`,
+      card: {
+        total: { label, value: money(spent) },
+        note: [t("assistant.card.ops", { count: own.length }), ...(item.budget ? [t("assistant.card.plan", { sum: money(item.budget) })] : [])].join(" · "),
+        ...(item.budget ? { bar: { item: item.id, month } } : {}),
+        stats: { ...stats, kind: item.kind === "income" ? "income" : "expense" },
+      },
     };
   }
+  // Итог за период — четыре суммы, как на плашке
   const { income, expense } = totals(state, entries);
   const net = income - expense;
+  const balance = totalBalance(state, range[1]);
+  const title = capital(`${monthName(month)} ${year}`);
   return {
-    title: capital(`${monthName(month)} ${year}`),
-    facts: [
-      [t("home.incomes"), "+" + money(income), "plus"],
-      [t("home.expenses"), "−" + money(expense), "minus"],
-      [t("plate.total"), (net < 0 ? "−" : "+") + money(Math.abs(net)), net < 0 ? "minus" : "plus"],
-    ],
-    card: { stats },
+    title,
+    card: {
+      title,
+      plate: [
+        { label: t("plate.balance"), value: `${balance < 0 ? "−" : ""}${money(Math.abs(balance))}`, ...(balance < 0 ? { tone: "minus" as const } : {}) },
+        { label: t("plate.income"), value: "+" + money(income), tone: "plus" },
+        { label: t("plate.expense"), value: "−" + money(expense), tone: "minus" },
+        { label: t("plate.total"), value: (net < 0 ? "−" : "+") + money(Math.abs(net)), tone: net < 0 ? "minus" : "plus" },
+      ],
+      stats,
+    },
   };
 }
 
@@ -342,6 +367,7 @@ function Bubble({
   state,
   busy,
   onEdit,
+  onEditItem,
   onAct,
   onOption,
   onFeed,
@@ -352,6 +378,7 @@ function Bubble({
   state: FinanceState;
   busy: boolean;
   onEdit: (entryId: string) => void;
+  onEditItem?: (itemId: string) => void;
   // Кнопки агента: «Подтвердить», «Отмена», «Отменить»
   onAct?: (msg: ChatMessage, what: CardAct, choices?: Record<string, string>) => void;
   onOption: (option: ChatOption) => void;
@@ -405,7 +432,7 @@ function Bubble({
           onStats={onStats}
         />
         {msg.rows && <FoundRows msg={msg} onEdit={onEdit} />}
-        <CardFoot msg={msg} card={card} state={state} onEdit={onEdit} onAct={onAct} />
+        <CardFoot msg={msg} card={card} state={state} onEdit={onEdit} onEditItem={onEditItem} onAct={onAct} />
       </div>
     );
   return (
@@ -509,7 +536,7 @@ function fromAnswer(answer: AssistantAnswer): ChatMessage {
         ? { id: answer.actionId, kind: "file" }
         : answer.undo
           ? { id: answer.actionId, kind: "undo" }
-          : undefined;
+          : { id: answer.actionId, kind: "list" };
   return {
     id: newId(),
     who: "bot",
@@ -570,7 +597,11 @@ function asText(msg: ChatMessage): string {
   const card = msg.card;
   const rank = card?.rank ? `${card.rank.label}: ${card.rank.total}; ${card.rank.rows.map((row) => `${row.name}: ${row.sum}`).join("; ")}` : "";
   const options = card?.options?.length ? card.options.map((option) => option.label).join(" / ") : "";
-  return [card?.title && card.title !== msg.title ? card.title : "", msg.title, msg.text, facts, rank, options]
+  // Шаблон ответа: итог, плашка и строки — чтобы ИИ понял «а в ноябре?»
+  const total = card?.total ? `${card.total.label}: ${card.total.value}` : "";
+  const plate = card?.plate?.length ? card.plate.map((cell) => `${cell.label}: ${cell.value}`).join("; ") : "";
+  const rows = card?.rows?.length && !card.status ? card.rows.slice(0, 5).map((row) => `${row.name}${row.sum ? `: ${row.sum}` : ""}`).join("; ") : "";
+  return [card?.title && card.title !== msg.title ? card.title : "", msg.title, total, plate, rows, msg.text, facts, rank, options]
     .filter(Boolean)
     .join(". ")
     .slice(0, 600);
@@ -617,6 +648,8 @@ interface Props {
   onChange: (change: (state: FinanceState) => FinanceState) => void;
   onCancel: () => void;
   onEdit: (entryId: string) => void;
+  // Карточка нового счета или статьи
+  onEditItem?: (itemId: string) => void;
   onConnect: () => void;
   onUseAdd: () => void;
   onManual: () => void;
@@ -635,6 +668,7 @@ export default function Assistant({
   onChange,
   onCancel,
   onEdit,
+  onEditItem,
   onConnect,
   onUseAdd,
   onManual,
@@ -1116,6 +1150,7 @@ export default function Assistant({
         state={state}
         busy={busy}
         onEdit={onEdit}
+        onEditItem={onEditItem}
         onAct={server ? act : undefined}
         onOption={pickOption}
         onFeed={server ? showFeed : undefined}

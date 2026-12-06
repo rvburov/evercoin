@@ -105,6 +105,9 @@
   width: 14px;
   height: 14px;
 }
+.as-cond.is-basis {
+  margin: 8px 0 0;
+}
 .as-cond i {
   padding: 2px 8px;
   border-radius: 6px;
@@ -185,6 +188,28 @@
 }
 .as-list.is-faded {
   opacity: 0.6;
+}
+/* Счет в архиве — серым */
+.as-op.is-muted {
+  opacity: 0.55;
+}
+/* Полоса под названием: доля плана или от большего */
+.as-row-bar {
+  display: block;
+  height: 4px;
+  margin: 3px 0 1px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-2);
+}
+.as-row-bar em {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--positive);
+}
+.as-row-bar.is-over em {
+  background: var(--bad);
 }
 
 /* Справа в строке: было → стало или метка действия */
@@ -312,6 +337,18 @@
   overflow-wrap: anywhere;
   text-align: right;
 }
+/* Длинное «было → стало» — столбиком, имя целиком */
+.as-diff.is-col {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+.as-diff.is-col > svg {
+  display: none;
+}
+.as-diff.is-col b {
+  text-align: left;
+}
 
 /* Ответ по группам: итог крупно, доли полосами */
 .as-total {
@@ -328,6 +365,48 @@
 .as-total b {
   font: 600 var(--fs-xl) / 1.2 var(--font-display);
   white-space: nowrap;
+}
+.as-total b.is-minus {
+  color: var(--bad-ink);
+}
+.as-total + .as-list {
+  margin-top: 8px;
+}
+
+/* Итог за период — четыре суммы, как на плашке: Баланс | Доход | Расход | Итог */
+.as-plate {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 2px 0 4px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.as-plate span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 8px 4px;
+  text-align: center;
+}
+.as-plate span + span {
+  border-left: 1px solid var(--line);
+}
+.as-plate small {
+  font-size: var(--fs-2xs);
+  color: var(--fg-3);
+}
+.as-plate b {
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.as-plate b.is-plus {
+  color: var(--good-ink);
+}
+.as-plate b.is-minus {
+  color: var(--bad-ink);
 }
 .as-rank-row {
   display: flex;

@@ -90,7 +90,10 @@
       "currency_kind": "Only accounts have a currency",
       "repeat_until": "“Repeat until” is before the operation date",
       "repeat_days": "A weekly repeat needs days of the week",
-      "timezone": "Unknown time zone"
+      "timezone": "Unknown time zone",
+      "name_repeat": "The name repeats itself",
+      "name_long": "The name is longer than 40 characters",
+      "name_taken": "An account with this name already exists"
     },
     "push": {
       "endpoint": "This browser sends notifications through an unknown service",
@@ -325,6 +328,7 @@
     "searchIncome": "income",
     "searchExpense": "expense",
     "typeAll": "All",
+    "typeTransfer": "Transfers",
     "more": "{{count}} more",
     "show_one": "Show {{count}} operation",
     "show_other": "Show {{count}} operations",
@@ -468,7 +472,10 @@
       "summaryExpense": "≈ {{sum}} a month goes to expense “{{name}}”",
       "summaryNone": "No rate — no interest",
       "auto": "Once a month the app records it by itself — you can edit or delete it"
-    }
+    },
+    "nameRepeat": "The name repeated itself — kept “{{fixed}}”. Check and save",
+    "nameLong": "The name is longer than 40 characters — shortened to “{{fixed}}”. Check and save",
+    "nameTaken": "Account “{{name}}” already exists"
   },
   "stats": {
     "categories": "Categories",
@@ -792,7 +799,20 @@
       "rankLabel": "Expenses, {{month}}",
       "rankSay": "Most went on {{name}}, {{percent}}% of expenses.",
       "rankRest_one": "{{count}} more item — {{sum}}",
-      "rankRest_other": "{{count}} more items — {{sum}}"
+      "rankRest_other": "{{count}} more items — {{sum}}",
+      "basis": "How I counted",
+      "balanceToday": "Balance · today",
+      "balanceOf": "{{name}} · balance",
+      "plan": "plan {{sum}}",
+      "ops_one": "{{count}} operation",
+      "ops_other": "{{count}} operations",
+      "types": {
+        "cash": "Cash",
+        "current": "Current account",
+        "deposit": "Deposit",
+        "investment": "Investments",
+        "loan": "Loan"
+      }
     }
   },
   "fact": {
@@ -1230,10 +1250,6 @@
     "copyFailed": "Could not copy — select the text manually",
     "onceNote": "The full key is shown once — copy it now. Lost it? Create a new one.",
     "lostNote": "The full key is shown only when created. Need it again? Create a new one, the old one stops working.",
-    "waiting": "Waiting",
-    "parse": "Parse again",
-    "delete": "Delete SMS",
-    "recorded": "Recorded an operation from SMS",
     "iphone": "iPhone: Shortcuts",
     "iphoneLead": "The shortcut sends every SMS from the chosen bank to Evercoin. No need to filter by words.",
     "guide": {

@@ -249,6 +249,13 @@ export function planChanges(
   const positions: Record<string, number> = {};
   for (const item of snap.items.values())
     if (!item.deleted) positions[item.kind] = Math.max(positions[item.kind] ?? -1, item.position);
+  // Плитки переставили: порядок поля — номерами по порядку на экране
+  const orderOf = (list: FinanceItem[], kind: string) =>
+    list.filter((item) => item.kind === kind && oldItems.has(item.id)).map((item) => item.id).join();
+  const moved = new Map<string, number>();
+  for (const kind of ["income", "account", "expense"])
+    if (orderOf(prev.items, kind) !== orderOf(next.items, kind))
+      next.items.filter((item) => item.kind === kind).forEach((item, index) => moved.set(item.id, index));
   for (const item of next.items) {
     const old = oldItems.get(item.id);
     const path = `${book}/items/${item.id}`;
@@ -286,6 +293,8 @@ export function planChanges(
     if (item.kind === "account" && !same(interestIn(item.interest), interestIn(old.interest)))
       patch.interest = interestIn(item.interest);
     if (!item.archived && old.archived) patch.archived = false;
+    const position = moved.get(item.id);
+    if (position !== undefined && snap.items.get(item.id)?.position !== position) patch.position = position;
     if (Object.keys(patch).length) steps.push({ method: "PATCH", path, body: patch });
     if (item.budget !== old.budget)
       steps.push({ method: "PUT", path: `${path}/budgets/${month}`, body: { amount: item.budget } });

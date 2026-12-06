@@ -574,6 +574,25 @@ svg {
 .dragging-mode .add-tile .tile-button {
   opacity: 0.32;
 }
+/* Перестановка в режиме изменения: место поднятой плитки — бледный круг,
+   под пальцем едет копия; плитки других полей бледные, сюда не поставить */
+.reorder-mode .tile-button.is-lifted .circle-icon {
+  transform: none;
+  opacity: 0.35;
+  box-shadow: none;
+}
+.reorder-mode .tile-button.is-lifted .tile-name {
+  color: var(--band-ink);
+  font-weight: 600;
+}
+.reorder-mode .finance-tile:has(.is-lifted) :is(.tile-delete, .tile-edit) {
+  visibility: hidden;
+}
+.reorder-income :is(.account-band, .expense-band) .finance-tile,
+.reorder-account :is(.income-band, .expense-band) .finance-tile,
+.reorder-expense :is(.income-band, .account-band) .finance-tile {
+  opacity: 0.32;
+}
 .tile-name {
   max-width: 100%;
   height: var(--name-lh);
@@ -792,11 +811,13 @@ svg {
 
 /* Точки страниц доходов и счетов — в полосе вкладки следующего поля,
    по центру, правее вкладки. Нажимаются только сами точки */
+/* Точки — в полосе вкладки следующего поля, справа от вкладки с волной:
+   под вкладку не заходят; страниц много — точки ближе друг к другу */
 .income-page-control,
 .account-page-control {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: calc(var(--tab-w) + var(--tab-wave));
+  right: 8px;
   bottom: 0;
   height: var(--tab);
   display: flex;
@@ -806,7 +827,8 @@ svg {
 }
 .income-page-control button,
 .account-page-control button {
-  width: 18px;
+  flex: 0 1 18px;
+  min-width: 9px;
   height: 100%;
   pointer-events: auto;
   display: grid;
@@ -1183,6 +1205,9 @@ svg {
     animation-delay: var(--jiggle, 0s);
     transform-origin: 50% 40%;
     will-change: transform;
+  }
+  .reorder-mode .finance-tile:has(.is-lifted) {
+    animation: none;
   }
 }
 @keyframes wave-run {

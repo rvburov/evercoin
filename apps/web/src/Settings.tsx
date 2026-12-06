@@ -97,10 +97,8 @@ import {
   type AiStatus,
   type ApiInvite,
   type ApiUser,
-  type ImportedSms,
   type SmsKey,
 } from "./api";
-import { smsReason } from "./chat";
 import {
   disablePush,
   enablePush,
@@ -1589,17 +1587,13 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
   const [key, setKey] = useState<SmsKey | null | undefined>(undefined);
   // Ключ целиком — только сразу после создания
   const [fresh, setFresh] = useState("");
-  const [waiting, setWaiting] = useState<ImportedSms[]>([]);
-  const [open, setOpen] = useState<ImportedSms | null>(null);
   const [busy, setBusy] = useState(false);
   const url = `${location.origin}/api/v1/import/sms`;
 
   const load = useCallback(() => {
+    // SMS, которые не записались, — в переписке помощника; здесь их
+    // не перечисляем: их могут быть сотни
     smsImport.key().then((data) => setKey(data.key), () => setKey(null));
-    Promise.all([smsImport.list({ status: "unparsed" }), smsImport.list({ status: "asked" })]).then(
-      ([unparsed, asked]) => setWaiting([...asked.messages, ...unparsed.messages]),
-      () => setWaiting([]),
-    );
   }, []);
   useEffect(load, [load]);
 
@@ -1695,16 +1689,6 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
           <p className="st-hint">{fresh ? t("sms.onceNote") : t("sms.lostNote")}</p>
         </>
       )}
-      {waiting.length > 0 && (
-        <>
-          <Caption>{t("sms.waiting")}</Caption>
-          <div className="st-group">
-            {waiting.map((sms) => (
-              <Row key={sms.id} icon={<MessageSquareText />} label={sms.text} sub={smsReason(sms)} chevron onClick={() => setOpen(sms)} />
-            ))}
-          </div>
-        </>
-      )}
       <Caption>{t("sms.iphone")}</Caption>
       <p className="st-hint st-guide-lead">{t("sms.iphoneLead")}</p>
       <ol className="st-guide">
@@ -1728,38 +1712,6 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
       <Caption>{t("sms.android")}</Caption>
       <p className="st-hint">{t("sms.androidText")}</p>
       <p className="st-hint">{t("sms.privacy")}</p>
-      {open && (
-        <BottomSheet title={open.sender || t("sms.title")} className="st-sheet" onClose={() => setOpen(null)}>
-          <p className="op-date-lead">{open.text}</p>
-          <p className="st-hint">{open.reply?.text || smsReason(open)}</p>
-          <div className="st-group">
-            <Row
-              icon={<RotateCcw />}
-              label={t("sms.parse")}
-              onClick={() =>
-                void run(async () => {
-                  const next = await smsImport.parse(open.id);
-                  setOpen(null);
-                  notify(next.status === "recorded" ? t("sms.recorded") : smsReason(next));
-                  load();
-                })
-              }
-            />
-            <Row
-              label={t("sms.delete")}
-              danger
-              center
-              onClick={() =>
-                void run(async () => {
-                  await smsImport.remove(open.id);
-                  setOpen(null);
-                  load();
-                })
-              }
-            />
-          </div>
-        </BottomSheet>
-      )}
     </>
   );
 }

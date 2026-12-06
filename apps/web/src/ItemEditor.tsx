@@ -1,4 +1,4 @@
-import { addDays, isBalance, MAX_RATE } from "@evercoin/domain";
+import { NAME_MAX, addDays, cleanName, isBalance, MAX_RATE, nameIssue } from "@evercoin/domain";
 import { useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import {
@@ -183,6 +183,21 @@ export default function ItemEditor({
       onError(t("item.enterName"));
       return;
     }
+    // Новое или измененное имя — как на сервере: без повтора подряд, до 40
+    // знаков, счет — не как другой счет. Повтор и длину исправляем в поле
+    if (isNew || cleanName(name) !== cleanName(item.name)) {
+      const others = isAccount ? items.filter((other) => other.kind === "account" && !other.archived && other.id !== item.id).map((other) => other.name) : [];
+      const issue = nameIssue(name, others);
+      if (issue?.issue === "repeat" || issue?.issue === "long") {
+        setName(issue.fixed);
+        onError(t(issue.issue === "repeat" ? "item.nameRepeat" : "item.nameLong", { fixed: issue.fixed }));
+        return;
+      }
+      if (issue?.issue === "taken") {
+        onError(t("item.nameTaken", { name: cleanName(name) }));
+        return;
+      }
+    }
     const parsed = parseAmount(amount);
     if (parsed === null || (!isAccount && parsed < 0)) {
       onError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : "RUB") }));
@@ -208,7 +223,7 @@ export default function ItemEditor({
     onSave(
       {
         ...item,
-        name: name.trim(),
+        name: cleanName(name),
         icon,
         color: isAccount ? item.color : color,
         included,
@@ -249,7 +264,7 @@ export default function ItemEditor({
             <small>{t("item.name")}</small>
             <input
               value={name}
-              maxLength={60}
+              maxLength={Math.max(NAME_MAX, item.name.length)}
               placeholder={t("item.enterName")}
               autoComplete="off"
               onChange={(event) => setName(event.target.value)}

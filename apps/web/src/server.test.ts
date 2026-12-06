@@ -162,6 +162,16 @@ describe("изменения экрана — запросы к API", () => {
     ]);
   });
 
+  it("плитки переставили — номера по порядку у тех, чье место поменялось", () => {
+    const prev = base();
+    const food = prev.items.find((entry) => entry.id === "food")!;
+    const next: FinanceState = { ...prev, items: [...prev.items.filter((entry) => entry.id !== "food"), food] };
+    expect(planChanges(snapshot(), prev, next)).toEqual([
+      { method: "PATCH", path: "/books/b1/items/cafe", body: { position: 0 } },
+      { method: "PATCH", path: "/books/b1/items/food", body: { position: 1 } },
+    ]);
+  });
+
   it("строки: новая — в конец своего вида, план — на текущий месяц, удаление — после операций", () => {
     const prev = base();
     const next: FinanceState = {
