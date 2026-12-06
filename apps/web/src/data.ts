@@ -521,6 +521,17 @@ export const monthLabel = (period: string) =>
 export const monthName = (period: string) =>
   new Intl.DateTimeFormat(locale(), { month: "long" }).format(new Date(period.slice(0, 7) + "-15T12:00:00"));
 // Сумма без знака валюты: «1 200», «1,200»
+// Доля в процентах: от 1% — целые, меньше — две значащие цифры
+// («0,66%», «0,089%»), а не «<1%»: видно, насколько мала доля
+export function sharePercent(part: number, total: number): string {
+  const percent = total ? (part / total) * 100 : 0;
+  const number = new Intl.NumberFormat(locale(), {
+    ...(percent > 0 && percent < 1
+      ? { maximumSignificantDigits: 2 }
+      : { maximumFractionDigits: 0 }),
+  }).format(percent);
+  return `${number}%`;
+}
 export const plainAmount = (kopeks: number) =>
   new Intl.NumberFormat(locale(), {
     minimumFractionDigits: kopeks % 100 ? 2 : 0,

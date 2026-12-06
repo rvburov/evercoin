@@ -40,6 +40,7 @@ import {
   MessageSquareText,
   Mic,
   AudioLines,
+  BadgeCheck,
   MonitorSmartphone,
   Send,
   Smartphone,
@@ -3059,12 +3060,14 @@ export default function Settings({
               />
             </div>
           )}
-          {/* Что помощник делает только после «Подтвердить» */}
+          {/* Что помощник делает только после «Подтвердить»; у всех строк
+              один значок — это один вид настройки */}
           <Caption>{t("settings.confirm.caption")}</Caption>
           <div className="st-group" role="group" aria-label={t("settings.confirm.caption")}>
             {CONFIRM_KEYS.map((key) => (
               <Row
                 key={key}
+                icon={<BadgeCheck />}
                 label={t(`settings.confirm.${key}`)}
                 sub={key === "record" ? t("settings.confirm.recordHint") : undefined}
                 toggle={preferences.confirm[key]}

@@ -190,30 +190,35 @@ svg {
   text-align: center;
 }
 /* Шапка экрана — зеленая, как плашка периода. Под ней светлый лист
-   со скругленным верхом, как папки на главной: край листа нарисован
-   внизу самой шапки, поэтому у закрепленной шапки он на месте, а строки
-   при прокрутке уходят под него. Так же — шапка помощника (.as-top)
-   и окна операции (.op-bar). --sheet — цвет листа, фон экрана */
+   со скругленным верхом, как папки на главной. Нижняя полоса шапки
+   прозрачная (border и background-clip), зеленые в ней только углы —
+   ::after. Строки при прокрутке видны до самого зеленого, без серой
+   полосы, а углы закрепленной шапки их скругляют. Так же — шапка
+   помощника (.as-top) и окна операции (.op-bar). */
 .screen-topbar,
 .as-top,
 .op-bar {
   --sheet-r: 16px;
   position: relative;
-  padding-bottom: var(--sheet-r);
+  border-bottom: var(--sheet-r) solid transparent;
   background: var(--accent);
+  background-clip: padding-box;
   color: var(--accent-fg);
 }
+/* Углы — на 1 px выше края зеленого, чтобы между ними не было щели */
 .screen-topbar::after,
 .as-top::after,
 .op-bar::after {
+  --corner: transparent calc(var(--sheet-r) - 0.5px), var(--accent) calc(var(--sheet-r) + 0.5px);
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  top: calc(100% - 1px);
   height: calc(var(--sheet-r) + 1px);
-  border-radius: calc(var(--sheet-r) + 1px) calc(var(--sheet-r) + 1px) 0 0;
-  background: var(--sheet, var(--bg));
+  background:
+    radial-gradient(circle at 100% 100%, var(--corner)) left / var(--sheet-r) 100% no-repeat,
+    radial-gradient(circle at 0 100%, var(--corner)) right / var(--sheet-r) 100% no-repeat;
   pointer-events: none;
 }
 .screen-topbar {

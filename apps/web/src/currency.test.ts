@@ -8,6 +8,7 @@ import {
   money,
   otherCurrencies,
   otherCurrenciesText,
+  sharePercent,
   totalBalance,
   totals,
   type Entry,
@@ -100,6 +101,15 @@ describe("счета в разных валютах", () => {
     expect(money(12_500, "USD").replace(/ /g, " ")).toBe("125 $");
     expect(money(-150, "EUR").replace(/ /g, " ")).toBe("-1,50 €");
     expect(money(100)).toMatch(/₽$/);
+  });
+
+  it("доля в статистике: от 1% целые, меньше — две значащие цифры, без «<1%»", () => {
+    expect(sharePercent(505_000, 560_083)).toBe("90%");
+    expect(sharePercent(3_683, 560_083)).toBe("0,66%");
+    expect(sharePercent(500, 560_083)).toBe("0,089%");
+    expect(sharePercent(1, 2)).toBe("50%");
+    expect(sharePercent(0, 100)).toBe("0%");
+    expect(sharePercent(5, 0)).toBe("0%");
   });
 });
 

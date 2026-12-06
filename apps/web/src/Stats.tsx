@@ -7,6 +7,7 @@ import {
   entriesIn,
   otherCurrencies,
   otherCurrenciesText,
+  sharePercent,
   today,
   totalBalance,
   totals,
@@ -634,7 +635,6 @@ export default function Stats({
         <div className="stats-list">
           {(allRows ? rows : rows.slice(0, LIMIT)).map((row) => {
             const plan = prorate(row.item.budget, range);
-            const percent = total ? (row.amount / total) * 100 : 0;
             return (
               <div key={row.item.id} className="stats-cat">
                 <span
@@ -647,8 +647,7 @@ export default function Stats({
                 <span className="stats-cat-names">
                   <strong>{row.item.name}</strong>
                   <small>
-                    {operations(row.count)} ·{" "}
-                    {percent > 0 && percent < 1 ? "<1" : Math.round(percent)}%
+                    {operations(row.count)} · {sharePercent(row.amount, total)}
                   </small>
                 </span>
                 <span className="stats-cat-values">

@@ -15,7 +15,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: env(safe-area-inset-top, 0px) 16px var(--sheet-r);
+  padding: env(safe-area-inset-top, 0px) 16px 0;
 }
 /* При правке справа от заголовка корзина. */
 .op-trash {
