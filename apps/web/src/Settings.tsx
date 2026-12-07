@@ -141,6 +141,8 @@ type Sheet =
   | "period"
   | "start"
   | "time"
+  | "summaryTime"
+  | "remindTime"
   | "install"
   | "install-ios"
   | "invite"
@@ -2200,9 +2202,13 @@ export default function Settings({
   const bioOn = password && preferences.biometric && hasBiometric(lockScope);
   const alerts = preferences.alerts;
   const time = preferences.repeatTime;
-  const [hour, minute] = time.split(":").map(Number);
+  const summaryTime = preferences.summaryTime;
+  const remindTime = preferences.remindTime;
+  // Колеса времени: время повторов, итогов или напоминания
+  const timeKey = sheet === "summaryTime" || sheet === "remindTime" ? sheet : "repeatTime";
+  const [hour, minute] = preferences[timeKey].split(":").map(Number);
   const setTime = (nextHour: number, nextMinute: number) =>
-    set({ repeatTime: `${pad(nextHour)}:${pad(nextMinute)}` });
+    set({ [timeKey]: `${pad(nextHour)}:${pad(nextMinute)}` });
   const totalCost = spend.reduce((sum, entry) => sum + entry.cost, 0);
   const item = (id: string) => state.items.find((entry) => entry.id === id);
   const flip = (key: AlertKey) =>
@@ -3479,31 +3485,40 @@ export default function Settings({
             <Row
               icon={<ScrollText />}
               label={t("push.day")}
-              sub={t("push.dayHint")}
+              sub={t("push.dayHint", { time: summaryTime })}
               toggle={alerts.day}
               onClick={() => flip("day")}
             />
             <Row
               icon={<CalendarDays />}
               label={t("push.week")}
-              sub={t("push.weekHint")}
+              sub={t("push.weekHint", { time: summaryTime })}
               toggle={alerts.week}
               onClick={() => flip("week")}
             />
             <Row
               icon={<CalendarRange />}
               label={t("push.month")}
-              sub={t("push.monthHint")}
+              sub={t("push.monthHint", { time: summaryTime })}
               toggle={alerts.month}
               onClick={() => flip("month")}
             />
             <Row
               icon={<PencilLine />}
               label={t("push.remind")}
-              sub={t("push.remindHint")}
+              sub={t("push.remindHint", { time: remindTime })}
               toggle={alerts.remind}
               onClick={() => flip("remind")}
             />
+            {account && (
+              <Row
+                icon={<MessageSquareText />}
+                label={t("push.sms")}
+                sub={t("push.smsHint")}
+                toggle={alerts.sms}
+                onClick={() => flip("sms")}
+              />
+            )}
           </div>
           <Caption>{t("push.time")}</Caption>
           <div className="st-group">
@@ -3511,15 +3526,16 @@ export default function Settings({
               icon={<Clock3 />}
               label={t("push.summaryTime")}
               sub={account ? t("push.timezone") : undefined}
-              value="21:00"
-              chevron={!account}
-              onClick={() =>
-                notify(
-                  account
-                    ? t("push.at21")
-                    : t("push.timeLikeRepeats"),
-                )
-              }
+              value={summaryTime}
+              chevron
+              onClick={() => setSheet("summaryTime")}
+            />
+            <Row
+              icon={<Clock3 />}
+              label={t("push.remindTime")}
+              value={remindTime}
+              chevron
+              onClick={() => setSheet("remindTime")}
             />
           </div>
         </div>
@@ -3909,9 +3925,15 @@ export default function Settings({
           onClose={() => setSheet("")}
         />
       )}
-      {sheet === "time" && (
+      {(sheet === "time" || sheet === "summaryTime" || sheet === "remindTime") && (
         <BottomSheet
-          title={t("settings.repeatTime")}
+          title={
+            sheet === "summaryTime"
+              ? t("push.summarySheet")
+              : sheet === "remindTime"
+                ? t("push.remindSheet")
+                : t("settings.repeatTime")
+          }
           className="st-sheet"
           onClose={() => setSheet("")}
         >
@@ -3933,7 +3955,11 @@ export default function Settings({
             />
           </div>
           <p className="st-sheet-note">
-            {t("settings.repeatsAt", { time })}
+            {sheet === "summaryTime"
+              ? t("push.summaryAt", { time: summaryTime })
+              : sheet === "remindTime"
+                ? t("push.remindAt", { time: remindTime })
+                : t("settings.repeatsAt", { time })}
           </p>
           <button
             type="button"

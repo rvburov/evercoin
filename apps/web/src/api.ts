@@ -114,9 +114,11 @@ export interface ApiSettings {
   period: "week" | "month" | "year";
   startDate: string;
   repeatTime: string;
+  summaryTime: string;
+  remindTime: string;
   colorOverspend: boolean;
   sounds: boolean;
-  alerts: Record<"all" | "repeat" | "over" | "day" | "week" | "month" | "remind", boolean>;
+  alerts: Record<"all" | "repeat" | "over" | "day" | "week" | "month" | "remind" | "sms", boolean>;
 }
 export type LoginResult =
   | { status: "ok"; user: ApiUser }

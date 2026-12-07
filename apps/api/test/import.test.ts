@@ -3,7 +3,7 @@
 // Сервис ИИ подменен
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { operations, smsMessages } from "../src/db/schema.js";
+import { notifications, operations, smsMessages } from "../src/db/schema.js";
 import { skipReason } from "../src/modules/import/sms.js";
 import { adminSession, call, setup, type TestEnv } from "./helpers.js";
 
@@ -134,6 +134,9 @@ describe("импорт SMS", () => {
       { id: `sms-${list.messages[0].id}-unparsed`, body: { sms: { status: "unparsed", reason: "no_key" } } },
     ]);
     expect((await as("GET", "/api/v1/import/sms/key")).json().key.usedAt).not.toBeNull();
+    // Уведомление: SMS ждет разбора
+    const note = await env.ctx.db.select().from(notifications).where(eq(notifications.key, `sms:${list.messages[0].id}:unparsed`));
+    expect(note).toMatchObject([{ kind: "sms", title: "SMS · 900", body: "SMS ждет разбора в переписке помощника" }]);
   });
 
   it("с ключом ИИ — расход записан; помощнику только поиск, итоги, остатки и новая операция", async () => {

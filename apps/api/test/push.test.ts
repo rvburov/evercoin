@@ -369,6 +369,24 @@ describe("что приходит", () => {
     expect(titles).toEqual(["Итоги дня, 31 мая", "Итоги недели, 25–31 мая", "Итоги мая", "Запишите расходы за сегодня"]);
   });
 
+  it("время итогов и напоминания — из настроек", async () => {
+    await m({ method: "PATCH", url: "/api/v1/me/settings", body: { summaryTime: "08:30", remindTime: "19:00" } });
+    // 3 июня операций нет: пустые итоги дня отмечены в 08:30, напоминание — в 19:00
+    expect(await planDigests(env.ctx, moscow("2026-06-03", "08:29"))).toBe(0);
+    expect(await planDigests(env.ctx, moscow("2026-06-03", "18:59"))).toBe(0);
+    let rows = await env.ctx.db.select().from(notifications);
+    expect(rows.find((row) => row.key === "day:2026-06-03")?.sentAt).not.toBeNull();
+    expect(rows.find((row) => row.key === "remind:2026-06-03")).toBeUndefined();
+    expect(await planDigests(env.ctx, moscow("2026-06-03", "19:00"))).toBe(1);
+    rows = await env.ctx.db.select().from(notifications);
+    expect(rows.find((row) => row.key === "remind:2026-06-03")).toMatchObject({ sentAt: null });
+    const bad = await m({ method: "PATCH", url: "/api/v1/me/settings", body: { remindTime: "25:00" } });
+    expect(bad.statusCode).toBe(400);
+    await m({ method: "PATCH", url: "/api/v1/me/settings", body: { summaryTime: "21:00", remindTime: "21:00" } });
+    await deliver(env.ctx);
+    sent.length = 0;
+  });
+
   it("без устройств итоги не считаются, «Присылать уведомления» выключает все", async () => {
     await m({ method: "PATCH", url: "/api/v1/me/settings", body: { alerts: { all: false } } });
     expect(await planDigests(env.ctx, moscow("2026-06-02", "21:00"))).toBe(0);

@@ -59,6 +59,8 @@ const SERVER_KEYS = [
   "period",
   "startDate",
   "repeatTime",
+  "summaryTime",
+  "remindTime",
   "colorOverspend",
   "sounds",
   "alerts",

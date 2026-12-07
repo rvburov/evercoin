@@ -39,7 +39,7 @@ await boss.work("interest", async () => {
   if (created > 0) log("info", "проценты по счетам", { created });
 });
 
-// Уведомления: итоги и напоминание в 21:00 по поясу книги, затем отправка очереди.
+// Уведомления: итоги и напоминание во время из настроек по поясу книги, затем отправка очереди.
 // Повторы и перерасход попадают в очередь вместе с записью операции
 await boss.createQueue("notify", { policy: "exclusive", expireInSeconds: 300, retryLimit: 0 });
 await boss.schedule("notify", "* * * * *");

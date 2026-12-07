@@ -56,6 +56,9 @@ export const PUSH = {
     totals: (expense: string, income: string, net?: string) =>
       [`расход ${expense}`, `доход ${income}`, ...(net ? [`итог ${net}`] : [])].join(", "),
     remindTitle: "Запишите расходы за сегодня",
+    smsTitle: (sender: string) => (sender ? `SMS · ${sender}` : "SMS банка"),
+    smsAsked: "Помощник спрашивает: ответьте в переписке",
+    smsWaiting: "SMS ждет разбора в переписке помощника",
     remindBody: "Сегодня операций еще не было. Пара минут — и учет точный",
     dayTitle: (day: string) => `Итоги дня, ${day}`,
     weekTitle: (range: string) => `Итоги недели, ${range}`,
@@ -74,6 +77,9 @@ export const PUSH = {
     totals: (expense: string, income: string, net?: string) =>
       [`spent ${expense}`, `income ${income}`, ...(net ? [`net ${net}`] : [])].join(", "),
     remindTitle: "Record today's expenses",
+    smsTitle: (sender: string) => (sender ? `SMS · ${sender}` : "Bank SMS"),
+    smsAsked: "The assistant has a question: reply in the chat",
+    smsWaiting: "The SMS is waiting in the assistant chat",
     remindBody: "No operations today yet. A couple of minutes keeps your records accurate",
     dayTitle: (day: string) => `Daily summary, ${day}`,
     weekTitle: (range: string) => `Weekly summary, ${range}`,

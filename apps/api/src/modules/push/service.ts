@@ -18,8 +18,6 @@ export interface SubscriptionInput {
 
 // Больше устройств у одного человека не бывает: старые подписки уходят
 const MAX_DEVICES = 20;
-// Итоги и напоминание — в 21:00 по поясу книги
-export const DIGEST_TIME = "21:00";
 // Пролежавшее дольше (worker не работал) уже не новость
 const STALE_MS = 12 * 3600_000;
 
@@ -169,7 +167,7 @@ function totalsText(totals: Totals, withNet: boolean, lang: Lang): string {
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-// Итоги и напоминание: в 21:00 по поясу книги, только тем, у кого есть
+// Итоги и напоминание: во время из настроек по поясу книги, только тем, у кого есть
 // устройство с уведомлениями. Ключ дня не дает отправить второй раз
 export async function planDigests(ctx: Ctx, now = new Date()): Promise<number> {
   const owners = await ctx.db.execute<{ user_id: number; book_id: string; timezone: string }>(sql`
@@ -183,16 +181,16 @@ export async function planDigests(ctx: Ctx, now = new Date()): Promise<number> {
   let queued = 0;
   for (const owner of owners.rows) {
     const local = localNow(owner.timezone, now);
-    if (local.time < DIGEST_TIME) continue;
     const settings = await getSettings(ctx, owner.user_id);
     if (!settings.alerts.all) continue;
     const date = local.date;
     const wanted: Array<{ kind: NotificationInput["kind"]; key: string; from: string }> = [];
-    if (settings.alerts.day) wanted.push({ kind: "day", key: `day:${date}`, from: date });
-    if (settings.alerts.week && weekdayOf(date) === 7) wanted.push({ kind: "week", key: `week:${date}`, from: addDays(date, -6) });
-    if (settings.alerts.month && date === monthEnd(monthStart(date)))
+    const digests = local.time >= settings.summaryTime;
+    if (settings.alerts.day && digests) wanted.push({ kind: "day", key: `day:${date}`, from: date });
+    if (digests && settings.alerts.week && weekdayOf(date) === 7) wanted.push({ kind: "week", key: `week:${date}`, from: addDays(date, -6) });
+    if (digests && settings.alerts.month && date === monthEnd(monthStart(date)))
       wanted.push({ kind: "month", key: `month:${date.slice(0, 7)}`, from: monthStart(date) });
-    if (settings.alerts.remind) wanted.push({ kind: "remind", key: `remind:${date}`, from: date });
+    if (settings.alerts.remind && local.time >= settings.remindTime) wanted.push({ kind: "remind", key: `remind:${date}`, from: date });
     if (wanted.length === 0) continue;
 
     const done = await ctx.db

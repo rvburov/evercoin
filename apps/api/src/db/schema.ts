@@ -419,7 +419,7 @@ export const notifications = pgTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["repeat", "over", "day", "week", "month", "remind"] }).notNull(),
+    kind: text("kind", { enum: ["repeat", "over", "day", "week", "month", "remind", "sms"] }).notNull(),
     key: text("key").notNull(),
     title: text("title").notNull(),
     body: text("body").notNull(),

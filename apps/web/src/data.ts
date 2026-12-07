@@ -293,7 +293,8 @@ export type AlertKey =
   | "day"
   | "week"
   | "month"
-  | "remind";
+  | "remind"
+  | "sms";
 export interface Preferences {
   // Кнопка в центре меню: помощник или «Добавить» без ИИ.
   center: "assistant" | "add";
@@ -313,6 +314,9 @@ export interface Preferences {
   startDate: string;
   // Время повторных операций, «09:00».
   repeatTime: string;
+  // Итоги дня, недели и месяца и напоминание, «21:00»
+  summaryTime: string;
+  remindTime: string;
   colorOverspend: boolean;
   sounds: boolean;
   alerts: Record<AlertKey, boolean>;
@@ -1229,6 +1233,8 @@ export function defaultPreferences(): Preferences {
     period: "month",
     startDate: "2025-01-01",
     repeatTime: "09:00",
+    summaryTime: "21:00",
+    remindTime: "21:00",
     colorOverspend: true,
     sounds: false,
     alerts: {
@@ -1239,6 +1245,7 @@ export function defaultPreferences(): Preferences {
       week: true,
       month: true,
       remind: false,
+      sms: true,
     },
     password: false,
     gracePeriod: true,
@@ -1436,6 +1443,9 @@ export function loadState(): FinanceState {
     // Сохранено до настройки «Запись с первого нажатия»
     if (typeof state.preferences.voiceOnOpen !== "boolean") state.preferences.voiceOnOpen = true;
     state.preferences.confirm = { ...DEFAULT_CONFIRM, ...state.preferences.confirm };
+    if (typeof state.preferences.alerts.sms !== "boolean") state.preferences.alerts.sms = true;
+    if (typeof state.preferences.summaryTime !== "string") state.preferences.summaryTime = "21:00";
+    if (typeof state.preferences.remindTime !== "string") state.preferences.remindTime = "21:00";
     return state;
   } catch {
     return createInitialState();

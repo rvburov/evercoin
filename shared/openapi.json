@@ -144,6 +144,14 @@
             "type": "string",
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
           },
+          "summaryTime": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "remindTime": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
           "colorOverspend": {
             "type": "boolean"
           },
@@ -173,6 +181,9 @@
               },
               "remind": {
                 "type": "boolean"
+              },
+              "sms": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -182,7 +193,8 @@
               "day",
               "week",
               "month",
-              "remind"
+              "remind",
+              "sms"
             ]
           },
           "confirm": {
@@ -250,6 +262,8 @@
           "period",
           "startDate",
           "repeatTime",
+          "summaryTime",
+          "remindTime",
           "colorOverspend",
           "sounds",
           "alerts",
@@ -1124,6 +1138,14 @@
             "type": "string",
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
           },
+          "summaryTime": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "remindTime": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
           "colorOverspend": {
             "type": "boolean"
           },
@@ -1153,6 +1175,9 @@
               },
               "remind": {
                 "type": "boolean"
+              },
+              "sms": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -1162,7 +1187,8 @@
               "day",
               "week",
               "month",
-              "remind"
+              "remind",
+              "sms"
             ],
             "additionalProperties": false
           },
@@ -1232,6 +1258,8 @@
           "period",
           "startDate",
           "repeatTime",
+          "summaryTime",
+          "remindTime",
           "colorOverspend",
           "sounds",
           "alerts",
@@ -2782,6 +2810,14 @@
                     "type": "string",
                     "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
                   },
+                  "summaryTime": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "remindTime": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
                   "colorOverspend": {
                     "type": "boolean"
                   },
@@ -2810,6 +2846,9 @@
                         "type": "boolean"
                       },
                       "remind": {
+                        "type": "boolean"
+                      },
+                      "sms": {
                         "type": "boolean"
                       }
                     }

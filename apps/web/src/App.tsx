@@ -602,10 +602,10 @@ export default function App({
       });
     },
     onLogout: () => {
-      // Уведомления этого устройства — только для вошедшего: снимаем до выхода
-      void disablePush()
-        .catch(() => undefined)
-        .then(() => auth.logout())
+      // Подписку устройства не снимаем: сервер не шлет на закрытую сессию, после
+      // входа того же человека resumePush ее вернет, другого — снимет
+      void auth
+        .logout()
         .catch(() => undefined)
         .then(() => {
           forgetChat(store.user.id);

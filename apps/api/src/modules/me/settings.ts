@@ -17,6 +17,8 @@ const Alerts = z.object({
   week: z.boolean(),
   month: z.boolean(),
   remind: z.boolean(),
+  // SMS банка разобрана помощником: записал, спрашивает или ждет разбора
+  sms: z.boolean(),
 });
 
 // Что помощник делает только после «Подтвердить»: остальное — сразу,
@@ -56,6 +58,9 @@ export const SettingsOut = z.object({
   startDate: z.string().refine(isDate, "ожидается ГГГГ-ММ-ДД"),
   // Время операций по повторам, «09:00»
   repeatTime: z.string().regex(TIME_RE),
+  // Когда присылать итоги дня, недели и месяца и напоминание, по поясу книги
+  summaryTime: z.string().regex(TIME_RE),
+  remindTime: z.string().regex(TIME_RE),
   colorOverspend: z.boolean(),
   sounds: z.boolean(),
   alerts: Alerts,
@@ -77,9 +82,11 @@ export const DEFAULT_SETTINGS: Settings = {
   period: "month",
   startDate: "2025-01-01",
   repeatTime: "09:00",
+  summaryTime: "21:00",
+  remindTime: "21:00",
   colorOverspend: true,
   sounds: false,
-  alerts: { all: true, repeat: true, over: true, day: false, week: true, month: true, remind: false },
+  alerts: { all: true, repeat: true, over: true, day: false, week: true, month: true, remind: false, sms: true },
   // Как было до настройки: удаления, правка пачкой, слияние меток и шаблон
   confirm: {
     record: false,
