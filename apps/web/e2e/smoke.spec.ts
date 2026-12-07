@@ -25,14 +25,14 @@ for (const width of widths) {
     for (const tab of ["Главная", "Лента", "Статистика", "Настройки"]) {
       await nav.getByRole("button", { name: tab }).click();
       await expect(nav.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
+      // Страница не прокручивается вбок, экран — тоже. Обрезает вбок только
+      // #root: у .app-shell нет overflow: clip (с ним на iPhone дрожат шапки)
+      const overflow = await page.evaluate(() => {
+        const root = document.getElementById("root")!;
+        return Math.max(document.documentElement.scrollWidth - window.innerWidth, root.scrollWidth - root.clientWidth);
+      });
+      expect(overflow, tab).toBeLessThanOrEqual(0);
     }
-
-    // Страница не прокручивается вбок, экран — тоже
-    const overflow = await page.evaluate(() => {
-      const root = document.getElementById("root")!;
-      return Math.max(document.documentElement.scrollWidth - window.innerWidth, root.scrollWidth - root.clientWidth);
-    });
-    expect(overflow).toBeLessThanOrEqual(0);
 
     // Главная стоит ровно по видимой области: палец вверх-вниз и вбок ее не сдвигает
     await nav.getByRole("button", { name: "Главная" }).click();

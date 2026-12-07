@@ -13,6 +13,8 @@
 //   цвета ставим полосу заново;
 // - --top-color — фон страницы на телефоне (style.css), запасной источник
 //   цвета для Safari
+const SCROLL_SAMPLE = 150;
+
 export function watchTopColor(): () => void {
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!meta) {
@@ -40,6 +42,16 @@ export function watchTopColor(): () => void {
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(sample);
   };
+  // Прокрутка — не чаще раза в SCROLL_SAMPLE мс: замер каждый кадр занимает
+  // телефон, пока он рисует ленту. Последний замер — после конца прокрутки
+  let timer = 0;
+  const scrolled = () => {
+    if (!timer)
+      timer = window.setTimeout(() => {
+        timer = 0;
+        schedule();
+      }, SCROLL_SAMPLE);
+  };
   const observer = new MutationObserver(schedule);
   observer.observe(document.body, {
     subtree: true,
@@ -47,14 +59,15 @@ export function watchTopColor(): () => void {
     attributes: true,
     attributeFilter: ["class"],
   });
-  addEventListener("scroll", schedule, { capture: true, passive: true });
+  addEventListener("scroll", scrolled, { capture: true, passive: true });
   addEventListener("resize", schedule);
   schedule();
   return () => {
     observer.disconnect();
     cancelAnimationFrame(frame);
+    clearTimeout(timer);
     strip.remove();
-    removeEventListener("scroll", schedule, { capture: true });
+    removeEventListener("scroll", scrolled, { capture: true });
     removeEventListener("resize", schedule);
   };
 }

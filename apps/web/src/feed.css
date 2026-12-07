@@ -247,8 +247,13 @@
   outline: 2px solid var(--accent-fg);
   outline-offset: -4px;
 }
+/* Отдельный слой — только у строки, которую ведет палец. Слой у каждой
+   строки — сотни слоев: iPhone не успевает их рисовать, при быстрой
+   прокрутке дни пустые */
 .feed-screen .feed-operation {
   touch-action: pan-y;
+}
+.feed-swipe.is-revealed .feed-operation {
   will-change: transform;
 }
 /* Поля строки 12 px: день и так отступает от края экрана */

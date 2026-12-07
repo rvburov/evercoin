@@ -897,7 +897,7 @@ export default function App({
         : null;
   // Экран кода — поверх приложения: приложение под ним не разбирается
   // и после кода или Face ID не строится заново (с тысячами операций это
-  // секунды). Под экраном кода оно скрыто и недоступно
+  // секунды). Под экраном кода оно закрыто и недоступно (inert)
   const lockLayer = locked && (
     <div className="lock-layer">
       <LockScreen
@@ -919,7 +919,7 @@ export default function App({
   return (
     <>
     <div
-      className={`app-shell ${navTab ? "has-nav" : ""} ${offline ? "is-offline" : ""} ${locked ? "is-locked" : ""}`}
+      className={`app-shell ${navTab ? "has-nav" : ""} ${offline ? "is-offline" : ""}`}
       inert={locked}
       aria-hidden={locked || undefined}
     >

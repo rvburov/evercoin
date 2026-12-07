@@ -129,6 +129,29 @@ test("большая книга: лента за год, листание и п�
   expect(report["year.tab.feed"]).toBeLessThan(3000);
   expect(report["year.prevYear"]).toBeLessThan(2000);
   expect(report["year.rows"]).toBeLessThan(150);
+  // Быстрый взмах: сразу в середину года, дни по пути не нарисованы — их
+  // высота пока оценка. Потом вверх по экрану: когда сверху дорисовываются
+  // дни, день на экране стоит на месте. Safari сам строку не держит —
+  // неточная оценка дергает ленту
+  let jump = 0;
+  for (let step = 0; step < 31; step++) {
+    const shift = await page.evaluate(async (first) => {
+      const root = document.getElementById("root")!;
+      if (first) root.scrollTop = root.scrollHeight / 2;
+      else root.scrollTop -= root.clientHeight * 0.7;
+      // Место дня сразу после прокрутки — до перерисовки ленты
+      const anchor = [...document.querySelectorAll<HTMLElement>(".feed-day-slot")].find(
+        (slot) => slot.getBoundingClientRect().bottom > 100,
+      );
+      const top = anchor?.getBoundingClientRect().top ?? 0;
+      for (let frame = 0; frame < 6; frame++)
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      return anchor?.isConnected && !first ? Math.abs(anchor.getBoundingClientRect().top - top) : 0;
+    }, step === 0);
+    jump = Math.max(jump, shift);
+  }
+  note("year.scrollUp.jump", jump);
+  expect(jump).toBeLessThan(2);
   // Прокрутка до конца года прыжками по два экрана: последний день виден,
   // в разметке — только дни у экрана
   const start = Date.now();
@@ -147,6 +170,7 @@ test("большая книга: лента за год, листание и п�
   await expect(page.locator(".feed-day").last()).toBeVisible();
   expect(report["year.rowsAfterScroll"]).toBeLessThan(150);
   expect(report["year.scroll.long"]).toBeLessThan(1500);
+
 });
 
 test("большая книга: код-пароль при открытии и при возврате", async ({ page }) => {
@@ -157,6 +181,13 @@ test("большая книга: код-пароль при открытии и 
   await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible({ timeout: 30_000 });
   const marks = await page.evaluate(() => (window as unknown as { __marks: Record<string, number> }).__marks);
   note("lock.shown", marks.lock!);
+  // Приложение под кодом закрыто слоем, а не visibility: hidden — после него
+  // Safari 26 не рисует подписи меню и названия плиток (WebKit, ошибка 321588)
+  const under = await page.evaluate(() => ({
+    visibility: getComputedStyle(document.querySelector(".app-shell")!).visibility,
+    top: Boolean(document.elementFromPoint(innerWidth / 2, innerHeight - 30)?.closest(".lock-layer")),
+  }));
+  expect(under).toEqual({ visibility: "visible", top: true });
   const digit = (value: string) => page.locator(".lock-screen").getByRole("button", { name: value, exact: true });
   for (const value of "246") await digit(value).click();
   await longest(page);

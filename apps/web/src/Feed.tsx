@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -225,6 +226,37 @@ export default function Feed({
     }
     return sumIncome(entries) - sumExpense(entries);
   }
+  // Все, что нужно дню ленты. День перерисовывается, только когда меняется
+  // он сам или это (данные, фильтр, валюта): при прокрутке новые дни
+  // добавляются, нарисованные не трогаются
+  const actions = useRef({ openRow, onSelectEntry, onDeleteEntry });
+  actions.current = { openRow, onSelectEntry, onDeleteEntry };
+  const dayContext = useMemo<DayContext>(
+    () => ({
+      itemsById,
+      selectedItem,
+      currency,
+      isIncome,
+      isExpense,
+      sumIncome,
+      sumExpense,
+      dailyChange,
+      otherText,
+      onOpen: (id) => setOpenRow(id),
+      onDelete: (entry) => {
+        setOpenRow(null);
+        actions.current.onDeleteEntry(entry);
+      },
+      // Нажатие при открытой корзине у другой строки ее закрывает
+      onSelect: (entry) => {
+        if (actions.current.openRow) setOpenRow(null);
+        else actions.current.onSelectEntry(entry);
+      },
+    }),
+    // Функции выше читают только эти значения
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itemsById, selectedItem, currency, state],
+  );
   // ----- Панель поиска: тип, категория, счет, сумма -----
   const needle = needleText;
   // Число операций статьи за период — одним проходом, только с открытой панелью
@@ -445,142 +477,18 @@ export default function Feed({
       )}
       <div className="feed-days" ref={virtual.listRef}>
       {virtual.before > 0 && <div style={{ height: virtual.before }} aria-hidden="true" />}
-      {days.slice(virtual.start, virtual.end).map(({ date, entries: dayEntries }, offset) => {
+      {days.slice(virtual.start, virtual.end).map((day, offset) => {
         const index = virtual.start + offset;
-        const net = dailyChange(dayEntries);
-        const dayIncome = sumIncome(dayEntries);
-        const dayExpense = sumExpense(dayEntries);
-        const dayOther = otherText(dayEntries);
         return (
-          <div className="feed-day-slot" key={date} data-key={dayKeys[index]} data-index={index}>
-          <section className={`feed-day ${index ? "" : "is-first"}`}>
-            <h2>{dateLabel(date)}</h2>
-            {dayEntries.map((entry) => {
-              const source = itemsById.get(entry.sourceId)!;
-              const target = itemsById.get(entry.targetId)!;
-              const positive =
-                isIncome(entry) ||
-                (selectedItem?.kind === "account" &&
-                  entry.targetId === selectedItem.id);
-              const negative =
-                isExpense(entry) ||
-                (selectedItem?.kind === "account" &&
-                  entry.sourceId === selectedItem.id);
-              // Крупно — на что или откуда деньги, мелко — счет. У перевода
-              // крупно «Перевод между счетами», мелко — откуда → куда
-              const main = isIncome(entry) ? source : target;
-              const via = isIncome(entry) ? target : source;
-              const transfer = source.kind === "account" && target.kind === "account";
-              // Сумма в валюте счета. Перевод между валютами: крупно — сколько
-              // пришло, мелко — сколько списано; по счету-источнику — наоборот
-              const sourceCurrency = currencyOf(source);
-              const cross = entry.targetAmount !== undefined && target.kind === "account";
-              const fromSource = cross && selectedItem?.id === source.id;
-              const shown = cross && !fromSource
-                ? money(credited(entry), currencyOf(target))
-                : money(entry.amount, entryCurrency(itemsById, entry));
-              const second = cross
-                ? fromSource
-                  ? t("feed.credited", { sum: money(credited(entry), currencyOf(target)) })
-                  : t("feed.debited", { sum: money(entry.amount, sourceCurrency) })
-                : "";
-              const meta = [
-                entry.origin === "interest" ? t("feed.interestAuto") : "",
-                second,
-                ...entry.tags.map((value) => "#" + value),
-                entry.note,
-              ]
-                .filter(Boolean)
-                .join(" · ");
-              return (
-                <SwipeRow
-                  key={entry.id}
-                  open={openRow === entry.id}
-                  confirm={Boolean(entry.repeat)}
-                  onOpen={(open) => setOpenRow(open ? entry.id : null)}
-                  onDelete={() => {
-                    setOpenRow(null);
-                    onDeleteEntry(entry);
-                  }}
-                  onSelect={() => {
-                    // Нажатие при открытой корзине у другой строки ее закрывает
-                    if (openRow) setOpenRow(null);
-                    else onSelectEntry(entry);
-                  }}
-                >
-                  <span
-                    className={`feed-op-icon is-${main.kind}`}
-                    aria-hidden="true"
-                  >
-                    <Icon name={main.icon} size={20} />
-                  </span>
-                  <div className="feed-operation-names">
-                    <strong>{transfer ? t("feed.transfer") : main.name}</strong>
-                    {transfer ? (
-                      <small className="feed-route">
-                        <span>{source.name}</span>
-                        <ArrowRight size={12} aria-hidden="true" />
-                        <span>{target.name}</span>
-                      </small>
-                    ) : (
-                      <small>{via.name}</small>
-                    )}
-                  </div>
-                  <div className="feed-operation-values">
-                    <strong
-                      className={
-                        positive
-                          ? "income-text"
-                          : negative
-                            ? "expense-text"
-                            : ""
-                      }
-                    >
-                      {positive ? "+" : negative ? "−" : ""}
-                      {shown}
-                    </strong>
-                    {meta && <small className={cross ? "is-fx" : undefined}>{meta}</small>}
-                  </div>
-                </SwipeRow>
-              );
-            })}
-            <div className="feed-day-total">
-              <span>
-                <small>{t("plate.balance")}</small>
-                <b className="balance-text">
-                  {minus(compactMoney(balanceAt(date), currency))}
-                </b>
-              </span>
-              <span>
-                <small>{t("plate.income")}</small>
-                <b className={dayIncome ? "income-text" : "zero-text"}>
-                  {signed(dayIncome, currency)}
-                </b>
-              </span>
-              <span>
-                <small>{t("plate.expense")}</small>
-                <b className={dayExpense ? "expense-text" : "zero-text"}>
-                  {signed(-dayExpense, currency)}
-                </b>
-              </span>
-              <span>
-                <small>{t("feed.dayTotal")}</small>
-                <b
-                  className={
-                    net > 0
-                      ? "income-text"
-                      : net < 0
-                        ? "expense-text"
-                        : "zero-text"
-                  }
-                >
-                  {signed(net, currency)}
-                </b>
-              </span>
-              {dayOther && <small className="feed-day-other">{t("plate.other", { text: dayOther })}</small>}
-            </div>
-          </section>
-          </div>
+          <FeedDay
+            key={day.date}
+            day={day}
+            index={index}
+            dayKey={dayKeys[index]!}
+            balance={balanceAt(day.date)}
+            openId={openRow && day.entries.some((entry) => entry.id === openRow) ? openRow : null}
+            context={dayContext}
+          />
         );
       })}
       {virtual.after > 0 && <div style={{ height: virtual.after }} aria-hidden="true" />}
@@ -599,6 +507,172 @@ export default function Feed({
     </div>
   );
 }
+
+interface DayContext {
+  itemsById: Map<string, FinanceItem>;
+  selectedItem: FinanceItem | undefined;
+  currency: string;
+  isIncome: (entry: Entry) => boolean;
+  isExpense: (entry: Entry) => boolean;
+  sumIncome: (entries: Entry[]) => number;
+  sumExpense: (entries: Entry[]) => number;
+  dailyChange: (entries: Entry[]) => number;
+  otherText: (entries: Entry[], date?: string) => string;
+  onOpen: (id: string | null) => void;
+  onDelete: (entry: Entry) => void;
+  onSelect: (entry: Entry) => void;
+}
+
+// День ленты: дата, операции и итоги дня. Обертка с data-key — блок,
+// который меряет virtual.ts
+const FeedDay = memo(function FeedDay({
+  day,
+  index,
+  dayKey,
+  balance,
+  openId,
+  context,
+}: {
+  day: { date: string; entries: Entry[] };
+  index: number;
+  dayKey: string;
+  // Баланс на конец дня
+  balance: number;
+  // Строка этого дня с открытой корзиной
+  openId: string | null;
+  context: DayContext;
+}) {
+  const { itemsById, selectedItem, currency, isIncome, isExpense } = context;
+  const { date, entries: dayEntries } = day;
+  const net = context.dailyChange(dayEntries);
+  const dayIncome = context.sumIncome(dayEntries);
+  const dayExpense = context.sumExpense(dayEntries);
+  const dayOther = context.otherText(dayEntries);
+  return (
+    <div className="feed-day-slot" data-key={dayKey} data-index={index}>
+      <section className={`feed-day ${index ? "" : "is-first"}`}>
+        <h2>{dateLabel(date)}</h2>
+        {dayEntries.map((entry) => {
+          const source = itemsById.get(entry.sourceId)!;
+          const target = itemsById.get(entry.targetId)!;
+          const positive =
+            isIncome(entry) ||
+            (selectedItem?.kind === "account" &&
+              entry.targetId === selectedItem.id);
+          const negative =
+            isExpense(entry) ||
+            (selectedItem?.kind === "account" &&
+              entry.sourceId === selectedItem.id);
+          // Крупно — на что или откуда деньги, мелко — счет. У перевода
+          // крупно «Перевод между счетами», мелко — откуда → куда
+          const main = isIncome(entry) ? source : target;
+          const via = isIncome(entry) ? target : source;
+          const transfer = source.kind === "account" && target.kind === "account";
+          // Сумма в валюте счета. Перевод между валютами: крупно — сколько
+          // пришло, мелко — сколько списано; по счету-источнику — наоборот
+          const sourceCurrency = currencyOf(source);
+          const cross = entry.targetAmount !== undefined && target.kind === "account";
+          const fromSource = cross && selectedItem?.id === source.id;
+          const shown = cross && !fromSource
+            ? money(credited(entry), currencyOf(target))
+            : money(entry.amount, entryCurrency(itemsById, entry));
+          const second = cross
+            ? fromSource
+              ? t("feed.credited", { sum: money(credited(entry), currencyOf(target)) })
+              : t("feed.debited", { sum: money(entry.amount, sourceCurrency) })
+            : "";
+          const meta = [
+            entry.origin === "interest" ? t("feed.interestAuto") : "",
+            second,
+            ...entry.tags.map((value) => "#" + value),
+            entry.note,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <SwipeRow
+              key={entry.id}
+              open={openId === entry.id}
+              confirm={Boolean(entry.repeat)}
+              onOpen={(open) => context.onOpen(open ? entry.id : null)}
+              onDelete={() => context.onDelete(entry)}
+              onSelect={() => context.onSelect(entry)}
+            >
+              <span
+                className={`feed-op-icon is-${main.kind}`}
+                aria-hidden="true"
+              >
+                <Icon name={main.icon} size={20} />
+              </span>
+              <div className="feed-operation-names">
+                <strong>{transfer ? t("feed.transfer") : main.name}</strong>
+                {transfer ? (
+                  <small className="feed-route">
+                    <span>{source.name}</span>
+                    <ArrowRight size={12} aria-hidden="true" />
+                    <span>{target.name}</span>
+                  </small>
+                ) : (
+                  <small>{via.name}</small>
+                )}
+              </div>
+              <div className="feed-operation-values">
+                <strong
+                  className={
+                    positive
+                      ? "income-text"
+                      : negative
+                        ? "expense-text"
+                        : ""
+                  }
+                >
+                  {positive ? "+" : negative ? "−" : ""}
+                  {shown}
+                </strong>
+                {meta && <small className={cross ? "is-fx" : undefined}>{meta}</small>}
+              </div>
+            </SwipeRow>
+          );
+        })}
+        <div className="feed-day-total">
+          <span>
+            <small>{t("plate.balance")}</small>
+            <b className="balance-text">
+              {minus(compactMoney(balance, currency))}
+            </b>
+          </span>
+          <span>
+            <small>{t("plate.income")}</small>
+            <b className={dayIncome ? "income-text" : "zero-text"}>
+              {signed(dayIncome, currency)}
+            </b>
+          </span>
+          <span>
+            <small>{t("plate.expense")}</small>
+            <b className={dayExpense ? "expense-text" : "zero-text"}>
+              {signed(-dayExpense, currency)}
+            </b>
+          </span>
+          <span>
+            <small>{t("feed.dayTotal")}</small>
+            <b
+              className={
+                net > 0
+                  ? "income-text"
+                  : net < 0
+                    ? "expense-text"
+                    : "zero-text"
+              }
+            >
+              {signed(net, currency)}
+            </b>
+          </span>
+          {dayOther && <small className="feed-day-other">{t("plate.other", { text: dayOther })}</small>}
+        </div>
+      </section>
+    </div>
+  );
+});
 
 // Строка ленты: свайп влево, как в «Почте» iPhone. Строка плавно идет
 // за пальцем, под ней красное поле, корзина стоит у правого края и не едет.

@@ -1,13 +1,17 @@
 // Длинный список в прокрутке #root: рисуются только блоки у экрана и запас
-// по два экрана сверху и снизу, вместо остальных — пустое место их высоты.
+// по три экрана сверху и снизу, вместо остальных — пустое место их высоты.
 // Лента за год или за все время — несколько десятков строк в разметке,
 // а не тысячи: телефон не тратит секунды на отрисовку и память.
 // Высоту нарисованного блока меряем, остальных — оцениваем: блок из n строк —
-// база + n строк, обе величины берем из уже нарисованных блоков.
+// база + n строк. Оценка не плавает: иначе при прокрутке вверх место над
+// экраном меняется и лента прыгает (Safari не держит строку на месте сам).
+// Набор блоков меняется, только когда до края нарисованного меньше экрана:
+// реже перерисовка — при быстрой прокрутке телефон успевает рисовать.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-// Запас сверху и снизу, в экранах
-const SPARE = 2;
+// Запас сверху и снизу, в экранах; новый набор — когда запаса меньше KEEP
+const SPARE = 3;
+const KEEP = 1;
 // Пока ничего не нарисовано: дата и итоги дня, строка операции
 const BASE = 110;
 const UNIT = 62;
@@ -39,16 +43,20 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
   const listRef = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const unit = useRef(0);
-  const base = useRef(0);
+  // База — у самого простого блока (без строки «Без пересчета»): меньшая
+  // из измеренных, кроме первого. Блоки сложнее меряются, когда видны
+  const base = useRef(Infinity);
   const [measured, setMeasured] = useState(0);
   const [range, setRange] = useState<[number, number]>([0, Math.min(keys.length, 8)]);
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
 
   // Верх каждого блока от начала списка; последний — высота всего списка
   const tops = useMemo(() => {
     const tops = new Array<number>(keys.length + 1);
     tops[0] = 0;
     const one = unit.current || UNIT;
-    const rest = unit.current ? base.current : BASE;
+    const rest = Number.isFinite(base.current) ? base.current : BASE;
     keys.forEach((key, index) => {
       tops[index + 1] = tops[index]! + (heights.current.get(key) ?? rest + one * (sizes[index] ?? 1));
     });
@@ -63,9 +71,19 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
     const root = document.getElementById("root");
     if (!list || !root) return;
     const offset = root.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    const spare = root.clientHeight * SPARE;
-    const start = Math.max(0, upper(tops, offset - spare) - 1);
-    const end = Math.min(keys.length, Math.max(start + 1, upper(tops, offset + root.clientHeight + spare)));
+    const screen = root.clientHeight;
+    const total = tops[keys.length] ?? 0;
+    const [from, to] = rangeRef.current;
+    // Запаса хватает с обеих сторон — набор тот же
+    if (
+      to <= keys.length &&
+      from < to &&
+      (tops[from] ?? 0) <= Math.max(0, offset - screen * KEEP) &&
+      (tops[to] ?? 0) >= Math.min(total, offset + screen * (1 + KEEP))
+    )
+      return;
+    const start = Math.max(0, upper(tops, offset - screen * SPARE) - 1);
+    const end = Math.min(keys.length, Math.max(start + 1, upper(tops, offset + screen * (1 + SPARE))));
     setRange((current) => (current[0] === start && current[1] === end ? current : [start, end]));
   }, [tops, keys.length]);
 
@@ -90,30 +108,40 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
     };
   }, [update]);
 
-  // После отрисовки — высоты нарисованных блоков; изменились — пересчет мест
+  // После отрисовки — высоты нарисованных блоков; изменились — пересчет мест.
+  // Высоты дробные (getBoundingClientRect): с округленными оценка дня
+  // в десятки строк ошибается на пиксели
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
     let changed = false;
     if (!unit.current) {
       const row = list.querySelector<HTMLElement>(unitSelector);
-      if (row?.offsetHeight) unit.current = row.offsetHeight;
+      const height = row?.getBoundingClientRect().height;
+      if (height) {
+        unit.current = height;
+        changed = true;
+      }
     }
-    let spare = 0;
-    let count = 0;
     for (const node of list.children) {
-      const key = (node as HTMLElement).dataset.key;
+      const element = node as HTMLElement;
+      const key = element.dataset.key;
       if (!key) continue;
-      const height = (node as HTMLElement).offsetHeight;
-      if (Math.abs((heights.current.get(key) ?? -1) - height) > 0.5) {
+      const height = element.getBoundingClientRect().height;
+      if (Math.abs((heights.current.get(key) ?? -1) - height) > 0.25) {
         heights.current.set(key, height);
         changed = true;
       }
-      const index = Number((node as HTMLElement).dataset.index);
-      spare += height - unit.current * (sizes[index] ?? 1);
-      count++;
+      const index = Number(element.dataset.index);
+      // У первого блока свой отступ сверху: по нему остальные не оцениваем
+      if (unit.current && index > 0) {
+        const rest = height - unit.current * (sizes[index] ?? 1);
+        if (rest > 0 && rest < base.current - 0.25) {
+          base.current = rest;
+          changed = true;
+        }
+      }
     }
-    if (count && unit.current) base.current = spare / count;
     if (changed) setMeasured((value) => value + 1);
   });
 

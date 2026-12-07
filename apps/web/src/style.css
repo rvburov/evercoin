@@ -155,6 +155,9 @@ svg {
   flex-shrink: 0;
   vertical-align: middle;
 }
+/* Без overflow: clip — с ним закрепленные шапки (настройки, поиск ленты)
+   на iPhone дрожат и отстают при прокрутке (WebKit, ошибка 247130).
+   Вбок экран обрезает #root (overflow-x: hidden) */
 .app-shell {
   width: min(100%, 480px);
   min-height: 100%;
@@ -162,7 +165,6 @@ svg {
   background: var(--surface);
   position: relative;
   isolation: isolate;
-  overflow-x: clip;
 }
 @media (min-width: 481px) {
   .app-shell {
