@@ -61,6 +61,27 @@ async function digest(code: string, salt: string): Promise<string> {
 
 export const hasPin = (scope: string) => read(scope) !== null;
 
+// Пока виден экран кода, клавиши получает только он: приложение под ним
+// не разобрано и слушает клавиатуру. Слушатель ставится при загрузке
+// модуля — раньше всех остальных, поэтому может их остановить
+let keysTo: ((event: KeyboardEvent) => void) | null = null;
+if (typeof window !== "undefined")
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!keysTo) return;
+      event.stopImmediatePropagation();
+      keysTo(event);
+    },
+    true,
+  );
+export function takeKeys(handler: (event: KeyboardEvent) => void): () => void {
+  keysTo = handler;
+  return () => {
+    if (keysTo === handler) keysTo = null;
+  };
+}
+
 export async function savePin(scope: string, code: string): Promise<void> {
   const old = read(scope);
   const salt = toBase64(random(16));
@@ -146,8 +167,9 @@ export function disableBiometric(scope: string) {
 }
 
 // Открыть по лицу или пальцу. Подпись не проверяем: ключ создан этим же
-// устройством, а сама система открывает его только после проверки
-export async function unlockBiometric(scope: string): Promise<boolean> {
+// устройством, а сама система открывает его только после проверки.
+// signal — отменить запрос: зависший запрос иначе не дает спросить снова
+export async function unlockBiometric(scope: string, signal?: AbortSignal): Promise<boolean> {
   const id = read(scope)?.credential;
   if (!id) return false;
   try {
@@ -157,8 +179,9 @@ export async function unlockBiometric(scope: string): Promise<boolean> {
         rpId: location.hostname,
         allowCredentials: [{ type: "public-key", id: fromBase64(id) }],
         userVerification: "required",
-        timeout: 60_000,
+        timeout: 30_000,
       },
+      signal,
     });
     if (!result) return false;
     const saved = read(scope);

@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import {
   colorCss,
+  entryById,
   currencyOf,
   money,
   sharePercent,
@@ -126,7 +127,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
     </>
   );
   // Операцию можно открыть, пока она есть в книге
-  const op = row.op && state.entries.some((entry) => entry.id === row.op) ? row.op : undefined;
+  const op = row.op && entryById(state, row.op) !== undefined ? row.op : undefined;
   return op && onOpen ? (
     <button type="button" className="as-op" onClick={() => onOpen(op)}>
       {body}
@@ -187,7 +188,7 @@ export function CardBody({
 }) {
   const [all, setAll] = useState(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
-  const entry = card.op ? state.entries.find((item) => item.id === card.op) : undefined;
+  const entry = card.op ? entryById(state, card.op) : undefined;
   const line = entry ? opLine(entry, state, msg.date) : null;
   const status = card.status;
   // Одна запись или правка одной операции: заголовок — в плашке статуса
@@ -482,7 +483,7 @@ export function CardFoot({
   const action = msg.action;
   const undo = action?.kind === "undo" && !action.state && onAct;
   const entryId = card.op ?? msg.entryId;
-  const edit = entryId && state.entries.some((entry) => entry.id === entryId) && card.status !== "undone" ? entryId : undefined;
+  const edit = entryId && entryById(state, entryId) !== undefined && card.status !== "undone" ? entryId : undefined;
   const itemId =
     !edit && card.item && onEditItem && card.status !== "undone" && state.items.some((item) => item.id === card.item && !item.archived)
       ? card.item
@@ -520,7 +521,7 @@ export function CardFoot({
 // Прежняя запись без карточки — карточка записи, пока операция есть в книге
 export function cardFor(msg: ChatMessage, state: FinanceState): ChatCard | null {
   if (msg.card) return msg.card;
-  if (msg.who === "bot" && msg.entryId && !msg.action?.state && state.entries.some((entry) => entry.id === msg.entryId))
+  if (msg.who === "bot" && msg.entryId && !msg.action?.state && entryById(state, msg.entryId) !== undefined)
     return { status: "recorded", op: msg.entryId };
   return null;
 }

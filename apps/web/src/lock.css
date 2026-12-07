@@ -1,5 +1,18 @@
 /* Экран блокировки код-паролем: как «Новый код-пароль», плюс строка
-   «Забыли код?». Неверный код — общим сообщением снизу. */
+   «Забыли код?». Неверный код — общим сообщением снизу.
+   Слой поверх приложения (App.tsx): приложение под ним скрыто, но не
+   разобрано — после кода открывается сразу, на том же месте */
+.lock-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+}
+.app-shell.is-locked {
+  visibility: hidden;
+}
 .lock-screen {
   padding-top: env(safe-area-inset-top, 0px);
   background: var(--bg);

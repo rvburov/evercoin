@@ -140,20 +140,32 @@ const offline = () => t("errors.offline");
 const messageOf = (code: string, fallback: string) =>
   hasText(`errors.${code}`) ? textOf(`errors.${code}`) : fallback;
 
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+// Чтение без ответа дольше этого — нет связи. Плохая мобильная сеть иначе
+// держит запрос минутами, а экран загрузки — вместе с ним. Запись не
+// обрываем: помощник думает долго, а оборванная запись могла дойти
+const READ_WAIT = 20_000;
+
+export async function request<T>(method: string, path: string, body?: unknown, wait?: number): Promise<T> {
+  const limit = wait ?? (method === "GET" ? READ_WAIT : 0);
+  const stop = limit && typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = stop ? setTimeout(() => stop.abort(), limit) : undefined;
   let res: Response;
+  let text: string;
   try {
     res = await fetch(`/api/v1${path}`, {
       method,
       credentials: "same-origin",
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: stop?.signal,
     });
+    text = res.status === 204 ? "" : await res.text();
   } catch {
     throw new ApiError(0, "network", offline());
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 204) return undefined as T;
-  const text = await res.text();
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
@@ -175,7 +187,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
+  get: <T>(path: string, wait?: number) => request<T>("GET", path, undefined, wait),
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
@@ -187,7 +199,8 @@ export const isOffline = (error: unknown) =>
   error instanceof ApiError && (error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504);
 
 export const auth = {
-  session: () => api.get<{ user: ApiUser | null }>("/auth/session"),
+  // Сессию ждем меньше: без ответа открывается копия книги с устройства
+  session: () => api.get<{ user: ApiUser | null }>("/auth/session", 8_000),
   login: (login: string, password: string) =>
     api.post<LoginResult>("/auth/login", { login, password }),
   totp: (loginToken: string, code: string) =>

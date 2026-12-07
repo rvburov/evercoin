@@ -85,7 +85,9 @@ export function emptySnapshot(book: ApiBook, settings: ApiSettings): Snapshot {
 }
 
 export function mergeChanges(snap: Snapshot, changes: ApiChanges): Snapshot {
+  // Без изменений — та же Map: экран по ней узнает, что пересчитывать нечего
   const merge = <T extends { id: string }>(map: Map<string, T>, rows: T[]) => {
+    if (!rows.length) return map;
     const next = new Map(map);
     for (const row of rows) next.set(row.id, row);
     return next;
@@ -117,47 +119,70 @@ function ruleOf(snap: Snapshot, op: ApiOperation): RepeatRule | null {
   };
 }
 
-export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]): FinanceState {
-  const items: FinanceItem[] = [...snap.items.values()]
-    .filter((item) => !item.deleted)
-    .sort((left, right) => left.position - right.position)
-    .map((item) => ({
-      id: item.id,
-      kind: item.kind,
-      name: item.name,
-      icon: item.icon,
-      budget: item.budget,
-      opening: item.opening,
-      included: item.included,
-      goal: false,
-      archived: item.archived,
-      ...(item.color ? { color: item.color } : {}),
-      ...(item.kind === "account" && isCurrency(item.currency) ? { currency: item.currency } : {}),
-      ...(item.kind === "account" && item.accountType ? { accountType: item.accountType } : {}),
-      ...(item.kind === "account" && item.interest
-        ? {
-            interest: {
-              rate: item.interest.rate,
-              day: item.interest.day,
-              ...(item.interest.payoutId ? { payoutId: item.interest.payoutId } : {}),
-              ...(item.interest.until ? { until: item.interest.until } : {}),
-              since: item.interest.since,
-              ...(item.interest.last ? { last: item.interest.last } : {}),
-            },
-          }
-        : {}),
-      ...(item.system ? { system: item.system } : {}),
-    }));
+function itemOf(item: ApiItem): FinanceItem {
+  return {
+    id: item.id,
+    kind: item.kind,
+    name: item.name,
+    icon: item.icon,
+    budget: item.budget,
+    opening: item.opening,
+    included: item.included,
+    goal: false,
+    archived: item.archived,
+    ...(item.color ? { color: item.color } : {}),
+    ...(item.kind === "account" && isCurrency(item.currency) ? { currency: item.currency } : {}),
+    ...(item.kind === "account" && item.accountType ? { accountType: item.accountType } : {}),
+    ...(item.kind === "account" && item.interest
+      ? {
+          interest: {
+            rate: item.interest.rate,
+            day: item.interest.day,
+            ...(item.interest.payoutId ? { payoutId: item.interest.payoutId } : {}),
+            ...(item.interest.until ? { until: item.interest.until } : {}),
+            since: item.interest.since,
+            ...(item.interest.last ? { last: item.interest.last } : {}),
+          },
+        }
+      : {}),
+    ...(item.system ? { system: item.system } : {}),
+  };
+}
+
+// Списки экрана из копии книги — те же массивы и объекты, пока их данные
+// не менялись: mergeChanges оставляет прежние Map. Тогда расчеты экранов
+// (индекс остатков, группы ленты) не повторяются после каждой догрузки,
+// а тысячи операций не собираются заново
+const itemsMade = new WeakMap<Snapshot["items"], FinanceItem[]>();
+type Made = { tags: Snapshot["tags"]; repeats: Snapshot["repeats"] };
+const entriesMade = new WeakMap<Snapshot["operations"], Made & { entries: Entry[] }>();
+const entryMade = new WeakMap<ApiOperation, Made & { entry: Entry }>();
+
+function entriesOf(snap: Snapshot): Entry[] {
+  const made = entriesMade.get(snap.operations);
+  if (made && made.tags === snap.tags && made.repeats === snap.repeats) return made.entries;
   const tagName = new Map(
     [...snap.tags.values()].filter((tag) => !tag.deleted).map((tag) => [tag.id, tag.name]),
   );
-  const entries: Entry[] = [...snap.operations.values()]
+  // Новые сверху; строки сравниваются напрямую — localeCompare на тысячах
+  // операций медленный, а даты и время ISO так и упорядочены
+  const ops = [...snap.operations.values()]
     .filter((op) => !op.deleted)
-    .sort(
-      (left, right) =>
-        right.date.localeCompare(left.date) || right.createdAt.localeCompare(left.createdAt),
-    )
-    .map((op) => ({
+    .sort((left, right) =>
+      left.date !== right.date
+        ? left.date < right.date
+          ? 1
+          : -1
+        : left.createdAt < right.createdAt
+          ? 1
+          : left.createdAt > right.createdAt
+            ? -1
+            : 0,
+    );
+  const entries = ops.map((op): Entry => {
+    const cached = entryMade.get(op);
+    if (cached && cached.tags === snap.tags && cached.repeats === snap.repeats) return cached.entry;
+    const entry: Entry = {
       id: op.id,
       sourceId: op.sourceId,
       targetId: op.targetId,
@@ -168,11 +193,27 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       tags: op.tagIds.map((id) => tagName.get(id)).filter((name): name is string => !!name),
       repeat: ruleOf(snap, op),
       ...(op.origin === "assistant" || op.origin === "interest" ? { origin: op.origin } : {}),
-    }));
+    };
+    entryMade.set(op, { tags: snap.tags, repeats: snap.repeats, entry });
+    return entry;
+  });
+  entriesMade.set(snap.operations, { tags: snap.tags, repeats: snap.repeats, entries });
+  return entries;
+}
+
+export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]): FinanceState {
+  let items = itemsMade.get(snap.items);
+  if (!items) {
+    items = [...snap.items.values()]
+      .filter((item) => !item.deleted)
+      .sort((left, right) => left.position - right.position)
+      .map(itemOf);
+    itemsMade.set(snap.items, items);
+  }
   return {
     version: 3,
     items,
-    entries,
+    entries: entriesOf(snap),
     preferences: {
       ...defaultPreferences(),
       ...snap.settings,
@@ -231,7 +272,8 @@ export function planChanges(
   const before = new Map(prev.entries.map((entry) => [entry.id, entry]));
   for (const entry of next.entries) {
     const old = before.get(entry.id);
-    if (old && same(old.tags, entry.tags)) continue;
+    // Тот же объект — операция не менялась: таких тысячи, сравнивать незачем
+    if (old && (old === entry || same(old.tags, entry.tags))) continue;
     for (const name of entry.tags) {
       const key = tagKey(name);
       if (!key || tagIds.has(key)) continue;
@@ -311,6 +353,7 @@ export function planChanges(
       steps.push({ method: "DELETE", path: `${book}/operations/${entry.id}` });
   for (const entry of next.entries) {
     const old = before.get(entry.id);
+    if (old === entry) continue;
     if (!old) {
       steps.push({
         method: "POST",
@@ -398,6 +441,9 @@ export class ServerStore {
   private events: StoreEvents | null = null;
   // Копия на устройстве уже совпадает с этой
   private saved = false;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  // Открыта с копии устройства: настройки и изменения еще не сверены с сервером
+  private resumed = false;
   lastSync = new Date();
   // Нет связи: открыта копия с устройства, изменения не сохраняются
   offline = false;
@@ -433,7 +479,18 @@ export class ServerStore {
       await store.pull().catch(() => undefined);
     }
     store.save();
-    await store.syncChat().catch(() => false);
+    // Переписку догрузит первая сверка (App, refresh): экран не ждет ее
+    return store;
+  }
+
+  // Копия книги с устройства есть — открываем сразу с нее, а с сервера
+  // догружаем только изменения (refresh). Раньше каждое открытие качало
+  // всю книгу: с тысячами операций это долгий экран загрузки
+  static resume(user: ApiUser, saved: SavedBook): ServerStore {
+    const store = new ServerStore(user, saved.snap);
+    store.saved = true;
+    store.resumed = true;
+    store.lastSync = saved.savedAt;
     return store;
   }
 
@@ -444,6 +501,29 @@ export class ServerStore {
     store.saved = true;
     store.lastSync = saved.savedAt;
     return store;
+  }
+
+  // Первая сверка после открытия: изменения, переписка, а у копии
+  // с устройства еще настройки и часовой пояс книги
+  async refresh(): Promise<boolean> {
+    if (this.resumed && !this.offline) {
+      try {
+        const settings = await api.get<ApiSettings>("/me/settings");
+        this.resumed = false;
+        if (!same(settings, this.snap.settings)) {
+          this.snap = { ...this.snap, settings };
+          this.saved = false;
+          this.events?.onState(this.state());
+        }
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (zone && zone !== this.snap.book.timezone)
+          void api.patch(`/books/${this.snap.book.id}`, { timezone: zone }).catch(() => undefined);
+      } catch (error) {
+        if (isOffline(error)) this.setOffline(true);
+        else this.fail(error, false);
+      }
+    }
+    return this.sync();
   }
 
   get bookId() {
@@ -630,17 +710,31 @@ export class ServerStore {
       throw error;
     }
     const rev = this.snap.rev;
-    this.snap = mergeChanges(this.snap, changes);
+    // Номер изменений на сервере меньше нашего — базу вернули из копии:
+    // наша копия книги могла разойтись с ней, берем книгу целиком
+    if (changes.rev < rev) {
+      const all = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=0`);
+      this.snap = mergeChanges(emptySnapshot(all.book, this.snap.settings), all);
+      this.saved = false;
+    } else {
+      this.snap = mergeChanges(this.snap, changes);
+      if (this.snap.rev !== rev) this.saved = false;
+    }
     this.lastSync = new Date();
-    if (this.snap.rev !== rev) this.saved = false;
     this.save();
     this.setOffline(false);
   }
 
+  // Копия на устройство — не сразу: запись тысяч операций в IndexedDB
+  // занимает экран, а правки идут подряд. Пауза собирает их в одну запись
   private save() {
     if (this.saved) return;
-    this.saved = true;
-    void saveBook(this.user, this.snap);
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      if (this.saved) return;
+      this.saved = true;
+      void saveBook(this.user, this.snap);
+    }, 1500);
   }
 
   private setOffline(offline: boolean) {

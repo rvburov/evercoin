@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import {
-  accountBalance,
+  balanceOf,
   compactMoney,
   currencyOf,
   entriesBetween,
   entriesIn,
-  itemTotal,
   money,
   otherCurrencies,
   otherCurrenciesText,
@@ -83,13 +82,28 @@ export default function Home({
   // Доходы и расходы — за период, счета — остаток на его конец,
   // месячный план пересчитан на длину периода.
   const range = spanRange(span);
-  const periodEntries = entriesBetween(state.entries, range);
-  const balanceEntries = state.entries.filter((entry) => entry.date <= range[1]);
-  const summary = totals(state, periodEntries);
+  const [from, to] = range;
   // Плитки доходов и расходов и их планы — в основной валюте
   const main = state.preferences.currency;
-  const mainEntries = entriesIn(state, periodEntries);
-  const other = otherCurrenciesText(otherCurrencies(state, periodEntries, range[1]));
+  // Суммы считаются при смене данных или периода, а не на каждый кадр
+  // перетаскивания: операций бывают тысячи
+  const { summary, other, sums } = useMemo(() => {
+    const periodEntries = entriesBetween(state.entries, [from, to]);
+    // Доход — по источнику, расход и счет — по назначению, как itemTotal
+    const sums = new Map<string, number>();
+    const add = (id: string, value: number) => sums.set(id, (sums.get(id) ?? 0) + value);
+    for (const entry of entriesIn(state, periodEntries, main)) {
+      add(entry.targetId, entry.amount);
+      add("from:" + entry.sourceId, entry.amount);
+    }
+    return {
+      summary: totals(state, periodEntries, main),
+      other: otherCurrenciesText(otherCurrencies(state, periodEntries, to)),
+      sums,
+    };
+    // state.items и state.entries — все, от чего зависит расчет
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.items, state.entries, from, to, main]);
   // Пока плитку переставляют, поле идет в порядке перестановки
   const field = (kind: ItemKind) => {
     const list = state.items.filter((item) => item.kind === kind && !item.archived);
@@ -116,12 +130,8 @@ export default function Home({
   function tile(item: FinanceItem, index: number) {
     const amount =
       item.kind === "account"
-        ? accountBalance(item, balanceEntries)
-        : item.kind === "income"
-          ? mainEntries
-              .filter((entry) => entry.sourceId === item.id)
-              .reduce((total, entry) => total + entry.amount, 0)
-          : itemTotal(item.id, mainEntries);
+        ? balanceOf(state, item, to)
+        : (sums.get(item.kind === "income" ? "from:" + item.id : item.id) ?? 0);
     const budget = prorate(item.budget, range);
     const isOver =
       state.preferences.colorOverspend &&
@@ -248,7 +258,7 @@ export default function Home({
         <PeriodPlate
           span={span}
           onSpan={onSpan}
-          balance={totalBalance(state, range[1])}
+          balance={totalBalance(state, to)}
           income={summary.income}
           expense={summary.expense}
           currency={main}

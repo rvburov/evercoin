@@ -9,17 +9,17 @@ import {
 } from "react";
 import { ArrowRight, CalendarDays, Search, Trash2, X } from "lucide-react";
 import {
-  accountBalance,
+  balanceOf,
   compactMoney,
   credited,
   currencyOf,
   dateLabel,
   entriesBetween,
-  entriesIn,
   entryCurrency,
   money,
   otherCurrencies,
   otherCurrenciesText,
+  totalBalance,
   type Entry,
   type FinanceItem,
   type FinanceState,
@@ -28,7 +28,8 @@ import { Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { spanRange, type Span } from "./period";
 import "./feed.css";
-import { t } from "./i18n";
+import { language, t } from "./i18n";
+import { useVirtual } from "./virtual";
 
 // Лента: операции по дням за период плашки, поиск и фильтр.
 // Статистика — отдельный экран Stats.tsx.
@@ -92,13 +93,20 @@ export default function Feed({
   }, [filtersOpen]);
 
   const only = useMemo(() => (onlyIds ? new Set(onlyIds) : null), [onlyIds]);
-  const filteredEntries = state.entries.filter(
-    (entry) =>
-      (!filterId || entry.sourceId === filterId || entry.targetId === filterId) &&
-      (!only || only.has(entry.id)),
+  // Операций тысячи: отбор, сортировка и группы по дням считаются при смене
+  // данных или условий, а не на каждое нажатие в ленте
+  const filteredEntries = useMemo(
+    () =>
+      state.entries.filter(
+        (entry) =>
+          (!filterId || entry.sourceId === filterId || entry.targetId === filterId) &&
+          (!only || only.has(entry.id)),
+      ),
+    [state.entries, filterId, only],
   );
   const range = spanRange(span);
-  const periodEntries = entriesBetween(filteredEntries, range);
+  const [from, to] = range;
+  const periodEntries = useMemo(() => entriesBetween(filteredEntries, [from, to]), [filteredEntries, from, to]);
   const isIncome = (entry: Entry) =>
     itemsById.get(entry.sourceId)?.kind === "income";
   const isExpense = (entry: Entry) =>
@@ -107,14 +115,16 @@ export default function Feed({
   // Остальные валюты — строкой «Без пересчета»
   const currency =
     selectedItem?.kind === "account" ? currencyOf(selectedItem) : state.preferences.currency;
+  // Операция в валюте итогов: как entriesIn — переводы между счетами всегда
+  const inCurrency = (entry: Entry) => {
+    const source = itemsById.get(entry.sourceId);
+    const target = itemsById.get(entry.targetId);
+    return (source?.kind === "account" && target?.kind === "account") || entryCurrency(itemsById, entry) === currency;
+  };
   const sumIncome = (entries: Entry[]) =>
-    entriesIn(state, entries, currency)
-      .filter(isIncome)
-      .reduce((value, entry) => value + entry.amount, 0);
+    entries.reduce((value, entry) => value + (isIncome(entry) && inCurrency(entry) ? entry.amount : 0), 0);
   const sumExpense = (entries: Entry[]) =>
-    entriesIn(state, entries, currency)
-      .filter(isExpense)
-      .reduce((value, entry) => value + entry.amount, 0);
+    entries.reduce((value, entry) => value + (isExpense(entry) && inCurrency(entry) ? entry.amount : 0), 0);
   const otherText = (entries: Entry[], date?: string) =>
     selectedItem?.kind === "account"
       ? ""
@@ -122,31 +132,41 @@ export default function Feed({
   const totalIncome = sumIncome(periodEntries);
   const totalExpense = sumExpense(periodEntries);
   // Поиск по всей информации операции: категория, счет, заметка, метки,
-  // сумма (с пробелами и без), дата и тип.
-  const searchText = (entry: Entry) =>
-    [
-      itemsById.get(entry.sourceId)?.name,
-      itemsById.get(entry.targetId)?.name,
-      entry.note,
-      ...entry.tags,
-      money(entry.amount, entryCurrency(itemsById, entry)),
-      String(entry.amount / 100),
-      dateLabel(entry.date),
-      isIncome(entry)
-        ? t("feed.searchIncome")
-        : isExpense(entry)
-          ? t("feed.searchExpense")
-          : t("feed.transfer"),
-    ]
-      .join(" ")
-      .toLowerCase();
+  // сумма (с пробелами и без), дата и тип. Текст операции собирается один
+  // раз: суммы и даты форматируются долго
+  const lang = language();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const texts = useMemo(() => new WeakMap<Entry, string>(), [itemsById, lang]);
+  const searchText = (entry: Entry) => {
+    let text = texts.get(entry);
+    if (text === undefined) {
+      text = [
+        itemsById.get(entry.sourceId)?.name,
+        itemsById.get(entry.targetId)?.name,
+        entry.note,
+        ...entry.tags,
+        money(entry.amount, entryCurrency(itemsById, entry)),
+        String(entry.amount / 100),
+        dateLabel(entry.date),
+        isIncome(entry)
+          ? t("feed.searchIncome")
+          : isExpense(entry)
+            ? t("feed.searchExpense")
+            : t("feed.transfer"),
+      ]
+        .join(" ")
+        .toLowerCase();
+      texts.set(entry, text);
+    }
+    return text;
+  };
+  const needleText = query.trim().toLowerCase();
   const matchesQuery = (entry: Entry) => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return true;
+    if (!needleText) return true;
     const text = searchText(entry);
     return (
-      text.includes(needle) ||
-      text.replace(/\s/g, "").includes(needle.replace(/\s/g, ""))
+      text.includes(needleText) ||
+      text.replace(/\s/g, "").includes(needleText.replace(/\s/g, ""))
     );
   };
   const amountMin =
@@ -162,23 +182,31 @@ export default function Feed({
           : !isIncome(entry) && !isExpense(entry))) &&
     entry.amount >= amountMin &&
     entry.amount <= amountMax;
-  const visibleEntries = periodEntries
-    .filter((entry) => matchesQuery(entry) && matchesSearch(entry))
-    .sort((left, right) => right.date.localeCompare(left.date));
-  const dates = [...new Set(visibleEntries.map((entry) => entry.date))];
-  const accountItems =
-    selectedItem?.kind === "account"
-      ? [selectedItem]
-      : state.items.filter(
-          (item) =>
-            item.kind === "account" && item.included && currencyOf(item) === currency,
-        );
+  // Дни по убыванию даты, внутри дня — порядок книги. Сравнение строк
+  // без localeCompare: даты ISO так и сортируются, а localeCompare медленный
+  const days = useMemo(() => {
+    const visible = periodEntries
+      .filter((entry) => matchesQuery(entry) && matchesSearch(entry))
+      .sort((left, right) => (left.date < right.date ? 1 : left.date > right.date ? -1 : 0));
+    const days: { date: string; entries: Entry[] }[] = [];
+    for (const entry of visible) {
+      const last = days[days.length - 1];
+      if (last?.date === entry.date) last.entries.push(entry);
+      else days.push({ date: entry.date, entries: [entry] });
+    }
+    return days;
+    // Условия поиска — в зависимостях; функции выше читают только их
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [periodEntries, needleText, typeFilter, amountMin, amountMax, texts]);
+  const found = useMemo(() => days.reduce((count, day) => count + day.entries.length, 0), [days]);
+  // Лента рисует только дни у экрана (virtual.ts). Ключ — день и число
+  // строк: у дня с другим набором операций другая высота
+  const dayKeys = useMemo(() => days.map((day) => `${day.date}:${day.entries.length}`), [days]);
+  const daySizes = useMemo(() => days.map((day) => day.entries.length), [days]);
+  const virtual = useVirtual(dayKeys, daySizes, ".feed-swipe");
+  // Баланс на конец дня — по индексу остатков, без перебора всех операций
   function balanceAt(date: string): number {
-    const entries = state.entries.filter((entry) => entry.date <= date);
-    return accountItems.reduce(
-      (value, item) => value + accountBalance(item, entries),
-      0,
-    );
+    return selectedItem?.kind === "account" ? balanceOf(state, selectedItem, date) : totalBalance(state, date, currency);
   }
   function clearFilter() {
     onFilter(null);
@@ -198,7 +226,17 @@ export default function Feed({
     return sumIncome(entries) - sumExpense(entries);
   }
   // ----- Панель поиска: тип, категория, счет, сумма -----
-  const needle = query.trim().toLowerCase();
+  const needle = needleText;
+  // Число операций статьи за период — одним проходом, только с открытой панелью
+  const counts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!filtersOpen) return counts;
+    for (const entry of periodEntries) {
+      counts.set(entry.sourceId, (counts.get(entry.sourceId) ?? 0) + 1);
+      if (entry.targetId !== entry.sourceId) counts.set(entry.targetId, (counts.get(entry.targetId) ?? 0) + 1);
+    }
+    return counts;
+  }, [periodEntries, filtersOpen]);
   const searchRows = (kind: FinanceItem["kind"]) =>
     state.items
       .filter(
@@ -207,12 +245,7 @@ export default function Feed({
           !item.archived &&
           item.name.toLowerCase().includes(needle),
       )
-      .map((item) => ({
-        item,
-        count: periodEntries.filter(
-          (entry) => entry.sourceId === item.id || entry.targetId === item.id,
-        ).length,
-      }))
+      .map((item) => ({ item, count: counts.get(item.id) ?? 0 }))
       .sort((left, right) => right.count - left.count);
   // Точка метки — в цвете вида: расходы зеленые, доходы синие, счета желтые
   const KIND_COLOR: Record<FinanceItem["kind"], string> = {
@@ -256,7 +289,6 @@ export default function Feed({
     );
   }
   function renderSearchPanel() {
-    const found = visibleEntries.length;
     // Группы по типу: у расходов — расходы и счета, у переводов — только счета
     const groups = [
       typeFilter === "all" || typeFilter === "expense" ? searchGroup("expense", t("home.expenses")) : null,
@@ -338,11 +370,11 @@ export default function Feed({
       <PeriodPlate
         span={span}
         onSpan={onSpan}
-        balance={balanceAt(range[1])}
+        balance={balanceAt(to)}
         income={totalIncome}
         expense={totalExpense}
         currency={currency}
-        other={otherText(periodEntries, range[1])}
+        other={otherText(periodEntries, to)}
         onStep={() => setSheet("step")}
       />
       <header className="feed-header">
@@ -411,16 +443,17 @@ export default function Feed({
           onClick={() => setFiltersOpen(false)}
         />
       )}
-      {dates.map((date) => {
-        const dayEntries = visibleEntries.filter(
-          (entry) => entry.date === date,
-        );
+      <div className="feed-days" ref={virtual.listRef}>
+      {virtual.before > 0 && <div style={{ height: virtual.before }} aria-hidden="true" />}
+      {days.slice(virtual.start, virtual.end).map(({ date, entries: dayEntries }, offset) => {
+        const index = virtual.start + offset;
         const net = dailyChange(dayEntries);
         const dayIncome = sumIncome(dayEntries);
         const dayExpense = sumExpense(dayEntries);
         const dayOther = otherText(dayEntries);
         return (
-          <section className="feed-day" key={date}>
+          <div className="feed-day-slot" key={date} data-key={dayKeys[index]} data-index={index}>
+          <section className={`feed-day ${index ? "" : "is-first"}`}>
             <h2>{dateLabel(date)}</h2>
             {dayEntries.map((entry) => {
               const source = itemsById.get(entry.sourceId)!;
@@ -547,9 +580,12 @@ export default function Feed({
               {dayOther && <small className="feed-day-other">{t("plate.other", { text: dayOther })}</small>}
             </div>
           </section>
+          </div>
         );
       })}
-      {!visibleEntries.length && (
+      {virtual.after > 0 && <div style={{ height: virtual.after }} aria-hidden="true" />}
+      </div>
+      {!days.length && (
         <p className="feed-empty">{t("feed.empty")}</p>
       )}
       {sheet !== "none" && (

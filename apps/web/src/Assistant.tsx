@@ -25,7 +25,8 @@ import {
 } from "lucide-react";
 import { ApiError, type AssistantAnswer } from "./api";
 import {
-  accountBalance,
+  balanceOf,
+  entryById,
   accountTypeOf,
   dateLabel,
   currencyOf,
@@ -195,7 +196,7 @@ function answer(text: string, state: FinanceState): Reply {
     const main = state.preferences.currency;
     // Строка счета, как у помощника на сервере: тип, ставка, остаток
     const row = (item: FinanceItem) => {
-      const balance = accountBalance(item, state.entries);
+      const balance = balanceOf(state, item);
       const type = accountTypeOf(item);
       const rate = item.interest?.rate ? `${(item.interest.rate / 100).toLocaleString(language() === "en" ? "en-GB" : "ru-RU")}%` : "";
       return {
@@ -207,14 +208,14 @@ function answer(text: string, state: FinanceState): Reply {
       };
     };
     if (account) {
-      const balance = accountBalance(account, state.entries);
+      const balance = balanceOf(state, account);
       const value = `${balance < 0 ? "−" : ""}${money(Math.abs(balance), currencyOf(account))}`;
       return {
         title: `${account.name}: ${value}`,
         card: { total: { label: t("assistant.card.balanceOf", { name: account.name }), value }, rows: [row(account)] },
       };
     }
-    const accounts = live(state, "account").sort((a, b) => accountBalance(b, state.entries) - accountBalance(a, state.entries));
+    const accounts = live(state, "account").sort((a, b) => balanceOf(state, b) - balanceOf(state, a));
     const own = accounts.filter((item) => currencyOf(item) === main);
     const others = accounts.filter((item) => currencyOf(item) !== main);
     const total = totalBalance(state);
@@ -754,7 +755,7 @@ export default function Assistant({
     const pressed: ChatAction["state"] = what === "confirm" ? "done" : what === "cancel" ? "cancelled" : "undone";
     const card = cardFor(msg, state);
     // Запись до «Отменить»: итог карточки — статья и сумма
-    const entry = card?.op ? state.entries.find((item) => item.id === card.op) : undefined;
+    const entry = card?.op ? entryById(state, card.op) : undefined;
     const before = entry ? { title: msg.title ?? "", sum: msg.facts?.[0]?.[1] ?? money(entry.amount) } : undefined;
     const mark = (list: FinanceState) => ({
       ...list,

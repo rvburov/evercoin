@@ -376,7 +376,9 @@ test("демо: лента — свайп влево, корзина и «Отм
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
   await page.goto("/");
   await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Лента" }).click();
-  const rows = page.locator(".feed-operation");
+  // Лента рисует только дни у экрана (virtual.ts): после удаления снизу
+  // подтягивается следующий день, поэтому считаем строки первых двух дней
+  const rows = page.locator(".feed-days > .feed-day-slot:nth-child(-n+2) .feed-operation");
   const count = await rows.count();
   const touch = await touches(page);
   // Вторая строка — кафе без повтора

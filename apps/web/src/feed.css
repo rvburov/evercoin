@@ -183,8 +183,14 @@
   background: var(--surface);
 }
 .feed-header + .feed-day,
-.feed-search-dim + .feed-day {
+.feed-search-dim + .feed-day,
+.feed-day.is-first {
   margin-top: 13px;
+}
+/* Обертка дня в ленте (virtual.ts): flow-root держит отступ дня внутри,
+   поэтому ее высота — весь шаг от дня до дня */
+.feed-day-slot {
+  display: flow-root;
 }
 /* Узкий экран: зеленого по бокам меньше, строкам — место */
 @media (max-width: 370px) {

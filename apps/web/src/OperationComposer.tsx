@@ -11,7 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  accountBalance,
+  balanceOf,
   currencyOf,
   isValidDate,
   signOf,
@@ -246,7 +246,7 @@ export default function OperationComposer({
       return {
         text: t("composer.accountNote", {
           role: role === "source" ? t("sheets.fromAccount") : t("sheets.toAccount"),
-          sum: rub(accountBalance(item, state.entries), currencyOf(item)),
+          sum: rub(balanceOf(state, item), currencyOf(item)),
         }),
         over: false,
       };

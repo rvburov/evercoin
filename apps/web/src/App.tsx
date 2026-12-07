@@ -27,6 +27,7 @@ import {
   ensureInterestItems,
   interestItemOf,
   defaultDraft,
+  entryById,
   loadState,
   localDate,
   newId,
@@ -173,6 +174,7 @@ export default function App({
   }, []);
   // Сервер: изменения с других устройств и операции по повторам — раз в минуту
   // и при возврате на вкладку; ошибки записи — сообщением.
+  const refreshed = useRef(false);
   useEffect(() => {
     if (!store) return;
     const stop = store.listen({
@@ -188,6 +190,12 @@ export default function App({
         setLastSync(store.lastSync);
       },
     });
+    // Сразу после открытия — сверка с сервером: книга могла открыться
+    // с копии устройства
+    if (!refreshed.current) {
+      refreshed.current = true;
+      void store.refresh();
+    }
     // Без связи проверяем чаще: как только сервер ответит, плашка уйдет
     const timer = window.setInterval(() => void store.sync(), store.offline ? 15_000 : 60_000);
     const onVisible = () => {
@@ -284,7 +292,8 @@ export default function App({
   // Из карточки помощника: лента только с ее операциями, период — от первой
   // до последней из них
   function showFeedIds(ids: string[]) {
-    const dates = state.entries.filter((entry) => ids.includes(entry.id)).map((entry) => entry.date).sort();
+    const wanted = new Set(ids);
+    const dates = state.entries.filter((entry) => wanted.has(entry.id)).map((entry) => entry.date).sort();
     if (!dates.length) return notify(t("assistant.card.feedGone"));
     setFilterId(null);
     setFeedIds(ids);
@@ -351,7 +360,7 @@ export default function App({
   }
   // Операция из ленты, переписки помощника или списка повторов.
   function editEntry(id: string) {
-    const entry = state.entries.find((item) => item.id === id);
+    const entry = entryById(state, id);
     if (!entry) {
       notify(t("app.alreadyDeleted"));
       return;
@@ -374,9 +383,11 @@ export default function App({
     const accounts = state.items.filter(
       (item) => item.kind === "account" && !item.archived,
     );
-    const last = [...state.entries]
-      .sort((left, right) => right.date.localeCompare(left.date))
-      .find((entry) => accounts.some((item) => item.id === entry.sourceId));
+    // Самая поздняя операция со счета — одним проходом, без сортировки тысяч
+    const open = new Set(accounts.map((item) => item.id));
+    let last: Entry | undefined;
+    for (const entry of state.entries)
+      if (open.has(entry.sourceId) && (!last || entry.date > last.date)) last = entry;
     const account = last?.sourceId || accounts[0]?.id || "";
     setAddSheet(false);
     setOperation({
@@ -884,27 +895,34 @@ export default function App({
           (screen === "settings" && settingsPage === "main")
         ? screen
         : null;
-  if (locked)
-    return (
-      <div className="app-shell">
-        <LockScreen
-          scope={lockScope}
-          name={store ? store.user.name.split(" ")[0] ?? "" : ""}
-          biometric={state.preferences.biometric && hasBiometric(lockScope)}
-          forgotLabel={store ? t("lock.signOut") : t("lock.resetCode")}
-          onUnlock={() => setLocked(false)}
-          onForgot={() => {
-            if (account) return account.onLogout();
-            // Демо: код сбрасывается, данные остаются
-            clearPin(lockScope);
-            setPreferences({ ...state.preferences, password: false, biometric: false });
-            setLocked(false);
-          }}
-        />
-      </div>
-    );
+  // Экран кода — поверх приложения: приложение под ним не разбирается
+  // и после кода или Face ID не строится заново (с тысячами операций это
+  // секунды). Под экраном кода оно скрыто и недоступно
+  const lockLayer = locked && (
+    <div className="lock-layer">
+      <LockScreen
+        scope={lockScope}
+        name={store ? store.user.name.split(" ")[0] ?? "" : ""}
+        biometric={state.preferences.biometric && hasBiometric(lockScope)}
+        forgotLabel={store ? t("lock.signOut") : t("lock.resetCode")}
+        onUnlock={() => setLocked(false)}
+        onForgot={() => {
+          if (account) return account.onLogout();
+          // Демо: код сбрасывается, данные остаются
+          clearPin(lockScope);
+          setPreferences({ ...state.preferences, password: false, biometric: false });
+          setLocked(false);
+        }}
+      />
+    </div>
+  );
   return (
-    <div className={`app-shell ${navTab ? "has-nav" : ""} ${offline ? "is-offline" : ""}`}>
+    <>
+    <div
+      className={`app-shell ${navTab ? "has-nav" : ""} ${offline ? "is-offline" : ""} ${locked ? "is-locked" : ""}`}
+      inert={locked}
+      aria-hidden={locked || undefined}
+    >
       {offline && (
         <p className="offline-bar" role="status">
           <CloudOff aria-hidden="true" />
@@ -1044,5 +1062,7 @@ export default function App({
       })()}
       {toast}
     </div>
+    {lockLayer}
+    </>
   );
 }

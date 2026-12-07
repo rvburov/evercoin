@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import * as domain from "@evercoin/domain";
+import { ledgerOf } from "./ledger";
 import {
   Baby,
   Bath,
@@ -577,20 +578,41 @@ function withSign(number: string, negative: boolean, currency: string) {
     : `${minus}${number} ${signOf(currency)}`;
 }
 // Копейки — всегда две цифры: «213 061,40», не «213 061,4»
+// Форматы Intl создаются долго, а суммы и даты на экране — тысячами:
+// один формат на язык и вид
+const formats = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>();
+function numberFormat(digits: number): Intl.NumberFormat {
+  const key = `n${digits}${locale()}`;
+  let format = formats.get(key) as Intl.NumberFormat | undefined;
+  if (!format)
+    formats.set(
+      key,
+      (format = new Intl.NumberFormat(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits })),
+    );
+  return format;
+}
+function dateFormat(withYear: boolean): Intl.DateTimeFormat {
+  const key = `d${withYear ? "y" : ""}${locale()}`;
+  let format = formats.get(key) as Intl.DateTimeFormat | undefined;
+  if (!format)
+    formats.set(
+      key,
+      (format = new Intl.DateTimeFormat(locale(), {
+        day: "numeric",
+        month: "long",
+        ...(withYear ? { year: "numeric" as const } : {}),
+      })),
+    );
+  return format;
+}
 export function money(kopeks: number, currency: string = "RUB"): string {
-  const digits = kopeks % 100 ? 2 : 0;
-  const number = new Intl.NumberFormat(locale(), {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(Math.abs(kopeks) / 100);
+  const number = numberFormat(kopeks % 100 ? 2 : 0).format(Math.abs(kopeks) / 100);
   return withSign(number, kopeks < 0, currency);
 }
 // Плитки и итоги дня — до рубля, как плашка периода: проценты дают копейки
 export function compactMoney(kopeks: number, currency: string = "RUB"): string {
   if (Math.abs(kopeks) < 100000000) return money(Math.round(kopeks / 100) * 100, currency);
-  const thousands = new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(
-    Math.abs(kopeks) / 100000,
-  );
+  const thousands = numberFormat(0).format(Math.abs(kopeks) / 100000);
   return withSign(thousands + t("format.thousand"), kopeks < 0, currency);
 }
 export const currencyOf = (item?: FinanceItem): Currency => item?.currency ?? "RUB";
@@ -632,13 +654,7 @@ export const plainAmount = (kopeks: number) =>
     maximumFractionDigits: kopeks % 100 ? 2 : 0,
   }).format(kopeks / 100);
 export function dateLabel(date: string): string {
-  const label = new Intl.DateTimeFormat(locale(), {
-    day: "numeric",
-    month: "long",
-    ...(date.slice(0, 4) === today.slice(0, 4)
-      ? {}
-      : { year: "numeric" as const }),
-  })
+  const label = dateFormat(date.slice(0, 4) !== today.slice(0, 4))
     .format(new Date(date + "T12:00:00"))
     .replace(" г.", "");
   const yesterday = new Date(today + "T12:00:00Z");
@@ -665,11 +681,25 @@ export function newId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 // Остаток на счетах одной валюты, включенных в расчет; с датой — на конец этого дня.
+// Считает индекс ledger.ts: тот же расчет, что domain.totalBalance, без перебора
+// всех операций на каждый вызов
 export const totalBalance = (
   state: FinanceState,
   date?: string,
   currency: Currency = state.preferences.currency,
-) => domain.totalBalance(state.items, state.entries, currency, date);
+) => ledgerOf(state.items, state.entries).total(currency, date);
+// Операция по id: карточки помощника спрашивают о своей операции каждую
+// отрисовку, а операций тысячи — словарь один на массив операций
+const entryMaps = new WeakMap<Entry[], Map<string, Entry>>();
+export function entryById(state: FinanceState, id: string): Entry | undefined {
+  let map = entryMaps.get(state.entries);
+  if (!map) entryMaps.set(state.entries, (map = new Map(state.entries.map((entry) => [entry.id, entry]))));
+  return map.get(id);
+}
+// Остаток счета книги на конец дня (без даты — сейчас), по индексу ledger.ts.
+// Счет с измененным на экране остатком считает accountBalance
+export const balanceOf = (state: FinanceState, item: FinanceItem, date?: string) =>
+  ledgerOf(state.items, state.entries).balance(item.id, date);
 export function entriesForPeriod(entries: Entry[], period: string): Entry[] {
   return entries.filter((entry) => entry.date.startsWith(period));
 }

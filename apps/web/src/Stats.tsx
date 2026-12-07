@@ -567,7 +567,17 @@ export default function Stats({
   const [kind, setKind] = useState<Kind>(initialKind);
   const [sheet, setSheet] = useState<SheetKind>("none");
   const [allRows, setAllRows] = useState(false);
-  const sums = totals(state, entriesBetween(state.entries, range));
+  const [from, to] = range;
+  // Итоги периода и его частей — при смене данных или периода, а не на каждую
+  // отрисовку: операций бывают тысячи
+  const { sums, other } = useMemo(() => {
+    const periodEntries = entriesBetween(state.entries, [from, to]);
+    return {
+      sums: totals(state, periodEntries),
+      other: otherCurrenciesText(otherCurrencies(state, periodEntries, to)),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.entries, state.items, state.preferences.currency, from, to]);
 
   // Текущий период и по два соседних с каждой стороны — для карусели колец
   const rings = useMemo(
@@ -580,11 +590,16 @@ export default function Stats({
     slices.find((slice) => slice.id === id)?.color ?? "var(--idle)";
 
   // У дня графика и таблицы нет — только категории
-  const split = periodParts(span);
-  const parts = (split?.ranges ?? []).map((part) => {
-    const item = partOf(split!.unit, part, span, split!.ranges.length > 7);
-    return { ...item, ...totals(state, entriesBetween(state.entries, item.range)) };
-  });
+  const split = useMemo(() => periodParts(span), [span]);
+  const parts = useMemo(
+    () =>
+      (split?.ranges ?? []).map((part) => {
+        const item = partOf(split!.unit, part, span, split!.ranges.length > 7);
+        return { ...item, ...totals(state, entriesBetween(state.entries, item.range)) };
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [split, span, state.entries, state.items, state.preferences.currency],
+  );
   const partTitle = split ? t(PART_TITLE[split.unit]) : "";
   const partColumn = split ? t(`period.step.${split.unit}`) : "";
   const totalLabel = span.custom
@@ -601,13 +616,11 @@ export default function Stats({
         span={span}
         onSpan={onSpan}
         onStep={() => setSheet("step")}
-        balance={totalBalance(state, range[1])}
+        balance={totalBalance(state, to)}
         income={sums.income}
         expense={sums.expense}
         currency={state.preferences.currency}
-        other={otherCurrenciesText(
-          otherCurrencies(state, entriesBetween(state.entries, range), range[1]),
-        )}
+        other={other}
       />
       <section className="band stats-categories" aria-label={t("stats.categories")}>
         <FolderTab title={t("stats.categories")} />

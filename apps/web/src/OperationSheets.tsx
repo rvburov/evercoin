@@ -1,7 +1,8 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Check, ChevronLeft, ChevronRight, Hash, Plus, Search } from "lucide-react";
 import {
-  accountBalance,
+  balanceOf,
+  entryById,
   currencyOf,
   entriesIn,
   colorCss,
@@ -11,6 +12,7 @@ import {
   plainAmount,
   money,
   today,
+  type Entry,
   type FinanceItem,
   type FinanceState,
 } from "./data";
@@ -57,6 +59,28 @@ export function ItemCircle({ item }: { item: FinanceItem }) {
 
 // Траты расхода или поступления дохода за месяц даты операции,
 // без операции, которую сейчас меняют.
+// Суммы статей за месяц: один проход по операциям на месяц и книгу, а не
+// перебор всех операций для каждой статьи списка
+const monthSums = new WeakMap<Entry[], WeakMap<FinanceItem[], Map<string, Map<string, number>>>>();
+function sumsOf(state: FinanceState, month: string): Map<string, number> {
+  let byItems = monthSums.get(state.entries);
+  if (!byItems) monthSums.set(state.entries, (byItems = new WeakMap()));
+  let byMonth = byItems.get(state.items);
+  if (!byMonth) byItems.set(state.items, (byMonth = new Map()));
+  const key = `${month}|${state.preferences.currency}`;
+  let sums = byMonth.get(key);
+  if (!sums) {
+    sums = new Map();
+    for (const entry of entriesIn(state, state.entries)) {
+      if (!entry.date.startsWith(month)) continue;
+      sums.set(entry.targetId, (sums.get(entry.targetId) ?? 0) + entry.amount);
+      sums.set("from:" + entry.sourceId, (sums.get("from:" + entry.sourceId) ?? 0) + entry.amount);
+    }
+    byMonth.set(key, sums);
+  }
+  return sums;
+}
+
 export function monthTotal(
   state: FinanceState,
   item: FinanceItem,
@@ -64,15 +88,18 @@ export function monthTotal(
   skipId: string | null,
 ) {
   // План — в основной валюте: операции счетов в других валютах не считаются
-  return entriesIn(state, state.entries)
-    .filter(
-      (entry) =>
-        entry.id !== skipId &&
-        (item.kind === "income" ? entry.sourceId : entry.targetId) ===
-          item.id &&
-        entry.date.startsWith(month),
-    )
-    .reduce((sum, entry) => sum + entry.amount, 0);
+  const key = item.kind === "income" ? "from:" + item.id : item.id;
+  let total = sumsOf(state, month).get(key) ?? 0;
+  // Операция, которую правят, в сумму не входит
+  const skip = skipId ? entryById(state, skipId) : undefined;
+  if (
+    skip &&
+    skip.date.startsWith(month) &&
+    (item.kind === "income" ? skip.sourceId : skip.targetId) === item.id &&
+    entriesIn(state, [skip]).length
+  )
+    total -= skip.amount;
+  return total;
 }
 
 // Нажатие на счет или расход: список того же вида, выбранный с галочкой.
@@ -149,7 +176,7 @@ export function PartySheet({
                   item.kind === "expense" && item.budget > 0 && spent > item.budget;
                 const note =
                   item.kind === "account"
-                    ? t("sheets.left", { sum: rub(accountBalance(item, state.entries), currencyOf(item)) })
+                    ? t("sheets.left", { sum: rub(balanceOf(state, item), currencyOf(item)) })
                     : item.budget
                       ? t("sheets.of", { spent: plainAmount(spent), plan: rub(item.budget) })
                       : rub(spent);
@@ -196,7 +223,7 @@ export function RemainderSheet({
 }) {
   const [query, setQuery] = useState("");
   const currency = currencyOf(account);
-  const rest = accountBalance(account, state.entries);
+  const rest = balanceOf(state, account);
   const debt = rest < 0;
   const live = state.items.filter((item) => !item.archived && item.id !== account.id);
   let groups: Array<[string, FinanceItem[]]> = [
@@ -244,7 +271,7 @@ export function RemainderSheet({
                   <span>
                     <strong>{item.name}</strong>
                     {item.kind === "account" && (
-                      <small>{t("sheets.left", { sum: rub(accountBalance(item, state.entries), currency) })}</small>
+                      <small>{t("sheets.left", { sum: rub(balanceOf(state, item), currency) })}</small>
                     )}
                   </span>
                 </button>

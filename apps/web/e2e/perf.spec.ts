@@ -1,0 +1,249 @@
+// Скорость на большой книге: 12 000 операций за семь лет, 71 счет (58 закрыты),
+// 61 метка. Процессор замедлен в 4 раза — как у телефона. Время меряет сам
+// браузер: от нажатия до кадра с результатом. Пороги с запасом: тест ловит
+// возврат к прежней медлительности (секунды), а не колебания в десятки мс.
+// Итоги — строками «PERF …» в выводе.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { bigBook, lockStorage, serveBook } from "./bigBook";
+
+const SLOWDOWN = 4;
+test.use({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+test.describe.configure({ mode: "serial" });
+test.setTimeout(Number(process.env.PERF_TIMEOUT) || 120_000);
+
+const report: Record<string, number> = {};
+function note(name: string, value: number) {
+  report[name] = Math.round(value);
+  console.log(`PERF ${name}: ${Math.round(value)}`);
+}
+test.afterAll(() => console.log("PERF " + JSON.stringify(report)));
+
+// До скриптов страницы: долгие задачи (зависания) и время появления экранов
+async function prepare(page: Page, storage: Record<string, string> = {}) {
+  await page.addInitScript((storage) => {
+    // Только при первом открытии: перезагрузка не стирает то, что сделали в тесте
+    for (const [key, value] of Object.entries(storage)) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    const w = window as unknown as { __long: number[]; __marks: Record<string, number> };
+    w.__long = [];
+    w.__marks = {};
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) w.__long.push(entry.duration);
+    }).observe({ type: "longtask", buffered: true });
+    const watch = new MutationObserver(() => {
+      for (const [name, selector] of [
+        ["home", ".home-screen"],
+        ["lock", ".lock-screen"],
+      ] as const)
+        if (!w.__marks[name] && document.querySelector(selector)) w.__marks[name] = performance.now();
+      const boot = document.getElementById("boot");
+      if (!w.__marks.boot && boot?.classList.contains("is-gone")) w.__marks.boot = performance.now();
+    });
+    watch.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  }, storage);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: SLOWDOWN });
+  return cdp;
+}
+
+// Самая долгая задача с прошлого замера: столько экран не отвечал
+async function longest(page: Page) {
+  return page.evaluate(() => {
+    const w = window as unknown as { __long: number[] };
+    const max = Math.max(0, ...w.__long);
+    w.__long = [];
+    return max;
+  });
+}
+
+// Нажатие и время до кадра, на котором виден результат (ready — селектор)
+async function tap(target: Locator, ready: string): Promise<number> {
+  return target.evaluate(async (node, ready) => {
+    const start = performance.now();
+    (node as HTMLElement).click();
+    while (!document.querySelector(ready)) await new Promise((resolve) => setTimeout(resolve, 4));
+    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    return performance.now() - start;
+  }, ready);
+}
+
+const nav = (page: Page) => page.getByRole("navigation", { name: "Основное меню" });
+const rows = (page: Page) => page.locator(".feed-operation").count();
+
+test("большая книга: открытие, экраны, лента за месяц", async ({ page }) => {
+  const book = bigBook({ period: "month" });
+  const calls = await serveBook(page, book);
+  await prepare(page);
+  await page.goto("/");
+  await expect(page.locator(".home-screen")).toBeVisible({ timeout: 30_000 });
+  const marks = await page.evaluate(() => (window as unknown as { __marks: Record<string, number> }).__marks);
+  note("open.home", marks.home!);
+  note("open.long", await longest(page));
+
+  note("tab.feed", await tap(nav(page).getByRole("button", { name: "Лента" }), ".feed-screen"));
+  note("feed.month.rows", await rows(page));
+  note("tab.feed.long", await longest(page));
+  note("feed.prevMonth", await tap(page.getByRole("button", { name: "Предыдущий месяц" }), ".feed-screen"));
+  // Операция открывается и закрывается обратно в ленту
+  note("feed.openOperation", await tap(page.locator(".feed-operation").first(), ".operation-screen"));
+  note("feed.closeOperation", await tap(page.getByRole("button", { name: "Отмена" }), ".feed-screen"));
+  note("tab.stats", await tap(nav(page).getByRole("button", { name: "Статистика" }), ".stats-screen"));
+  note("tab.assistant", await tap(nav(page).getByRole("button", { name: "Помощник" }), ".as-chat"));
+  note("tab.home", await tap(nav(page).getByRole("button", { name: "Главная" }), ".home-screen"));
+  note("screens.long", await longest(page));
+  await expect(page.locator(".finance-tile").first()).toBeVisible();
+
+  // Было: лента за месяц 7,6 с, листание месяца 25 с, возврат из операции 20 с
+  expect(report["tab.feed"]).toBeLessThan(2500);
+  expect(report["feed.prevMonth"]).toBeLessThan(1500);
+  expect(report["feed.closeOperation"]).toBeLessThan(2500);
+  expect(report["screens.long"]).toBeLessThan(1500);
+
+  // Второе открытие — с копии книги на устройстве: вся книга не качается,
+  // с сервера — только изменения
+  await page.waitForTimeout(2500);
+  calls.length = 0;
+  await page.reload();
+  await expect(page.locator(".home-screen")).toBeVisible({ timeout: 30_000 });
+  const again = await page.evaluate(() => (window as unknown as { __marks: Record<string, number> }).__marks);
+  note("open.again", again.home!);
+  await expect.poll(() => calls.some((call) => /changes\?since=[1-9]/.test(call))).toBe(true);
+  expect(calls.filter((call) => call.includes("changes?since=0"))).toEqual([]);
+  await expect(page.locator(".finance-tile").first()).toBeVisible();
+});
+
+test("большая книга: лента за год, листание и прокрутка до конца", async ({ page }) => {
+  const book = bigBook({ period: "year" });
+  await serveBook(page, book);
+  await prepare(page);
+  await page.goto("/");
+  await expect(page.locator(".home-screen")).toBeVisible({ timeout: 30_000 });
+  await longest(page);
+  note("year.tab.feed", await tap(nav(page).getByRole("button", { name: "Лента" }), ".feed-screen"));
+  note("year.rows", await rows(page));
+  note("year.tab.feed.long", await longest(page));
+  note("year.prevYear", await tap(page.getByRole("button", { name: "Предыдущий год" }), ".feed-screen"));
+  note("year.prevYear.long", await longest(page));
+  note("year.openOperation", await tap(page.locator(".feed-operation").first(), ".operation-screen"));
+  note("year.closeOperation", await tap(page.getByRole("button", { name: "Отмена" }), ".feed-screen"));
+  // Было: лента за год 248 с и 2 989 строк в разметке, листание года 148 с
+  expect(report["year.tab.feed"]).toBeLessThan(3000);
+  expect(report["year.prevYear"]).toBeLessThan(2000);
+  expect(report["year.rows"]).toBeLessThan(150);
+  // Прокрутка до конца года прыжками по два экрана: последний день виден,
+  // в разметке — только дни у экрана
+  const start = Date.now();
+  for (let step = 0; step < 200; step++) {
+    const done = await page.evaluate(() => {
+      const root = document.getElementById("root")!;
+      root.scrollTop += root.clientHeight * 2;
+      return root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+    });
+    if (done) break;
+    await page.waitForTimeout(16);
+  }
+  note("year.scrollToEnd", Date.now() - start);
+  note("year.scroll.long", await longest(page));
+  note("year.rowsAfterScroll", await rows(page));
+  await expect(page.locator(".feed-day").last()).toBeVisible();
+  expect(report["year.rowsAfterScroll"]).toBeLessThan(150);
+  expect(report["year.scroll.long"]).toBeLessThan(1500);
+});
+
+test("большая книга: код-пароль при открытии и при возврате", async ({ page }) => {
+  const book = bigBook({ period: "month" });
+  await serveBook(page, book);
+  await prepare(page, lockStorage(book.user.id, "2468", { gracePeriod: true }));
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible({ timeout: 30_000 });
+  const marks = await page.evaluate(() => (window as unknown as { __marks: Record<string, number> }).__marks);
+  note("lock.shown", marks.lock!);
+  const digit = (value: string) => page.locator(".lock-screen").getByRole("button", { name: value, exact: true });
+  for (const value of "246") await digit(value).click();
+  await longest(page);
+  note("lock.unlock", await tap(digit("8"), ".home-screen"));
+  note("lock.unlock.long", await longest(page));
+  await expect(nav(page)).toBeVisible();
+
+  // Ушли в ленту, вернулись через 4 минуты — снова код
+  await nav(page).getByRole("button", { name: "Лента" }).click();
+  await page.evaluate(() => {
+    (document.querySelector(".feed-screen") as HTMLElement & { __mark?: number }).__mark = 1;
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const now = Date.now;
+    Date.now = () => now() + 4 * 60_000;
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible();
+  for (const value of "246") await digit(value).click();
+  await longest(page);
+  note("lock.return.unlock", await tap(digit("8"), ".feed-screen"));
+  note("lock.return.long", await longest(page));
+  // Лента та же: после кода экран не строится заново
+  const same = await page.evaluate(() => (document.querySelector(".feed-screen") as HTMLElement & { __mark?: number }).__mark === 1);
+  note("lock.keptScreen", same ? 1 : 0);
+  // Было: 5,3 с после кода, приложение строилось заново
+  expect(same).toBe(true);
+  expect(report["lock.return.unlock"]).toBeLessThan(1000);
+});
+
+test("большая книга: Face ID открывает сразу, отказ — работают цифры", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "виртуальный ключ — только Chromium");
+  const book = bigBook({ period: "month" });
+  await serveBook(page, book);
+  const cdp = await prepare(page, lockStorage(book.user.id, "2468", { gracePeriod: true }));
+  // Ключ устройства с проверкой лица: как Face ID, только в браузере теста
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  // WebAuthn не работает на адресе-IP: открываем по имени
+  const base = (test.info().project.use.baseURL ?? "http://127.0.0.1:3000").replace("127.0.0.1", "localhost");
+  await page.goto(base + "/");
+  const digit = (value: string) => page.locator(".lock-screen").getByRole("button", { name: value, exact: true });
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible({ timeout: 30_000 });
+  for (const value of "2468") await digit(value).click();
+  await expect(nav(page)).toBeVisible();
+
+  // Включаем Face ID в настройках
+  await nav(page).getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-row", { hasText: "Код-пароль" }).click();
+  const bio = page.getByRole("switch", { name: /Отпечаток или Face ID/ });
+  await bio.click();
+  await expect(bio).toBeChecked();
+
+  // Возврат через 4 минуты: Face ID сам, без нажатий
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const now = Date.now;
+    Date.now = () => now() + 4 * 60_000;
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const start = Date.now();
+  await expect(page.locator(".lock-screen")).toBeHidden({ timeout: 10_000 });
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeHidden();
+  note("faceid.return", Date.now() - start);
+
+  // Лицо не узнано: экран кода остается, цифры открывают
+  await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Код-пароль" })).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(500);
+  for (const value of "2468") await digit(value).click();
+  await expect(nav(page)).toBeVisible();
+  // Кнопка Face ID снова спрашивает: узнали — открыто
+  await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
+  await page.reload();
+  await expect(page.locator(".lock-screen")).toBeHidden({ timeout: 10_000 });
+  await expect(nav(page)).toBeVisible();
+});

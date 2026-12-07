@@ -2,7 +2,7 @@
 // Вид как у «Новый код-пароль» в настройках: точки и цифры во всю ширину.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Delete, ScanFace } from "lucide-react";
-import { checkPin, pauseLeft, unlockBiometric } from "./lock";
+import { checkPin, pauseLeft, takeKeys, unlockBiometric } from "./lock";
 import { AppIcon, Toast, useToast } from "./ui";
 import "./lock.css";
 import { t } from "./i18n";
@@ -31,8 +31,8 @@ export default function LockScreen({
   const [wrong, setWrong] = useState(0);
   const [pause, setPause] = useState(() => pauseLeft(scope));
   const busy = useRef(false);
-  // Окно Face ID ждет отдельно: цифры в это время работают
-  const faceBusy = useRef(false);
+  // Запрос Face ID ждет отдельно: цифры в это время работают
+  const faceAsk = useRef<AbortController | null>(null);
 
   // Пауза после неверных кодов: обратный отсчет
   useEffect(() => {
@@ -41,22 +41,50 @@ export default function LockScreen({
     return () => clearInterval(timer);
   }, [pause, scope]);
 
-  const face = useCallback(async () => {
-    if (faceBusy.current) return;
-    faceBusy.current = true;
-    const ok = await unlockBiometric(scope);
-    faceBusy.current = false;
-    if (ok) onUnlock();
-  }, [scope, onUnlock]);
+  // replace — новый запрос вместо прежнего (нажатие на кнопку, возврат
+  // в приложение): прежний мог зависнуть — iPhone не показал окно без
+  // нажатия — и держал бы кнопку
+  // onUnlock — новая функция на каждую отрисовку приложения: через ref,
+  // иначе каждая отрисовка отменяла бы запрос Face ID
+  const unlock = useRef(onUnlock);
+  unlock.current = onUnlock;
+  const face = useCallback(
+    async (replace: boolean) => {
+      if (faceAsk.current && !replace) return;
+      faceAsk.current?.abort();
+      const ask = new AbortController();
+      faceAsk.current = ask;
+      const ok = await unlockBiometric(scope, ask.signal);
+      if (faceAsk.current === ask) faceAsk.current = null;
+      if (ok && !ask.signal.aborted) unlock.current();
+    },
+    [scope],
+  );
 
-  // Face ID сразу при открытии; если браузер ждет нажатия — есть кнопка
+  // Face ID сам: когда экран кода уже нарисован и приложение на экране —
+  // при открытии и при каждом возврате. Не вышло — есть кнопка и цифры
   useEffect(() => {
-    if (biometric) void face();
+    if (!biometric) return;
+    let timer = 0;
+    const ask = (replace: boolean) => {
+      if (document.visibilityState !== "visible") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => requestAnimationFrame(() => void face(replace)), 50);
+    };
+    const onVisible = () => ask(true);
+    ask(false);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      faceAsk.current?.abort();
+      faceAsk.current = null;
+    };
   }, [biometric, face]);
 
   async function press(key: string) {
     if (busy.current || pause > 0) return;
-    if (key === "bio") return void face();
+    if (key === "bio") return void face(true);
     if (key === "back") return setCode((value) => value.slice(0, -1));
     const next = code + key;
     if (next.length < 4) return setCode(next);
@@ -64,7 +92,7 @@ export default function LockScreen({
     busy.current = true;
     const result = await checkPin(scope, next);
     busy.current = false;
-    if (result.ok) return onUnlock();
+    if (result.ok) return unlock.current();
     setCode("");
     setWrong((value) => value + 1);
     if (result.pause) {
@@ -73,19 +101,20 @@ export default function LockScreen({
     } else show(t("lock.wrong", { count: result.left }), { alert: true });
   }
 
-  // Цифры с клавиатуры компьютера
+  // Цифры с клавиатуры компьютера. Клавиши — только экрану кода:
+  // приложение под ним (например, окно операции) их не получает
   const pressRef = useRef(press);
   pressRef.current = press;
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (/^\d$/.test(event.key)) pressRef.current(event.key);
-      else if (event.key === "Backspace") pressRef.current("back");
-      else return;
-      event.preventDefault();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useEffect(
+    () =>
+      takeKeys((event) => {
+        if (/^\d$/.test(event.key)) pressRef.current(event.key);
+        else if (event.key === "Backspace") pressRef.current("back");
+        else return;
+        event.preventDefault();
+      }),
+    [],
+  );
 
   const seconds = Math.ceil(pause / 1000);
   return (
@@ -113,7 +142,7 @@ export default function LockScreen({
                 type="button"
                 key={key}
                 aria-label={t("lock.faceId")}
-                onClick={() => void face()}
+                onClick={() => void face(true)}
               >
                 <ScanFace aria-hidden="true" />
               </button>

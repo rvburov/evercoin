@@ -1,12 +1,12 @@
 // Что показать: демо на данных браузера, экран входа или приложение на сервере.
 // Без связи — копия книги с устройства, только для просмотра.
 // Макет (сборка mockup, mockup/index.html) — всегда демо, без сервера.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import App from "./App";
 import Auth from "./Auth";
 import { auth, isOffline, type ApiUser } from "./api";
 import { DEMO_TODAY, localDate, setToday } from "./data";
-import { clearBook, loadBook } from "./offline";
+import { clearBook, loadBook, type SavedBook } from "./offline";
 import { resumePush } from "./pwa";
 import { ServerStore } from "./server";
 import { t } from "./i18n";
@@ -47,12 +47,19 @@ export default function Root() {
     return false;
   }, []);
 
+  // Копия книги на устройстве — читается, пока идет проверка сессии
+  const savedBook = useRef<Promise<SavedBook | null> | null>(null);
   const open = useCallback(
     async (user: ApiUser) => {
       setPhase({ kind: "loading" });
       try {
         setToday(localDate());
-        const store = await ServerStore.open(user);
+        // Есть копия этого человека — открываем с нее, изменения догрузит
+        // App (store.refresh). Нет — книга целиком с сервера
+        const saved = await (savedBook.current ?? loadBook());
+        savedBook.current = null;
+        const store =
+          saved && saved.user.id === user.id ? ServerStore.resume(user, saved) : await ServerStore.open(user);
         setPhase({ kind: "app", store });
         void resumePush(user.id).catch(() => undefined);
       } catch (error) {
@@ -69,6 +76,7 @@ export default function Root() {
   useEffect(() => {
     if (phase.kind !== "loading") return;
     let alive = true;
+    savedBook.current = loadBook();
     auth.session().then(
       ({ user }) => {
         if (!alive) return;

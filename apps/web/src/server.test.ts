@@ -99,6 +99,37 @@ describe("состояние из ответа сервера", () => {
     expect(state.items.map((entry) => entry.id)).not.toContain("cafe");
     expect(state.entries.find((entry) => entry.id === "rent")).toMatchObject({ amount: 2000, repeat: null });
   });
+
+  it("догрузка без изменений — те же списки: экраны не пересчитывают тысячи операций", () => {
+    const snap = snapshot();
+    const before = toState(snap, DEVICE, []);
+    const same = mergeChanges(snap, { book: BOOK, rev: 5, items: [], tags: [], operations: [], repeats: [] });
+    const after = toState(same, DEVICE, []);
+    expect(after.items).toBe(before.items);
+    expect(after.entries).toBe(before.entries);
+    // Изменилась одна операция — новый список, остальные операции те же объекты
+    const changed = toState(
+      mergeChanges(same, { book: BOOK, rev: 6, items: [], tags: [], operations: [op("new", { date: "2026-12-01" })], repeats: [] }),
+      DEVICE,
+      [],
+    );
+    expect(changed.entries).not.toBe(before.entries);
+    expect(changed.entries.map((entry) => entry.id)).toEqual(["rent-2", "new", "rent"]);
+    expect(changed.entries.find((entry) => entry.id === "rent")).toBe(before.entries.find((entry) => entry.id === "rent"));
+    // Переименовали метку — операции собираются заново, с новым названием
+    const renamed = toState(
+      mergeChanges(same, { book: BOOK, rev: 7, items: [], tags: [{ ...tag, name: "Отдых" }], operations: [], repeats: [] }),
+      DEVICE,
+      [],
+    );
+    expect(renamed.entries.find((entry) => entry.id === "rent")?.tags).toEqual(["Отдых"]);
+  });
+
+  it("одна и та же операция без изменений — запросов нет, даже среди тысяч", () => {
+    const state = toState(snapshot(), DEVICE, []);
+    const next = { ...state, entries: state.entries.map((entry) => entry) };
+    expect(planChanges(snapshot(), state, next)).toEqual([]);
+  });
 });
 
 describe("изменения экрана — запросы к API", () => {
