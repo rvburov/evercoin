@@ -3449,6 +3449,53 @@ export default function Settings({
       </section>
     );
 
+  // Колеса времени: повторы — на главной настроек, итоги и напоминание — на «Уведомлениях»
+  const timeSheet = (sheet === "time" || sheet === "summaryTime" || sheet === "remindTime") && (
+        <BottomSheet
+          title={
+            sheet === "summaryTime"
+              ? t("push.summarySheet")
+              : sheet === "remindTime"
+                ? t("push.remindSheet")
+                : t("settings.repeatTime")
+          }
+          className="st-sheet"
+          onClose={() => setSheet("")}
+        >
+          <div className="st-time">
+            <Wheel
+              label={t("settings.hours")}
+              count={24}
+              value={hour}
+              onChange={(value) => setTime(value, minute)}
+            />
+            <span className="st-time-colon" aria-hidden="true">
+              :
+            </span>
+            <Wheel
+              label={t("settings.minutes")}
+              count={60}
+              value={minute}
+              onChange={(value) => setTime(hour, value)}
+            />
+          </div>
+          <p className="st-sheet-note">
+            {sheet === "summaryTime"
+              ? t("push.summaryAt", { time: summaryTime })
+              : sheet === "remindTime"
+                ? t("push.remindAt", { time: remindTime })
+                : t("settings.repeatsAt", { time })}
+          </p>
+          <button
+            type="button"
+            className="period-sheet-primary"
+            onClick={() => setSheet("")}
+          >
+            {t("common.done")}
+          </button>
+        </BottomSheet>
+      );
+
   if (page === "notify")
     return (
       <section className="settings-screen st">
@@ -3539,6 +3586,7 @@ export default function Settings({
             />
           </div>
         </div>
+        {timeSheet}
       </section>
     );
 
@@ -3925,51 +3973,7 @@ export default function Settings({
           onClose={() => setSheet("")}
         />
       )}
-      {(sheet === "time" || sheet === "summaryTime" || sheet === "remindTime") && (
-        <BottomSheet
-          title={
-            sheet === "summaryTime"
-              ? t("push.summarySheet")
-              : sheet === "remindTime"
-                ? t("push.remindSheet")
-                : t("settings.repeatTime")
-          }
-          className="st-sheet"
-          onClose={() => setSheet("")}
-        >
-          <div className="st-time">
-            <Wheel
-              label={t("settings.hours")}
-              count={24}
-              value={hour}
-              onChange={(value) => setTime(value, minute)}
-            />
-            <span className="st-time-colon" aria-hidden="true">
-              :
-            </span>
-            <Wheel
-              label={t("settings.minutes")}
-              count={60}
-              value={minute}
-              onChange={(value) => setTime(hour, value)}
-            />
-          </div>
-          <p className="st-sheet-note">
-            {sheet === "summaryTime"
-              ? t("push.summaryAt", { time: summaryTime })
-              : sheet === "remindTime"
-                ? t("push.remindAt", { time: remindTime })
-                : t("settings.repeatsAt", { time })}
-          </p>
-          <button
-            type="button"
-            className="period-sheet-primary"
-            onClick={() => setSheet("")}
-          >
-            {t("common.done")}
-          </button>
-        </BottomSheet>
-      )}
+      {timeSheet}
       {(sheet === "install" || sheet === "install-ios") && (
         <BottomSheet
           title={sheet === "install" ? t("install.title") : t("install.iphone")}

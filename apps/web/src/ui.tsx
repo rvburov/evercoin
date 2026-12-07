@@ -10,7 +10,7 @@ import {
 import { ChevronLeft, X } from "lucide-react";
 import { iconMap } from "./data";
 import "./period.css";
-import { t } from "./i18n";
+import { t, textOf } from "./i18n";
 
 // Сообщение снизу — одно на все экраны: черная плашка, исчезает сама.
 // undo — кнопка «Отменить» рядом; alert — ошибка, читается сразу.
@@ -35,10 +35,57 @@ export function Toast({
     </div>
   );
 }
+// Подтверждения, которые и так видны на экране: плашку не показываем.
+// Плашка — для ошибок, предупреждений и «Отменить»
+const QUIET = [
+  "install.done",
+  "access.revoked",
+  "access.deleted",
+  "templates.applied",
+  "sms.revoked",
+  "sms.copied",
+  "settings.demoSaved",
+  "settings.currencySet",
+  "remainder.undone",
+  "push.offHere",
+  "push.onHere",
+  "profile.passwordChanged",
+  "profile.passwordChangedOthers",
+  "passcode.turnedOff",
+  "passcode.bioOn",
+  "auth.totpEnabled",
+  "auth.accountCreated",
+  "app.updated",
+  "app.signedIn",
+  "app.restored",
+  "app.repeatDeleted",
+  "app.removedFromHome",
+  "app.recordingCancelled",
+  "app.operationRestored",
+  "app.exported",
+  "app.changesSaved",
+  "app.centerAdd",
+  "ai.modelSaved",
+  "ai.disconnected",
+  "common.saved",
+  "access.copied",
+] as const;
+// Тексты с {{имя}} сравниваем по началу и концу
+function quiet(text: string): boolean {
+  return QUIET.some((key) => {
+    const parts = textOf(key).split(/\{\{\w+\}\}/);
+    if (parts.length === 1) return text === parts[0];
+    return text.startsWith(parts[0]!) && text.endsWith(parts[parts.length - 1]!);
+  });
+}
+
 export function useToast() {
   const [toast, setToast] = useState<({ text: string } & ToastOptions) | null>(null);
   const show = useCallback(
-    (text: string, options: ToastOptions = {}) => setToast(text ? { text, ...options } : null),
+    (text: string, options: ToastOptions = {}) =>
+      setToast((current) =>
+        !text ? null : !options.undo && !options.alert && quiet(text) ? current : { text, ...options },
+      ),
     [],
   );
   useEffect(() => {

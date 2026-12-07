@@ -365,7 +365,7 @@ test("демо: счет с остатком удаляется только с 
   await page.getByRole("button", { name: "Готово" }).click();
   await expect(sums).toHaveText(before);
   await page.getByRole("button", { name: "Отменить" }).click();
-  await expect(page.getByRole("status")).toContainText("Счет и остаток возвращены");
+  // Возврат виден по плитке: плашки-подтверждения нет
   await expect(page.getByRole("button", { name: "Наличные", exact: true })).toHaveCount(1);
   await expect(sums).toHaveText(before);
   expect(errors).toEqual([]);
@@ -724,6 +724,13 @@ test("уведомления: строка этого устройства; ус
   await page.locator(".st-scroll").getByRole("button", { name: /^Уведомления/ }).click();
   // Headless Chromium запрещает уведомления: строка есть в любом состоянии
   await expect(page.locator(".st-row", { hasText: "Это устройство" })).toBeVisible();
+  await expect(page.locator(".st-row", { hasText: "SMS банка" })).toBeVisible();
+  // Время итогов выбирается тут же, на странице уведомлений
+  await page.getByRole("button", { name: /^Итоги По времени/ }).click();
+  const wheels = page.getByRole("dialog", { name: "Время итогов" });
+  await expect(wheels).toContainText("Итоги дня, недели и месяца придут в");
+  await wheels.getByRole("button", { name: "Готово" }).click();
+  await expect(wheels).toHaveCount(0);
   await page.getByRole("button", { name: "Назад" }).click();
 
   await page.getByRole("button", { name: /^Приложение/ }).click();
@@ -815,7 +822,7 @@ test("смена модели без повторной вставки ключ�
   await expect(page.getByText("Ключ вставлять заново не нужно", { exact: false })).toBeVisible();
   await expect(page.getByRole("radio", { name: "claude-haiku-5-5", exact: true })).toBeChecked();
   await page.getByRole("radio", { name: "claude-opus-5-5", exact: true }).click();
-  await expect(page.getByText("Модель: claude-opus-5-5")).toBeVisible();
+  await expect.poll(() => patched).toEqual([{ model: "claude-opus-5-5" }]);
   expect(patched).toEqual([{ model: "claude-opus-5-5" }]);
   expect(errors).toEqual([]);
   // После сохранения экран перечитывает статус — подмену снимаем, не дожидаясь его
@@ -908,7 +915,7 @@ test("импорт из SMS: ключ, памятка, код скрыт, пок
   await expect(page.getByRole("button", { name: purchase })).toHaveCount(0);
   await expect(page.getByText("Ждут разбора")).toHaveCount(0);
   await page.getByRole("button", { name: "Отозвать ключ" }).click();
-  await expect(page.getByText("Ключ отозван", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Отозвать ключ" })).toHaveCount(0);
   const revoked = await page.request.post("/api/v1/import/sms", { headers: { authorization: `Bearer ${key}` }, data: { text: purchase } });
   expect(revoked.status()).toBe(401);
   expect(errors).toEqual([]);
