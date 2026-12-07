@@ -111,7 +111,8 @@ import {
   type PushState,
 } from "./pwa";
 import "./settings.css";
-import { hasText, language, locale, t, textOf } from "./i18n";
+import { language, locale, t, textOf } from "./i18n";
+import { Markdown } from "./Markdown";
 
 export type Page =
   | "main"
@@ -130,6 +131,8 @@ export type Page =
   | "assistant"
   | "connect"
   | "sms"
+  | "sms-ios"
+  | "sms-android"
   | "templates";
 type Sheet =
   | ""
@@ -1549,17 +1552,39 @@ function AccountConnect({
   );
 }
 
-// Импорт из SMS: ключ импорта, SMS без разбора и как настроить телефон
-// Памятка «Команд» на iPhone: шаги из sms.guide, у шага заголовок, текст,
-// блок как на экране «Команд» (code) и текст после него (after)
-const GUIDE = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+// Импорт из SMS: ключ импорта, адрес и строки на памятки для iPhone
+// и Android. Памятка — шаги из sms.ios / sms.droid: у шага заголовок
+// и текст в Markdown, адрес подставляется в {{url}}
+const SMS_STEPS = { ios: 8, droid: 4 } as const;
+const smsUrl = () => `${location.origin}/api/v1/import/sms`;
 
-function Lines({ text }: { text: string }) {
+function SmsGuide({ kind }: { kind: keyof typeof SMS_STEPS }) {
+  const values = { url: smsUrl() };
   return (
     <>
-      {text.split("\n").map((line, index) => (
-        <p key={index}>{line}</p>
-      ))}
+      <ol className="st-guide">
+        {Array.from({ length: SMS_STEPS[kind] }, (_, index) => {
+          const key = `sms.${kind}.steps.${index + 1}`;
+          return (
+            <li key={key} className="st-group">
+              <h3>
+                <span className="st-guide-num">{index + 1}</span>
+                {textOf(`${key}.title`)}
+              </h3>
+              <Markdown text={textOf(`${key}.text`, values)} />
+            </li>
+          );
+        })}
+      </ol>
+      {/* Что делать, если не работает, — пока только у «Команд» */}
+      {kind === "ios" && (
+        <>
+          <Caption>{t("sms.ios.troubleTitle")}</Caption>
+          <div className="st-group st-guide-trouble">
+            <Markdown text={t("sms.ios.trouble")} />
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -1583,12 +1608,12 @@ function copyByHand(text: string): boolean {
   return ok;
 }
 
-function SmsImport({ notify }: { notify: (message: string) => void }) {
+function SmsImport({ notify, onPage }: { notify: (message: string) => void; onPage: (page: Page) => void }) {
   const [key, setKey] = useState<SmsKey | null | undefined>(undefined);
   // Ключ целиком — только сразу после создания
   const [fresh, setFresh] = useState("");
   const [busy, setBusy] = useState(false);
-  const url = `${location.origin}/api/v1/import/sms`;
+  const url = smsUrl();
 
   const load = useCallback(() => {
     // SMS, которые не записались, — в переписке помощника; здесь их
@@ -1673,44 +1698,29 @@ function SmsImport({ notify }: { notify: (message: string) => void }) {
               ariaLabel={t("sms.copyAria", { what: `${t("sms.address")} ${url}` })}
               onClick={() => copy("url", url)}
             />
+            {/* Ключ — значение заголовка X-Evercoin-Key, без «Bearer»:
+                так в памятке «Команд» */}
             {fresh ? (
               <Row
                 icon={<KeyRound />}
-                label="Authorization"
-                sub={`Bearer ${fresh}`}
+                label="X-Evercoin-Key"
+                sub={fresh}
                 trailing={copyIcon("key")}
-                ariaLabel={t("sms.copyAria", { what: `Authorization Bearer ${fresh}` })}
-                onClick={() => copy("key", `Bearer ${fresh}`)}
+                ariaLabel={t("sms.copyAria", { what: `X-Evercoin-Key ${fresh}` })}
+                onClick={() => copy("key", fresh)}
               />
             ) : (
-              <Row icon={<KeyRound />} label="Authorization" sub={`Bearer evk_…${key.tail}`} />
+              <Row icon={<KeyRound />} label="X-Evercoin-Key" sub={`evk_…${key.tail}`} />
             )}
           </div>
           <p className="st-hint">{fresh ? t("sms.onceNote") : t("sms.lostNote")}</p>
         </>
       )}
-      <Caption>{t("sms.iphone")}</Caption>
-      <p className="st-hint st-guide-lead">{t("sms.iphoneLead")}</p>
-      <ol className="st-guide">
-        {GUIDE.map((step) => {
-          const key = `sms.guide.${step}`;
-          const values = { url, host: location.host };
-          return (
-            <li key={step} className="st-group">
-              <h3>
-                <span className="st-guide-num">{step}</span>
-                {t(`sms.guide.${step}.title`)}
-              </h3>
-              <Lines text={t(`sms.guide.${step}.text`, values)} />
-              {/* Блок и текст после него есть не у всех шагов */}
-              {hasText(`${key}.code`) && <pre className="st-guide-code">{textOf(`${key}.code`, values)}</pre>}
-              {hasText(`${key}.after`) && <Lines text={textOf(`${key}.after`, values)} />}
-            </li>
-          );
-        })}
-      </ol>
-      <Caption>{t("sms.android")}</Caption>
-      <p className="st-hint">{t("sms.androidText")}</p>
+      <Caption>{t("sms.setupCaption")}</Caption>
+      <div className="st-group">
+        <Row icon={<Smartphone />} label={t("sms.ios.title")} sub={t("sms.ios.hint")} chevron onClick={() => onPage("sms-ios")} />
+        <Row icon={<Smartphone />} label={t("sms.droid.title")} sub={t("sms.droid.hint")} chevron onClick={() => onPage("sms-android")} />
+      </div>
       <p className="st-hint">{t("sms.privacy")}</p>
     </>
   );
@@ -3185,7 +3195,19 @@ export default function Settings({
       <section className="settings-screen st">
         <ScreenHeader title={t("sms.title")} onBack={() => onPage("assistant")} />
         <div className="st-scroll">
-          <SmsImport notify={notify} />
+          <SmsImport notify={notify} onPage={onPage} />
+        </div>
+      </section>
+    );
+  }
+
+  if ((page === "sms-ios" || page === "sms-android") && account) {
+    const kind = page === "sms-ios" ? "ios" : "droid";
+    return (
+      <section className="settings-screen st">
+        <ScreenHeader title={t(`sms.${kind}.title`)} onBack={() => onPage("sms")} />
+        <div className="st-scroll">
+          <SmsGuide kind={kind} />
         </div>
       </section>
     );

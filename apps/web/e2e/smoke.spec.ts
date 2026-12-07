@@ -836,19 +836,32 @@ test("импорт из SMS: ключ, памятка, код скрыт, пок
   await openImport();
   const create = page.getByRole("button", { name: /^(Создать ключ|Новый ключ вместо этого)/ });
   await create.click();
-  const header = page.locator("button.st-row", { hasText: "Authorization" });
-  const key = /Bearer (evk_[\w-]+)/.exec(await header.innerText())?.[1] ?? "";
+  // Ключ — значение заголовка X-Evercoin-Key, без «Bearer»
+  const header = page.locator("button.st-row", { hasText: "X-Evercoin-Key" });
+  const key = /(evk_[\w-]+)/.exec(await header.innerText())?.[1] ?? "";
   expect(key).toMatch(/^evk_[\w-]{32}$/);
   await expect(page.getByText("Ключ целиком показан один раз", { exact: false })).toBeVisible();
-  // Памятка «Команд» по шагам; строки «Для телефона» копируются нажатием
-  await expect(page.locator(".st-guide > li")).toHaveCount(9);
-  await expect(page.locator(".st-guide-code").getByText("Получить текст из Сообщение", { exact: true })).toBeVisible();
+  // Строки «Для телефона» копируются нажатием
   await expect(page.getByRole("button", { name: /^Копировать: Адрес https?:\/\// })).toBeVisible();
+  // Памятки — отдельные страницы: шаги блоками, жирное, код и блоки кода
+  await page.getByRole("button", { name: /^iOS: автоматизация SMS/ }).click();
+  await expect(page.getByRole("heading", { name: "iOS: автоматизация SMS" })).toBeVisible();
+  await expect(page.locator(".st-guide > li")).toHaveCount(8);
+  await expect(page.locator(".md-code").getByText("Получить текст из [Сообщение]", { exact: true })).toBeVisible();
+  await expect(page.locator(".md-code", { hasText: "/api/v1/import/sms" })).toBeVisible();
+  await expect(page.locator(".md code", { hasText: "X-Evercoin-Key" }).first()).toBeVisible();
+  await expect(page.locator(".md strong", { hasText: "«Сбер 900»" }).first()).toBeVisible();
+  await expect(page.getByText("Если что-то не работает")).toBeVisible();
+  await page.getByRole("button", { name: "Назад" }).click();
+  await page.getByRole("button", { name: /^Android: автоматизация SMS/ }).click();
+  await expect(page.locator(".st-guide > li")).toHaveCount(4);
+  await page.getByRole("button", { name: "Назад" }).click();
+  await expect(page.getByRole("heading", { name: "Импорт из SMS" })).toBeVisible();
 
   // «Команды» шлют без cookie: только ключ в заголовке
   const send = async (text: string) => {
     const res = await page.request.post("/api/v1/import/sms", {
-      headers: { authorization: `Bearer ${key}` },
+      headers: { "x-evercoin-key": key },
       data: { text, sender: "900" },
     });
     return (await res.json()) as { status: string };

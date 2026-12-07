@@ -1250,59 +1250,72 @@
     "copyFailed": "Could not copy — select the text manually",
     "onceNote": "The full key is shown once — copy it now. Lost it? Create a new one.",
     "lostNote": "The full key is shown only when created. Need it again? Create a new one, the old one stops working.",
-    "iphone": "iPhone: Shortcuts",
-    "iphoneLead": "The shortcut sends every SMS from the chosen bank to Evercoin. No need to filter by words.",
-    "guide": {
-      "1": {
-        "title": "Create an automation",
-        "text": "Open the Shortcuts app → tap “+” → choose “Automation” at the top → choose the “Message” event.\nA “When I get a message…” block appears."
+    "setupCaption": "Phone setup",
+    "ios": {
+      "title": "iOS: SMS automation",
+      "hint": "The Shortcuts app",
+      "steps": {
+        "1": {
+          "title": "Save the bank's sender to your contacts",
+          "text": "Open a bank SMS → tap the sender's number at the top → **\"Info\" → \"Create New Contact\"**.\n\nFor example, name — **\"Sber 900\"**, number — **900**, without `+7`. Choose this saved contact in the automation. This is the way that worked on your iPhone."
+        },
+        "2": {
+          "title": "Get the Evercoin address and key ready",
+          "text": "In Evercoin open **\"Settings\" → \"Import from SMS\"** and copy the address and the import key.\n\nThe key starts with `evk_`. If the copied value starts with `Bearer`, delete the word `Bearer` and the space after it.\n\nWhen you create a new key, the previous one stops working — update the value in the automation."
+        },
+        "3": {
+          "title": "Create an automation",
+          "text": "Open the **\"Shortcuts\" app → tap \"+\" → at the top choose \"Automation\" → \"Message\"**.\n\nThis is an automation trigger. You don't need to look for a \"Messages\" action in the general list of actions."
+        },
+        "4": {
+          "title": "Choose the sender and turn on automatic run",
+          "text": "In the **\"When I get a message…\"** block set the condition **\"Sender is\"** and choose the bank's contact, for example **\"Sber 900\"**.\n\nDon't add \"Message contains\" filters or checks for separate words: all SMS from the chosen bank are sent.\n\nTap the blue arrow of the first block:\n- **\"Automation\" — on**.\n- **\"Ask Before Running\" — off**."
+        },
+        "5": {
+          "title": "Get the text of the incoming SMS",
+          "text": "In the action search at the bottom type **\"Get Text\"** and choose **\"Get Text from Input\"**.\n\nTap the **\"Input\"** field and choose the **\"Message\"** variable.\n\nThe block should look like this:\n```\nGet text from [Message]\n```"
+        },
+        "6": {
+          "title": "Set up sending to Evercoin",
+          "text": "Add the **\"Get Contents of URL\"** action after the yellow block that gets the text.\n\nPaste into the address field:\n```\n{{url}}\n```\n\nExpand the blue arrow and fill in the parameters:\n- **Method:** `POST`.\n- **Header name:** `X-Evercoin-Key`.\n- **Header value:** your key, starting with `evk_`, on one line, without `Bearer`.\n- **Request Body:** `JSON`.\n\nIf you added an `Authorization` header before, delete it.\n\nIn the JSON body tap **\"Add new field\" → \"Text\"**:\n- **Field name:** `text` — in small English letters.\n- **Value:** with **\"Select Variable\"** choose the result of the yellow action **\"Get text from Message\"**.\n\nThe value must be the **colored variable \"Text\"**, not a word typed by hand.\n\nThe final order:\n```\nWhen a message comes from the bank's contact\n↓\nGet text from [Message]\n↓\nGet contents of URL\n    POST\n    X-Evercoin-Key: your key\n    JSON → text: [Text]\n```"
+        },
+        "7": {
+          "title": "Check the connection by hand",
+          "text": "For a manual test, temporarily replace **\"Message\" in the top yellow block** with plain text:\n```\nConnection check\n```\n\nKeep the colored variable **\"Text\"** in the JSON.\n\nAfter the request add the **\"Quick Look\"** action and choose the **\"Contents of URL\"** result for it. You can find the action by searching for **\"Quick Look\"**.\n\nTap **▶**. If the iPhone asks for permission to connect to Evercoin, tap **\"Allow\"**.\n\nThe expected answer is status **`skipped`** or, when sent again, **`duplicate`**. A test without an amount does not create a financial operation."
+        },
+        "8": {
+          "title": "Return the working settings and check a new SMS",
+          "text": "**Be sure to put the \"Message\" variable back into the yellow block instead of the test phrase.** Delete \"Quick Look\" and temporary diagnostic notifications.\n\nGo back to save the automation. Wait for **a new SMS from the chosen bank after saving**.\n\nIn Evercoin → **\"Assistant\"** you will see the SMS itself and the result. The assistant may record an operation, skip the message without an operation, or ask you to specify the account and the purpose of a transfer."
+        }
       },
-      "2": {
-        "title": "Choose the sender",
-        "text": "Tap the light blue “Sender” field under “is”. Choose the sender of the bank SMS — for example, 9-00.\nThe first block must have one condition:",
-        "code": "Sender is 9-00"
-      },
-      "3": {
-        "title": "Turn on automatic run",
-        "text": "Tap the blue arrow › next to “When I get a message…”. Set the switches:\n“Automation” — on.\n“Ask Before Running” — off."
-      },
-      "4": {
-        "title": "Get the text of the incoming SMS",
-        "text": "In the “Search” field at the bottom type “Get text”. Choose the “Get Text from Input” action with the yellow icon.\nIn the added block tap the blue “Input” and choose “Message” — the item with the speech bubble icon. The block must look like this:",
-        "code": "Get text from Message"
-      },
-      "5": {
-        "title": "Add sending to Evercoin",
-        "text": "In the “Search” field at the bottom type “Get Contents of URL” and add this action.\nIf the “Text” variable appeared in the address field by itself, tap it → “Clear Variable”. Paste the address:",
-        "code": "{{url}}",
-        "after": "Tap the blue arrow › to the right of the address to show the options. Choose the POST method."
-      },
-      "6": {
-        "title": "Add the access key",
-        "text": "In “Headers” tap “Add new header”:",
-        "code": "Key: Authorization\nText: Bearer YOUR_KEY",
-        "after": "Copy the “Bearer …” line above, in “For the phone”. There must be exactly one space between Bearer and the key.\nThe full key is shown once. Keep it like a password and hide it on screenshots."
-      },
-      "7": {
-        "title": "Set up the request body",
-        "text": "Next to “Request Body” choose JSON. Tap “Add new field” → “Text”.\nField name — text, in lowercase English letters.\nValue — the “Text” variable from the yellow action in step 4. Choose it from the variables menu: the value must show the blue “Text” chip with the yellow icon."
-      },
-      "8": {
-        "title": "Check the order and save",
-        "text": "The finished shortcut has three blocks:",
-        "code": "When I get a message from 9-00\n↓\nGet text from Message\n↓\nGet Contents of URL\n    Method — POST\n    Header — Authorization\n    Body — JSON\n    Field text — the “Text” variable",
-        "after": "Tap the back arrow at the top left to save."
-      },
-      "9": {
-        "title": "Test sending",
-        "text": "Run the first test with the iPhone unlocked. Wait for the next SMS from the chosen bank. If you are asked for access to {{host}}, allow it.\nCheck the result in Evercoin: the SMS and the assistant's answer are in the chat, the operation is in the Feed. After a successful test you can try it with the phone locked."
+      "troubleTitle": "If something does not work",
+      "trouble": "- **A manual run gives `expected string, received undefined`.** There may be no incoming SMS in such a run. Use the manual test from step 7.\n- **This error comes after a real SMS.** Check the field name `text` and choose the result of the yellow get-text action for the value again.\n- **The answer is `auth.unauthorized` (sign in).** Check the method: sending SMS needs **POST**.\n- **The import key does not fit.** Check that the key is current and its full value in `X-Evercoin-Key`.\n- **Nothing appears after a new SMS.** Add \"Show Notification\" with the \"Text\" variable before the request, and a notification with the \"Contents of URL\" result after it. This shows whether the automation runs and what the server answers.\n- **The same test does not appear again.** Identical messages without a date are filtered out as duplicates for two minutes.\n- **The assistant asks which account the card belongs to.** The SMS has arrived. To record the operation, specify the account; the bank contact by itself does not set this link."
+    },
+    "droid": {
+      "title": "Android: SMS automation",
+      "hint": "MacroDroid or another app",
+      "steps": {
+        "1": {
+          "title": "Install an automation app",
+          "text": "For example, **MacroDroid**. The address and key are the same as for iPhone: **\"Settings\" → \"Import from SMS\"**."
+        },
+        "2": {
+          "title": "Trigger — \"SMS Received\"",
+          "text": "Choose the bank's sender. All SMS from the chosen bank are sent, without word filters."
+        },
+        "3": {
+          "title": "Action — \"HTTP Request\"",
+          "text": "- **Method:** `POST`.\n- **Address:** `{{url}}`\n- **Header:** `X-Evercoin-Key` — your key, starting with `evk_`, without `Bearer`.\n- **Body:** `JSON` with the fields `text` (SMS text) and `sender` (sender)."
+        },
+        "4": {
+          "title": "Check a new SMS",
+          "text": "Wait for **a new SMS from the chosen bank**. In Evercoin → **\"Assistant\"** you will see the SMS itself and the result."
+        }
       }
     },
-    "android": "Android",
-    "androidText": "Same address and key; forwarding is set up in an automation app such as MacroDroid: trigger “SMS Received” from the bank, action “HTTP Request” — POST to the address above, header Authorization, JSON body with fields text (SMS text) and sender.",
     "privacy": "The SMS text goes to the assistant's AI service. In an SMS with a code the server hides the digits right away: the code is not stored and does not go to the AI. SMS without an amount and declines do not go to the AI either. One SMS — one operation, even if the phone sends it twice.",
     "quote": "SMS {{sender}}: “{{text}}”",
-    "chatWaiting": "Waiting: {{reason}}. Parse it in Settings → Assistant → Import from SMS.",
+    "chatWaiting": "Waiting: {{reason}}.",
     "reason": {
       "asked": "the assistant asked a question",
       "no_key": "no AI key",
