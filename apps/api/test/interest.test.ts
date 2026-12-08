@@ -122,6 +122,11 @@ describe("проценты по счетам", () => {
 
   it("правка ставки сохраняет начало и последнее начисление; удаленная операция не возвращается", async () => {
     const [op] = await interestOps();
+    // Счета у процентов не меняются, сумма — можно
+    const moved = await m({ method: "PATCH", url: url(`/operations/${op.id}`), body: { targetId: ids.deposit } });
+    expect(moved.json().error).toBe("ledger.interest_locked");
+    const fixed = await m({ method: "PATCH", url: url(`/operations/${op.id}`), body: { amount: op.amount + 1 } });
+    expect(fixed.json()).toMatchObject({ origin: "interest", amount: op.amount + 1 });
     expect((await m({ method: "DELETE", url: url(`/operations/${op.id}`) })).statusCode).toBe(204);
     const res = await m({
       method: "PATCH",

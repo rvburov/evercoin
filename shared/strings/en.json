@@ -93,7 +93,8 @@
       "timezone": "Unknown time zone",
       "name_repeat": "The name repeats itself",
       "name_long": "The name is longer than 40 characters",
-      "name_taken": "An account with this name already exists"
+      "name_taken": "An account with this name already exists",
+      "interest_locked": "Interest is added by the app: its accounts can't be changed"
     },
     "push": {
       "endpoint": "This browser sends notifications through an unknown service",
@@ -548,7 +549,8 @@
     "deleteRepeatHint": "Past operations stay in the feed. No new ones will be created by this repeat.",
     "deleteOperationHint": "The operation will disappear from the feed, totals will be recalculated.",
     "deleteWithRepeatHint": "This operation repeats — the repeat will be deleted with it. Past operations stay in the feed.",
-    "deleteRepeatOnly": "Delete only the repeat"
+    "deleteRepeatOnly": "Delete only the repeat",
+    "interestLocked": "Interest is added by the app: its accounts can't be changed. You can fix the amount and date."
   },
   "repeat": {
     "frequency": "Frequency",

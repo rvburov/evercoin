@@ -170,6 +170,18 @@ describe("операции", () => {
     ids.cafeOp = id;
   });
 
+  it("правка меняет вид: доход → перевод → расход одним запросом", async () => {
+    const income = await op({ sourceId: ids.salary, targetId: ids.card, amount: 1_000, date: "2026-11-19" });
+    const path = url(`/operations/${income.id}`);
+    const transfer = await m({ method: "PATCH", url: path, body: { sourceId: ids.cash, targetId: ids.card } });
+    expect(transfer.json()).toMatchObject({ kind: "transfer", sourceId: ids.cash });
+    const expense = await m({ method: "PATCH", url: path, body: { sourceId: ids.card, targetId: ids.cafe } });
+    expect(expense.json()).toMatchObject({ kind: "expense", targetId: ids.cafe });
+    const bad = await m({ method: "PATCH", url: path, body: { sourceId: ids.salary } });
+    expect(bad.json().error).toBe("ledger.direction");
+    expect((await m({ method: "DELETE", url: path })).statusCode).toBe(204);
+  });
+
   it("правка и удаление", async () => {
     const res = await m({ method: "PATCH", url: url(`/operations/${ids.cafeOp}`), body: { amount: 50_000, note: "Обед" } });
     expect(res.json()).toMatchObject({ amount: 50_000, note: "Обед", kind: "expense" });

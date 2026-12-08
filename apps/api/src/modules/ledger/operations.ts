@@ -151,6 +151,12 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const op = await operationFor(tx, book.id, opId);
+    // Проценты считает worker по счету: сменить им счета — сломать начисление
+    if (
+      op.origin === "interest" &&
+      ((patch.sourceId && patch.sourceId !== op.sourceId) || (patch.targetId && patch.targetId !== op.targetId))
+    )
+      throw new AppError(400, "ledger.interest_locked");
     const next = {
       sourceId: patch.sourceId ?? op.sourceId,
       targetId: patch.targetId ?? op.targetId,

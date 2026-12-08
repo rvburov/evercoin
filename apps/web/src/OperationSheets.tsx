@@ -103,8 +103,8 @@ export function monthTotal(
   return total;
 }
 
-// Нажатие на счет или расход: список того же вида, выбранный с галочкой.
-// Доход идет только на счет, со счета — в расход или на другой счет.
+// Нажатие на счет или расход: выбранный с галочкой. Доход идет только
+// на счет, со счета — в расход или на другой счет.
 export function PartySheet({
   state,
   role,
@@ -129,21 +129,23 @@ export function PartySheet({
   const income = current.kind === "income" || other.kind === "income";
   let groups: Array<[string, FinanceItem[]]>;
   let title: string;
-  if (role === "source" && income) {
-    title = t("sheets.incomeSource");
-    groups = [["", live.filter((item) => item.kind === "income")]];
-  } else if (role === "source") {
-    title = t("sheets.fromAccount");
-    groups = [["", live.filter((item) => item.kind === "account" && item.id !== other.id)]];
-  } else if (income) {
-    title = t("sheets.toAccount");
-    groups = [["", live.filter((item) => item.kind === "account")]];
+  // Откуда — счета и источники дохода, куда — расходы и счета: так операцию
+  // можно сменить с дохода на перевод или расход. Вторую сторону окно операции
+  // подстроит само
+  const accounts = live.filter((item) => item.kind === "account");
+  if (role === "source") {
+    title = income ? t("sheets.incomeSource") : t("sheets.fromAccount");
+    const incomes: [string, FinanceItem[]] = [t("sheets.incomeSource"), live.filter((item) => item.kind === "income")];
+    const own: [string, FinanceItem[]] = [t("sheets.fromAccount"), accounts];
+    groups = income ? [incomes, own] : [own, incomes];
   } else {
-    title = current.kind === "account" ? t("sheets.where") : t("sheets.toExpense");
-    groups = [
-      [t("sheets.spentOfPlan", { month: capital(monthName(month)) }), live.filter((item) => item.kind === "expense")],
-      [t("sheets.toOwnAccount"), live.filter((item) => item.kind === "account" && item.id !== other.id)],
+    title = income ? t("sheets.toAccount") : current.kind === "account" ? t("sheets.where") : t("sheets.toExpense");
+    const expenses: [string, FinanceItem[]] = [
+      t("sheets.spentOfPlan", { month: capital(monthName(month)) }),
+      live.filter((item) => item.kind === "expense"),
     ];
+    const own: [string, FinanceItem[]] = [income ? t("sheets.toAccount") : t("sheets.toOwnAccount"), accounts];
+    groups = current.kind === "account" ? [own, expenses] : [expenses, own];
   }
   const search = query.trim().toLowerCase();
   if (search)

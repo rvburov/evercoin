@@ -264,10 +264,37 @@ export default function OperationComposer({
         spent + (currency === main ? kopeks : 0) > item.budget,
     };
   }
+  // Проценты начисляет приложение: счета у них не меняются, только сумма и дата
+  const interest = !!entryId && state.entries.some((entry) => entry.id === entryId && entry.origin === "interest");
+  function openParty(role: "source" | "target") {
+    if (interest) onError(t("composer.interestLocked"));
+    else setPanel(role);
+  }
+  // Выбор меняет и вид операции: вторая сторона подстраивается, чтобы деньги
+  // шли как положено — доход на счет, со счета в расход или на другой счет
   function pickParty(role: "source" | "target", item: FinanceItem) {
-    if (role === "source") update({ sourceId: item.id });
-    else update({ targetId: item.id });
     setPanel(null);
+    const accounts = state.items.filter((row) => row.kind === "account" && !row.archived);
+    const otherAccount = (except?: string) => accounts.find((row) => row.id !== except);
+    let sourceId = draft.sourceId;
+    let targetId = draft.targetId;
+    if (role === "source") {
+      sourceId = item.id;
+      if (item.kind === "income" && target?.kind !== "account")
+        // Расход стал доходом: деньги приходят на тот счет, с которого уходили
+        targetId = (source?.kind === "account" ? source.id : otherAccount()?.id) ?? targetId;
+      else if (item.kind === "account" && target?.kind === "account" && target.id === item.id)
+        targetId = (source?.kind === "account" ? source.id : otherAccount(item.id)?.id) ?? targetId;
+    } else {
+      targetId = item.id;
+      if (source?.kind === "income" && item.kind === "expense")
+        // Доход стал расходом: деньги уходят со счета, куда приходили
+        sourceId = (target?.kind === "account" ? target.id : otherAccount()?.id) ?? sourceId;
+      else if (item.kind === "account" && source?.id === item.id)
+        sourceId = (target?.kind === "account" ? target.id : otherAccount(item.id)?.id) ?? sourceId;
+    }
+    if (sourceId === targetId) return;
+    update({ sourceId, targetId });
   }
 
   const dateChoice =
@@ -315,7 +342,7 @@ export default function OperationComposer({
                   type="button"
                   key={role}
                   className="op-party"
-                  onClick={() => setPanel(role)}
+                  onClick={() => openParty(role)}
                 >
                   <span className="op-circle" />
                   <span>
@@ -332,7 +359,7 @@ export default function OperationComposer({
                 key={role}
                 className="op-party"
                 aria-label={`${role === "source" ? t("composer.from") : t("sheets.where")}: ${item.name}. ${note.text}`}
-                onClick={() => setPanel(role)}
+                onClick={() => openParty(role)}
               >
                 <ItemCircle item={item} />
                 <span>

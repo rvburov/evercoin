@@ -474,6 +474,36 @@ test("демо: «Настройки» → «Метки» — переимено
   expect(errors).toEqual([]);
 });
 
+test("демо: правка меняет вид операции — расход → доход → перевод → расход", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Лента" }).click();
+  // Расход: строка со знаком минус
+  await page.locator(".feed-operation", { hasText: "−" }).first().click();
+  await expect(page.getByText("Изменить расход")).toBeVisible();
+  const party = (role: string) => page.locator(".op-party").nth(role === "source" ? 0 : 1);
+
+  // Откуда — источник дохода: куда само становится счетом, с которого уходили
+  await party("source").click();
+  await page.locator(".op-pick-list section", { hasText: "Источник дохода" }).locator("button").first().click();
+  await expect(page.getByText("Изменить доход")).toBeVisible();
+
+  // Откуда — счет: перевод между счетами
+  await party("source").click();
+  await page.locator(".op-pick-list section", { hasText: "Со счета" }).locator("button").nth(1).click();
+  await expect(page.getByText("Изменить перевод")).toBeVisible();
+
+  // Куда — расход: снова расход. У перевода сверху счета, расходы ниже
+  await party("target").click();
+  await page.locator(".op-pick-list section").last().locator("button").first().click();
+  await expect(page.getByText("Изменить расход")).toBeVisible();
+  await page.locator(".op-add").click();
+  await expect(page.getByText("Изменить расход")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
 test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Все повторы»", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
