@@ -1,11 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { bigBook, serveBook } from "./bigBook";
 
+// У всех запросов здесь тестовые ответы: service worker их не перехватывает.
+test.use({ serviceWorkers: "block" });
+
 type MediaAction = "disconnect" | "auto-stop" | "error" | "inactive" | "no-stop-event" | "hold" | "release";
 
 interface MediaControl {
   act(action: MediaAction): void;
   stats: { requests: number; starts: number; releasedTracks: number };
+  uploads: number[];
 }
 
 declare global {
@@ -17,6 +21,12 @@ declare global {
 async function fakeMicrophone(page: Page) {
   await page.addInitScript(() => {
     const stats = { requests: 0, starts: 0, releasedTracks: 0 };
+    const uploads: number[] = [];
+    const fetch = window.fetch.bind(window);
+    window.fetch = (input, options) => {
+      if (String(input).endsWith("/ai/transcribe") && options?.body instanceof Blob) uploads.push(options.body.size);
+      return fetch(input, options);
+    };
     let track: Track | undefined;
     let recorder: Recorder | undefined;
     let holdNext = false;
@@ -66,7 +76,9 @@ async function fakeMicrophone(page: Page) {
         if (this.omitStopEvent) return;
         queueMicrotask(() => {
           const data = new Blob([new Uint8Array(800)], { type: this.mimeType });
-          this.ondataavailable?.(new BlobEvent("dataavailable", { data }));
+          const event = new Event("dataavailable") as BlobEvent;
+          Object.defineProperty(event, "data", { value: data });
+          this.ondataavailable?.(event);
           this.onstop?.();
         });
       }
@@ -91,6 +103,7 @@ async function fakeMicrophone(page: Page) {
     Object.defineProperty(window, "MediaRecorder", { value: Recorder });
     window.voiceTest = {
       stats,
+      uploads,
       act(action) {
         if (action === "disconnect") track!.disconnect();
         if (action === "auto-stop") recorder!.stop();
@@ -122,10 +135,10 @@ async function openAssistant(page: Page) {
       voice: true, usage: { costMicro: 0, tokens: 0, requests: 0 }, admin: null,
     },
   }));
-  const transcriptions: { size: number; type: string | undefined }[] = [];
+  const transcriptions: { type: string | undefined }[] = [];
   await page.route("**/api/v1/ai/transcribe", (route) => {
     const request = route.request();
-    transcriptions.push({ size: request.postDataBuffer()?.length ?? 0, type: request.headers()["content-type"] });
+    transcriptions.push({ type: request.headers()["content-type"] });
     return route.fulfill({ json: { text: phrase } });
   });
   const sent: string[] = [];
@@ -165,7 +178,8 @@ test("Отключение микрофона сбрасывает запись,
   await toggle.click();
   await assertIdle();
   await expect(page.getByText("Принято", { exact: true })).toBeVisible();
-  expect(transcriptions).toEqual([{ size: 800, type: "audio/webm" }]);
+  expect(transcriptions).toEqual([{ type: "audio/webm" }]);
+  expect(await page.evaluate(() => window.voiceTest.uploads)).toEqual([800]);
   expect(sent).toEqual([phrase]);
   expect(errors).toEqual([]);
 });
