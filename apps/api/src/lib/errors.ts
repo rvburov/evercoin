@@ -39,7 +39,7 @@ export const MESSAGES: Record<string, string> = {
   "ledger.tag_missing": "Метка не найдена",
   "ledger.tag_taken": "Такая метка уже есть",
   "ledger.changed": "Данные уже изменились. Обновите книгу и попробуйте снова",
-  "ledger.account_archived": "Счёт в архиве. Выберите открытый счёт",
+  "ledger.account_archived": "Счет в архиве. Выберите открытый счет",
   "ledger.id_taken": "Этот идентификатор уже занят",
   "ledger.currency_locked": "Валюту счета с операциями не поменять",
   "ledger.currency_kind": "Валюта бывает только у счета",
