@@ -6,6 +6,7 @@ import { AppError } from "../lib/errors.js";
 import { SESSION_DAYS, sessionUser } from "./users.js";
 
 export const COOKIE = "evercoin_session";
+const EXPECTED_USER = "x-evercoin-user";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -33,10 +34,16 @@ export function clearSessionCookie(req: FastifyRequest, reply: FastifyReply) {
   reply.clearCookie(COOKIE, { path: "/", httpOnly: true, secure: req.server.ctx.config.cookieSecure, sameSite: "lax" });
 }
 
+export function checkExpectedUser(req: FastifyRequest, userId: number) {
+  const expected = req.headers[EXPECTED_USER];
+  if (expected !== undefined && expected !== String(userId)) throw new AppError(401, "auth.unauthorized");
+}
+
 export async function requireUser(req: FastifyRequest) {
   const token = req.cookies[COOKIE];
   const found = token ? await sessionUser(req.server.ctx.db, token) : null;
   if (!found) throw new AppError(401, "auth.unauthorized");
+  checkExpectedUser(req, found.user.id);
   req.auth = { user: found.user, sessionId: found.session.id };
 }
 

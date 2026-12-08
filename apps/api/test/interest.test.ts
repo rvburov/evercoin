@@ -68,7 +68,7 @@ describe("проценты по счетам", () => {
     expect(await bad({ kind: "income", name: "Проценты", icon: "percent", system: "loan-interest" })).toBe(400);
   });
 
-  it("вклад: ставка с сегодняшнего дня, в день начисления — доход «Проценты» на карту; повторно — ничего", async () => {
+  it("вклад: проценты на карту после завершения дня начисления, с учетом его операций", async () => {
     const day = dayOf(today());
     const res = await m({
       url: url("/items"),
@@ -98,12 +98,17 @@ describe("проценты по счетам", () => {
     // Ничего не начислено — книга не менялась, устройствам нечего забирать
     expect(await rev()).toBe(before);
 
-    expect(await runDueInterest(env.ctx, moscow(date, "00:01"))).toBe(1);
+    expect(await runDueInterest(env.ctx, moscow(date, "00:01"))).toBe(0);
+    const depositMovement = { sourceId: ids.card, targetId: ids.deposit, amount: 1_000_000, date };
+    const transfer = await m({ url: url("/operations"), body: depositMovement });
+    expect(transfer.statusCode, transfer.body).toBe(201);
     expect(await runDueInterest(env.ctx, moscow(date, "23:59"))).toBe(0);
+    expect(await runDueInterest(env.ctx, moscow(addDays(date, 1), "00:01"))).toBe(1);
+    expect(await runDueInterest(env.ctx, moscow(addDays(date, 1), "23:59"))).toBe(0);
     // Статью «Проценты» сервер завел сам: устройство ее не прислало
     const tile = (await items()).find((item: { system: string | null }) => item.system === "interest");
     expect(tile).toMatchObject({ kind: "income", name: "Проценты", icon: "percent" });
-    const expected = interestFor({ id: "d", opening: 30_000_000 }, [], 1400, "asset", today(), date);
+    const expected = interestFor({ id: ids.deposit, opening: 30_000_000 }, [depositMovement], 1400, "asset", today(), date);
     expect(expected).toBeGreaterThan(0);
     const ops = await interestOps();
     expect(ops).toHaveLength(1);
@@ -178,7 +183,7 @@ describe("проценты по счетам", () => {
     expect(pay.statusCode, pay.body).toBe(201);
 
     const date = firstAccrual(day);
-    expect(await runDueInterest(env.ctx, moscow(date, "00:01"))).toBeGreaterThanOrEqual(1);
+    expect(await runDueInterest(env.ctx, moscow(addDays(date, 1), "00:01"))).toBeGreaterThanOrEqual(1);
     const op = (await interestOps()).find((row: { sourceId: string }) => row.sourceId === ids.loan);
     const expected = interestFor(
       { id: "l", opening: -20_000_000 },
@@ -212,7 +217,7 @@ describe("проценты по счетам", () => {
     expect(res.json().interest).toMatchObject({ rate: 2000, since: today(), last: null });
     const date = firstAccrual(day);
     const before = (await interestOps()).length;
-    expect(await runDueInterest(env.ctx, moscow(date, "00:01"))).toBeGreaterThanOrEqual(1);
+    expect(await runDueInterest(env.ctx, moscow(addDays(date, 1), "00:01"))).toBeGreaterThanOrEqual(1);
     const ops = (await interestOps()).filter((row: { sourceId: string }) => row.sourceId === ids.loan);
     expect((await interestOps()).length).toBeGreaterThan(before);
     // Лента — от новых к старым
@@ -222,24 +227,30 @@ describe("проценты по счетам", () => {
   });
 
   it("тип без процентов снимает ставку, архив — тоже", async () => {
-    const res = await m({ method: "PATCH", url: url(`/items/${ids.loan}`), body: { accountType: "current" } });
+    const start = await m({ url: url("/items"), body: {
+      kind: "account", name: "Кредит к закрытию", icon: "bank", accountType: "loan", opening: -1000,
+      interest: { rate: 1800, day: 1 },
+    } });
+    expect(start.statusCode, start.body).toBe(201);
+    const account = start.json().id;
+    const res = await m({ method: "PATCH", url: url(`/items/${account}`), body: { accountType: "current" } });
     expect(res.json()).toMatchObject({ accountType: "current", interest: null });
     const back = await m({
       method: "PATCH",
-      url: url(`/items/${ids.loan}`),
+      url: url(`/items/${account}`),
       body: { accountType: "loan", interest: { rate: 1800, day: 1 } },
     });
     expect(back.json().interest).toMatchObject({ rate: 1800 });
     // С долгом счет не удалить: баланс изменился бы без операции
-    const full = await m({ method: "DELETE", url: url(`/items/${ids.loan}`) });
+    const full = await m({ method: "DELETE", url: url(`/items/${account}`) });
     expect(full.statusCode).toBe(409);
     expect(full.json().error).toBe("ledger.account_not_empty");
-    const [row] = await env.ctx.db.select().from(itemRows).where(eq(itemRows.id, ids.loan));
+    const [row] = await env.ctx.db.select().from(itemRows).where(eq(itemRows.id, account));
     const debt = -(await accountRest(env.ctx.db, row!));
     expect(debt).toBeGreaterThan(0);
-    const pay = await m({ url: url("/operations"), body: { sourceId: ids.card, targetId: ids.loan, amount: debt, date: today() } });
+    const pay = await m({ url: url("/operations"), body: { sourceId: ids.card, targetId: account, amount: debt, date: today() } });
     expect(pay.statusCode, pay.body).toBe(201);
-    const removed = await m({ method: "DELETE", url: url(`/items/${ids.loan}`) });
+    const removed = await m({ method: "DELETE", url: url(`/items/${account}`) });
     expect(removed.json()).toMatchObject({ result: "archived", item: { interest: null } });
   });
 

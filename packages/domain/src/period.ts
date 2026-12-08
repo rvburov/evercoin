@@ -71,13 +71,14 @@ export function fromRange(span: Span, start: string, end: string, today: string)
 }
 
 // Месячный план на отрезок: по дням каждого месяца отрезка, до рубля
-export function prorate(monthly: number, [start, end]: [string, string]): number {
+export function prorate(monthly: number | ((month: string) => number), [start, end]: [string, string]): number {
   let total = 0;
   for (let month = start.slice(0, 7); month <= end.slice(0, 7); month = shiftMonth(month, 1)) {
     const [first, last] = monthRange(month);
     const from = start > first ? start : first;
     const to = end < last ? end : last;
-    total += (monthly * (daysBetween(from, to) + 1)) / monthDays(month);
+    const amount = typeof monthly === "number" ? monthly : monthly(month);
+    total += (amount * (daysBetween(from, to) + 1)) / monthDays(month);
   }
   return Math.round(total / 100) * 100;
 }

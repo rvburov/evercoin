@@ -109,6 +109,10 @@ function ruleOf(snap: Snapshot, op: ApiOperation): RepeatRule | null {
   if (!op.repeatRuleId || op.origin === "repeat") return null;
   const rule = snap.repeats.get(op.repeatRuleId);
   if (!rule || rule.deleted) return null;
+  return repeatOf(rule);
+}
+
+function repeatOf(rule: ApiRepeat): RepeatRule {
   return {
     every: rule.every,
     unit: rule.unit,
@@ -127,6 +131,7 @@ function itemOf(item: ApiItem): FinanceItem {
     name: item.name,
     icon: item.icon,
     budget: item.budget,
+    budgets: item.budgets,
     opening: item.opening,
     included: item.included,
     goal: false,
@@ -447,8 +452,7 @@ function readDevice(): DevicePrefs {
 
 export interface TagUndo {
   id: string;
-  operationIds: string[];
-  repeatIds: string[];
+  rev: number;
 }
 
 export interface StoreEvents {
@@ -470,12 +474,14 @@ export class ServerStore {
   private chatOut: Set<string>;
   private chatSending = false;
   private device: DevicePrefs;
-  private queue: Promise<void> = Promise.resolve();
+  private queue: Promise<boolean> = Promise.resolve(true);
   private pending = 0;
   private events: StoreEvents | null = null;
   // Копия на устройстве уже совпадает с этой
   private saved = false;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
+  private needsBudgetHistory: boolean;
   // Открыта с копии устройства: настройки и изменения еще не сверены с сервером
   private resumed = false;
   lastSync = new Date();
@@ -485,8 +491,10 @@ export class ServerStore {
   private constructor(
     readonly user: ApiUser,
     snap: Snapshot,
+    cached = false,
   ) {
     this.snap = snap;
+    this.needsBudgetHistory = cached && [...snap.items.values()].some((item) => item.budgets === undefined);
     this.chat = readJson<ChatMessage[]>(chatKey(user.id), []);
     if (!Array.isArray(this.chat)) this.chat = [];
     this.chatRev = Number(readJson<number>(chatRevKey(user.id), 0)) || 0;
@@ -521,7 +529,7 @@ export class ServerStore {
   // догружаем только изменения (refresh). Раньше каждое открытие качало
   // всю книгу: с тысячами операций это долгий экран загрузки
   static resume(user: ApiUser, saved: SavedBook): ServerStore {
-    const store = new ServerStore(user, saved.snap);
+    const store = new ServerStore(user, saved.snap, true);
     store.saved = true;
     store.resumed = true;
     store.lastSync = saved.savedAt;
@@ -530,7 +538,7 @@ export class ServerStore {
 
   // Без сети: последняя копия с устройства, только для просмотра
   static fromSaved(saved: SavedBook): ServerStore {
-    const store = new ServerStore(saved.user, saved.snap);
+    const store = new ServerStore(saved.user, saved.snap, true);
     store.offline = true;
     store.saved = true;
     store.lastSync = saved.savedAt;
@@ -564,6 +572,24 @@ export class ServerStore {
     return this.snap.book.id;
   }
 
+  orphanRepeats(): Entry[] {
+    const attached = new Set([...this.snap.operations.values()]
+      .filter((op) => !op.deleted && op.repeatRuleId && op.origin !== "repeat")
+      .map((op) => op.repeatRuleId));
+    return [...this.snap.repeats.values()].flatMap((rule): Entry[] =>
+      !rule.deleted && rule.nextDate && !attached.has(rule.id) && rule.sourceId && rule.targetId && rule.amount !== undefined
+        ? [{
+            id: rule.id, repeatOf: rule.id, repeat: repeatOf(rule), date: rule.startDate,
+            sourceId: rule.sourceId, targetId: rule.targetId, amount: rule.amount, note: "", tags: [],
+          }]
+        : [],
+    );
+  }
+
+  stopRepeat(id: string) {
+    return this.run(async () => { await api.delete(`/books/${this.bookId}/repeats/${id}`); });
+  }
+
   state(): FinanceState {
     return toState(this.snap, this.device, this.chat);
   }
@@ -575,9 +601,16 @@ export class ServerStore {
     };
   }
 
+  close() {
+    this.closed = true;
+    this.events = null;
+    clearTimeout(this.saveTimer);
+  }
+
   // Изменение экрана: локальное (переписка, код-пароль) сохраняется сразу,
   // учет и настройки — запросами по очереди.
   commit(prev: FinanceState, next: FinanceState) {
+    if (this.closed) return Promise.resolve(false);
     if (prev.chat !== next.chat) this.commitChat(prev.chat, next.chat);
     const device: DevicePrefs = {
       password: next.preferences.password,
@@ -588,7 +621,7 @@ export class ServerStore {
       this.device = device;
       writeJson(DEVICE_KEY, device);
     }
-    this.run(async () => {
+    return this.run(async () => {
       for (const step of planChanges(this.snap, prev, next)) {
         const result = await this.send(step);
         if (step.path === "/me/settings" && result) {
@@ -599,37 +632,54 @@ export class ServerStore {
     });
   }
 
-  // Удалить метку одним запросом: правка каждой операции — сотни запросов.
-  // Ответ — что вернуть по «Отменить»: операции и повторы, где метка была
-  deleteTag(name: string): Promise<TagUndo | null> {
-    return new Promise((resolve) => {
-      this.run(async () => {
-        const key = tagKey(name);
-        const tag = [...this.snap.tags.values()].find((row) => !row.deleted && tagKey(row.name) === key);
-        if (!tag) return resolve(null);
-        const operationIds = [...this.snap.operations.values()]
-          .filter((op) => !op.deleted && op.tagIds.includes(tag.id))
-          .map((op) => op.id);
-        const repeatIds = [...this.snap.repeats.values()]
-          .filter((rule) => !rule.deleted && (rule.tagIds ?? []).includes(tag.id))
-          .map((rule) => rule.id);
-        try {
-          await api.delete(`/books/${this.snap.book.id}/tags/${tag.id}`);
-        } catch (error) {
-          resolve(null);
-          throw error;
-        }
-        resolve({ id: tag.id, operationIds, repeatIds });
-      });
+  // Для отмены сервер хранит связи на момент удаления.
+  async deleteTag(name: string): Promise<TagUndo | null> {
+    let undo: TagUndo | null = null;
+    await this.run(async () => {
+      const key = tagKey(name);
+      const tag = [...this.snap.tags.values()].find((row) => !row.deleted && tagKey(row.name) === key);
+      if (!tag) return;
+      const { rev } = await api.delete<{ rev: number }>(`/books/${this.bookId}/tags/${tag.id}?undo=1`);
+      undo = { id: tag.id, rev };
     });
+    return undo;
   }
 
   restoreTag(undo: TagUndo) {
-    this.run(async () => {
-      await api.post(`/books/${this.snap.book.id}/tags/${undo.id}/restore`, {
-        operationIds: undo.operationIds,
-        repeatIds: undo.repeatIds,
+    return this.run(async () => {
+      await api.post(`/books/${this.bookId}/tags/${undo.id}/restore`, { rev: undo.rev });
+    });
+  }
+
+  async removeOperation(id: string): Promise<number | null> {
+    let rev: number | null = null;
+    const ok = await this.run(async () => {
+      const deleted = await api.delete<{ rev: number }>(`/books/${this.bookId}/operations/${id}?undo=1`);
+      rev = deleted.rev;
+    });
+    return ok ? rev : null;
+  }
+
+  restoreOperation(id: string, rev: number) {
+    return this.run(async () => {
+      await api.post(`/books/${this.bookId}/operations/${id}/restore`, { rev });
+    });
+  }
+
+  async closeAccount(id: string, targetId: string, entry: Entry, rest: number): Promise<number | null> {
+    let rev: number | null = null;
+    const ok = await this.run(async () => {
+      const { item } = await api.post<{ item: ApiItem }>(`/books/${this.bookId}/items/${id}/close`, {
+        targetId, date: entry.date, operationId: entry.id, expectedRest: rest, note: entry.note,
       });
+      rev = item.rev;
+    });
+    return ok ? rev : null;
+  }
+
+  undoCloseAccount(id: string, operationId: string, rev: number) {
+    return this.run(async () => {
+      await api.post(`/books/${this.bookId}/items/${id}/undo-close`, { operationId, rev });
     });
   }
 
@@ -650,8 +700,9 @@ export class ServerStore {
 
   // Догрузить изменения: по таймеру, при возврате на вкладку и по кнопке.
   async sync(): Promise<boolean> {
-    if (this.pending) return false;
+    if (this.closed || this.pending) return false;
     const rev = this.snap.rev;
+    const needsBudgetHistory = this.needsBudgetHistory;
     try {
       await this.pull();
     } catch (error) {
@@ -661,13 +712,14 @@ export class ServerStore {
     }
     // Переписка: SMS и сообщения с других устройств; ошибка здесь не мешает учету
     const chat = await this.syncChat().catch(() => false);
-    if (!this.pending && (this.snap.rev !== rev || chat)) this.events?.onState(this.state());
+    if (!this.pending && (this.snap.rev !== rev || needsBudgetHistory !== this.needsBudgetHistory || chat))
+      this.events?.onState(this.state());
     return true;
   }
 
   // Открыт чат: новые SMS и ответы — раз в 10 секунд
   async pollChat() {
-    if (this.offline || this.pending) return;
+    if (this.closed || this.offline || this.pending) return;
     const changed = await this.syncChat().catch(() => false);
     if (changed && !this.pending) this.events?.onState(this.state());
   }
@@ -675,8 +727,9 @@ export class ServerStore {
   // Свои сообщения — на сервер, новое с сервера — сюда. Первый раз
   // на устройстве — последние 200 сообщений, дальше — только изменения
   async syncChat(): Promise<boolean> {
-    if (this.offline) return false;
+    if (this.closed || this.offline) return false;
     await this.flushChat().catch(() => undefined);
+    if (this.closed) return false;
     let changed = false;
     if (!this.chatRev) {
       const page = await chatApi.page({ limit: 200 });
@@ -739,10 +792,10 @@ export class ServerStore {
   // Свои сообщения — на сервер по 20. Нет связи — останутся в очереди
   // до следующей догрузки; сервер отверг — повтор не поможет
   private async flushChat() {
-    if (this.chatSending || this.offline) return;
+    if (this.closed || this.chatSending || this.offline) return;
     this.chatSending = true;
     try {
-      for (let round = 0; round < 50 && this.chatOut.size; round++) {
+      for (let round = 0; !this.closed && round < 50 && this.chatOut.size; round++) {
         const have = new Map(this.chat.map((message) => [message.id, message]));
         for (const id of this.chatOut) if (!have.has(id)) this.chatOut.delete(id);
         const batch = this.chat.filter((message) => this.chatOut.has(message.id)).slice(0, 20);
@@ -769,6 +822,7 @@ export class ServerStore {
 
   // Настройки поменял помощник: перечитать с сервера
   async reloadSettings() {
+    if (this.closed) return;
     const settings = await api.get<ApiSettings>("/me/settings");
     this.snap = { ...this.snap, settings };
     this.events?.onState(this.state());
@@ -781,7 +835,8 @@ export class ServerStore {
   private async pull() {
     let changes: ApiChanges;
     try {
-      changes = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=${this.snap.rev}`);
+      const since = this.needsBudgetHistory ? 0 : this.snap.rev;
+      changes = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=${since}`);
     } catch (error) {
       if (isOffline(error)) this.setOffline(true);
       throw error;
@@ -789,7 +844,11 @@ export class ServerStore {
     const rev = this.snap.rev;
     // Номер изменений на сервере меньше нашего — базу вернули из копии:
     // наша копия книги могла разойтись с ней, берем книгу целиком
-    if (changes.rev < rev) {
+    if (this.needsBudgetHistory) {
+      this.snap = mergeChanges(emptySnapshot(changes.book, this.snap.settings), changes);
+      this.needsBudgetHistory = false;
+      this.saved = false;
+    } else if (changes.rev < rev) {
       const all = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=0`);
       this.snap = mergeChanges(emptySnapshot(all.book, this.snap.settings), all);
       this.saved = false;
@@ -805,12 +864,12 @@ export class ServerStore {
   // Копия на устройство — не сразу: запись тысяч операций в IndexedDB
   // занимает экран, а правки идут подряд. Пауза собирает их в одну запись
   private save() {
-    if (this.saved) return;
+    if (this.closed || this.saved) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
-      if (this.saved) return;
+      if (this.closed || this.saved) return;
       this.saved = true;
-      void saveBook(this.user, this.snap);
+      void saveBook(this.user, this.snap, () => !this.closed);
     }, 1500);
   }
 
@@ -821,15 +880,20 @@ export class ServerStore {
   }
 
   private send(step: Step) {
+    if (this.closed) throw new ApiError(401, "auth.unauthorized", t("app.sessionEnded"));
     if (step.method === "DELETE") return api.delete(step.path);
     if (step.method === "POST") return api.post(step.path, step.body);
     if (step.method === "PUT") return api.put(step.path, step.body);
     return api.patch(step.path, step.body);
   }
 
-  private run(task: () => Promise<void>) {
+  private run(task: () => Promise<void>): Promise<boolean> {
     this.pending++;
     this.queue = this.queue.then(async () => {
+      if (this.closed) {
+        this.pending--;
+        return false;
+      }
       let failed = false;
       try {
         await task();
@@ -838,14 +902,16 @@ export class ServerStore {
         this.fail(error, true);
       }
       try {
-        await this.pull();
+        if (!this.closed) await this.pull();
       } catch (error) {
         if (!failed) this.fail(error, false);
       }
       this.pending--;
       // Пока в очереди есть записи, экран не трогаем: там их изменения
       if (!this.pending) this.events?.onState(this.state());
+      return !failed && !this.closed;
     });
+    return this.queue;
   }
 
   private fail(error: unknown, write: boolean) {
@@ -853,6 +919,7 @@ export class ServerStore {
       this.events?.onSignedOut();
       return;
     }
+    if (isOffline(error)) this.setOffline(true);
     const message = error instanceof Error ? error.message : t("sync.saveFailed");
     this.events?.onError(write ? t("sync.notSaved", { message }) : message);
   }

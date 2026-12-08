@@ -7,6 +7,7 @@ import {
   entriesBetween,
   entriesIn,
   money,
+  monthlyBudget,
   otherCurrencies,
   otherCurrenciesText,
   totalBalance,
@@ -132,7 +133,7 @@ export default function Home({
       item.kind === "account"
         ? balanceOf(state, item, to)
         : (sums.get(item.kind === "income" ? "from:" + item.id : item.id) ?? 0);
-    const budget = prorate(item.budget, range);
+    const budget = prorate((month) => monthlyBudget(item, month), range);
     const isOver =
       state.preferences.colorOverspend &&
       item.kind === "expense" &&

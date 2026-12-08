@@ -194,11 +194,12 @@ export async function chat(
 }
 
 // Голос в текст: запись с телефона (m4a из Safari, webm из Chrome)
-export async function transcribe(fetchImpl: Fetch, key: string, audio: Buffer, type: string, language: "ru" | "en" = "ru"): Promise<string> {
+export async function transcribe(fetchImpl: Fetch, key: string, audio: Buffer, type: string, language: "ru" | "en" = "ru") {
   const form = new FormData();
   const ext = type.includes("mp4") || type.includes("m4a") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm";
   form.append("file", new Blob([new Uint8Array(audio)], { type }), `voice.${ext}`);
   form.append("model", VOICE_MODEL);
+  form.append("response_format", "json");
   // Язык речи — язык интерфейса человека: так точнее
   form.append("language", language);
   const res = await call(fetchImpl, `${PROVIDERS.openai.base}/audio/transcriptions`, key, {
@@ -206,6 +207,19 @@ export async function transcribe(fetchImpl: Fetch, key: string, audio: Buffer, t
     body: form,
     timeout: 60_000,
   });
-  const body = (await res.json().catch(() => null)) as { text?: unknown } | null;
-  return typeof body?.text === "string" ? body.text.trim() : "";
+  const body = (await res.json().catch(() => null)) as {
+    text?: unknown;
+    usage?: { type?: unknown; seconds?: unknown; input_tokens?: unknown; output_tokens?: unknown };
+  } | null;
+  const usage = body?.usage;
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+  if (usage?.type === "duration" && typeof usage.seconds === "number" && Number.isFinite(usage.seconds) && usage.seconds >= 0) {
+    return { text, seconds: Math.max(1, Math.ceil(usage.seconds)) };
+  }
+  if (usage?.type === "tokens" && typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number" &&
+      Number.isSafeInteger(usage.input_tokens) && usage.input_tokens >= 0 &&
+      Number.isSafeInteger(usage.output_tokens) && usage.output_tokens >= 0) {
+    return { text, input: usage.input_tokens, output: usage.output_tokens };
+  }
+  return { text };
 }

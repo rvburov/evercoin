@@ -177,6 +177,16 @@ export const bookMembers = pgTable(
   (table) => [primaryKey({ columns: [table.bookId, table.userId] }), index("book_members_user_idx").on(table.userId)],
 );
 
+type CloseUndo = {
+  operationId: string;
+  interestRate: number | null;
+  interestDay: number | null;
+  interestPayoutId: string | null;
+  interestUntil: string | null;
+  interestSince: string | null;
+  interestLast: string | null;
+};
+
 // Доходы, счета и расходы — одна таблица, как плитки главного экрана
 export const items = pgTable(
   "items",
@@ -212,6 +222,8 @@ export const items = pgTable(
     interestSince: day("interest_since"),
     // Последнее начисление: удаленная операция процентов не появится снова
     interestLast: day("interest_last"),
+    // Ставка до закрытия и операция, которую отменяют вместе с архивом
+    closeUndo: jsonb("close_undo").$type<CloseUndo>(),
     // Статья процентов, которую заводит приложение: одна «Проценты» среди
     // доходов на все вклады и вложения, одна «Проценты по кредиту» среди расходов
     system: text("system", { enum: ["interest", "loan-interest"] }),
@@ -267,6 +279,7 @@ export const tags = pgTable(
     name: text("name").notNull(),
     // Статья (доход или расход), к которой привязана метка; null — общая метка
     itemId: uuid("item_id").references(() => items.id, { onDelete: "set null" }),
+    deletedLinks: jsonb("deleted_links").$type<{ operationIds: string[]; repeatIds: string[] }>(),
     rev: rev(),
     createdAt: at("created_at").notNull().defaultNow(),
     updatedAt: at("updated_at").notNull().defaultNow(),

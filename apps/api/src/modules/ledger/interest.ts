@@ -1,11 +1,11 @@
-// Проценты по счетам. Раз в месяц, в день начисления по поясу книги, worker
+// Проценты по счетам. Раз в месяц, после завершения дня начисления по поясу книги, worker
 // (src/worker.ts) записывает операцию: вклад и вложения — доход «Проценты» →
 // этот счет или счет для процентов, кредит — счет кредита → расход «Проценты
 // по кредиту», долг растет. Только вперед: с дня, когда задали ставку.
 // Сумма — interestFor из packages/domain, та же, что в макете.
 import { randomUUID } from "node:crypto";
 import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
-import { accrualDates, interestFor, localNow, type LedgerEntry } from "@evercoin/domain";
+import { accrualDates, addDays, interestFor, localNow, type LedgerEntry } from "@evercoin/domain";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { books, items, operations, type Item } from "../../db/schema.js";
@@ -26,8 +26,8 @@ const afterOf = (account: Item) =>
     ? account.interestLast
     : (account.interestSince ?? "");
 
-// Дни начисления, которые пришли к сегодняшнему дню книги
-function datesOf(account: Item, today: string): string[] {
+// Дни начисления, для которых уже известен остаток на конец дня
+function datesOf(account: Item, timezone: string, now: Date): string[] {
   if (
     account.interestRate === null ||
     account.interestDay === null ||
@@ -37,7 +37,8 @@ function datesOf(account: Item, today: string): string[] {
     !hasInterest(account.accountType)
   )
     return [];
-  return accrualDates(account.interestDay, afterOf(account), today, account.interestUntil ?? undefined);
+  const lastCompleteDay = addDays(localNow(timezone, now).date, -1);
+  return accrualDates(account.interestDay, afterOf(account), lastCompleteDay, account.interestUntil ?? undefined);
 }
 
 // Счета со ставкой, у которых пришел день начисления
@@ -51,7 +52,7 @@ export async function runDueInterest(ctx: Ctx, now = new Date()): Promise<number
     );
   let created = 0;
   for (const { account, timezone } of rows)
-    if (datesOf(account, localNow(timezone, now).date).length > 0) created += await accrue(ctx, account.id, now);
+    if (datesOf(account, timezone, now).length > 0) created += await accrue(ctx, account.id, now);
   return created;
 }
 
@@ -129,7 +130,7 @@ async function accrue(ctx: Ctx, accountId: string, now: Date): Promise<number> {
     const rate = row?.account.interestRate ?? null;
     if (!row || rate === null) return 0;
     const { account, timezone, ownerId } = row;
-    const dates = datesOf(account, localNow(timezone, now).date);
+    const dates = datesOf(account, timezone, now);
     const lastDate = dates.at(-1);
     if (lastDate === undefined) return 0;
 

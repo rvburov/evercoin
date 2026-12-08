@@ -2,7 +2,9 @@
 // защита от запросов с чужих сайтов и маршруты /api.
 import cookie from "@fastify/cookie";
 import swagger from "@fastify/swagger";
+import { DrizzleQueryError } from "drizzle-orm";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import pg from "pg";
 import {
   hasZodFastifySchemaValidationErrors,
   isResponseSerializationError,
@@ -99,14 +101,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return reply.code(400).send(errorBody("common.validation", { issues }));
     }
     if (isResponseSerializationError(error)) {
-      req.log.error({ err: error, cause: error.cause }, "ответ не совпал со схемой");
+      req.log.error({ route: req.routeOptions.url }, "ответ не совпал со схемой");
       return reply.code(500).send(errorBody("common.internal"));
     }
     // Ошибки самого Fastify: неверный JSON, слишком большое тело и подобное
     if (typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500) {
       return reply.code(error.statusCode).send(errorBody("common.validation"));
     }
-    req.log.error({ err: error }, "ошибка сервера");
+    const cause = error instanceof DrizzleQueryError ? error.cause : error;
+    if (error instanceof DrizzleQueryError || cause instanceof pg.DatabaseError) {
+      req.log.error({ code: cause instanceof pg.DatabaseError ? cause.code : undefined }, "ошибка базы");
+    } else {
+      req.log.error({ err: error }, "ошибка сервера");
+    }
     return reply.code(500).send(errorBody("common.internal"));
   });
 

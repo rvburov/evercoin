@@ -23,7 +23,7 @@ export default function LockScreen({
   // Демо: «Сбросить код», в приложении — «Выйти из аккаунта»
   forgotLabel: string;
   onUnlock: () => void;
-  onForgot: () => void;
+  onForgot: () => void | Promise<void>;
 }) {
   const [code, setCode] = useState("");
   // Неверный код и пауза — общим сообщением снизу, как в приложении
@@ -162,7 +162,17 @@ export default function LockScreen({
           ),
         )}
       </div>
-      <button type="button" className="lock-forgot" onClick={onForgot}>
+      <button
+        type="button"
+        className="lock-forgot"
+        onClick={async () => {
+          try {
+            await onForgot();
+          } catch (error) {
+            show(error instanceof Error ? error.message : t("app.noServer"), { alert: true });
+          }
+        }}
+      >
         {t("lock.forgot")} {forgotLabel}
       </button>
       {pause > 0 ? <Toast text={t("lock.pause", { seconds })} alert /> : toast}

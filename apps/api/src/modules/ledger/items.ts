@@ -1,14 +1,17 @@
 // Доходы, счета и расходы. Планы по месяцам хранятся историей.
 // Удаление: с операциями или повтором — в архив (операции остаются), пустой — удаляется.
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
-import { budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
+import { books, budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
 import { cleanName as tidyName, localNow, monthStart, nameIssue } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
+import { noteOverspend } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
+import { publicOperation } from "./operations.js";
+import { resolveFlow } from "./validate.js";
 
 export type ItemKind = Item["kind"];
 export type AccountType = NonNullable<Item["accountType"]>;
@@ -310,7 +313,7 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
     const archiving = patch.archived === true && !item.archived;
     if (archiving) {
       await checkInterestLink(tx, item);
-      await checkEmpty(tx, item);
+      await checkEmpty(tx, { ...item, opening: patch.opening ?? item.opening }, localNow(book.timezone).date);
     }
     const accountType = patch.accountType ?? item.accountType;
     // Счет в архиве процентов не получает; вернули — ставку задают заново
@@ -335,6 +338,7 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
         ...(patch.opening === undefined || !isAccount ? {} : { opening: patch.opening }),
         ...(patch.included === undefined || !isAccount ? {} : { included: patch.included }),
         ...(patch.archived === undefined ? {} : { archived: patch.archived }),
+        ...(patch.archived === false ? { closeUndo: null } : {}),
         ...(patch.position === undefined ? {} : { position: patch.position }),
         ...(patch.accountType === undefined ? {} : { accountType: patch.accountType }),
         ...interest,
@@ -359,23 +363,51 @@ export async function setBudget(ctx: Ctx, book: BookAccess, itemId: string, mont
   });
 }
 
-// Остаток счета по всем операциям, с «Зачислено» у перевода между валютами
-export async function accountRest(db: Exec, item: Item): Promise<number> {
+// Остаток счета на конец дня или по всем операциям, если дата не задана
+export async function accountRest(db: Exec, item: Item, through?: string): Promise<number> {
   const [row] = (
     await db.execute<{ rest: string | null }>(sql`
       select sum(case when ${operations.targetId} = ${item.id} then coalesce(${operations.targetAmount}, ${operations.amount}) else 0 end)
            - sum(case when ${operations.sourceId} = ${item.id} then ${operations.amount} else 0 end) as rest
       from ${operations}
-      where ${operations.deletedAt} is null and (${operations.sourceId} = ${item.id} or ${operations.targetId} = ${item.id})`)
+      where ${operations.bookId} = ${item.bookId} and ${operations.deletedAt} is null
+        and (${operations.sourceId} = ${item.id} or ${operations.targetId} = ${item.id})
+        ${through ? sql`and ${operations.date} <= ${through}` : sql``}`)
   ).rows;
-  return item.opening + Number(row?.rest ?? 0);
+  return Number(BigInt(item.opening) + BigInt(row?.rest ?? 0));
+}
+
+async function checkScheduled(db: Exec, item: Item, today: string) {
+  const [future] = await db
+    .select({ id: operations.id })
+    .from(operations)
+    .where(and(
+      eq(operations.bookId, item.bookId),
+      isNull(operations.deletedAt),
+      gt(operations.date, today),
+      or(eq(operations.sourceId, item.id), eq(operations.targetId, item.id)),
+    ))
+    .limit(1);
+  if (future) throw new AppError(409, "ledger.account_future");
+  const [repeat] = await db
+    .select({ id: repeatRules.id })
+    .from(repeatRules)
+    .where(and(
+      eq(repeatRules.bookId, item.bookId),
+      isNull(repeatRules.deletedAt),
+      isNotNull(repeatRules.nextDate),
+      or(eq(repeatRules.sourceId, item.id), eq(repeatRules.targetId, item.id)),
+    ))
+    .limit(1);
+  if (repeat) throw new AppError(409, "ledger.account_repeat");
 }
 
 // Удалить можно только пустой счет: иначе баланс изменился бы без операции.
 // Остаток сначала переводят на свой счет или списывают в расход, долг — доходом
-async function checkEmpty(db: Exec, item: Item) {
-  if (item.kind === "account" && (await accountRest(db, item)) !== 0)
-    throw new AppError(409, "ledger.account_not_empty");
+async function checkEmpty(db: Exec, item: Item, today: string) {
+  if (item.kind !== "account") return;
+  if ((await accountRest(db, item, today)) !== 0) throw new AppError(409, "ledger.account_not_empty");
+  await checkScheduled(db, item, today);
 }
 
 // С операциями или повтором — в архив, пустой — удаляется. Архивный счет
@@ -385,7 +417,7 @@ export async function removeItem(ctx: Ctx, book: BookAccess, itemId: string) {
     const rev = await bumpRev(tx, book.id);
     const item = await itemFor(tx, book.id, itemId);
     await checkInterestLink(tx, item);
-    await checkEmpty(tx, item);
+    await checkEmpty(tx, item, localNow(book.timezone).date);
     const used = (await itemUsed(tx, item.id)) || item.opening !== 0;
     // Удаленный и архивный счет процентов не получает
     const interest = item.kind === "account" ? NO_INTEREST : {};
@@ -393,12 +425,116 @@ export async function removeItem(ctx: Ctx, book: BookAccess, itemId: string) {
       .update(items)
       .set(
         used
-          ? { archived: true, ...interest, rev, updatedAt: new Date() }
-          : { deletedAt: new Date(), ...interest, rev, updatedAt: new Date() },
+          ? { archived: true, ...interest, closeUndo: null, rev, updatedAt: new Date() }
+          : { deletedAt: new Date(), ...interest, closeUndo: null, rev, updatedAt: new Date() },
       )
       .where(eq(items.id, item.id))
       .returning();
     return { result: used ? ("archived" as const) : ("deleted" as const), item: await itemOut(tx, updated ?? item, currentMonth(book.timezone)) };
+  });
+}
+
+export interface CloseAccountInput {
+  targetId: string;
+  date: string;
+  operationId: string;
+  expectedRest: number;
+  note?: string;
+  origin?: "manual" | "assistant";
+}
+
+export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, itemId: string, input: CloseAccountInput) {
+  return ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const [freshBook] = await tx.select({ timezone: books.timezone }).from(books).where(eq(books.id, book.id));
+    const timezone = freshBook?.timezone ?? book.timezone;
+    const today = localNow(timezone).date;
+    const item = await itemFor(tx, book.id, itemId);
+    const [existing] = await tx.select().from(operations).where(eq(operations.id, input.operationId));
+    if (existing) {
+      if (existing.bookId !== book.id || item.closeUndo?.operationId !== existing.id)
+        throw new AppError(409, "ledger.id_taken");
+      if (!item.archived || existing.deletedAt || existing.rev !== item.rev)
+        throw new AppError(409, "ledger.account_changed");
+      return { item: await itemOut(tx, item, monthStart(today)), operation: publicOperation(existing, []) };
+    }
+    if (item.kind !== "account" || item.id === input.targetId) throw invalid("targetId");
+    if (item.archived || input.date !== today) throw new AppError(409, "ledger.account_changed");
+    const rest = await accountRest(tx, item, today);
+    if (!Number.isSafeInteger(rest) || rest === 0 || rest !== input.expectedRest)
+      throw new AppError(409, "ledger.account_changed");
+    await checkScheduled(tx, item, today);
+
+    const [sourceId, targetId] = rest > 0 ? [item.id, input.targetId] : [input.targetId, item.id];
+    const amount = Math.abs(rest);
+    const flow = await resolveFlow(tx, book.id, { sourceId, targetId, amount });
+    if (flow.source.archived || flow.target.archived) throw invalid("targetId");
+    const [operation] = await tx
+      .insert(operations)
+      .values({
+        id: input.operationId,
+        bookId: book.id,
+        kind: flow.kind,
+        sourceId,
+        targetId,
+        amount,
+        date: today,
+        note: input.note ?? "",
+        origin: input.origin ?? "manual",
+        createdBy: userId,
+        rev,
+      })
+      .onConflictDoNothing({ target: operations.id })
+      .returning();
+    if (!operation) throw new AppError(409, "ledger.id_taken");
+    const { interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast } = item;
+    const closeUndo = {
+      operationId: operation.id, interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast,
+    };
+    const [archived] = await tx
+      .update(items)
+      .set({ archived: true, ...NO_INTEREST, closeUndo, rev, updatedAt: new Date() })
+      .where(eq(items.id, item.id))
+      .returning();
+    if (!archived) throw new Error("счет не закрыт");
+    if (flow.kind === "expense") await noteOverspend(tx, { ...book, timezone }, targetId, today);
+    return { item: await itemOut(tx, archived, monthStart(today)), operation: publicOperation(operation, []) };
+  });
+}
+
+export async function undoCloseAccount(ctx: Ctx, book: BookAccess, itemId: string, operationId: string, archivedRev: number) {
+  return ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const item = await itemFor(tx, book.id, itemId);
+    const [operation] = await tx
+      .select()
+      .from(operations)
+      .where(and(
+        eq(operations.id, operationId),
+        eq(operations.bookId, book.id),
+        or(eq(operations.sourceId, item.id), eq(operations.targetId, item.id)),
+      ));
+    if (!operation) throw new AppError(404, "common.not_found");
+    if (!item.archived && operation.deletedAt && operation.rev === item.rev && item.rev > archivedRev)
+      return { item: await itemOut(tx, item, currentMonth(book.timezone)) };
+    if (
+      !item.archived || item.closeUndo?.operationId !== operationId || operation.deletedAt ||
+      item.rev !== archivedRev || operation.rev !== archivedRev
+    )
+      throw new AppError(409, "ledger.account_changed");
+
+    const other = await itemFor(tx, book.id, operation.sourceId === item.id ? operation.targetId : operation.sourceId);
+    if (other.kind === "account" && other.archived) throw new AppError(409, "ledger.account_changed");
+    const { operationId: _operationId, ...interest } = item.closeUndo;
+    const now = new Date();
+    await tx.update(operations).set({ deletedAt: now, rev, updatedAt: now }).where(eq(operations.id, operation.id));
+    const [restored] = await tx
+      .update(items)
+      .set({ archived: false, ...interest, closeUndo: null, rev, updatedAt: now })
+      .where(eq(items.id, item.id))
+      .returning();
+    if (!restored) throw new Error("счет не восстановлен");
+    return { item: await itemOut(tx, restored, currentMonth(book.timezone)) };
   });
 }
 

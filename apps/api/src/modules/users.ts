@@ -39,6 +39,19 @@ export async function findUserByLogin(db: Exec, login: string): Promise<User | u
   return user;
 }
 
+export async function lockUser(db: Exec, id: number): Promise<User | undefined> {
+  const [user] = await db.select().from(users).where(eq(users.id, id)).for("update");
+  return user;
+}
+
+export async function lockVerifiedUser(db: Exec, verified: User): Promise<User> {
+  const user = await lockUser(db, verified.id);
+  if (user?.status !== "active" || user.passwordHash !== verified.passwordHash) {
+    throw new AppError(401, "auth.invalid_credentials");
+  }
+  return user;
+}
+
 // Логин занят пользователем или действующим приглашением
 export async function loginTaken(db: Exec, login: string): Promise<boolean> {
   if (await findUserByLogin(db, login)) return true;
@@ -165,6 +178,7 @@ export async function removeUser(ctx: Ctx, user: User, actorId: number | null, c
   const self = actorId === user.id;
   await ctx.db.transaction(async (tx) => {
     await lockAccess(tx);
+    if (self) await lockVerifiedUser(tx, user);
     await audit(tx, client, self ? "account_delete" : "user_delete", {
       actorId: self ? null : actorId,
       details: { login: user.login },

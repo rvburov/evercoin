@@ -2,6 +2,7 @@
 // Аккаунт — по коду приглашения, забытый пароль — по коду сброса от администратора.
 import { and, eq, gt, isNull, lt, or } from "drizzle-orm";
 import type { Client, Ctx } from "../../context.js";
+import type { Exec } from "../../db/client.js";
 import { accessCodes, users, type User } from "../../db/schema.js";
 import { decrypt, encrypt, signToken, verifyToken } from "../../lib/crypto.js";
 import { hashCode, normalizeCode } from "../../lib/codes.js";
@@ -15,6 +16,8 @@ import {
   createSession,
   findUserByLogin,
   lockAccess,
+  lockUser,
+  lockVerifiedUser,
   newPasswordHash,
   normalizeLogin,
   recordFailure,
@@ -33,12 +36,12 @@ const loginToken = (ctx: Ctx, user: User, stage: "totp" | "setup") =>
   signToken(ctx.keys.token, { uid: user.id, stage, pv: user.passwordChangedAt.getTime() }, LOGIN_TOKEN_SECONDS);
 
 // Администратор после пароля. Токен перестает действовать после смены пароля
-async function userFromLoginToken(ctx: Ctx, token: string, stage: "totp" | "setup"): Promise<User> {
+async function userFromLoginToken(ctx: Ctx, tx: Exec, token: string, stage: "totp" | "setup"): Promise<User> {
   const payload = verifyToken(ctx.keys.token, token);
   if (!payload || payload.stage !== stage || typeof payload.uid !== "number") {
     throw new AppError(401, "auth.login_token_invalid");
   }
-  const [user] = await ctx.db.select().from(users).where(eq(users.id, payload.uid)).limit(1);
+  const user = await lockUser(tx, payload.uid);
   // Настройка QR — только пока код не включен: старый токен не перезапишет секрет
   const stageOk = stage === "totp" ? user?.totpEnabledAt !== null : user?.totpEnabledAt === null;
   if (
@@ -70,62 +73,72 @@ export async function login(ctx: Ctx, input: { login: string; password: string }
       loginToken: loginToken(ctx, user, stage),
     };
   }
-  const sessionToken = await createSession(ctx.db, user.id, client);
-  await audit(ctx.db, client, "login", { actorId: user.id });
-  return { status: "ok", user, sessionToken };
+  return ctx.db.transaction(async (tx) => {
+    const current = await lockVerifiedUser(tx, user);
+    const sessionToken = await createSession(tx, current.id, client);
+    await audit(tx, client, "login", { actorId: current.id });
+    return { status: "ok", user: current, sessionToken } as const;
+  });
 }
 
 // Код принимается один раз: шаг должен быть новее последнего принятого
-async function acceptTotp(ctx: Ctx, user: User, code: string, client: Client): Promise<boolean> {
+async function acceptTotp(ctx: Ctx, tx: Exec, user: User, code: string): Promise<boolean> {
   if (!user.totpSecret) return false;
   const step = totpStep(decrypt(ctx.keys.totp, user.totpSecret), user.login, code);
   // Условие в самом UPDATE: два одновременных запроса с одним кодом не пройдут оба
   const accepted =
     step !== null &&
-    (await ctx.db
+    (await tx
       .update(users)
       .set({ totpLastStep: step })
       .where(and(eq(users.id, user.id), or(isNull(users.totpLastStep), lt(users.totpLastStep, step))))
       .returning({ id: users.id })).length > 0;
-  if (!accepted) await recordFailure(ctx.db, client, "totp", user.login);
   return accepted;
 }
 
 export async function confirmTotp(ctx: Ctx, input: { loginToken: string; code: string }, client: Client) {
   await assertNotLocked(ctx.db, client);
-  const user = await userFromLoginToken(ctx, input.loginToken, "totp");
-  if (!user.totpEnabledAt || !(await acceptTotp(ctx, user, input.code, client))) {
+  const result = await ctx.db.transaction(async (tx) => {
+    const user = await userFromLoginToken(ctx, tx, input.loginToken, "totp");
+    if (!(await acceptTotp(ctx, tx, user, input.code))) return { failedLogin: user.login };
+    const sessionToken = await createSession(tx, user.id, client);
+    await audit(tx, client, "login", { actorId: user.id, details: { totp: true } });
+    return { user, sessionToken };
+  });
+  if (result.failedLogin !== undefined) {
+    await recordFailure(ctx.db, client, "totp", result.failedLogin);
     throw new AppError(401, "auth.totp_invalid");
   }
-  const sessionToken = await createSession(ctx.db, user.id, client);
-  await audit(ctx.db, client, "login", { actorId: user.id, details: { totp: true } });
-  return { user, sessionToken };
+  return result;
 }
 
 // Первый вход администратора: новый секрет и QR-код. Повторный вызов выдает новый
 export async function startTotpSetup(ctx: Ctx, input: { loginToken: string }) {
-  const user = await userFromLoginToken(ctx, input.loginToken, "setup");
   const secret = newTotpSecret();
-  await ctx.db
-    .update(users)
-    .set({ totpSecret: encrypt(ctx.keys.totp, secret), totpLastStep: null })
-    .where(eq(users.id, user.id));
+  const user = await ctx.db.transaction(async (tx) => {
+    const current = await userFromLoginToken(ctx, tx, input.loginToken, "setup");
+    await tx.update(users).set({ totpSecret: encrypt(ctx.keys.totp, secret), totpLastStep: null }).where(eq(users.id, current.id));
+    return current;
+  });
   return totpSetup(secret, user.login);
 }
 
 export async function enableTotp(ctx: Ctx, input: { loginToken: string; code: string }, client: Client) {
   await assertNotLocked(ctx.db, client);
-  const user = await userFromLoginToken(ctx, input.loginToken, "setup");
-  if (!user.totpSecret) throw new AppError(400, "auth.totp_not_ready");
-  if (!(await acceptTotp(ctx, user, input.code, client))) throw new AppError(401, "auth.totp_invalid");
-  const [enabled] = await ctx.db
-    .update(users)
-    .set({ totpEnabledAt: new Date() })
-    .where(eq(users.id, user.id))
-    .returning();
-  const sessionToken = await createSession(ctx.db, user.id, client);
-  await audit(ctx.db, client, "totp_enabled", { actorId: user.id, targetUserId: user.id });
-  return { user: enabled ?? user, sessionToken };
+  const result = await ctx.db.transaction(async (tx) => {
+    const user = await userFromLoginToken(ctx, tx, input.loginToken, "setup");
+    if (!user.totpSecret) throw new AppError(400, "auth.totp_not_ready");
+    if (!(await acceptTotp(ctx, tx, user, input.code))) return { failedLogin: user.login };
+    const [enabled] = await tx.update(users).set({ totpEnabledAt: new Date() }).where(eq(users.id, user.id)).returning();
+    const sessionToken = await createSession(tx, user.id, client);
+    await audit(tx, client, "totp_enabled", { actorId: user.id, targetUserId: user.id });
+    return { user: enabled ?? user, sessionToken };
+  });
+  if (result.failedLogin !== undefined) {
+    await recordFailure(ctx.db, client, "totp", result.failedLogin);
+    throw new AppError(401, "auth.totp_invalid");
+  }
+  return result;
 }
 
 // Регистрация по коду приглашения. Любое несовпадение — одна и та же ошибка
@@ -253,6 +266,7 @@ export async function changePassword(
   }
   const passwordHash = await newPasswordHash(ctx, input.password);
   await ctx.db.transaction(async (tx) => {
+    await lockVerifiedUser(tx, user);
     await tx.update(users).set({ passwordHash, passwordChangedAt: new Date() }).where(eq(users.id, user.id));
     await revokeSessions(tx, user.id, sessionId);
     await audit(tx, client, "password_changed", { actorId: user.id, targetUserId: user.id });

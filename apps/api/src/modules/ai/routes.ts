@@ -9,19 +9,19 @@ import { currentUser, requireAdmin, requireUser } from "../session.js";
 import { actionFile, actionOperations, cancelAction, confirmAction, undoAction } from "./actions.js";
 import { AssistantIn, ask } from "./assistant.js";
 import { Card } from "./card.js";
-import { PROVIDER_IDS, transcribe } from "./providers.js";
-import { VOICE_MICRO_PER_SECOND } from "./prices.js";
+import { PROVIDER_IDS, transcribe, VOICE_MODEL } from "./providers.js";
+import { costMicro, VOICE_MICRO_PER_SECOND } from "./prices.js";
 import {
   aiStatus,
   checkKey,
   deleteKey,
   keyModels,
-  recordUsage,
   resolveKey,
   saveKey,
   setAccess,
   setModel,
   teamUsage,
+  withUsage,
 } from "./service.js";
 
 const Provider = z.enum(PROVIDER_IDS);
@@ -257,7 +257,7 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
     "/ai/transcribe",
     {
       schema: {
-        summary: "Голос в текст (тело — запись audio/*, длительность в заголовке x-evercoin-seconds). Нужен ключ ChatGPT",
+        summary: "Голос в текст (тело — запись audio/*). Нужен ключ ChatGPT",
         tags: ["ai"],
         response: { 200: z.object({ text: z.string() }), ...errors },
       },
@@ -268,10 +268,15 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
       const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim();
       if (!Buffer.isBuffer(audio) || audio.length < 100 || !type.startsWith("audio/")) throw new AppError(400, "ai.audio");
       const used = await resolveKey(ctx, user, "voice");
-      const seconds = Math.min(600, Math.max(1, Math.round(Number(req.headers["x-evercoin-seconds"]) || 1)));
-      const text = await transcribe(ctx.fetch, used.key, audio, type, (await getSettings(ctx, user.id)).language);
-      await recordUsage(ctx, user, used, { kind: "voice", seconds, costMicro: seconds * VOICE_MICRO_PER_SECOND, model: "gpt-4o-mini-transcribe" });
-      return { text };
+      const { language } = await getSettings(ctx, user.id);
+      return withUsage(ctx, user, used, async () => {
+        const { text, input, output, seconds } = await transcribe(ctx.fetch, used.key, audio, type, language);
+        // Если сервис не прислал расход, используем верхнюю оценку по пределам модели.
+        const cost = seconds !== undefined ? seconds * VOICE_MICRO_PER_SECOND : costMicro("openai", VOICE_MODEL, {
+          input: input ?? 16_000, output: output ?? 2_000, cached: 0,
+        });
+        return { result: { text }, usage: { kind: "voice", input, output, seconds, costMicro: cost, model: VOICE_MODEL } };
+      });
     },
   );
 

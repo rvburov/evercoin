@@ -1,6 +1,7 @@
 // Ключи ИИ, доступ участников к ключам администратора, расход и лимиты
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
+import type { Exec } from "../../db/client.js";
 import { aiAccess, aiKeys, aiUsage, books, users, type AiKey, type User } from "../../db/schema.js";
 import { decrypt, encrypt } from "../../lib/crypto.js";
 import { AppError } from "../../lib/errors.js";
@@ -114,8 +115,8 @@ const toTotal = (row?: { costMicro: string; tokens: string; requests: number }):
 });
 
 // Расход участника на ключах администратора в текущем месяце
-async function spentOnAdmin(ctx: Ctx, userId: number, zone: string): Promise<UsageTotal> {
-  const [row] = await ctx.db
+async function spentOnAdmin(db: Exec, userId: number, zone: string): Promise<UsageTotal> {
+  const [row] = await db
     .select(usageSelect)
     .from(aiUsage)
     .where(
@@ -141,8 +142,8 @@ async function adminWithKeys(ctx: Ctx): Promise<{ admin: User; keys: AiKey[] } |
   return null;
 }
 
-async function accessOf(ctx: Ctx, userId: number) {
-  const [row] = await ctx.db.select().from(aiAccess).where(eq(aiAccess.userId, userId)).limit(1);
+async function accessOf(db: Exec, userId: number) {
+  const [row] = await db.select().from(aiAccess).where(eq(aiAccess.userId, userId)).limit(1);
   return { open: row?.open ?? false, limitMicro: row?.limitMicro ?? 1_000_000 };
 }
 
@@ -167,12 +168,12 @@ export async function resolveKey(ctx: Ctx, user: User, need: "chat" | "voice"): 
   const own = pick(filter(await ownKeys(ctx, user.id)), preferred);
   if (own) return unpack(ctx, own, false);
   if (user.role !== "admin") {
-    const access = await accessOf(ctx, user.id);
+    const access = await accessOf(ctx.db, user.id);
     const shared = access.open ? await adminWithKeys(ctx) : null;
     const key = shared && pick(filter(shared.keys), (await getSettings(ctx, shared.admin.id)).aiProvider);
     if (key) {
       if (access.limitMicro > 0) {
-        const spent = await spentOnAdmin(ctx, user.id, await zoneOf(ctx, user.id));
+        const spent = await spentOnAdmin(ctx.db, user.id, await zoneOf(ctx, user.id));
         if (spent.costMicro >= access.limitMicro) throw new AppError(429, "ai.limit");
       }
       return unpack(ctx, key, true);
@@ -185,23 +186,20 @@ function unpack(ctx: Ctx, key: AiKey, limited: boolean): Resolved {
   return { provider: key.provider, model: key.model, key: decrypt(ctx.keys.ai, key.keyEnc), ownerId: key.userId, limited };
 }
 
-export async function recordUsage(
-  ctx: Ctx,
-  user: User,
-  used: Resolved,
-  entry: {
-    kind: "chat" | "voice";
-    input?: number;
-    cached?: number;
-    written?: number;
-    output?: number;
-    seconds?: number;
-    costMicro?: number;
-    model?: string;
-  },
-) {
+interface UsageEntry {
+  kind: "chat" | "voice";
+  input?: number;
+  cached?: number;
+  written?: number;
+  output?: number;
+  seconds?: number;
+  costMicro?: number;
+  model?: string;
+}
+
+async function recordUsage(db: Exec, user: User, used: Resolved, entry: UsageEntry) {
   const model = entry.model ?? used.model;
-  await ctx.db.insert(aiUsage).values({
+  await db.insert(aiUsage).values({
     userId: user.id,
     keyOwnerId: used.ownerId,
     provider: used.provider,
@@ -222,6 +220,30 @@ export async function recordUsage(
   });
 }
 
+export async function withUsage<T>(
+  ctx: Ctx, user: User, used: Resolved, run: () => Promise<{ result: T; usage: UsageEntry }>,
+): Promise<T> {
+  if (!used.limited) {
+    const { result, usage } = await run();
+    await recordUsage(ctx.db, user, used, usage);
+    return result;
+  }
+  const zone = await zoneOf(ctx, user.id);
+  return ctx.db.transaction(async (tx) => {
+    // На ключах администратора учитываем расход до следующего вызова участника.
+    const lock = await tx.execute<{ held: boolean }>(sql`select pg_try_advisory_xact_lock(1163281202, ${user.id}) as held`);
+    if (!lock.rows[0]?.held) throw new AppError(429, "ai.busy");
+    const access = await accessOf(tx, user.id);
+    if (!access.open) throw new AppError(409, "ai.no_key");
+    if (access.limitMicro > 0 && (await spentOnAdmin(tx, user.id, zone)).costMicro >= access.limitMicro) {
+      throw new AppError(429, "ai.limit");
+    }
+    const { result, usage } = await run();
+    await recordUsage(tx, user, used, usage);
+    return result;
+  });
+}
+
 // Экран «Помощник» в настройках: свои ключи, чьим ключом работает, расход за месяц
 export async function aiStatus(ctx: Ctx, user: User) {
   const keys = (await ownKeys(ctx, user.id)).map(publicKey);
@@ -232,13 +254,13 @@ export async function aiStatus(ctx: Ctx, user: User) {
     .where(and(eq(aiUsage.userId, user.id), sql`${aiUsage.createdAt} >= ${monthFrom(zone)}`));
   let admin: { open: boolean; available: boolean; limitMicro: number; spent: UsageTotal } | null = null;
   if (user.role !== "admin") {
-    const access = await accessOf(ctx, user.id);
+    const access = await accessOf(ctx.db, user.id);
     const shared = await adminWithKeys(ctx);
     admin = {
       open: access.open,
       available: access.open && shared !== null,
       limitMicro: access.limitMicro,
-      spent: await spentOnAdmin(ctx, user.id, zone),
+      spent: await spentOnAdmin(ctx.db, user.id, zone),
     };
   }
   let source: "own" | "admin" | "none" = "none";

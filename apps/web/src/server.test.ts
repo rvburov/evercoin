@@ -1,7 +1,8 @@
 // Перевод изменений экрана в запросы к API и сборка состояния из ответа сервера.
 import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
-import { defaultPreferences, type FinanceState } from "./data";
+import { defaultPreferences, monthlyBudget, type FinanceState } from "./data";
+import { prorate } from "./period";
 import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
 
 const BOOK: ApiBook = { id: "b1", name: "Мой учет", timezone: "Europe/Moscow", role: "owner", rev: 5 };
@@ -75,6 +76,16 @@ function snapshot(): Snapshot {
 }
 
 describe("состояние из ответа сервера", () => {
+  it("планы прошлых месяцев и периодов на стыке месяцев берутся из истории", () => {
+    const snap = snapshot();
+    const budgets = [{ month: "2026-10", amount: 10_000 }, { month: "2026-11", amount: 20_000 }];
+    snap.items.set("food", item("food", "expense", 0, { budget: 20_000, budgets }));
+    const food = toState(snap, DEVICE, []).items.find((entry) => entry.id === "food")!;
+    expect(monthlyBudget(food, "2026-09")).toBe(0);
+    expect(monthlyBudget(food, "2026-10")).toBe(10_000);
+    expect(prorate((month) => monthlyBudget(food, month), ["2026-10-01", "2026-11-30"])).toBe(30_000);
+  });
+
   it("повтор — у операции, с которой начался; удаленное скрыто; метки — названиями", () => {
     const state = toState(snapshot(), DEVICE, []);
     expect(state.entries.map((entry) => entry.id)).toEqual(["rent-2", "rent"]);

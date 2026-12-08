@@ -2,12 +2,20 @@
 // Суммы в валюте счета: доход — в валюте счета зачисления, расход — счета списания.
 import { sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
+import type { Exec } from "../../db/client.js";
 import type { BookAccess } from "./books.js";
 
 const num = (value: unknown) => Number(value ?? 0);
 
 export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: string, to: string) {
-  const categories = await ctx.db.execute<{ item_id: string; kind: string; currency: string; amount: string; count: number }>(sql`
+  return ctx.db.transaction(
+    (tx) => summarize(tx, book, from, to),
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
+async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, to: string) {
+  const categories = await db.execute<{ item_id: string; kind: string; currency: string; amount: string; count: number }>(sql`
     select case when o.kind = 'income' then o.source_id else o.target_id end as item_id,
            o.kind, a.currency, sum(o.amount) as amount, count(*)::int as count
     from operations o
@@ -17,7 +25,7 @@ export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: stri
     group by 1, 2, 3
     order by 2, 4 desc`);
   // Остаток счета на конец периода: начальный + зачисления − списания по дату to
-  const accounts = await ctx.db.execute<{ id: string; currency: string; included: boolean; archived: boolean; balance: string }>(sql`
+  const accounts = await db.execute<{ id: string; currency: string; included: boolean; archived: boolean; balance: string }>(sql`
     select i.id, i.currency, i.included, i.archived,
            i.opening
            + coalesce((select sum(coalesce(o.target_amount, o.amount)) from operations o

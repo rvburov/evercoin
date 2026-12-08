@@ -20,7 +20,7 @@ import OperationComposer, { DeleteSheet, type Intent } from "./OperationComposer
 import { RemainderSheet } from "./OperationSheets";
 import { repeatSummary } from "./RepeatSheet";
 import {
-  accountBalance,
+  balanceOf,
   applyTemplate,
   createInitialState,
   relabelDemo,
@@ -53,7 +53,6 @@ import { language, locale, setLanguage, t } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
 import type { ServerStore, TagUndo } from "./server";
-import { chatKeys } from "./chat";
 import { scrollScreen } from "./zoom";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
@@ -165,7 +164,11 @@ export default function App({
   const { toast, show: showToast } = useToast();
   // Операция с повтором, удаляемая свайпом в ленте: сначала вопрос
   const [feedDelete, setFeedDelete] = useState<Entry | null>(null);
+  const [repeatToStop, setRepeatToStop] = useState<string | null>(null);
   const saveLock = useRef(false);
+  const draftId = useRef<string | null>(null);
+  const itemSaveLock = useRef(false);
+  const closeAttempt = useRef<{ accountId: string; targetId: string; id: string } | null>(null);
   const notify = useCallback(
     (message: string, undo?: () => void) => showToast(message, { undo }),
     [showToast],
@@ -258,12 +261,12 @@ export default function App({
     const prev = stateRef.current;
     stateRef.current = next;
     setState(next);
-    if (store) store.commit(prev, next);
-    else if (!saveState(next))
-      notify(t("app.savedInTab"));
+    if (store) return store.commit(prev, next);
+    if (!saveState(next)) notify(t("app.savedInTab"));
+    return Promise.resolve(true);
   }
   function updateWith(change: (current: FinanceState) => FinanceState) {
-    updateState(change(stateRef.current));
+    return updateState(change(stateRef.current));
   }
   // Метки. На сервере — одним запросом по метке: правка каждой операции
   // через planChanges — сотни запросов. Экран меняем сразу, без commit
@@ -272,6 +275,7 @@ export default function App({
     setState(next);
   }
   function deleteTag(name: string) {
+    if (store?.offline) return warn(t("app.noServer"));
     const prev = stateRef.current;
     const tagged = new Set<string>();
     const entries = prev.entries.map((entry) => {
@@ -296,13 +300,20 @@ export default function App({
         ),
       };
       if (store && undo) {
-        showLocal(back);
-        void undo.then((info) => info && store.restoreTag(info));
-      } else updateState(back);
+        void undo.then(async (info) => {
+          if (info && await store.restoreTag(info)) notify(t("tags.restored"));
+        });
+        return;
+      }
+      updateState(back);
       notify(t("tags.restored"));
     });
   }
   function renameTag(from: string, raw: string): boolean {
+    if (store?.offline) {
+      warn(t("app.noServer"));
+      return false;
+    }
     const to = cleanTag(raw);
     if (!to) {
       warn(t("tags.empty_name"));
@@ -335,6 +346,7 @@ export default function App({
   }
   // Метка — подгруппа статьи или общая (itemId null)
   function bindTag(name: string, itemId: string | null) {
+    if (store?.offline) return warn(t("app.noServer"));
     updateWith((current) => ({ ...current, tagItems: withTagItem(current.tagItems, name, itemId) }));
   }
   function setPreferences(preferences: Preferences) {
@@ -432,6 +444,7 @@ export default function App({
     setEditingEntryId(entryId);
     setIntent(undefined);
     saveLock.current = false;
+    draftId.current = null;
   }
   // Операция из ленты, переписки помощника или списка повторов.
   function editEntry(id: string) {
@@ -473,10 +486,12 @@ export default function App({
     setEditingEntryId(null);
     setIntent(kind);
     saveLock.current = false;
+    draftId.current = null;
   }
   // Корзина в окне операции: удалить операцию или только ее повтор —
   // прошлые операции остаются в ленте.
   function deleteEntry(repeatOnly: boolean) {
+    if (store?.offline) return warn(t("app.noServer"));
     if (!editingEntryId) return;
     updateState({
       ...state,
@@ -490,20 +505,32 @@ export default function App({
     setEditingEntryId(null);
     notify(repeatOnly ? t("app.repeatDeleted") : t("app.operationDeleted"));
   }
-  // Свайп в ленте: удалить сразу, «Отменить» возвращает операцию.
-  // Вернувшаяся получает новый номер — сервер удаленный не восстанавливает
+  // Свайп в ленте: восстановление сохраняет номер и исходный повтор.
   function removeEntry(entry: Entry) {
+    if (store?.offline) return warn(t("app.noServer"));
+    setFeedDelete(null);
+    if (store) {
+      void store.removeOperation(entry.id).then((rev) => {
+        if (rev === null) return;
+        notify(t("app.operationDeleted"), () => {
+          void store.restoreOperation(entry.id, rev).then((ok) => {
+            if (ok) notify(t("app.operationRestored"));
+          });
+        });
+      });
+      return;
+    }
     updateWith((current) => ({
       ...current,
       entries: current.entries.filter((item) => item.id !== entry.id),
     }));
-    setFeedDelete(null);
     notify(t("app.operationDeleted"), () => {
-      updateWith((current) => ({ ...current, entries: [...current.entries, { ...entry, id: newId() }] }));
+      updateWith((current) => ({ ...current, entries: [...current.entries, entry] }));
       notify(t("app.operationRestored"));
     });
   }
-  function saveOperation(draft: OperationDraft, scope?: EditScope) {
+  async function saveOperation(draft: OperationDraft, scope?: EditScope) {
+    if (store?.offline) return warn(t("app.noServer"));
     if (saveLock.current) return;
     saveLock.current = true;
     const { targetAmount, ...rest } = draft;
@@ -514,7 +541,7 @@ export default function App({
     const entry: Entry = {
       ...rest,
       ...(interest ? { origin: "interest" as const } : {}),
-      id: editingEntryId || newId(),
+      id: editingEntryId ?? (draftId.current ??= newId()),
       ...(scope ? { scope } : {}),
       amount: Math.round(Number(draft.amount.replace(",", ".")) * 100),
       // Окно операции оставляет «Зачислено» только у перевода между валютами
@@ -525,8 +552,10 @@ export default function App({
           previous.id === editingEntryId ? entry : previous,
         )
       : [entry, ...state.entries];
-    updateState({ ...state, entries, tagItems: bindNewTags(state, entry) });
-    setSpan(reveal(span, entry.date));
+    const ok = await updateState({ ...state, entries, tagItems: bindNewTags(state, entry) });
+    saveLock.current = false;
+    if (!ok) return;
+    setSpan((current) => reveal(current, entry.date));
     setOperation(null);
     setEditingEntryId(null);
     notify(editingEntryId ? t("app.operationChanged") : t("app.operationSaved"));
@@ -552,6 +581,7 @@ export default function App({
   // Перестановка плиток в режиме изменения: плитки поля встают в порядке
   // ids на те же места в общем списке
   function orderItems(kind: ItemKind, ids: string[]) {
+    if (store?.offline) return warn(t("app.noServer"));
     updateWith((current) => {
       const byId = new Map(current.items.map((item) => [item.id, item]));
       const slots = current.items.flatMap((item, index) =>
@@ -563,14 +593,17 @@ export default function App({
       return items.every((item, index) => item === current.items[index]) ? current : { ...current, items };
     });
   }
-  function saveItem(item: FinanceItem, desiredBalance?: number) {
+  async function saveItem(item: FinanceItem, desiredBalance?: number) {
+    if (store?.offline) return warn(t("app.noServer"));
+    if (itemSaveLock.current) return;
+    itemSaveLock.current = true;
     const original = state.items.find((previous) => previous.id === item.id);
     const saved = { ...item };
     if (item.kind === "account" && desiredBalance !== undefined)
       saved.opening =
-        item.opening + desiredBalance - accountBalance(item, state.entries);
+        item.opening + desiredBalance - balanceOf(state, item, today);
     // Счет со ставкой: статьи «Проценты» и «Проценты по кредиту» появляются сами
-    updateState({
+    const ok = await updateState({
       ...state,
       items: ensureInterestItems(
         original
@@ -578,6 +611,8 @@ export default function App({
           : [...state.items, saved],
       ),
     });
+    itemSaveLock.current = false;
+    if (!ok) return;
     setEditor(null);
     notify(t("app.changesSaved"));
   }
@@ -604,12 +639,14 @@ export default function App({
   // в общем балансе» остается: в прошлых периодах деньги на счете были
   const archive = (item: FinanceItem): FinanceItem =>
     item.kind === "account" ? { ...item, archived: true, interest: undefined } : { ...item, archived: true };
-  function confirmDelete() {
+  async function confirmDelete() {
+    if (store?.offline) return warn(t("app.noServer"));
     if (!pendingDelete) return;
-    updateState({
+    const ok = await updateState({
       ...state,
       items: state.items.map((item) => (item.id === pendingDelete.id ? archive(item) : item)),
     });
+    if (!ok) return;
     setPendingDelete(null);
     setEditor(null);
     notify(t("app.removedFromHome"));
@@ -617,9 +654,13 @@ export default function App({
   // Непустой счет: остаток или долг одной операцией сегодня уходит на other,
   // счет становится пустым и уходит в архив. «Отменить» возвращает оба
   function moveRest(account: FinanceItem, other: FinanceItem) {
-    const rest = accountBalance(account, state.entries);
+    if (store?.offline) return warn(t("app.noServer"));
+    if (itemSaveLock.current) return;
+    const rest = balanceOf(state, account, today);
+    const previous = closeAttempt.current;
+    const id = previous?.accountId === account.id && previous.targetId === other.id ? previous.id : newId();
     const entry: Entry = {
-      id: newId(),
+      id,
       sourceId: rest > 0 ? account.id : other.id,
       targetId: rest > 0 ? other.id : account.id,
       amount: Math.abs(rest),
@@ -628,6 +669,23 @@ export default function App({
       tags: [],
       repeat: null,
     };
+    if (store) {
+      itemSaveLock.current = true;
+      closeAttempt.current = { accountId: account.id, targetId: other.id, id };
+      void store.closeAccount(account.id, other.id, entry, rest).then((rev) => {
+        itemSaveLock.current = false;
+        if (rev === null) return;
+        closeAttempt.current = null;
+        setPendingDelete(null);
+        setEditor(null);
+        notify(t(rest > 0 ? "remainder.done" : "remainder.doneDebt"), () => {
+          void store.undoCloseAccount(account.id, entry.id, rev).then((ok) => {
+            if (ok) notify(t("remainder.undone"));
+          });
+        });
+      });
+      return;
+    }
     updateState({
       ...state,
       items: state.items.map((item) => (item.id === account.id ? archive(item) : item)),
@@ -664,14 +722,18 @@ export default function App({
     notify(t("app.exported"));
   }
 
-  // Переписка хранится в аккаунте: копию на устройстве при выходе стираем
-  const forgetChat = (userId: number) => {
+  const leaving = useRef(false);
+  async function logout() {
+    if (leaving.current) return;
+    leaving.current = true;
     try {
-      for (const key of chatKeys(userId)) localStorage.removeItem(key);
-    } catch {
-      // Нечего удалять
+      await auth.logout();
+      clearPin(lockScope);
+      onSignedOut?.();
+    } finally {
+      leaving.current = false;
     }
-  };
+  }
   const account: Account | undefined = store && {
     userId: store.user.id,
     person: personOf(store.user),
@@ -691,14 +753,7 @@ export default function App({
     onLogout: () => {
       // Подписку устройства не снимаем: сервер не шлет на закрытую сессию, после
       // входа того же человека resumePush ее вернет, другого — снимет
-      void auth
-        .logout()
-        .catch(() => undefined)
-        .then(() => {
-          forgetChat(store.user.id);
-          clearPin(lockScope);
-          onSignedOut?.();
-        });
+      void logout().catch((error: unknown) => warn(error instanceof Error ? error.message : t("app.noServer")));
     },
     changePassword: (current, next) => auth.changePassword(current, next),
     ai: aiInfo,
@@ -706,10 +761,9 @@ export default function App({
     deleteAccount: async (password) => {
       await auth.deleteAccount(password);
       // Подписки и учет на сервере уже удалены — здесь только следы на устройстве
-      await disablePush().catch(() => undefined);
-      forgetChat(store.user.id);
       clearPin(lockScope);
       onSignedOut?.(t("app.accountDeleted"));
+      void disablePush().catch(() => undefined);
     },
   };
 
@@ -789,7 +843,7 @@ export default function App({
       key={editor.id}
       item={editor}
       items={state.items}
-      balance={accountBalance(editor, state.entries)}
+      balance={balanceOf(state, editor, today)}
       isNew={!state.items.some((item) => item.id === editor.id)}
       used={state.entries.some(
         (entry) => entry.sourceId === editor.id || entry.targetId === editor.id,
@@ -881,7 +935,8 @@ export default function App({
           onExitDemo={onExitDemo}
           account={account}
           lockScope={lockScope}
-          onEditRepeat={(entry) => editEntry(entry.id)}
+          orphanRepeats={store?.orphanRepeats()}
+          onEditRepeat={(entry) => entry.repeatOf === entry.id ? setRepeatToStop(entry.id) : editEntry(entry.id)}
           notify={notify}
         />
       )}
@@ -987,7 +1042,7 @@ export default function App({
         forgotLabel={store ? t("lock.signOut") : t("lock.resetCode")}
         onUnlock={() => setLocked(false)}
         onForgot={() => {
-          if (account) return account.onLogout();
+        if (account) return logout();
           // Демо: код сбрасывается, данные остаются
           clearPin(lockScope);
           setPreferences({ ...state.preferences, password: false, biometric: false });
@@ -1046,7 +1101,7 @@ export default function App({
           </p>
         </BottomSheet>
       )}
-      {pendingDelete?.kind === "account" && accountBalance(pendingDelete, state.entries) !== 0 ? (
+      {pendingDelete?.kind === "account" && balanceOf(state, pendingDelete, today) !== 0 ? (
         <RemainderSheet
           state={state}
           account={pendingDelete}
@@ -1112,6 +1167,19 @@ export default function App({
           >
             {t("app.exportJson")}
           </button>
+        </ActionSheet>
+      )}
+      {repeatToStop && store && (
+        <ActionSheet title={t("composer.deleteRepeatQ")} onClose={() => setRepeatToStop(null)}>
+          <p className="sheet-description">{t("composer.deleteRepeatHint")}</p>
+          <button type="button" className="sheet-option danger" onClick={() => {
+            if (store.offline) return warn(t("app.noServer"));
+            void store.stopRepeat(repeatToStop).then((ok) => {
+              if (!ok) return;
+              setRepeatToStop(null);
+              notify(t("app.repeatDeleted"));
+            });
+          }}>{t("composer.deleteRepeat")}</button>
         </ActionSheet>
       )}
       {feedDelete && (() => {

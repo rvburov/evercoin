@@ -24,6 +24,7 @@ const OPENAI: Record<string, Price> = {
   "gpt-5-mini": { input: 0.25, cached: 0.025, output: 2 },
   "gpt-4.1-mini": { input: 0.4, cached: 0.1, output: 1.6 },
   "gpt-4o-mini": { input: 0.15, cached: 0.075, output: 0.6 },
+  "gpt-4o-mini-transcribe": { input: 1.25, cached: 1.25, output: 5 },
 };
 
 // Claude: запись в кэш на 5 минут — в 1,25 раза дороже обычного входа

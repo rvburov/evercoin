@@ -6,16 +6,20 @@
 // Модель не видит UUID: статьи — i1/a1/e1, метки — t1, операции — o1.
 // Пароль, вход, доступ участников, коды, ключи ИИ и удаление аккаунта
 // агенту недоступны: таких инструментов нет. Подробно — docs/ASSISTANT.md
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import {
+  books,
   budgets,
   items,
   operationTags,
   operations,
   repeatRules,
+  smsMessages,
   tags,
   type Item,
   type Operation,
@@ -24,14 +28,14 @@ import {
 } from "../../db/schema.js";
 import { MAX_RATE, addDays, cleanName, daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
-import { getSettings, updateSettings, type ConfirmKey, type Settings } from "../me/settings.js";
+import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
-import { accountRest, createItem, currentMonth, hasInterest, removeItem, setBudget, updateItem, usedItemIds } from "../ledger/items.js";
+import { accountRest, closeAccount, createItem, currentMonth, hasInterest, removeItem, setBudget, undoCloseAccount, updateItem, usedItemIds } from "../ledger/items.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
-import { createTag, deleteTag, updateTag } from "../ledger/tags.js";
+import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
 import type { CardChoose, CardDiff, CardOption, CardRow, Part } from "./card.js";
 import { ACCOUNT_TYPES, TYPE_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName } from "./rows.js";
@@ -70,7 +74,11 @@ const OpRow = z.object({
   date: z.string(),
   note: z.string(),
   tagIds: z.array(z.string()),
+  rev: z.number().optional(),
 });
+const CreatedOp = OpRow.omit({ rev: true }).extend({ repeatRuleId: z.string().nullable(), origin: z.string() });
+const OpState = CreatedOp.extend({ deleted: z.boolean() });
+const TagState = z.object({ name: z.string(), itemId: z.string().nullable() });
 const RepeatSnap = z
   .object({
     unit: z.enum(["day", "week", "month", "year"]),
@@ -82,9 +90,15 @@ const RepeatSnap = z
   })
   .nullable();
 export const Step = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("op.created"), id: z.string() }),
-  z.object({ t: z.literal("op.before"), row: OpRow }),
-  z.object({ t: z.literal("op.repeat"), id: z.string(), repeat: RepeatSnap }),
+  z.object({ t: z.literal("account.closed"), id: z.string(), operationId: z.string(), archivedRev: z.number() }),
+  z.object({ t: z.literal("op.created"), id: z.string(), after: CreatedOp.optional() }),
+  z.object({ t: z.literal("op.before"), row: OpRow, after: OpState.optional() }),
+  z.object({
+    t: z.literal("op.repeat"),
+    id: z.string(),
+    repeat: RepeatSnap,
+    afterRule: z.object({ id: z.string(), rev: z.number() }).nullable().optional(),
+  }),
   z.object({ t: z.literal("item.created"), id: z.string() }),
   z.object({
     t: z.literal("item.before"),
@@ -100,9 +114,10 @@ export const Step = z.discriminatedUnion("t", [
     budget: z.object({ month: z.string(), amount: z.number().nullable() }).optional(),
   }),
   z.object({ t: z.literal("tag.created"), id: z.string() }),
-  z.object({ t: z.literal("tag.before"), row: z.object({ id: z.string(), name: z.string() }) }),
-  z.object({ t: z.literal("settings.before"), data: z.record(z.string(), z.unknown()) }),
-]);
+  z.object({ t: z.literal("tag.deleted"), id: z.string(), deletedRev: z.number() }),
+  z.object({ t: z.literal("tag.before"), row: z.object({ id: z.string(), name: z.string() }), after: TagState.optional() }),
+  z.object({ t: z.literal("settings.before"), data: z.record(z.string(), z.unknown()), expected: z.record(z.string(), z.unknown()).optional() }),
+]).and(z.object({ expectedRev: z.number().optional(), previousRev: z.number().optional() }));
 export type Step = z.infer<typeof Step>;
 
 // План действия, которое ждет «Подтвердить»: что именно сделать, уже с UUID
@@ -457,6 +472,7 @@ export interface Agent {
   done: Fact[];
   parts: Part[];
   recorded: string[];
+  sms?: SmsRecord;
   // Предложено, ждет «Подтвердить»: действия по порядку, одна карточка
   pending: { plan: Plan; part: Part; facts: Fact[] }[];
   // Последний подсчет по группам — список с долями в ответе
@@ -474,6 +490,15 @@ export interface Agent {
   exportIds?: string[];
   settingsChanged: boolean;
 }
+
+export const SmsRecord = z.object({
+  id: z.number().int().positive(),
+  operationId: z.uuid(),
+  date: z.iso.date(),
+  claimAt: z.iso.datetime().optional(),
+  refundName: z.string().optional(),
+});
+export type SmsRecord = z.infer<typeof SmsRecord>;
 
 export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: Lang, today: string): Promise<Agent> {
   const rows = await ctx.db
@@ -915,10 +940,13 @@ async function snapshotOps(agent: Agent, ids: string[]): Promise<z.infer<typeof 
     date: op.date,
     note: op.note,
     tagIds: tagMap.get(op.id) ?? [],
+    rev: op.rev,
   }));
 }
 
 async function snapshotItem(agent: Agent, item: Item, withBudget: boolean, month = currentMonth(agent.book.timezone)): Promise<Step> {
+  const [current] = await agent.ctx.db.select().from(items).where(and(eq(items.id, item.id), eq(items.bookId, agent.book.id)));
+  if (!current) throw new AppError(404, "common.not_found");
   let budget: { month: string; amount: number | null } | undefined;
   if (withBudget) {
     const [row] = await agent.ctx.db
@@ -930,7 +958,8 @@ async function snapshotItem(agent: Agent, item: Item, withBudget: boolean, month
   }
   return {
     t: "item.before",
-    row: { id: item.id, name: item.name, icon: item.icon, color: item.color, archived: item.archived, included: item.included },
+    row: { id: current.id, name: current.name, icon: current.icon, color: current.color, archived: current.archived, included: current.included },
+    previousRev: current.rev,
     ...(budget ? { budget } : {}),
   };
 }
@@ -966,7 +995,7 @@ const itemArg = (agent: Agent, value: unknown, kinds?: Item["kind"][]) => {
 // Удалить и убрать в архив можно только пустой счет — подсказка, как его обнулить
 async function checkEmpty(agent: Agent, item: Item) {
   if (item.kind !== "account") return;
-  const rest = await accountRest(agent.ctx.db, item);
+  const rest = await accountRest(agent.ctx.db, item, agent.today);
   if (rest > 0)
     throw new ToolError(
       `на счете остаток ${money(agent, rest, item.currency ?? undefined)}: удалить можно только пустой счет — сначала переведите остаток на свой счет той же валюты или спишите в расход (create_operation)`,
@@ -1061,6 +1090,7 @@ function accountDraft(agent: Agent, name: string, account: AccountParams): Item 
     interestUntil: account.interest?.until ?? null,
     interestSince: null,
     interestLast: null,
+    closeUndo: null,
     system: null,
     rev: 0,
     createdAt: new Date(),
@@ -1381,6 +1411,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     },
     async run(agent, args) {
       const kind = args.kind === "income" || args.kind === "transfer" ? args.kind : "expense";
+      if (agent.sms && (agent.recorded.length || agent.pending.some(({ part }) => part.kind === "op.new"))) {
+        throw new ToolError("по одной SMS записывается одна операция");
+      }
       const amount = toCents(args.amount);
       if (!amount) throw new ToolError("нет суммы: спросите ее");
       const source = itemArg(agent, args.source, [kind === "income" ? "income" : "account"]);
@@ -1388,9 +1421,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (source.id === target.id) throw new ToolError("счета совпадают");
       if (kind === "transfer" && source.currency !== target.currency)
         throw new ToolError("перевод между валютами записывается в окне операции: там поле «Зачислено»");
-      const date = dateArg(agent, args.date);
+      const date = agent.sms?.date ?? dateArg(agent, args.date);
       const note = text(args.note, 200);
-      const tagNames = (Array.isArray(args.tags) ? args.tags.slice(0, 10) : []).map((name) => String(name));
+      const tagNames = (!agent.sms && Array.isArray(args.tags) ? args.tags.slice(0, 10) : []).map((name) => String(name));
       const say = T[agent.lang];
       const facts: Fact[] = [
         [say.amount, money(agent, amount, (kind === "income" ? target.currency : source.currency) ?? "RUB")],
@@ -1422,7 +1455,8 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (deferred(agent, "record", "create_operation", stable, part, facts)) return { needs_confirmation: true };
       const tagIds: string[] = [];
       for (const name of tagNames) tagIds.push(await tagIdFor(agent, name));
-      const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
+      const { operation, created } = await createOperation(agent.ctx, agent.book, agent.user.id, {
+        id: agent.sms?.operationId,
         sourceId: source.id,
         targetId: target.id,
         amount,
@@ -1431,7 +1465,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         tagIds,
         origin: "assistant",
       });
-      agent.steps.push({ t: "op.created", id: operation.id });
+      if (created) agent.steps.push({ t: "op.created", id: operation.id, after: CreatedOp.parse(operation) });
+      if (agent.sms?.claimAt) {
+        await agent.ctx.db.update(smsMessages).set({ operationId: operation.id }).where(eq(smsMessages.id, agent.sms.id));
+      }
       agent.recorded.push(operation.id);
       agent.parts.push({ ...part, rows: [{ ...row, op: operation.id }] });
       return { done: true, op: opRef(agent, operation.id) };
@@ -1599,6 +1636,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const kind = args.kind === "income" || args.kind === "account" ? args.kind : "expense";
       const say = T[agent.lang];
       const name = cleanName(text(args.name, 120));
+      if (agent.sms) {
+        if (kind !== "income" || name !== agent.sms.refundName) throw new ToolError("по SMS можно создать только источник возвратов");
+        args = { kind, name };
+      }
       if (!name) throw new ToolError("нужно название");
       const accounts = agent.items.filter((item) => item.kind === "account" && !item.archived).map((item) => item.name);
       const issue = nameIssue(name, kind === "account" ? accounts : []);
@@ -1737,7 +1778,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       // Счет — его строкой (тип, ставка, остаток), имя — «было → стало»
       const row: CardRow =
         item.kind === "account" && plan === null
-          ? accountRow(agent, { ...item, name: renamed ?? item.name }, await accountRest(agent.ctx.db, item), agent.currency)
+          ? accountRow(agent, { ...item, name: renamed ?? item.name }, await accountRest(agent.ctx.db, item, agent.today), agent.currency)
           : {
               item: item.id,
               name: renamed ?? item.name,
@@ -1806,7 +1847,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     async run(agent, args) {
       const item = itemArg(agent, args.item);
       const say = T[agent.lang];
-      const rest = item.kind === "account" ? await accountRest(agent.ctx.db, item) : 0;
+      const rest = item.kind === "account" ? await accountRest(agent.ctx.db, item, agent.today) : 0;
       let restTo: string | undefined;
       if (rest && args.rest_to) {
         restTo = itemArg(agent, args.rest_to).id;
@@ -1907,11 +1948,12 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       };
       if (deferred(agent, "tagEdit", "rename_tag", { ...args, tag: `@${tag.id}` }, part, [[say.tagRenamed, `${tag.name} → ${name}`]]))
         return { needs_confirmation: true };
-      agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
+      const [before] = await agent.ctx.db.select().from(tags).where(eq(tags.id, tag.id));
+      if (!before) throw new AppError(404, "common.not_found");
       try {
-        await updateTag(agent.ctx, agent.book, tag.id, { name });
+        const updated = await updateTag(agent.ctx, agent.book, tag.id, { name });
+        agent.steps.push({ t: "tag.before", row: { id: tag.id, name: before.name }, previousRev: before.rev, after: TagState.parse(updated) });
       } catch (error) {
-        agent.steps.pop();
         if (error instanceof AppError && error.code === "ledger.tag_taken") throw new ToolError("такая метка уже есть: объедините их через merge_tags");
         throw error;
       }
@@ -2048,7 +2090,8 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       };
       if (deferred(agent, "repeat", "set_repeat", { ...args, op: `@${id}` }, part, [fact])) return { needs_confirmation: true };
       await updateOperation(agent.ctx, agent.book, agent.user.id, id, { repeat });
-      agent.steps.push({ t: "op.repeat", id, repeat: before });
+      const afterRule = await operationRuleRevision(agent.ctx, agent.book, id);
+      agent.steps.push({ t: "op.repeat", id, repeat: before, previousRev: op?.rev, afterRule });
       agent.done.push(fact);
       agent.parts.push(part);
       return { done: true };
@@ -2096,9 +2139,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         count: 1,
       };
       if (deferred(agent, "settings", "change_settings", args, part, [fact])) return { needs_confirmation: true };
-      const before = Object.fromEntries(Object.keys(patch).map((key) => [key, current[key as keyof Settings]]));
-      await updateSettings(agent.ctx, agent.user.id, patch);
-      agent.steps.push({ t: "settings.before", data: before });
+      const { before, next } = await changeSettings(agent.ctx, agent.user.id, patch);
+      const saved = Object.fromEntries(Object.keys(patch).map((key) => [key, before[key as keyof Settings]]));
+      const expected = Object.fromEntries(Object.keys(patch).map((key) => [key, next[key as keyof Settings]]));
+      agent.steps.push({ t: "settings.before", data: saved, expected });
       agent.settingsChanged = true;
       agent.done.push(fact);
       agent.parts.push(part);
@@ -2259,6 +2303,56 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
 export const TOOL_SPECS: ToolSpec[] = Object.values(TOOLS).map((tool) => tool.spec);
 
 // Вызов инструмента: ошибка уходит модели текстом — она поправит аргументы или спросит
+const WRITE_TOOLS = new Set([
+  "create_operation", "change_operations", "delete_operations", "create_item", "change_item", "delete_item",
+  "create_tag", "rename_tag", "merge_tags", "delete_tag", "set_repeat", "change_settings", "apply_template",
+]);
+
+function stepRow(step: Step): { table: "operations" | "items" | "tags"; id: string } | undefined {
+  if (step.t === "op.before") return { table: "operations", id: step.row.id };
+  if (step.t === "op.created" || step.t === "op.repeat") return { table: "operations", id: step.id };
+  if (step.t === "item.before") return { table: "items", id: step.row.id };
+  if (step.t === "item.created") return { table: "items", id: step.id };
+  if (step.t === "tag.before") return { table: "tags", id: step.row.id };
+  if (step.t === "tag.created") return { table: "tags", id: step.id };
+}
+
+async function stepRevision(ctx: Ctx, book: BookAccess, row: NonNullable<ReturnType<typeof stepRow>>) {
+  const result = await ctx.db.execute<{ rev: string | number }>(sql`
+    select rev from ${sql.identifier(row.table)} where id = ${row.id} and book_id = ${book.id}`);
+  return result.rows[0] ? Number(result.rows[0].rev) : undefined;
+}
+
+async function tracked<T>(agent: Agent, apply: () => Promise<T>): Promise<T> {
+  const ctx = agent.ctx;
+  const start = agent.steps.length;
+  return ctx.db.transaction(async (tx) => {
+    await tx.select({ id: books.id }).from(books).where(eq(books.id, agent.book.id)).for("update");
+    if (agent.sms?.claimAt) {
+      const [claim] = await tx.select({ id: smsMessages.id, operationId: smsMessages.operationId }).from(smsMessages).where(and(
+        eq(smsMessages.id, agent.sms.id), eq(smsMessages.userId, agent.user.id), eq(smsMessages.reason, "parsing"),
+        eq(smsMessages.updatedAt, new Date(agent.sms.claimAt)),
+      )).for("update");
+      if (!claim || claim.operationId) throw new ToolError("разбор SMS уже завершен");
+    }
+    agent.ctx = { ...ctx, db: tx };
+    try {
+      const result = await apply();
+      for (const step of agent.steps.slice(start)) {
+        const row = stepRow(step);
+        if (row && step.expectedRev === undefined) step.expectedRev = await stepRevision(agent.ctx, agent.book, row);
+        if (step.t === "op.before" && !step.after) step.after = await operationState(agent.ctx, agent.book, step.row.id);
+      }
+      return result;
+    } finally {
+      agent.ctx = ctx;
+    }
+  }).catch((error: unknown) => {
+    agent.steps.length = start;
+    throw error;
+  });
+}
+
 export async function runTool(agent: Agent, name: string, rawArgs: string): Promise<unknown> {
   const tool = TOOLS[name];
   if (!tool) return { error: `нет инструмента ${name}` };
@@ -2270,7 +2364,7 @@ export async function runTool(agent: Agent, name: string, rawArgs: string): Prom
     return { error: "аргументы — JSON-объект" };
   }
   try {
-    return await tool.run(agent, args);
+    return await (WRITE_TOOLS.has(name) ? tracked(agent, () => tool.run(agent, args)) : tool.run(agent, args));
   } catch (error) {
     if (error instanceof ToolError) return { error: error.message };
     if (error instanceof AppError) return { error: error.code };
@@ -2309,6 +2403,10 @@ async function currentRepeat(agent: Agent, opId: string): Promise<RepeatInput | 
 
 // Выполнить план — сразу или после «Подтвердить». Шаги для «Отменить» — в agent.steps
 export async function execute(agent: Agent, plan: Plan): Promise<{ count: number; failed: number }> {
+  return tracked(agent, () => executePlan(agent, plan));
+}
+
+async function executePlan(agent: Agent, plan: Plan): Promise<{ count: number; failed: number }> {
   const say = T[agent.lang];
   let count = 0;
   let failed = 0;
@@ -2317,7 +2415,7 @@ export async function execute(agent: Agent, plan: Plan): Promise<{ count: number
     const addIds: string[] = [];
     for (const name of plan.set.addTags) addIds.push(await tagIdFor(agent, name));
     for (const snap of snaps) {
-      const patch: Parameters<typeof updateOperation>[4] = {};
+      const patch: Parameters<typeof updateOperation>[4] = { scope: "one" };
       if (plan.set.amount !== undefined) patch.amount = plan.set.amount;
       if (plan.set.date !== undefined) patch.date = plan.set.date;
       if (plan.set.note !== undefined) patch.note = plan.set.note;
@@ -2356,24 +2454,26 @@ export async function execute(agent: Agent, plan: Plan): Promise<{ count: number
     if (!item) throw new AppError(404, "common.not_found");
     // Остаток или долг — сначала на свой счет или списанием, как в окне
     // «Куда перенести остаток»: операция сегодняшним днем
-    const rest = item.kind === "account" ? await accountRest(agent.ctx.db, item) : 0;
+    const rest = item.kind === "account" ? await accountRest(agent.ctx.db, item, agent.today) : 0;
+    let deleted = false;
     if (rest) {
       if (!plan.rest || !restOk(agent, item, rest, plan.rest)) throw new ToolError("не выбрано, куда перенести остаток счета");
-      const [sourceId, targetId] = rest > 0 ? [item.id, plan.rest] : [plan.rest, item.id];
-      const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
-        sourceId,
-        targetId,
-        amount: Math.abs(rest),
+      const { item: archived, operation } = await closeAccount(agent.ctx, agent.book, agent.user.id, item.id, {
+        targetId: plan.rest,
+        expectedRest: rest,
+        operationId: randomUUID(),
         date: agent.today,
         note: say.closeNote(item.name),
         origin: "assistant",
       });
-      agent.steps.push({ t: "op.created", id: operation.id });
+      agent.steps.push({ t: "account.closed", id: item.id, operationId: operation.id, archivedRev: archived.rev });
+    } else {
+      const before = await snapshotItem(agent, item, false);
+      const result = await removeItem(agent.ctx, agent.book, item.id);
+      agent.steps.push(before);
+      deleted = result.result === "deleted";
     }
-    agent.steps.push(await snapshotItem(agent, item, false));
-    const result = await removeItem(agent.ctx, agent.book, item.id);
-    // Удаленная совсем — вернуть ее можно, сняв отметку удаления
-    agent.done.push([say.done, result.result === "deleted" ? say.itemDeleted(item.name) : say.itemArchived(item.name)]);
+    agent.done.push([say.done, deleted ? say.itemDeleted(item.name) : say.itemArchived(item.name)]);
     count = 1;
   } else if (plan.tool === "merge_tags") {
     const into = plan.into.startsWith("name:") ? await tagIdFor(agent, plan.into.slice(5)) : plan.into;
@@ -2392,7 +2492,7 @@ export async function execute(agent: Agent, plan: Plan): Promise<{ count: number
     });
     for (const id of plan.ids) {
       const tag = agent.tags.find((row) => row.id === id);
-      if (tag) agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
+      if (tag) agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name }, previousRev: tag.rev });
       await deleteTag(agent.ctx, agent.book, id);
     }
     count = opIds.length;
@@ -2409,7 +2509,9 @@ export async function execute(agent: Agent, plan: Plan): Promise<{ count: number
     const afterIds = new Set(after.map((item) => item.id));
     const beforeIds = new Set(before.map((item) => item.id));
     // Для «Отменить»: убранные вернуть, добавленные убрать
-    for (const item of before) if (!afterIds.has(item.id)) agent.steps.push(await snapshotItem(agent, item, false));
+    for (const item of before) if (!afterIds.has(item.id)) {
+      agent.steps.push({ ...await snapshotItem(agent, item, false), previousRev: item.rev });
+    }
     for (const item of after) if (!beforeIds.has(item.id)) agent.steps.push({ t: "item.created", id: item.id });
     count = agent.steps.length;
     const name = templatesIn(agent.lang).find((entry) => entry.id === plan.id)?.name ?? plan.id;
@@ -2417,10 +2519,8 @@ export async function execute(agent: Agent, plan: Plan): Promise<{ count: number
   } else if (plan.tool === "delete_tag") {
     const tag = agent.tags.find((row) => row.id === plan.id);
     const links = await agent.ctx.db.select().from(operationTags).where(eq(operationTags.tagId, plan.id));
-    for (const snap of await snapshotOps(agent, links.map((link) => link.operationId)))
-      agent.steps.push({ t: "op.before", row: snap });
-    if (tag) agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
-    await deleteTag(agent.ctx, agent.book, plan.id);
+    const deletedRev = await deleteTag(agent.ctx, agent.book, plan.id);
+    agent.steps.push({ t: "tag.deleted", id: plan.id, deletedRev });
     count = links.length;
     agent.done.push([say.done, say.tagDeleted(tag?.name ?? "")]);
   } else if (plan.tool === "set_plans") {
@@ -2457,23 +2557,79 @@ export const isToolError = (error: unknown) => error instanceof ToolError;
 // получат прежние строки при следующей синхронизации
 export async function undoSteps(ctx: Ctx, user: User, book: BookAccess, steps: Step[]): Promise<number> {
   let failed = 0;
+  const rewound = new Map<string, { previous: number; current: number }>();
   for (const step of [...steps].reverse()) {
-    // Строку могли изменить после: что не вернулось, считаем и идем дальше
     try {
+      const row = stepRow(step);
+      const key = row ? `${row.table}:${row.id}` : "";
+      if (row) {
+        const earlier = rewound.get(key);
+        const expected = earlier && earlier.previous === step.expectedRev ? earlier.current : step.expectedRev;
+        if (expected === undefined || await stepRevision(ctx, book, row) !== expected) {
+          if (!(await sameStepResult(ctx, book, step))) throw new AppError(409, "ledger.changed");
+        }
+      }
       await undoStep(ctx, user, book, step);
-    } catch {
+      if (row) {
+        const previous = step.t === "op.before" ? step.row.rev : step.previousRev;
+        const current = await stepRevision(ctx, book, row);
+        if (previous !== undefined && current !== undefined) rewound.set(key, { previous, current });
+      }
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
       failed += 1;
     }
   }
   return failed;
 }
 
+async function operationState(ctx: Ctx, book: BookAccess, id: string) {
+  const [op] = await ctx.db.select().from(operations)
+    .where(and(eq(operations.bookId, book.id), eq(operations.id, id)));
+  if (!op) return;
+  const tagIds = (await tagsOf(ctx.db, [op.id])).get(op.id) ?? [];
+  return OpState.parse({ ...op, tagIds: tagIds.sort(), deleted: op.deletedAt !== null });
+}
+
+async function operationRuleRevision(ctx: Ctx, book: BookAccess, id: string) {
+  const [row] = await ctx.db.select({ rule: repeatRules.id, rev: repeatRules.rev }).from(operations)
+    .leftJoin(repeatRules, eq(repeatRules.id, operations.repeatRuleId))
+    .where(and(eq(operations.bookId, book.id), eq(operations.id, id), isNull(operations.deletedAt)))
+    .limit(1);
+  if (!row) throw new AppError(409, "ledger.changed");
+  return row.rule !== null && row.rev !== null ? { id: row.rule, rev: row.rev } : null;
+}
+
+async function sameStepResult(ctx: Ctx, book: BookAccess, step: Step): Promise<boolean> {
+  if ((step.t === "op.created" || step.t === "op.before") && step.after) {
+    const after = { deleted: false, ...step.after, tagIds: [...step.after.tagIds].sort() };
+    return isDeepStrictEqual(await operationState(ctx, book, after.id), after);
+  }
+  if (step.t === "tag.before" && step.after) {
+    const [tag] = await ctx.db.select({ name: tags.name, itemId: tags.itemId }).from(tags)
+      .where(and(eq(tags.bookId, book.id), eq(tags.id, step.row.id), isNull(tags.deletedAt)));
+    return isDeepStrictEqual(tag, step.after);
+  }
+  return false;
+}
+
 async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
+  if (step.t === "account.closed") {
+    await undoCloseAccount(ctx, book, step.id, step.operationId, step.archivedRev);
+    return;
+  }
   if (step.t === "settings.before") {
-    await updateSettings(ctx, user.id, step.data as Partial<Settings>);
+    if (!step.expected) throw new AppError(409, "ledger.changed");
+    await changeSettings(ctx, user.id, step.data as Partial<Settings>, step.expected as Partial<Settings>);
+    return;
+  }
+  if (step.t === "tag.deleted") {
+    await restoreTag(ctx, book, step.id, { rev: step.deletedRev });
     return;
   }
   if (step.t === "op.repeat") {
+    if (!isDeepStrictEqual(await operationRuleRevision(ctx, book, step.id), step.afterRule))
+      throw new AppError(409, "ledger.changed");
     await updateOperation(ctx, book, user.id, step.id, { repeat: step.repeat as RepeatInput | null });
     return;
   }
@@ -2486,7 +2642,7 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
         .set({ deletedAt: now, rev, updatedAt: now })
         .where(and(eq(operations.id, step.id), eq(operations.bookId, book.id)));
     } else if (step.t === "op.before") {
-      const { id, tagIds, ...row } = step.row;
+      const { id, tagIds, rev: _previousRev, ...row } = step.row;
       await tx
         .update(operations)
         .set({ ...row, deletedAt: null, rev, updatedAt: now })
@@ -2494,6 +2650,7 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
       await tx.delete(operationTags).where(eq(operationTags.operationId, id));
       if (tagIds.length) await tx.insert(operationTags).values(tagIds.map((tagId) => ({ operationId: id, tagId }))).onConflictDoNothing();
     } else if (step.t === "item.created") {
+      if ((await usedItemIds(tx, book.id)).has(step.id)) throw new AppError(409, "ledger.changed");
       await tx.update(items).set({ deletedAt: now, rev, updatedAt: now }).where(and(eq(items.id, step.id), eq(items.bookId, book.id)));
     } else if (step.t === "item.before") {
       const { id, ...row } = step.row;
@@ -2511,12 +2668,22 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
             .onConflictDoUpdate({ target: [budgets.itemId, budgets.month], set: { amount: step.budget.amount, updatedAt: now } });
       }
     } else if (step.t === "tag.created") {
+      const [linked] = await tx.select({ id: operations.id }).from(operationTags).innerJoin(operations, eq(operations.id, operationTags.operationId))
+        .where(and(eq(operationTags.tagId, step.id), isNull(operations.deletedAt))).limit(1);
+      const [rule] = await tx.select({ id: repeatRules.id }).from(repeatRules).where(and(
+        eq(repeatRules.bookId, book.id), isNull(repeatRules.deletedAt), sql`${step.id}::uuid = any(${repeatRules.tagIds})`,
+      )).limit(1);
+      if (linked || rule) throw new AppError(409, "ledger.changed");
       await tx.delete(operationTags).where(eq(operationTags.tagId, step.id));
       await tx.update(tags).set({ deletedAt: now, rev, updatedAt: now }).where(and(eq(tags.id, step.id), eq(tags.bookId, book.id)));
     } else if (step.t === "tag.before") {
+      const [tag] = await tx.select().from(tags).where(and(eq(tags.id, step.row.id), eq(tags.bookId, book.id)));
+      const ruleIds = tag?.deletedLinks?.repeatIds ?? [];
+      if (ruleIds.length) await tx.update(repeatRules).set({ tagIds: sql`array_append(${repeatRules.tagIds}, ${step.row.id}::uuid)`, rev, updatedAt: now })
+        .where(and(eq(repeatRules.bookId, book.id), inArray(repeatRules.id, ruleIds), isNull(repeatRules.deletedAt), sql`not (${step.row.id}::uuid = any(${repeatRules.tagIds}))`));
       await tx
         .update(tags)
-        .set({ name: step.row.name, deletedAt: null, rev, updatedAt: now })
+        .set({ name: step.row.name, deletedAt: null, deletedLinks: null, rev, updatedAt: now })
         .where(and(eq(tags.id, step.row.id), eq(tags.bookId, book.id)));
     }
   });

@@ -6,7 +6,7 @@ import type { Exec } from "../../db/client.js";
 import { budgets, items, notifications, type Notification } from "../../db/schema.js";
 import { daysIn, localNow, monthStart } from "@evercoin/domain";
 import { countOf, money, monthName, PUSH } from "./format.js";
-import { languageOf } from "../me/settings.js";
+import { languageOf, settingsOf } from "../me/settings.js";
 
 export type NotificationInput = Pick<Notification, "kind" | "key" | "title" | "body" | "tag"> & {
   // Уже обработано без отправки: например, итогов дня нет — операций не было
@@ -38,28 +38,29 @@ export async function noteOverspend(db: Exec, book: BookRef, categoryId: string,
   const [plan] = await db
     .select({ amount: budgets.amount })
     .from(budgets)
-    .where(and(eq(budgets.itemId, categoryId), lte(budgets.month, month)))
+    .where(and(eq(budgets.bookId, book.id), eq(budgets.itemId, categoryId), lte(budgets.month, month)))
     .orderBy(desc(budgets.month))
     .limit(1);
   if (!plan || plan.amount <= 0) return;
-  const result = await db.execute<{ name: string; spent: string; currency: string | null }>(sql`
-    select c.name, coalesce(sum(o.amount), 0) as spent, max(a.currency) as currency
+  const { currency, language } = await settingsOf(db, book.ownerId);
+  const result = await db.execute<{ name: string; spent: string }>(sql`
+    select c.name, sum(o.amount) as spent
     from items c
-    left join operations o on o.target_id = c.id and o.kind = 'expense' and o.deleted_at is null
-      and o.date between ${month} and ${monthEnd(month)}
-    left join items a on a.id = o.source_id
-    where c.id = ${categoryId} and c.kind = 'expense' and c.deleted_at is null
+    join operations o on o.target_id = c.id and o.book_id = c.book_id
+      and o.kind = 'expense' and o.deleted_at is null and o.date between ${month} and ${monthEnd(month)}
+    join items a on a.id = o.source_id and a.currency = ${currency}
+    where c.id = ${categoryId} and c.book_id = ${book.id} and c.kind = 'expense' and c.deleted_at is null
     group by c.id, c.name`);
   const row = result.rows[0];
   const spent = Number(row?.spent ?? 0);
   if (!row || spent <= plan.amount) return;
-  const currency = row.currency ?? "RUB";
-  const lang = await languageOf(db, book.ownerId);
   await queueNotification(db, book.ownerId, {
     kind: "over",
     key: `over:${categoryId}:${month.slice(0, 7)}`,
-    title: PUSH[lang].overTitle(row.name),
-    body: PUSH[lang].overBody(money(spent, currency, false, lang), money(plan.amount, currency, false, lang), monthName(month, lang)),
+    title: PUSH[language].overTitle(row.name),
+    body: PUSH[language].overBody(
+      money(spent, currency, false, language), money(plan.amount, currency, false, language), monthName(month, language),
+    ),
     tag: `over-${categoryId}`,
   });
 }

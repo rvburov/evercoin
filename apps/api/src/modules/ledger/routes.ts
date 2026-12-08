@@ -9,8 +9,8 @@ import { errors } from "../schemas.js";
 import { currentUser, requireUser } from "../session.js";
 import { bookFor, listBooks, publicBook, updateBook } from "./books.js";
 import { exportCsv, exportJson } from "./export.js";
-import { checkName, createItem, itemFor, listItems, removeItem, setBudget, updateItem } from "./items.js";
-import { createOperation, deleteOperation, getOperation, listOperations, updateOperation } from "./operations.js";
+import { checkName, closeAccount, createItem, itemFor, listItems, removeItem, setBudget, undoCloseAccount, updateItem } from "./items.js";
+import { createOperation, deleteOperation, getOperation, listOperations, restoreOperation, updateOperation } from "./operations.js";
 import { deleteRepeat, listRepeats, updateRepeat } from "./repeats.js";
 import {
   BookOut,
@@ -45,6 +45,9 @@ const OpParams = BookParams.extend({ operationId: Uuid });
 const RepeatParams = BookParams.extend({ repeatId: Uuid });
 const Created = <T extends z.ZodType>(schema: T) => ({ 200: schema, 201: schema, ...errors });
 const NoContent = { 204: z.null(), ...errors };
+const UndoQuery = z.object({ undo: z.literal("1").optional() });
+const DeletedRev = z.object({ rev: z.number().int().nonnegative() });
+const UndoableDelete = { 200: DeletedRev, ...NoContent };
 
 export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
   const ctx = app.ctx;
@@ -239,6 +242,40 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => setBudget(ctx, await bookOf(req), req.params.itemId, req.params.month, req.body.amount),
   );
 
+  app.post(
+    "/books/:bookId/items/:itemId/close",
+    {
+      schema: {
+        summary: "Перенести остаток и закрыть счет одной транзакцией",
+        tags: ["ledger"],
+        params: ItemParams,
+        body: z.object({
+          targetId: Uuid,
+          date: Day,
+          operationId: Uuid,
+          expectedRest: z.number().safe(),
+          note: z.string().max(200).optional(),
+        }),
+        response: { 200: z.object({ item: ItemOut, operation: OperationOut }), ...errors },
+      },
+    },
+    async (req) => closeAccount(ctx, await bookOf(req), userId(req), req.params.itemId, req.body),
+  );
+
+  app.post(
+    "/books/:bookId/items/:itemId/undo-close",
+    {
+      schema: {
+        summary: "Открыть счет и отменить перенос остатка одной транзакцией",
+        tags: ["ledger"],
+        params: ItemParams,
+        body: z.object({ operationId: Uuid, rev: DeletedRev.shape.rev }),
+        response: { 200: z.object({ item: ItemOut }), ...errors },
+      },
+    },
+    async (req) => undoCloseAccount(ctx, await bookOf(req), req.params.itemId, req.body.operationId, req.body.rev),
+  );
+
   // ---------- метки ----------
 
   app.get(
@@ -288,10 +325,11 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete(
     "/books/:bookId/tags/:tagId",
     {
-      schema: { summary: "Удалить метку: снимается с операций и повторов", tags: ["ledger"], params: TagParams, response: NoContent },
+      schema: { summary: "Удалить метку: снимается с операций и повторов", tags: ["ledger"], params: TagParams, querystring: UndoQuery, response: UndoableDelete },
     },
     async (req, reply) => {
-      await deleteTag(ctx, await bookOf(req), req.params.tagId);
+      const rev = await deleteTag(ctx, await bookOf(req), req.params.tagId);
+      if (req.query.undo) return reply.code(200).send({ rev });
       return reply.code(204).send(null);
     },
   );
@@ -303,7 +341,11 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
         summary: "Вернуть удаленную метку на ее операции и повторы — «Отменить»",
         tags: ["ledger"],
         params: TagParams,
-        body: z.object({ operationIds: z.array(Uuid).max(100_000), repeatIds: z.array(Uuid).max(10_000) }),
+        body: z.object({
+          rev: DeletedRev.shape.rev.optional(),
+          operationIds: z.array(Uuid).max(100_000).optional(),
+          repeatIds: z.array(Uuid).max(10_000).optional(),
+        }),
         response: { 200: TagOut, ...errors },
       },
     },
@@ -368,12 +410,24 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete(
     "/books/:bookId/operations/:operationId",
     {
-      schema: { summary: "Удалить операцию (повтор — отдельно)", tags: ["ledger"], params: OpParams, response: NoContent },
+      schema: { summary: "Удалить операцию (повтор — отдельно)", tags: ["ledger"], params: OpParams, querystring: UndoQuery, response: UndoableDelete },
     },
     async (req, reply) => {
-      await deleteOperation(ctx, await bookOf(req), req.params.operationId);
+      const rev = await deleteOperation(ctx, await bookOf(req), req.params.operationId);
+      if (req.query.undo) return reply.code(200).send({ rev });
       return reply.code(204).send(null);
     },
+  );
+
+  app.post(
+    "/books/:bookId/operations/:operationId/restore",
+    {
+      schema: {
+        summary: "Восстановить операцию с исходным ID и связью с повтором",
+        tags: ["ledger"], params: OpParams, body: DeletedRev, response: { 200: OperationFull, ...errors },
+      },
+    },
+    async (req) => restoreOperation(ctx, await bookOf(req), req.params.operationId, req.body.rev),
   );
 
   // ---------- повторы ----------

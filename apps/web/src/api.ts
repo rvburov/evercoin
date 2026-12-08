@@ -38,6 +38,7 @@ export interface ApiItem {
   archived: boolean;
   position: number;
   budget: number;
+  budgets?: { month: string; amount: number }[];
   // Только у счета; null — текущий
   accountType: AccountType | null;
   interest: ApiInterest | null;
@@ -71,6 +72,9 @@ export interface ApiRepeatIn {
 }
 export interface ApiRepeat {
   id: string;
+  sourceId?: string;
+  targetId?: string;
+  amount?: number;
   unit: ApiRepeatIn["unit"];
   every: number;
   days: number[] | null;
@@ -137,6 +141,37 @@ export class ApiError extends Error {
   }
 }
 
+interface AccountSession {
+  userId: number;
+  active: () => boolean;
+  ended: () => void;
+}
+
+let accountSession: AccountSession | null = null;
+
+export function bindAccountSession(session: AccountSession | null) {
+  accountSession = session;
+}
+
+const sessionEnded = () => new ApiError(401, "auth.unauthorized", t("app.sessionEnded"));
+
+function sessionOf(path: string): AccountSession | null {
+  if (path.startsWith("/auth/") && path !== "/auth/logout") return null;
+  const session = accountSession;
+  if (!session) throw sessionEnded();
+  checkSession(session, 0);
+  return session;
+}
+
+function checkSession(session: AccountSession | null, status: number, code?: string) {
+  if (!session) return;
+  if (session !== accountSession) throw sessionEnded();
+  if (!session.active() || (status === 401 && code === "auth.unauthorized")) {
+    session.ended();
+    throw sessionEnded();
+  }
+}
+
 // Сеть или сервер недоступны — та же ошибка, что и ответ сервера, с понятным текстом.
 const offline = () => t("errors.offline");
 // Текст ошибки на языке интерфейса по коду сервера; незнакомый код — текст сервера
@@ -149,6 +184,10 @@ const messageOf = (code: string, fallback: string) =>
 const READ_WAIT = 20_000;
 
 export async function request<T>(method: string, path: string, body?: unknown, wait?: number): Promise<T> {
+  const session = sessionOf(path);
+  const headers: Record<string, string> = {};
+  if (session) headers["x-evercoin-user"] = String(session.userId);
+  if (body !== undefined) headers["content-type"] = "application/json";
   const limit = wait ?? (method === "GET" ? READ_WAIT : 0);
   const stop = limit && typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = stop ? setTimeout(() => stop.abort(), limit) : undefined;
@@ -158,7 +197,7 @@ export async function request<T>(method: string, path: string, body?: unknown, w
     res = await fetch(`/api/v1${path}`, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? {} : { "content-type": "application/json" },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: stop?.signal,
     });
@@ -168,13 +207,15 @@ export async function request<T>(method: string, path: string, body?: unknown, w
   } finally {
     clearTimeout(timer);
   }
-  if (res.status === 204) return undefined as T;
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
     // Не JSON: прокси или сервер еще не запущен
   }
+  const code = (data as { error?: string } | null)?.error;
+  checkSession(session, res.status, code);
+  if (res.status === 204) return undefined as T;
   if (!res.ok) {
     const error = (data || {}) as { error?: string; message?: string };
     throw new ApiError(
@@ -194,7 +235,7 @@ export const api = {
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
-  delete: (path: string, body?: unknown) => request<void>("DELETE", path, body),
+  delete: <T = void>(path: string, body?: unknown) => request<T>("DELETE", path, body),
 };
 
 // Сервер недоступен: нет сети или прокси не достучался до api
@@ -216,7 +257,7 @@ export const auth = {
     api.post<{ status: "ok"; user: ApiUser }>("/auth/register", { code, login, password }),
   reset: (login: string, code: string, password: string) =>
     api.post<void>("/auth/reset", { login, code, password }),
-  logout: () => api.post<void>("/auth/logout"),
+  logout: () => request<void>("POST", "/auth/logout", {}, 8_000),
   changePassword: (currentPassword: string, password: string) =>
     api.post<void>("/me/password", { currentPassword, password }),
   deleteAccount: (password: string) => api.delete("/me", { password }),
@@ -370,18 +411,24 @@ export const ai = {
     api.put<void>(`/admin/ai/users/${userId}`, { open, limitMicro }),
   // Запись голоса уходит как есть: тело — звук, длительность — в заголовке
   async transcribe(audio: Blob, seconds: number): Promise<string> {
+    const session = sessionOf("/ai/transcribe")!;
     let res: Response;
     try {
       res = await fetch("/api/v1/ai/transcribe", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": audio.type || "audio/webm", "x-evercoin-seconds": String(Math.round(seconds)) },
+        headers: {
+          "content-type": audio.type || "audio/webm",
+          "x-evercoin-seconds": String(Math.round(seconds)),
+          "x-evercoin-user": String(session.userId),
+        },
         body: audio,
       });
     } catch {
       throw new ApiError(0, "network", offline());
     }
     const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string; message?: string };
+    checkSession(session, res.status, data.error);
     if (!res.ok)
       throw new ApiError(res.status, data.error || "http", messageOf(data.error || "http", data.message || offline()));
     return data.text ?? "";

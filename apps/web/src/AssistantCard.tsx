@@ -26,6 +26,7 @@ import {
   entryById,
   currencyOf,
   money,
+  monthlyBudget,
   sharePercent,
   type ChatCard,
   type ChatCardRow,
@@ -139,18 +140,19 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
 
 // План статьи за месяц полосой: «Кафе за ноябрь 14 950 из 12 000 ₽»
 function PlanBar({ item, month, state }: { item: FinanceItem; month: string; state: FinanceState }) {
-  if (!item.budget || item.kind === "account") return null;
+  const plan = monthlyBudget(item, month);
+  if (!plan || item.kind === "account") return null;
   const spent = monthTotal(state, item, month, null);
-  const over = item.kind === "expense" && spent > item.budget;
+  const over = item.kind === "expense" && spent > plan;
   const name = new Intl.DateTimeFormat(locale(), { month: "long", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
   return (
     <div className={`as-bar ${over ? "is-over" : ""} ${item.kind === "income" ? "is-income" : ""}`}>
       <p>
         <span>{t("assistant.card.barLabel", { name: item.name, month: name })}</span>
-        <b>{t("assistant.card.barValue", { spent: money(spent).replace(/\s₽$/, ""), plan: money(item.budget) })}</b>
+        <b>{t("assistant.card.barValue", { spent: money(spent).replace(/\s₽$/, ""), plan: money(plan) })}</b>
       </p>
       <i>
-        <em style={{ width: `${Math.min(100, Math.round((spent / item.budget) * 100))}%` }} />
+        <em style={{ width: `${Math.min(100, Math.round((spent / plan) * 100))}%` }} />
       </i>
     </div>
   );

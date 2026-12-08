@@ -11,7 +11,7 @@ import { getSettings } from "../me/settings.js";
 import { noteOverspend } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
 import { changeRule, createRule, repeatOut, stopRule, type RepeatInput } from "./repeats.js";
-import { checkTags, resolveFlow } from "./validate.js";
+import { checkOpenAccounts, checkTags, resolveFlow } from "./validate.js";
 
 export interface OperationInput {
   id?: string;
@@ -104,6 +104,7 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
       return { operation: await opOut(tx, existing, await ownRule(tx, existing)), created: false };
     }
     const flow = await resolveFlow(tx, book.id, input);
+    checkOpenAccounts(flow);
     const tagIds = await checkTags(tx, book.id, input.tagIds ?? []);
     const note = input.note ?? "";
     let rule: RepeatRule | null = null;
@@ -171,6 +172,7 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
       if (probe) next.targetAmount = null;
     }
     const flow = await resolveFlow(tx, book.id, next);
+    checkOpenAccounts(flow, op);
     const tagIds =
       patch.tagIds === undefined
         ? ((await tagsOf(tx, [op.id])).get(op.id) ?? [])
@@ -238,10 +240,29 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
 
 // Удаляется только операция. Повтор, начатый ею, удаляется отдельно: DELETE /repeats/:id
 export async function deleteOperation(ctx: Ctx, book: BookAccess, opId: string) {
-  await ctx.db.transaction(async (tx) => {
+  return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const op = await operationFor(tx, book.id, opId);
     await tx.update(operations).set({ deletedAt: new Date(), rev, updatedAt: new Date() }).where(eq(operations.id, op.id));
+    return rev;
+  });
+}
+
+export async function restoreOperation(ctx: Ctx, book: BookAccess, opId: string, deletedRev: number) {
+  return ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const [op] = await tx.select().from(operations)
+      .where(and(eq(operations.bookId, book.id), eq(operations.id, opId)))
+      .limit(1);
+    if (!op) throw new AppError(404, "common.not_found");
+    if (!op.deletedAt) return opOut(tx, op, await ownRule(tx, op));
+    if (op.rev !== deletedRev) throw new AppError(409, "ledger.changed");
+    checkOpenAccounts(await resolveFlow(tx, book.id, op));
+    const [restored] = await tx.update(operations)
+      .set({ deletedAt: null, rev, updatedAt: new Date() })
+      .where(eq(operations.id, op.id))
+      .returning();
+    return opOut(tx, restored, await ownRule(tx, restored));
   });
 }
 

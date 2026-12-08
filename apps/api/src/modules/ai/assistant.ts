@@ -11,15 +11,14 @@ import { addDays, daysIn, isDate, localNow, monthStart } from "@evercoin/domain"
 import { dayLabel, type Lang } from "../push/format.js";
 import { getSettings } from "../me/settings.js";
 import type { BookAccess } from "../ledger/books.js";
-import { createOperation } from "../ledger/operations.js";
 import { summary } from "../ledger/summary.js";
-import { AGENT_RULES, TOOL_SPECS, bookLines, cash, loadAgent, runTool, toCents, type Agent, type Fact } from "./agent.js";
+import { AGENT_RULES, TOOL_SPECS, bookLines, cash, loadAgent, runTool, toCents, type Agent, type Fact, type SmsRecord } from "./agent.js";
 import { saveAction } from "./actions.js";
 import { cardOf, type Card, type CardOption } from "./card.js";
 import { accountRow, signed } from "./rows.js";
 import { basisOf, pickView, totalView, viewCard, type View } from "./views.js";
 import { chat, type ChatMessage } from "./providers.js";
-import { recordUsage, resolveKey } from "./service.js";
+import { resolveKey, withUsage } from "./service.js";
 
 export { cash, toCents };
 
@@ -253,13 +252,14 @@ export async function ask(
   user: User,
   book: BookAccess,
   input: z.infer<typeof AssistantIn>,
-  options: { tools?: readonly string[] } = {},
+  options: { tools?: readonly string[]; sms?: SmsRecord } = {},
 ): Promise<AssistantReply> {
   const allowed = options.tools;
   const specs = allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS;
   const used = await resolveKey(ctx, user, "chat");
   const lang = (await getSettings(ctx, user.id)).language;
   const agent = await loadAgent(ctx, user, book, lang, localNow(book.timezone).date);
+  agent.sms = options.sms;
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt(agent) },
     ...input.history.map((message) => ({ role: message.role, content: message.text })),
@@ -267,15 +267,19 @@ export async function ask(
   ];
   let final: string | null = null;
   for (let round = 0; round < MAX_ROUNDS && final === null; round++) {
-    const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, specs);
-    await recordUsage(ctx, user, used, {
-      kind: "chat",
-      input: result.inputTokens,
-      cached: result.cachedTokens,
-      written: result.writtenTokens,
-      output: result.outputTokens,
-      ...(result.model ? { model: result.model } : {}),
+    const result = await withUsage(ctx, user, used, async () => {
+      const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, specs);
+      return { result, usage: {
+        kind: "chat", input: result.inputTokens, cached: result.cachedTokens, written: result.writtenTokens,
+        output: result.outputTokens, model: result.model,
+      } };
+    }).catch((error: unknown) => {
+      // Сделанное и запросы подтверждения должны попасть в карточку, даже
+      // если следующий шаг остановился на лимите или ответе провайдера.
+      if (agent.steps.length || agent.pending.length) return null;
+      throw error;
     });
+    if (!result) break;
     if (!result.toolCalls.length) {
       final = result.content;
       break;
@@ -325,6 +329,9 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
   const { ctx, lang } = agent;
   const say = SAY[lang];
   const intent = parseIntent(content);
+  const legacyRecord = intent?.action === "operation" && !agent.asking && !agent.pending.length && !agent.recorded.length
+    ? await record(agent, intent)
+    : null;
   // Одна фраза модели под карточкой
   const phrase = intent && "text" in intent && typeof intent.text === "string" ? intent.text.trim().slice(0, 300) : "";
   if (agent.pending.length) {
@@ -334,6 +341,7 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
       plans: agent.pending.map((entry) => entry.plan),
       parts,
       title: card.title ?? "",
+      ...(agent.sms ? { sms: agent.sms } : {}),
       // Сделанное сразу до карточки: «Отменить» после «Подтвердить» вернет и его
       ...(agent.steps.length ? { before: agent.steps } : {}),
     });
@@ -349,7 +357,7 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
   let reply: AssistantReply;
   // Вопрос задал сам сервер: тип счета, остаток, имя с повтором
   if (agent.asking) reply = { kind: "ask", text: agent.asking.text, card: { status: "ask", ...(agent.asking.options.length ? { options: agent.asking.options } : {}) } };
-  else if (intent?.action === "operation") reply = await record(agent, intent);
+  else if (legacyRecord) reply = legacyRecord;
   else if (intent?.action === "query") reply = await answer(agent, intent);
   else if (intent?.action === "show" || intent?.action === "list" || intent?.action === "answer") reply = await shown(agent, intent);
   else if (intent?.action === "ask")
@@ -455,6 +463,10 @@ async function recordCard(agent: Agent, opId: string): Promise<AssistantReply | 
   };
 }
 
+export async function existingRecordCard(ctx: Ctx, user: User, book: BookAccess, lang: Lang, opId: string) {
+  return recordCard(await loadAgent(ctx, user, book, lang, localNow(book.timezone).date), opId);
+}
+
 function opFacts(agent: Agent, kind: "income" | "expense" | "transfer", amount: number, source: Item, target: Item, date: string, note: string): Fact[] {
   const say = SAY[agent.lang];
   const currency = (kind === "income" ? target.currency : source.currency) ?? "RUB";
@@ -509,22 +521,16 @@ async function record(agent: Agent, intent: Extract<Intent, { action: "operation
       ? intent.date
       : today;
   const note = (intent.note ?? "").trim().slice(0, 200);
-  const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
-    sourceId: source.id,
-    targetId: target.id,
-    amount,
+  await runTool(agent, "create_operation", JSON.stringify({
+    kind,
+    source: `@${source.id}`,
+    target: `@${target.id}`,
+    amount: amount / 100,
     date,
     note,
-    origin: "assistant",
-  });
-  agent.steps.push({ t: "op.created", id: operation.id });
-  return {
-    kind: "record",
-    title: say.recorded[kind],
-    facts: opFacts(agent, kind, amount, source, target, date, note),
-    operationId: operation.id,
-    card: { status: "recorded", op: operation.id },
-  };
+  }));
+  const id = agent.recorded[0];
+  return (id && await recordCard(agent, id)) || notUnderstood(lang);
 }
 
 // Быстрый вопрос без инструментов — тот же шаблон: остаток счета строкой

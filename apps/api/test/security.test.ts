@@ -142,6 +142,19 @@ describe("пароль", () => {
 });
 
 describe("сессия и ответы", () => {
+  it("ожидаемый аккаунт ограничивает запросы переписки и выход", async () => {
+    const member = await memberSession(env, admin.cookie, "tab.session");
+    const session = await call(env.app, { method: "GET", url: "/api/v1/auth/session", cookie: member.cookie });
+    const headers = { cookie: `${COOKIE}=${member.cookie}`, "x-evercoin-user": String(admin.user.id) };
+    const chat = await env.app.inject({ method: "GET", url: "/api/v1/me/chat", headers });
+    expect(chat.statusCode).toBe(401);
+    const logout = await env.app.inject({ method: "POST", url: "/api/v1/auth/logout", headers });
+    expect(logout.statusCode).toBe(401);
+    expect(logout.cookies).toEqual([]);
+    headers["x-evercoin-user"] = String(session.json().user.id);
+    expect((await env.app.inject({ method: "GET", url: "/api/v1/me/chat", headers })).statusCode).toBe(200);
+  });
+
   it("cookie: httpOnly, SameSite=Lax, на 30 дней; выход завершает сессию", async () => {
     const member = await memberSession(env, admin.cookie, "cookie.user");
     const ip = nextIp();

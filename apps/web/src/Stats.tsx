@@ -4,6 +4,7 @@ import {
   colorCss,
   entriesBetween,
   money,
+  monthlyBudget,
   entriesIn,
   otherCurrencies,
   otherCurrenciesText,
@@ -661,7 +662,7 @@ export default function Stats({
         </div>
         <div className="stats-list">
           {(allRows ? rows : rows.slice(0, LIMIT)).map((row) => {
-            const plan = prorate(row.item.budget, range);
+            const plan = prorate((month) => monthlyBudget(row.item, month), range);
             const open = openRow === row.item.id;
             const parts = [...row.tags.entries()].sort((x, y) => y[1].amount - x[1].amount);
             const body = (

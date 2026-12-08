@@ -2105,6 +2105,7 @@ interface Props {
   onReset?: () => void;
   onExitDemo?: () => void;
   onEditRepeat: (entry: Entry) => void;
+  orphanRepeats?: Entry[];
   // Метки: false — новое имя не подошло
   onRenameTag: (from: string, to: string) => boolean;
   onBindTag: (name: string, itemId: string | null) => void;
@@ -2132,6 +2133,7 @@ export default function Settings({
   onReset,
   onExitDemo,
   onEditRepeat,
+  orphanRepeats = [],
   onRenameTag,
   onBindTag,
   onDeleteTag,
@@ -2247,6 +2249,7 @@ export default function Settings({
   // Повторные операции: ближайшие сверху. Суммы — за следующий месяц.
   const recurring = state.entries
     .filter((entry) => entry.repeat)
+    .concat(orphanRepeats)
     .map((entry) => ({
       entry,
       next: nextDates(entry.date, entry.repeat!, 1, today)[0] || "",

@@ -1,12 +1,12 @@
 // Общее для маршрутов, сервисов и команд терминала.
 import type { Config } from "./config.js";
-import type { Db } from "./db/client.js";
+import type { Db, Tx } from "./db/client.js";
 import { deriveKeys, type Keys } from "./lib/crypto.js";
 import type { Fetch } from "./lib/passwords.js";
 import { deriveVapid, type Vapid } from "./lib/webpush.js";
 
 export interface Ctx {
-  db: Db;
+  db: Db | Tx;
   config: Config;
   keys: Keys;
   // Ключ сервера для Web Push

@@ -116,6 +116,7 @@ export interface FinanceItem {
   name: string;
   icon: string;
   budget: number;
+  budgets?: { month: string; amount: number }[];
   opening: number;
   included: boolean;
   goal: boolean;
@@ -130,6 +131,15 @@ export interface FinanceItem {
   // Статья процентов, которую завело приложение: одна на все вклады
   // и вложения, одна на все кредиты
   system?: InterestSystem;
+}
+
+export function monthlyBudget(item: FinanceItem, month: string): number {
+  if (!item.budgets) return item.budget;
+  for (let index = item.budgets.length - 1; index >= 0; index--) {
+    const entry = item.budgets[index]!;
+    if (entry.month <= month) return entry.amount;
+  }
+  return 0;
 }
 // Тип счета; нет — текущий: так открываются счета, заведенные до типов
 export type AccountType = "cash" | "current" | "deposit" | "investment" | "loan";

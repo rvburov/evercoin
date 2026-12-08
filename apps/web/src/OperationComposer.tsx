@@ -14,6 +14,7 @@ import {
   balanceOf,
   currencyOf,
   isValidDate,
+  monthlyBudget,
   signOf,
   today,
   type FinanceItem,
@@ -289,16 +290,17 @@ export default function OperationComposer({
         over: false,
       };
     const spent = monthTotal(state, item, month, entryId);
+    const plan = monthlyBudget(item, month);
     const inMonth = t("format.monthsIn").split(",")[Number(month.slice(5, 7)) - 1];
     return {
-      text: item.budget
-        ? t("composer.inMonthOf", { month: inMonth, spent: rub(spent), plan: rub(item.budget) })
+      text: plan
+        ? t("composer.inMonthOf", { month: inMonth, spent: rub(spent), plan: rub(plan) })
         : t("composer.inMonth", { month: inMonth, spent: rub(spent) }),
       // Перерасход плохой только у расхода; доход сверх плана — хорошо.
       over:
         item.kind === "expense" &&
-        item.budget > 0 &&
-        spent + (currency === main ? kopeks : 0) > item.budget,
+        plan > 0 &&
+        spent + (currency === main ? kopeks : 0) > plan,
     };
   }
   // Проценты начисляет приложение: счета у них не меняются, только сумма и дата

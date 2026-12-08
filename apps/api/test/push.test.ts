@@ -281,7 +281,15 @@ describe("подписка устройства", () => {
 describe("что приходит", () => {
   const today = () => localNow(TZ).date;
 
-  it("перерасход: один раз за месяц, когда расход стал больше плана", async () => {
+  it("перерасход: один раз за месяц, по расходам в основной валюте", async () => {
+    const foreign = await m({ url: url("/items"), body: { kind: "account", name: "Доллары", icon: "card", currency: "USD" } });
+    expect(foreign.statusCode, foreign.body).toBe(201);
+    const dollarSpend = await m({
+      url: url("/operations"),
+      body: { sourceId: foreign.json().id, targetId: ids.food, amount: 2_000_000, date: today() },
+    });
+    expect(dollarSpend.statusCode, dollarSpend.body).toBe(201);
+    expect(await queued("over")).toHaveLength(0);
     const spend = (amount: number) =>
       m({ url: url("/operations"), body: { sourceId: ids.card, targetId: ids.food, amount, date: today() } });
     expect((await spend(600_000)).statusCode).toBe(201);

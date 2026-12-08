@@ -5,6 +5,7 @@ import { PgBoss } from "pg-boss";
 import { loadConfig } from "./config.js";
 import { createCtx } from "./context.js";
 import { createDb } from "./db/client.js";
+import { resumeSms } from "./modules/import/sms.js";
 import { runDueInterest } from "./modules/ledger/interest.js";
 import { runDueRepeats } from "./modules/ledger/repeats.js";
 import { cleanupPush, deliver, planDigests } from "./modules/push/service.js";
@@ -55,6 +56,10 @@ await boss.work("cleanup", async () => {
   await cleanup(db);
   await cleanupPush(ctx);
 });
+
+await boss.createQueue("sms-recovery", { policy: "exclusive", expireInSeconds: 900, retryLimit: 0 });
+await boss.schedule("sms-recovery", "* * * * *");
+await boss.work("sms-recovery", async () => { await resumeSms(ctx); });
 
 await writeFile(HEARTBEAT, new Date().toISOString());
 log("info", "worker запущен", { version: config.version });

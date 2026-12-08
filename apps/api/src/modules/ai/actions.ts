@@ -5,17 +5,18 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import { aiActions, smsMessages, type AiAction, type User } from "../../db/schema.js";
+import { aiActions, books, smsMessages, type AiAction, type User } from "../../db/schema.js";
 import { localNow } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
+import { smsToChat } from "../me/chat.js";
 import { getSettings } from "../me/settings.js";
 import { bookFor } from "../ledger/books.js";
 import { exportCsv } from "../ledger/export.js";
-import { execute, isToolError, loadAgent, Plan, Step, undoSteps, type Agent, type Fact } from "./agent.js";
+import { execute, isToolError, loadAgent, Plan, SmsRecord, Step, undoSteps, type Agent, type Fact } from "./agent.js";
 import { Part, cardOf, type Card } from "./card.js";
 
 // «Подтвердить» действует час, «Отменить» — неделю
-const CONFIRM_MS = 60 * 60 * 1000;
+export const CONFIRM_MS = 60 * 60 * 1000;
 const UNDO_MS = 7 * 24 * 60 * 60 * 1000;
 
 // plan — одно действие (прежние карточки), plans — по порядку; parts —
@@ -28,6 +29,7 @@ const ConfirmPayload = z.object({
   title: z.string(),
   before: z.array(Step).optional(),
   steps: z.array(Step).optional(),
+  sms: SmsRecord.optional(),
 });
 const ChangePayload = z.object({ steps: z.array(Step) });
 const ExportPayload = z.object({ ids: z.array(z.string()), name: z.string() });
@@ -90,6 +92,7 @@ async function actionFor(ctx: Ctx, user: User, id: string): Promise<AiAction> {
 
 async function agentFor(ctx: Ctx, user: User, action: AiAction) {
   const book = await bookFor(ctx, user, action.bookId);
+  await ctx.db.select({ id: books.id }).from(books).where(eq(books.id, book.id)).for("update");
   const lang = (await getSettings(ctx, user.id)).language;
   return loadAgent(ctx, user, book, lang, localNow(book.timezone).date);
 }
@@ -98,6 +101,10 @@ async function agentFor(ctx: Ctx, user: User, action: AiAction) {
 // («rest:UUID» → куда остаток счета). Ответ — та же карточка после:
 // статус и итог, «Отменить» — на все шаги разом
 export async function confirmAction(ctx: Ctx, user: User, id: string, choices: Record<string, string> = {}): Promise<ActionReply> {
+  return ctx.db.transaction((tx) => confirmInTransaction({ ...ctx, db: tx }, user, id, choices));
+}
+
+async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: Record<string, string>): Promise<ActionReply> {
   const action = await actionFor(ctx, user, id);
   const agent = await agentFor(ctx, user, action);
   const say = SAY[agent.lang];
@@ -106,6 +113,15 @@ export async function confirmAction(ctx: Ctx, user: User, id: string, choices: R
   const parsed = ConfirmPayload.safeParse(action.payload);
   const plans = parsed.data?.plans ?? (parsed.data?.plan ? [parsed.data.plan] : []);
   if (!parsed.success || !plans.length) return { kind: "text", text: say.gone };
+  await ctx.db.select({ id: books.id }).from(books).where(eq(books.id, agent.book.id)).for("update");
+  if (parsed.data.sms) {
+    const [sms] = await ctx.db.select({ id: smsMessages.id }).from(smsMessages).where(and(
+      eq(smsMessages.id, parsed.data.sms.id), eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"),
+      sql`${smsMessages.reply}->>'actionId' = ${id}`,
+    )).for("update");
+    if (!sms) return { kind: "text", text: say.gone };
+    agent.sms = { ...parsed.data.sms, claimAt: undefined };
+  }
   // Куда остаток счета — выбрано в карточке
   const ready = plans.map((plan) => (plan.tool === "delete_item" && !plan.rest && choices[`rest:${plan.id}`] ? { ...plan, rest: choices[`rest:${plan.id}`] } : plan));
   const asks = new Set((parsed.data.parts ?? []).flatMap((part) => (part.choose ? [part.choose.key] : [])));
@@ -139,12 +155,6 @@ export async function confirmAction(ctx: Ctx, user: User, id: string, choices: R
     .update(aiActions)
     .set({ payload: { ...parsed.data, steps: agent.steps }, updatedAt: new Date() })
     .where(eq(aiActions.id, id));
-  // Запись по SMS ждала «Подтвердить»: SMS записана, разбирать ее больше не нужно
-  if (agent.recorded.length)
-    await ctx.db
-      .update(smsMessages)
-      .set({ status: "recorded", reason: null, operationId: agent.recorded[0], updatedAt: new Date() })
-      .where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${id}`));
   const parts = parsed.data.parts;
   const card: Card | undefined = parts?.length
     ? {
@@ -154,7 +164,7 @@ export async function confirmAction(ctx: Ctx, user: User, id: string, choices: R
         ...(agent.recorded.length === 1 && parts.every((part) => part.kind === "op.new") ? { status: "recorded" as const, op: agent.recorded[0] } : {}),
       }
     : undefined;
-  return {
+  const result: ActionReply = {
     kind: "done",
     title: card?.title ?? (agent.done[0]?.[1] || undefined),
     facts: agent.done.slice(1),
@@ -164,22 +174,37 @@ export async function confirmAction(ctx: Ctx, user: User, id: string, choices: R
     ...(agent.settingsChanged ? { settings: true } : {}),
     ...(card ? { card } : {}),
   };
+  if (agent.recorded.length) {
+    const title = `${result.title ?? ""} ${agent.lang === "en" ? "from SMS" : "из SMS"}`.trim();
+    const [sms] = await ctx.db.update(smsMessages).set({
+      status: "recorded", reason: null, operationId: agent.recorded[0], reply: { ...result, title }, updatedAt: new Date(),
+    }).where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${id}`)).returning();
+    if (sms) await smsToChat(ctx.db, sms, false);
+  }
+  return result;
 }
 
 export async function cancelAction(ctx: Ctx, user: User, id: string): Promise<ActionReply> {
   const action = await actionFor(ctx, user, id);
   const lang = (await getSettings(ctx, user.id)).language;
-  await ctx.db
+  const [cancelled] = await ctx.db
     .update(aiActions)
     .set({ status: "cancelled", updatedAt: new Date() })
-    .where(and(eq(aiActions.id, action.id), eq(aiActions.status, "pending")));
+    .where(and(eq(aiActions.id, action.id), eq(aiActions.status, "pending")))
+    .returning({ status: aiActions.status });
+  if (!cancelled) return { kind: "text", text: SAY[lang].gone };
   return { kind: "text", text: SAY[lang].cancelled, card: { status: "cancelled" } };
 }
 
 // «Отменить»: вернуть снимки в обратном порядке
 export async function undoAction(ctx: Ctx, user: User, id: string): Promise<ActionReply> {
+  return ctx.db.transaction((tx) => undoInTransaction({ ...ctx, db: tx }, user, id));
+}
+
+async function undoInTransaction(ctx: Ctx, user: User, id: string): Promise<ActionReply> {
   const action = await actionFor(ctx, user, id);
   const book = await bookFor(ctx, user, action.bookId);
+  await ctx.db.select({ id: books.id }).from(books).where(eq(books.id, book.id)).for("update");
   const lang = (await getSettings(ctx, user.id)).language;
   const say = SAY[lang];
   const steps =

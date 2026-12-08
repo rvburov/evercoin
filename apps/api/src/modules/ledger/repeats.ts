@@ -279,11 +279,15 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
     if (!row) return 0;
     const { rule, due: isDue, book } = row;
 
-    // Доход, счет или расход удалили — повтор останавливается
+    // Архивные статьи сохраняют повторы, а закрытые счета больше не участвуют
     const alive = await tx
       .select({ id: items.id })
       .from(items)
-      .where(and(inArray(items.id, [rule.sourceId, rule.targetId]), isNull(items.deletedAt)));
+      .where(and(
+        inArray(items.id, [rule.sourceId, rule.targetId]),
+        isNull(items.deletedAt),
+        sql`(${items.kind} <> 'account' or not ${items.archived})`,
+      ));
     if (alive.length < 2) {
       await tx.update(repeatRules).set({ nextDate: null, rev, updatedAt: new Date() }).where(eq(repeatRules.id, rule.id));
       return 0;

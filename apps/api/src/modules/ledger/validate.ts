@@ -11,6 +11,14 @@ export interface Flow {
   targetAmount?: number | null;
 }
 
+// У старой операции свой счет может быть в архиве. У новой стороны — открытый.
+export function checkOpenAccounts(flow: { source: Item; target: Item }, before?: Pick<Flow, "sourceId" | "targetId">) {
+  if ((flow.source.kind === "account" && flow.source.archived && flow.source.id !== before?.sourceId)
+    || (flow.target.kind === "account" && flow.target.archived && flow.target.id !== before?.targetId)) {
+    throw new AppError(409, "ledger.account_archived");
+  }
+}
+
 // Направление денег: доход — источник → счет, расход — счет → расход, перевод —
 // счет → свой счет. При переводе между валютами нужна сумма зачисления
 export async function resolveFlow(

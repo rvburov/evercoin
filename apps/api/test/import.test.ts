@@ -146,7 +146,10 @@ describe("импорт SMS", () => {
     replies.push(
       // Удалять из SMS нельзя: такого инструмента у помощника нет
       { tools: [["delete_operations", { filter: {} }], ["find_operations", { filter: { text: "KOFEMANIYA" } }]] },
-      { tools: [["create_operation", { kind: "expense", amount: 250, source: "a1", target: "e1", date: "2026-12-02", note: "KOFEMANIYA" }]] },
+      { tools: [
+        ["create_operation", { kind: "expense", amount: 250, source: "a1", target: "e1", date: "2026-12-02", note: "KOFEMANIYA" }],
+        ["create_operation", { kind: "expense", amount: 250, source: "a1", target: "e1", date: "2026-12-02", note: "KOFEMANIYA" }],
+      ] },
       '{"action":"reply","text":"Готово"}',
     );
     sent.length = 0;
@@ -160,6 +163,7 @@ describe("импорт SMS", () => {
     expect(results[0].error).toContain("delete_operations");
     const [op] = await env.ctx.db.select().from(operations).where(eq(operations.id, parsed.operationId));
     expect(op).toMatchObject({ amount: 25_000, note: "KOFEMANIYA", date: "2026-12-02", kind: "expense" });
+    expect(await env.ctx.db.select().from(operations).where(eq(operations.note, "KOFEMANIYA"))).toHaveLength(1);
     // Для переписки: что поменялось после since
     const feed = (await as("GET", `/api/v1/import/sms?since=${encodeURIComponent(before)}`)).json();
     expect(feed.messages.map((message: { id: number }) => message.id)).toEqual([waiting.id]);

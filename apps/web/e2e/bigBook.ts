@@ -30,25 +30,29 @@ export function bigBook({ operations = 12_000, since = "2019-10-20", period = "m
   const random = seeded(42);
   const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
   let id = 100;
-  const item = (kind: "income" | "account" | "expense", name: string, icon: string, position: number, extra = {}) => ({
-    id: uuid(id++),
-    kind,
-    name,
-    icon,
-    color: null,
-    currency: kind === "account" ? "RUB" : null,
-    opening: 0,
-    included: true,
-    archived: false,
-    position,
-    budget: kind === "expense" ? 1_000_000 + Math.floor(random() * 30) * 100_000 : 0,
-    accountType: null,
-    interest: null,
-    system: null,
-    rev: 1,
-    deleted: false,
-    ...extra,
-  });
+  const item = (kind: "income" | "account" | "expense", name: string, icon: string, position: number, extra = {}) => {
+    const budget = kind === "expense" ? 1_000_000 + Math.floor(random() * 30) * 100_000 : 0;
+    return {
+      id: uuid(id++),
+      kind,
+      name,
+      icon,
+      color: null,
+      currency: kind === "account" ? "RUB" : null,
+      opening: 0,
+      included: true,
+      archived: false,
+      position,
+      budget,
+      budgets: budget ? [{ month: since.slice(0, 7), amount: budget }] : [],
+      accountType: null,
+      interest: null,
+      system: null,
+      rev: 1,
+      deleted: false,
+      ...extra,
+    };
+  };
   const incomes = ["Зарплата", "Подработка", "Подарки", "Возвраты", "Кешбэк"].map((name, index) =>
     item("income", name, "wallet", index, { archived: index === 4 }),
   );

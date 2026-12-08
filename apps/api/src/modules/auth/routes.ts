@@ -3,7 +3,7 @@ import { z } from "zod";
 import { sha256 } from "../../lib/crypto.js";
 import { audit } from "../audit.js";
 import { Login, Password, SignedIn, UserOut, errors } from "../schemas.js";
-import { COOKIE, clearSessionCookie, clientOf, setSessionCookie } from "../session.js";
+import { COOKIE, checkExpectedUser, clearSessionCookie, clientOf, setSessionCookie } from "../session.js";
 import { publicUser, revokeSessionByHash, sessionUser } from "../users.js";
 import { confirmTotp, enableTotp, login, register, resetPassword, startTotpSetup } from "./service.js";
 
@@ -141,6 +141,8 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const token = req.cookies[COOKIE];
       if (token) {
+        const found = await sessionUser(ctx.db, token);
+        if (found) checkExpectedUser(req, found.user.id);
         const userId = await revokeSessionByHash(ctx.db, sha256(token));
         if (userId) await audit(ctx.db, clientOf(req), "logout", { actorId: userId });
       }

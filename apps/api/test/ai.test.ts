@@ -103,7 +103,7 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
       },
     });
   }
-  if (url === "https://api.openai.com/v1/audio/transcriptions") return json(200, { text: " Кофе 250 с карты " });
+  if (url === "https://api.openai.com/v1/audio/transcriptions") return json(200, { text: " Кофе 250 с карты ", usage: { type: "duration", seconds: 4 } });
   return json(404, {});
 }) as typeof fetch;
 
@@ -331,7 +331,7 @@ describe("голос", () => {
         payload: audio,
         headers: {
           "content-type": "audio/mp4",
-          "x-evercoin-seconds": "4",
+          "x-evercoin-seconds": "1",
           cookie: `evercoin_session=${admin.cookie}`,
           origin: "https://evercoin.test",
         },
@@ -757,6 +757,10 @@ describe("агент", () => {
     ]);
     // Пока не подтвердили — операции нет
     expect((await liveOps()).length).toBe(before);
+    replies.push('{"action":"operation","kind":"expense","amount":400,"source":"a1","target":"e2","note":"обед"}');
+    const legacy = (await say(admin.cookie, "обед 400")).json();
+    expect(legacy).toMatchObject({ kind: "confirm", title: "Записать расход" });
+    expect((await liveOps()).length).toBe(before);
     const done = plain((await confirm(card.actionId)).json());
     expect(done).toMatchObject({ kind: "done", title: "Записал расход", undo: true, card: { status: "recorded", op: done.operationId } });
     expect((await liveOps()).find((op) => op.id === done.operationId)).toMatchObject({ amount: 41_000, note: "обед" });
@@ -771,6 +775,17 @@ describe("агент", () => {
     expect((await undo(done.actionId)).json().text).toBe("Отменил: все как было.");
     expect((await liveOps()).length).toBe(before);
     await settings({ record: false, deleteOps: true });
+  });
+
+  it("«Отменить» сохраняет более новую правку операции", async () => {
+    replies.push('{"action":"operation","kind":"expense","amount":340,"source":"a1","target":"e2"}');
+    const created = (await say(admin.cookie, "кофе 340")).json();
+    const url = `/api/v1/books/${book}/operations/${created.operationId}`;
+    const edited = await as(admin.cookie)({ method: "PATCH", url, body: { amount: 35_000 } });
+    expect(edited.statusCode).toBe(200);
+    expect((await undo(created.actionId)).json().text).toContain("1 не вернулось");
+    expect((await as(admin.cookie)({ method: "GET", url })).json().amount).toBe(35_000);
+    await as(admin.cookie)({ method: "DELETE", url });
   });
 
   it("шаблон — после «Подтвердить»: пустые уходят, недостающие добавляются; «Отменить» возвращает", async () => {
@@ -914,6 +929,30 @@ describe("агент", () => {
     for (let round = 0; round < 6; round++) replies.push({ tools: [["balances", {}]] });
     expect((await say(admin.cookie, "думай вечно")).json()).toEqual({ kind: "text", text: "Не успел разобраться: спросите проще или по частям." });
     replies.length = 0;
+  });
+
+  it("отмена помощника сохраняет более новую правку расписания", async () => {
+    const created = await as(admin.cookie)({
+      url: `/api/v1/books/${book}/operations`,
+      body: { sourceId: ids.card, targetId: ids.food, amount: 75, date: "2027-04-02" },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id;
+    replies.push(
+      { tools: [["set_repeat", { op: `@${id}`, unit: "month", every: 1 }]] },
+      '{"action":"reply","text":"Поставил повтор"}',
+    );
+    const action = (await say(admin.cookie, "поставь повтор каждый месяц")).json();
+    if (action.kind === "confirm") expect((await confirm(action.actionId)).json().kind).toBe("done");
+    const path = `/api/v1/books/${book}/operations/${id}`;
+    const operation = (await as(admin.cookie)({ method: "GET", url: path })).json();
+    expect(operation.repeat).toMatchObject({ every: 1, unit: "month" });
+    const edited = await as(admin.cookie)({
+      method: "PATCH", url: `/api/v1/books/${book}/repeats/${operation.repeatRuleId}`, body: { every: 2 },
+    });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect((await undo(action.actionId)).statusCode).toBe(200);
+    expect((await as(admin.cookie)({ method: "GET", url: path })).json().repeat).toMatchObject({ every: 2, unit: "month" });
   });
 });
 

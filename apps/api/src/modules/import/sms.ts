@@ -7,17 +7,19 @@
 // не уходит; SMS без суммы и отказы банка тоже не уходят. Без ключа ИИ
 // или после лимита SMS ждет разбора
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import { bookMembers, books, smsKeys, smsMessages, users, type SmsMessage, type User } from "../../db/schema.js";
+import type { Exec } from "../../db/client.js";
+import { aiActions, bookMembers, books, smsKeys, smsMessages, users, type SmsMessage, type User } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { smsToChat } from "../me/chat.js";
 import { PUSH, type Lang } from "../push/format.js";
 import { queueNotification } from "../push/queue.js";
 import { getSettings } from "../me/settings.js";
-import type { BookAccess } from "../ledger/books.js";
-import { ask } from "../ai/assistant.js";
+import { bookFor, type BookAccess } from "../ledger/books.js";
+import { ask, existingRecordCard } from "../ai/assistant.js";
+import { CONFIRM_MS } from "../ai/actions.js";
 
 export const SmsIn = z.object({
   text: z.string().trim().min(1).max(1000),
@@ -37,6 +39,7 @@ const PER_HOUR = 60;
 const ANSWER_WITHIN = 20_000;
 // Пока помощник разбирает SMS, в переписке только сама SMS, без ответа
 const PARSING = "parsing";
+const CLAIM_MS = 15 * 60_000;
 
 const normalize = (text: string) => text.toLowerCase().replaceAll("ё", "е");
 const CODE = /код|code|парол|password|otp|никому не/;
@@ -58,6 +61,11 @@ export const isRefund = (text: string) => REFUND.test(normalize(text));
 export const maskDigits = (text: string) => text.replace(/\d/g, "•");
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+
+function operationIdOf(row: SmsMessage): string {
+  const hash = sha256(`evercoin:sms:${row.bookId}:${row.id}`);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
 
 // ---------- ключ импорта ----------
 
@@ -142,11 +150,11 @@ function prompt(lang: "ru" | "en", row: SmsMessage, day: string): string {
 }
 
 // Уведомление: помощник разобрал SMS. Без операции (остаток, реклама) — молча
-async function noteSms(ctx: Ctx, row: SmsMessage, lang: Lang) {
+async function noteSms(db: Exec, row: SmsMessage, lang: Lang) {
   if (row.status === "skipped") return;
   const words = PUSH[lang];
   const title = typeof row.reply?.title === "string" ? row.reply.title : "";
-  await queueNotification(ctx.db, row.userId, {
+  await queueNotification(db, row.userId, {
     kind: "sms",
     key: `sms:${row.id}:${row.status}`,
     tag: `sms-${row.id}`,
@@ -160,34 +168,37 @@ async function parse(ctx: Ctx, user: User, book: BookAccess, row: SmsMessage): P
   const lang = (await getSettings(ctx, user.id)).language === "en" ? "en" : "ru";
   let set: Partial<typeof smsMessages.$inferInsert>;
   try {
-    const tools = isRefund(row.text) ? REFUND_TOOLS : SMS_TOOLS;
-    const reply = await ask(ctx, user, book, { text: prompt(lang, row, localDate(row.receivedAt, book.timezone)), history: [] }, { tools });
-    if ((reply.kind === "record" || reply.kind === "done") && reply.operationId) {
+    const refund = isRefund(row.text);
+    const date = localDate(row.receivedAt, book.timezone);
+    const reply = row.operationId ? await existingRecordCard(ctx, user, book, lang, row.operationId) : await ask(ctx, user, book, { text: prompt(lang, row, date), history: [] }, {
+      tools: refund ? REFUND_TOOLS : SMS_TOOLS,
+      sms: { id: row.id, operationId: operationIdOf(row), date, claimAt: row.updatedAt.toISOString(), ...(refund ? { refundName: lang === "en" ? "Refunds" : "Возвраты" } : {}) },
+    });
+    if (reply && (reply.kind === "record" || reply.kind === "done") && reply.operationId) {
       const title = `${reply.title ?? ""} ${lang === "en" ? "from SMS" : "из SMS"}`.trim();
       set = { status: "recorded", reason: null, reply: { ...reply, title }, operationId: reply.operationId };
-    } else if (reply.kind === "ask") set = { status: "asked", reason: null, reply: { ...reply } };
+    } else if (reply?.kind === "ask") set = { status: "asked", reason: null, reply: { ...reply } };
     // Человек просит подтверждать запись: в переписке карточка «Подтвердить»
-    else if (reply.kind === "confirm" && reply.actionId) set = { status: "asked", reason: "confirm", reply: { ...reply } };
+    else if (reply?.kind === "confirm" && reply.actionId) set = { status: "asked", reason: "confirm", reply: { ...reply } };
     // Помощник ответил словами: в SMS нет операции — его ответ и покажем
-    else if (reply.kind === "text" && reply.text) set = { status: "skipped", reason: "none", reply: { ...reply } };
+    else if (reply?.kind === "text" && reply.text) set = { status: "skipped", reason: "none", reply: { ...reply } };
     else set = { status: "unparsed", reason: "unsure", reply: { ...reply } };
   } catch (error) {
     // Любая ошибка оставляет SMS ждать разбора: ее можно разобрать снова
-    if (!(error instanceof AppError)) ctx.warn(`SMS ${row.id} не разобрана: ${String(error)}`);
+    if (!(error instanceof AppError)) ctx.warn(`SMS ${row.id} не разобрана`);
     const code = error instanceof AppError ? error.code : "";
     const reason = code === "ai.no_key" ? "no_key" : code === "ai.limit" ? "limit" : "failed";
     set = { status: "unparsed", reason, reply: null };
   }
-  const [saved] = await ctx.db
-    .update(smsMessages)
-    .set({ ...set, updatedAt: new Date() })
-    .where(eq(smsMessages.id, row.id))
-    .returning();
-  if (saved) {
-    await smsToChat(ctx.db, saved, false);
-    await noteSms(ctx, saved, lang);
-  }
-  return saved ?? row;
+  return ctx.db.transaction(async (tx) => {
+    const [saved] = await tx.update(smsMessages).set({ ...set, updatedAt: new Date() })
+      .where(and(eq(smsMessages.id, row.id), eq(smsMessages.reason, PARSING), eq(smsMessages.updatedAt, row.updatedAt)))
+      .returning();
+    if (!saved) return row;
+    await smsToChat(tx, saved, false);
+    await noteSms(tx, saved, lang);
+    return saved;
+  });
 }
 
 export async function importSms(ctx: Ctx, user: User, raw: z.infer<typeof SmsIn>) {
@@ -227,7 +238,7 @@ export async function importSms(ctx: Ctx, user: User, raw: z.infer<typeof SmsIn>
     : { status: "unparsed" as const, reason: PARSING };
   const [row] = await ctx.db
     .insert(smsMessages)
-    .values({ userId: user.id, bookId: book.id, hash, sender: input.sender, text: input.text, receivedAt, ...values })
+    .values({ userId: user.id, bookId: book.id, hash, sender: input.sender, text: input.text, receivedAt, updatedAt: new Date(), ...values })
     .onConflictDoNothing()
     .returning();
   if (!row) return { status: "duplicate" as const };
@@ -273,8 +284,31 @@ async function ownSms(ctx: Ctx, user: User, id: number) {
 export async function retrySms(ctx: Ctx, user: User, id: number) {
   const row = await ownSms(ctx, user, id);
   if (row.status === "recorded" || (row.status === "skipped" && row.reason !== "none")) return publicSms(row);
-  const book = await ownBook(ctx, user);
-  return publicSms(await parse(ctx, user, book, row));
+  if (row.reason === "confirm" && typeof row.reply?.actionId === "string") {
+    const [pending] = await ctx.db.select({ id: aiActions.id }).from(aiActions).where(and(
+      eq(aiActions.id, row.reply.actionId), eq(aiActions.userId, user.id), eq(aiActions.status, "pending"),
+      gt(aiActions.createdAt, new Date(Date.now() - CONFIRM_MS)),
+    ));
+    if (pending) return publicSms(row);
+  }
+  const book = await bookFor(ctx, user, row.bookId);
+  const [claimed] = await ctx.db.update(smsMessages).set({ status: "unparsed", reason: PARSING, updatedAt: new Date() }).where(and(
+    eq(smsMessages.id, id),
+    ne(smsMessages.status, "recorded"),
+    or(ne(sql`coalesce(${smsMessages.reason}, '')`, PARSING), lt(smsMessages.updatedAt, new Date(Date.now() - CLAIM_MS))),
+  )).returning();
+  return publicSms(claimed ? await parse(ctx, user, book, claimed) : await ownSms(ctx, user, id));
+}
+
+// После остановки API продолжаем разбор с просроченным захватом.
+export async function resumeSms(ctx: Ctx) {
+  const [stale] = await ctx.db.select({ id: smsMessages.id, user: users })
+    .from(smsMessages)
+    .innerJoin(users, eq(users.id, smsMessages.userId))
+    .where(and(eq(users.status, "active"), eq(smsMessages.reason, PARSING), lt(smsMessages.updatedAt, new Date(Date.now() - CLAIM_MS))))
+    .orderBy(asc(smsMessages.updatedAt))
+    .limit(1);
+  if (stale) await retrySms(ctx, stale.user, stale.id);
 }
 
 export async function deleteSms(ctx: Ctx, user: User, id: number) {

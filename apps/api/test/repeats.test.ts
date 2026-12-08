@@ -2,6 +2,8 @@
 // в поясе книги, без дублей; правка шаблона, остановка, «Все повторы».
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addDays, localNow } from "@evercoin/domain";
+import { eq } from "drizzle-orm";
+import { items } from "../src/db/schema.js";
 import { runDueRepeats } from "../src/modules/ledger/repeats.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
@@ -187,7 +189,7 @@ describe("повторы", () => {
     expect(until.json().error).toBe("ledger.repeat_until");
   });
 
-  it("удаленная строка останавливает повтор", async () => {
+  it("повтор сохраняется после архивации статьи расходов", async () => {
     const extra = (await m({ url: url("/items"), body: { kind: "expense", name: "Временное", icon: "star" } })).json();
     const res = await m({
       url: url("/operations"),
@@ -198,5 +200,20 @@ describe("повторы", () => {
     expect((await m({ method: "DELETE", url: url(`/items/${extra.id}`) })).json().result).toBe("archived");
     expect(await runDueRepeats(env.ctx, moscow(addDays(today(), 1), "09:00"))).toBeGreaterThanOrEqual(1);
     expect((await ofRule(ruleId)).length).toBe(2);
+  });
+
+  it("архивный счет из прежних данных останавливает повтор", async () => {
+    const account = (await m({ url: url("/items"), body: { kind: "account", name: "Старый счет", icon: "card" } })).json();
+    const res = await m({
+      url: url("/operations"),
+      body: { sourceId: account.id, targetId: ids.gym, amount: 5, date: today(), repeat: { unit: "day", every: 1 } },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    const ruleId = res.json().repeat.id;
+    await env.ctx.db.update(items).set({ archived: true }).where(eq(items.id, account.id));
+    await runDueRepeats(env.ctx, moscow(addDays(today(), 1), "09:00"));
+    expect(await ofRule(ruleId)).toHaveLength(1);
+    const rules = (await m({ method: "GET", url: url("/repeats") })).json();
+    expect(rules.find((rule: { id: string }) => rule.id === ruleId)).toMatchObject({ nextDate: null });
   });
 });

@@ -2,7 +2,8 @@
 // синхронизация, удаление в архив, шаблоны, экспорт и настройки.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { localNow } from "@evercoin/domain";
+import { addDays, localNow } from "@evercoin/domain";
+import { operationTags, operations } from "../src/db/schema.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -359,9 +360,55 @@ describe("удаление строк, шаблоны, экспорт", () => {
     expect(removing.json().error).toBe("ledger.account_not_empty");
     const archiving = await m({ method: "PATCH", url: url(`/items/${ids.box}`), body: { archived: true } });
     expect(archiving.json().error).toBe("ledger.account_not_empty");
-    await op({ sourceId: ids.box, targetId: ids.cash, amount: 300_000, date: "2026-11-20" });
+    await op({ sourceId: ids.box, targetId: ids.cash, amount: 300_000, date: localNow("Asia/Yekaterinburg").date });
     const removed = await m({ method: "DELETE", url: url(`/items/${ids.box}`) });
     expect(removed.json()).toMatchObject({ result: "archived", item: { archived: true, included: true } });
+  });
+
+  it("закрытие переносит текущий остаток и отменяется вместе с переводом и восстановлением ставки", async () => {
+    const account = await item("closing", {
+      kind: "account", name: "Вклад к закрытию", icon: "piggy", opening: 12_300, accountType: "deposit",
+      interest: { rate: 1200, day: 1 },
+    });
+    const path = `/items/${account.id}`;
+    const body = { targetId: ids.cash, date: localNow("Asia/Yekaterinburg").date, expectedRest: 12_300, operationId: randomUUID() };
+    const stale = await m({ url: url(`${path}/close`), body: { ...body, expectedRest: 12_000 } });
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json().error).toBe("ledger.account_changed");
+    expect((await m({ method: "GET", url: url(`/operations/${body.operationId}`) })).statusCode).toBe(404);
+
+    const close = await m({ url: url(`${path}/close`), body });
+    expect(close.statusCode, close.body).toBe(200);
+    const { item: closed, operation } = close.json();
+    expect(closed).toMatchObject({ archived: true, interest: null });
+    expect(operation).toMatchObject({ id: body.operationId, amount: 12_300, sourceId: account.id, targetId: ids.cash });
+    expect(operation.rev).toBe(closed.rev);
+    expect((await m({ url: url(`${path}/close`), body })).json().operation.id).toBe(body.operationId);
+
+    const undoBody = { operationId: body.operationId, rev: closed.rev };
+    const undo = await m({ url: url(`${path}/undo-close`), body: undoBody });
+    expect(undo.statusCode, undo.body).toBe(200);
+    expect(undo.json().item).toMatchObject({ id: account.id, archived: false, interest: account.interest });
+    expect((await m({ method: "GET", url: url(`/operations/${body.operationId}`) })).statusCode).toBe(404);
+    expect((await m({ url: url(`${path}/undo-close`), body: undoBody })).statusCode).toBe(200);
+  });
+
+  it("закрытие отклоняет будущие операции и действующие повторы без переноса остатка", async () => {
+    const account = await item("scheduled", { kind: "account", name: "Счет с записями", icon: "card", opening: 1000 });
+    const path = `/items/${account.id}/close`;
+    const date = localNow("Asia/Yekaterinburg").date;
+    const body = { targetId: ids.cash, date, expectedRest: 1000, operationId: randomUUID() };
+    const future = await op({ sourceId: account.id, targetId: ids.cash, amount: 1000, date: addDays(date, 1) });
+    const rejected = await m({ url: url(path), body });
+    expect(rejected.statusCode, rejected.body).toBe(409);
+    expect(rejected.json().error).toBe("ledger.account_future");
+    expect((await m({ method: "DELETE", url: url(`/operations/${future.id}`) })).statusCode).toBe(204);
+
+    await op({ sourceId: account.id, targetId: ids.cash, amount: 100, date, repeat: { unit: "day", every: 1 } });
+    const repeating = await m({ url: url(path), body: { ...body, expectedRest: 900 } });
+    expect(repeating.statusCode, repeating.body).toBe(409);
+    expect(repeating.json().error).toBe("ledger.account_repeat");
+    expect((await m({ method: "GET", url: url(`/operations/${body.operationId}`) })).statusCode).toBe(404);
   });
 
   it("шаблон: остается все с операциями, пустое заменяется", async () => {
@@ -428,5 +475,51 @@ describe("настройки", () => {
 
   it("сегодня у книги — по ее поясу", () => {
     expect(localNow("Asia/Yekaterinburg").date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+describe("восстановление записи", () => {
+  it("начальная операция возвращается с тем же ID и единственным расписанием", async () => {
+    const entry = await op({
+      sourceId: ids.card, targetId: ids.cafe, amount: 100, date: "2027-04-01",
+      repeat: { unit: "month", every: 1 },
+    });
+    const path = url(`/operations/${entry.id}`);
+    const removed = await m({ method: "DELETE", url: `${path}?undo=1` });
+    expect(removed.statusCode, removed.body).toBe(200);
+    const body = { rev: removed.json().rev };
+    const restored = await m({ url: `${path}/restore`, body });
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toMatchObject({ id: entry.id, repeatRuleId: entry.repeatRuleId, deleted: false });
+    const repeats = await m({ method: "GET", url: url("/repeats") });
+    expect(repeats.json().filter((rule: { sourceId: string; targetId: string; startDate: string }) =>
+      rule.sourceId === ids.card && rule.targetId === ids.cafe && rule.startDate === "2027-04-01",
+    )).toEqual([expect.objectContaining({ id: entry.repeatRuleId })]);
+    const removedAgain = await m({ method: "DELETE", url: `${path}?undo=1` });
+    expect(removedAgain.statusCode).toBe(200);
+    expect((await m({ url: `${path}/restore`, body })).statusCode).toBe(409);
+  });
+
+  it("метка с длинной историей восстанавливается по ревизии", async () => {
+    const tag = (await m({ url: url("/tags"), body: { name: "Длинная история" } })).json();
+    const history = Array.from({ length: 1680 }, () => ({
+      id: randomUUID(),
+      bookId: book,
+      kind: "expense" as const,
+      sourceId: ids.card!,
+      targetId: ids.cafe!,
+      amount: 1,
+      date: "2000-01-01",
+      rev: 0,
+    }));
+    await env.ctx.db.insert(operations).values(history);
+    await env.ctx.db.insert(operationTags).values(history.map(({ id }) => ({ operationId: id, tagId: tag.id })));
+    const path = url(`/tags/${tag.id}`);
+    const removed = await m({ method: "DELETE", url: `${path}?undo=1` });
+    expect(removed.statusCode, removed.body).toBe(200);
+    const restored = await m({ url: `${path}/restore`, body: { rev: removed.json().rev } });
+    expect(restored.statusCode, restored.body).toBe(200);
+    const tags = await m({ method: "GET", url: url("/tags") });
+    expect(tags.json()).toContainEqual(expect.objectContaining({ id: tag.id, count: history.length }));
   });
 });

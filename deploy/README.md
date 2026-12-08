@@ -119,9 +119,14 @@ cd /opt/evercoin/deploy
 sudo -u deploy ls -l backups backups/daily
 sudo -u deploy docker compose stop api worker web
 sudo -u deploy sh -c 'docker compose exec -T postgres pg_restore --username=evercoin \
-  --dbname=evercoin --clean --if-exists < backups/<файл>.dump'
+  --dbname=evercoin --clean --if-exists --single-transaction --exit-on-error < backups/<файл>.dump'
 sudo -u deploy docker compose start api worker web
 ```
+
+Перед восстановлением рабочей базы проверьте копию в отдельной пустой базе.
+При ошибке `pg_restore` отменяет изменения целиком, прежнюю версию сайта можно снова запустить.
+Для восстановления на новом сервере понадобится также исходный `EVERCOIN_SECRET_KEY`,
+которым защищены ключи ИИ и секреты кодов входа.
 
 ## Если сайт не открывается
 
