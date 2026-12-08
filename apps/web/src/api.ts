@@ -410,11 +410,15 @@ export const ai = {
   access: (userId: number, open: boolean, limitMicro: number) =>
     api.put<void>(`/admin/ai/users/${userId}`, { open, limitMicro }),
   // Запись голоса уходит как есть: тело — звук, длительность — в заголовке
-  async transcribe(audio: Blob, seconds: number): Promise<string> {
+  async transcribe(audio: Blob, seconds: number, signal?: AbortSignal): Promise<string> {
     const session = sessionOf("/ai/transcribe")!;
-    let res: Response;
+    const stop = new AbortController();
+    const cancel = () => stop.abort();
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
+    const timeout = setTimeout(cancel, 90_000);
     try {
-      res = await fetch("/api/v1/ai/transcribe", {
+      const res = await fetch("/api/v1/ai/transcribe", {
         method: "POST",
         credentials: "same-origin",
         headers: {
@@ -423,14 +427,21 @@ export const ai = {
           "x-evercoin-user": String(session.userId),
         },
         body: audio,
+        signal: stop.signal,
       });
-    } catch {
+      const data = (await res.json()) as { text?: string; error?: string; message?: string };
+      checkSession(session, res.status, data.error);
+      if (!res.ok)
+        throw new ApiError(res.status, data.error || "http", messageOf(data.error || "http", data.message || offline()));
+      if (typeof data.text !== "string") throw new ApiError(502, "ai.audio", t("assistant.voiceFailed"));
+      return data.text;
+    } catch (error) {
+      if (error instanceof ApiError || signal?.aborted) throw error;
+      if (stop.signal.aborted) throw new ApiError(408, "ai.audio_timeout", t("assistant.voiceTimeout"));
       throw new ApiError(0, "network", offline());
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", cancel);
     }
-    const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string; message?: string };
-    checkSession(session, res.status, data.error);
-    if (!res.ok)
-      throw new ApiError(res.status, data.error || "http", messageOf(data.error || "http", data.message || offline()));
-    return data.text ?? "";
   },
 };

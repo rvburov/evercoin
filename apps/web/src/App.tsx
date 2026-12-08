@@ -252,10 +252,10 @@ export default function App({
   useEffect(() => {
     refreshAi();
   }, [refreshAi, screen, settingsPage]);
-  // Ключа нет или лимит кончился, пока шла запись: запись не нужна
+  // Запись прекращается вместе с доступом к помощнику и при уходе с его экрана.
   useEffect(() => {
-    if (blocked) setRecording(false);
-  }, [blocked]);
+    if (blocked || locked || screen !== "assistant" || operation || editor) setRecording(false);
+  }, [blocked, locked, screen, operation, editor]);
 
   function updateState(next: FinanceState) {
     const prev = stateRef.current;
@@ -796,7 +796,7 @@ export default function App({
     page: (search, before) => store.chatPage(search, before),
     poll: () => void store.pollChat(),
     voice: aiInfo?.voice ?? false,
-    transcribe: (audio, seconds) => ai.transcribe(audio, seconds),
+    transcribe: (audio, seconds, signal) => ai.transcribe(audio, seconds, signal),
     act: (actionId, what, choices) => ai.act(actionId, what, choices),
     operations: async (actionId) => (await ai.operations(actionId)).ids,
     fileUrl: (actionId) => ai.fileUrl(actionId),
@@ -948,9 +948,9 @@ export default function App({
           voiceSent={voiceSent}
           blocked={blocked}
           onChange={updateWith}
-          onCancel={() => {
+          onCancel={(message) => {
             setRecording(false);
-            notify(t("app.recordingCancelled"));
+            notify(message ?? t("app.recordingCancelled"));
           }}
           onEdit={editEntry}
           onEditItem={(id) => {

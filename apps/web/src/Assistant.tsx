@@ -58,30 +58,12 @@ import "./assistant.css";
 import { CardBody, CardFoot, cardAfter, cardFor, type CardAct } from "./AssistantCard";
 import { language, t } from "./i18n";
 import { BottomSheet } from "./ui";
+import { createVoiceCapture, type VoiceResult } from "./voice";
 import { scrollScreen } from "./zoom";
 
 type Action = "connect" | "add" | "manual";
 type Reply = Pick<ChatMessage, "title" | "text" | "facts" | "entryId" | "ask" | "card">;
 
-// Распознавание речи браузера: Chrome и Safari, нужен доступ к микрофону.
-interface SpeechEvent {
-  results: ArrayLike<ArrayLike<{ transcript: string }>>;
-}
-interface Recognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechEvent) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => Recognition;
-  webkitSpeechRecognition?: new () => Recognition;
-};
 // Если браузер не распознает речь, отправляется пример — с подсказкой.
 const demoPhrase = () => t("assistant.demoPhrase");
 
@@ -623,18 +605,11 @@ export interface AssistantServer {
   onChanged: (settings: boolean) => Promise<void>;
   // Голос распознает сервер (есть ключ ChatGPT), иначе — браузер
   voice: boolean;
-  transcribe: (audio: Blob, seconds: number) => Promise<string>;
+  transcribe: (audio: Blob, seconds: number, signal?: AbortSignal) => Promise<string>;
   // Нет ключа или лимит: true — ошибку показали карточкой
   onBlocked: (error: unknown) => boolean;
   // Карточка вместо демо-текста: свой для администратора, участника и лимита
   alert?: Alert;
-}
-
-// Формат записи, который понимает браузер: Safari — mp4, Chrome и Firefox — webm
-function recorderType(): string {
-  const Recorder = (window as Window & { MediaRecorder?: typeof MediaRecorder }).MediaRecorder;
-  if (!Recorder) return "";
-  return ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((type) => Recorder.isTypeSupported(type)) ?? "";
 }
 
 interface Props {
@@ -647,7 +622,7 @@ interface Props {
   // Демо: ИИ недоступен — нет ключа или кончился лимит.
   blocked: "" | "nokey" | "limit";
   onChange: (change: (state: FinanceState) => FinanceState) => void;
-  onCancel: () => void;
+  onCancel: (message?: string) => void;
   onEdit: (entryId: string) => void;
   // Карточка нового счета или статьи
   onEditItem?: (itemId: string) => void;
@@ -683,15 +658,10 @@ export default function Assistant({
   const [openedAt] = useState(clock);
   const [skills, setSkills] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const recognition = useRef<Recognition | null>(null);
-  const heard = useRef("");
-  const failed = useRef(false);
-  const elapsed = useRef(0);
   const first = useRef(true);
-  // Запись звука для распознавания на сервере
-  const recorder = useRef<MediaRecorder | null>(null);
-  const chunks = useRef<Blob[]>([]);
-  const stream = useRef<MediaStream | null>(null);
+  const capture = useRef<ReturnType<typeof createVoiceCapture> | null>(null);
+  const lastVoiceSent = useRef(voiceSent);
+  const transcribing = useRef<AbortController | null>(null);
   // props.server создается заново при каждой отрисовке App: в эффектах — ссылка
   const serverRef = useRef(server);
   serverRef.current = server;
@@ -710,11 +680,6 @@ export default function Assistant({
   const earlierRef = useRef<HTMLButtonElement>(null);
   // Расстояние от низа до прокрутки до догрузки: после нее экран стоит на месте
   const keepFromEnd = useRef<number | null>(null);
-
-  function stopStream() {
-    stream.current?.getTracks().forEach((track) => track.stop());
-    stream.current = null;
-  }
 
   // ИИ на сервере: ответ приходит, когда операция уже записана
   async function sendToServer(api: AssistantServer, message: string) {
@@ -965,133 +930,81 @@ export default function Assistant({
     };
   }, [canEarlier, finding]);
 
-  // Запись: таймер и распознавание речи, если браузер умеет.
-  useEffect(() => {
-    if (!recording) return;
-    setSeconds(0);
-    elapsed.current = 0;
-    heard.current = "";
-    failed.current = false;
-    chunks.current = [];
-    const timer = setInterval(() => {
-      elapsed.current += 1;
-      setSeconds(elapsed.current);
-    }, 1000);
-    const type = server?.voice ? recorderType() : "";
-    if (type && navigator.mediaDevices?.getUserMedia) {
-      let cancelled = false;
-      navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((media) => {
-          if (cancelled) return media.getTracks().forEach((track) => track.stop());
-          stream.current = media;
-          const rec = new MediaRecorder(media, { mimeType: type });
-          rec.ondataavailable = (event) => {
-            if (event.data.size) chunks.current.push(event.data);
-          };
-          rec.start();
-          recorder.current = rec;
-        })
-        .catch(() => {
-          failed.current = true;
-          notify(t("assistant.noMic"));
-        });
-      return () => {
-        cancelled = true;
-        clearInterval(timer);
-      };
-    }
-    const speech = window as SpeechWindow;
-    const Speech = speech.SpeechRecognition || speech.webkitSpeechRecognition;
-    if (Speech)
-      try {
-        const listener = new Speech();
-        listener.lang = language() === "en" ? "en-GB" : "ru-RU";
-        listener.continuous = true;
-        listener.interimResults = false;
-        listener.onresult = (event) => {
-          heard.current = Array.from(event.results)
-            .map((result) => result[0]?.transcript || "")
-            .join(" ")
-            .trim();
-        };
-        listener.onerror = () => {
-          failed.current = true;
-        };
-        listener.start();
-        recognition.current = listener;
-      } catch {
-        failed.current = true;
-      }
-    else failed.current = true;
-    return () => clearInterval(timer);
-  }, [recording]);
+  const voiceActions = useRef({ send, notify, onCancel });
+  voiceActions.current = { send, notify, onCancel };
 
-  // Второе нажатие на кнопку в меню: запись уходит текстом.
-  useEffect(() => {
-    if (!voiceSent) return;
-    const voice = duration(Math.max(1, elapsed.current));
-    const rec = recorder.current;
-    if (rec && server) {
-      recorder.current = null;
-      const api = server;
-      const seconds = Math.max(1, elapsed.current);
-      rec.onstop = () => {
-        stopStream();
-        const audio = new Blob(chunks.current, { type: rec.mimeType.split(";")[0] });
-        chunks.current = [];
-        if (audio.size < 500) return notify(t("assistant.notHeard"));
-        setWaiting(true);
-        api
-          .transcribe(audio, seconds)
-          .then((text) => {
-            setWaiting(false);
-            if (text.trim()) send(text, voice);
-            else notify(t("assistant.notHeard"));
-          })
-          .catch((error: unknown) => {
-            setWaiting(false);
-            if (!api.onBlocked(error)) notify(error instanceof ApiError ? error.message : t("assistant.voiceFailed"));
-          });
-      };
-      rec.stop();
+  async function sendVoice(result: VoiceResult) {
+    const voice = duration(result.seconds);
+    if (result.kind === "sample") {
+      voiceActions.current.notify(t("assistant.sentSample"));
+      voiceActions.current.send(demoPhrase(), voice);
       return;
     }
-    const listener = recognition.current;
-    recognition.current = null;
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      if (heard.current) send(heard.current, voice);
-      else if (failed.current && server)
-        notify(t("assistant.noSpeech"));
-      else if (failed.current) {
-        notify(t("assistant.sentSample"));
-        send(demoPhrase(), voice);
-      } else notify(t("assistant.notHeard"));
-    };
-    if (listener) {
-      listener.onend = finish;
-      listener.stop();
-      window.setTimeout(finish, 1500);
-    } else finish();
-  }, [voiceSent]);
+    if (result.kind === "speech") return voiceActions.current.send(result.text, voice);
+    const api = serverRef.current;
+    if (!api) return;
+    const request = new AbortController();
+    transcribing.current = request;
+    setWaiting(true);
+    try {
+      const text = await api.transcribe(result.audio, result.seconds, request.signal);
+      if (transcribing.current !== request) return;
+      transcribing.current = null;
+      setWaiting(false);
+      if (text.trim()) voiceActions.current.send(text, voice);
+      else voiceActions.current.notify(t("assistant.notHeard"));
+    } catch (error) {
+      if (transcribing.current !== request) return;
+      transcribing.current = null;
+      setWaiting(false);
+      if (!api.onBlocked(error))
+        voiceActions.current.notify(error instanceof ApiError ? error.message : t("assistant.voiceFailed"));
+    }
+  }
 
-  // Уход с экрана останавливает запись.
-  useEffect(
-    () => () => {
-      recognition.current?.abort();
-      recognition.current = null;
-      if (recorder.current) {
-        recorder.current.onstop = null;
-        recorder.current.stop();
-        recorder.current = null;
-      }
-      stopStream();
-    },
-    [],
-  );
+  // Только новое нажатие «Отправить» завершает запись с отправкой.
+  useEffect(() => {
+    const sending = lastVoiceSent.current !== voiceSent;
+    lastVoiceSent.current = voiceSent;
+    if (!recording && sending) {
+      capture.current?.send();
+      return;
+    }
+    capture.current?.close();
+    capture.current = null;
+    if (!recording) return;
+    if (transcribing.current) {
+      voiceActions.current.onCancel(t("assistant.voicePending"));
+      return;
+    }
+    setSeconds(0);
+    const session = createVoiceCapture({
+      useRecorder: Boolean(serverRef.current?.voice),
+      demo: !serverRef.current,
+      lang: language() === "en" ? "en-GB" : "ru-RU",
+      onTick: setSeconds,
+      onInterrupt: (problem, draft) => {
+        if (capture.current !== session) return;
+        capture.current = null;
+        if (draft) setText((text) => text ? `${text.trimEnd()} ${draft}` : draft);
+        voiceActions.current.onCancel(t(`assistant.${problem}`));
+      },
+      onResult: (result) => {
+        if (capture.current !== session) return;
+        capture.current = null;
+        void sendVoice(result);
+      },
+    });
+    capture.current = session;
+    session.start();
+  }, [recording, voiceSent]);
+
+  useEffect(() => () => {
+    capture.current?.close();
+    capture.current = null;
+    transcribing.current?.abort();
+    transcribing.current = null;
+  }, []);
 
   // Новое сообщение — чат листается вниз, к нему.
   useEffect(() => {
@@ -1380,14 +1293,8 @@ export default function Assistant({
               type="button"
               className="as-rec-cancel"
               onClick={() => {
-                recognition.current?.abort();
-                recognition.current = null;
-                if (recorder.current) {
-                  recorder.current.onstop = null;
-                  recorder.current.stop();
-                  recorder.current = null;
-                }
-                stopStream();
+                capture.current?.close();
+                capture.current = null;
                 onCancel();
               }}
             >
