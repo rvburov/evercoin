@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Hash } from "lucide-react";
 import {
   colorCss,
   entriesBetween,
@@ -172,10 +172,15 @@ const PART_TITLE = {
   year: "stats.byYears",
 } as const;
 
-interface Row {
-  item: FinanceItem;
+interface Sum {
   amount: number;
   count: number;
+}
+interface Row extends Sum {
+  item: FinanceItem;
+  // Метки статьи: сумма и число операций. Операция с двумя метками входит в обе
+  tags: Map<string, Sum>;
+  untagged: number;
 }
 function categoryRows(
   state: FinanceState,
@@ -188,9 +193,16 @@ function categoryRows(
   for (const entry of entriesIn(state, entriesBetween(state.entries, range))) {
     const item = byId.get(kind === "expense" ? entry.targetId : entry.sourceId);
     if (!item || item.kind !== kind) continue;
-    const row = rows.get(item.id) || { item, amount: 0, count: 0 };
+    const row = rows.get(item.id) || { item, amount: 0, count: 0, tags: new Map(), untagged: 0 };
     row.amount += entry.amount;
     row.count += 1;
+    if (!entry.tags.length) row.untagged += entry.amount;
+    for (const tag of entry.tags) {
+      const part = row.tags.get(tag) || { amount: 0, count: 0 };
+      part.amount += entry.amount;
+      part.count += 1;
+      row.tags.set(tag, part);
+    }
     rows.set(item.id, row);
   }
   return [...rows.values()].sort((left, right) => right.amount - left.amount);
@@ -567,6 +579,8 @@ export default function Stats({
   const [kind, setKind] = useState<Kind>(initialKind);
   const [sheet, setSheet] = useState<SheetKind>("none");
   const [allRows, setAllRows] = useState(false);
+  // Статья, раскрытая по меткам
+  const [openRow, setOpenRow] = useState<string | null>(null);
   const [from, to] = range;
   // Итоги периода и его частей — при смене данных или периода, а не на каждую
   // отрисовку: операций бывают тысячи
@@ -648,8 +662,10 @@ export default function Stats({
         <div className="stats-list">
           {(allRows ? rows : rows.slice(0, LIMIT)).map((row) => {
             const plan = prorate(row.item.budget, range);
-            return (
-              <div key={row.item.id} className="stats-cat">
+            const open = openRow === row.item.id;
+            const parts = [...row.tags.entries()].sort((x, y) => y[1].amount - x[1].amount);
+            const body = (
+              <>
                 <span
                   className="circle-icon"
                   style={{ background: color(row.item.id), "--orb": color(row.item.id) } as CSSProperties}
@@ -667,6 +683,45 @@ export default function Stats({
                   <strong>{rub(row.amount, state.preferences.currency)}</strong>
                   {plan > 0 && <small>{t("stats.ofPlan", { plan: rub(plan, state.preferences.currency) })}</small>}
                 </span>
+              </>
+            );
+            if (!parts.length)
+              return (
+                <div key={row.item.id} className="stats-cat">
+                  {body}
+                </div>
+              );
+            return (
+              <div key={row.item.id} className={`stats-cat-box ${open ? "is-open" : ""}`}>
+                <button
+                  type="button"
+                  className="stats-cat"
+                  aria-expanded={open}
+                  aria-label={t("stats.byTags", { name: row.item.name })}
+                  onClick={() => setOpenRow(open ? null : row.item.id)}
+                >
+                  {body}
+                  <ChevronDown className="stats-cat-chev" size={16} aria-hidden="true" />
+                </button>
+                {open && (
+                  <ul className="stats-tags">
+                    {[...parts, ...(row.untagged ? [["", { amount: row.untagged, count: 0 }] as const] : [])].map(
+                      ([tag, part]) => (
+                        <li key={tag || "-"} className={tag ? "" : "is-none"}>
+                          <Hash size={14} aria-hidden="true" />
+                          <span className="stats-tag-name">
+                            {tag || t("stats.noTag")}
+                            <small>
+                              {part.count ? `${operations(part.count)} · ` : ""}
+                              {sharePercent(part.amount, row.amount)}
+                            </small>
+                          </span>
+                          <strong>{rub(part.amount, state.preferences.currency)}</strong>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                )}
               </div>
             );
           })}

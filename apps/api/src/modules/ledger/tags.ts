@@ -6,8 +6,23 @@ import type { Exec } from "../../db/client.js";
 import { operationTags, operations, repeatRules, tags, type Tag } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { bumpRev, type BookAccess } from "./books.js";
+import { itemFor } from "./items.js";
 
-export const publicTag = (tag: Tag) => ({ id: tag.id, name: tag.name, rev: tag.rev, deleted: tag.deletedAt !== null });
+export const publicTag = (tag: Tag) => ({
+  id: tag.id,
+  name: tag.name,
+  itemId: tag.itemId,
+  rev: tag.rev,
+  deleted: tag.deletedAt !== null,
+});
+
+// Привязать метку можно только к доходу или расходу этой книги
+async function checkItem(db: Exec, bookId: string, itemId: string | null | undefined) {
+  if (!itemId) return null;
+  const item = await itemFor(db, bookId, itemId);
+  if (item.kind === "account") throw new AppError(400, "common.validation", { field: "itemId" });
+  return item.id;
+}
 
 const cleanName = (raw: string) => {
   const name = raw.trim().replace(/\s+/g, " ");
@@ -49,7 +64,11 @@ async function tagFor(db: Exec, bookId: string, tagId: string) {
   return tag;
 }
 
-export async function createTag(ctx: Ctx, book: BookAccess, input: { id?: string; name: string }) {
+export async function createTag(
+  ctx: Ctx,
+  book: BookAccess,
+  input: { id?: string; name: string; itemId?: string | null },
+) {
   const name = cleanName(input.name);
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
@@ -60,19 +79,30 @@ export async function createTag(ctx: Ctx, book: BookAccess, input: { id?: string
       return { tag: publicTag(existing), created: false };
     }
     if (await nameTaken(tx, book.id, name)) throw new AppError(409, "ledger.tag_taken");
-    const [tag] = await tx.insert(tags).values({ id, bookId: book.id, name, rev }).returning();
+    const itemId = await checkItem(tx, book.id, input.itemId);
+    const [tag] = await tx.insert(tags).values({ id, bookId: book.id, name, itemId, rev }).returning();
     if (!tag) throw new Error("метка не создана");
     return { tag: publicTag(tag), created: true };
   });
 }
 
-export async function renameTag(ctx: Ctx, book: BookAccess, tagId: string, input: { name: string }) {
-  const name = cleanName(input.name);
+export async function updateTag(
+  ctx: Ctx,
+  book: BookAccess,
+  tagId: string,
+  input: { name?: string; itemId?: string | null },
+) {
+  const name = input.name === undefined ? undefined : cleanName(input.name);
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const tag = await tagFor(tx, book.id, tagId);
-    if (await nameTaken(tx, book.id, name, tag.id)) throw new AppError(409, "ledger.tag_taken");
-    const [updated] = await tx.update(tags).set({ name, rev, updatedAt: new Date() }).where(eq(tags.id, tag.id)).returning();
+    if (name !== undefined && (await nameTaken(tx, book.id, name, tag.id))) throw new AppError(409, "ledger.tag_taken");
+    const itemId = input.itemId === undefined ? undefined : await checkItem(tx, book.id, input.itemId);
+    const [updated] = await tx
+      .update(tags)
+      .set({ name, itemId, rev, updatedAt: new Date() })
+      .where(eq(tags.id, tag.id))
+      .returning();
     return publicTag(updated ?? tag);
   });
 }

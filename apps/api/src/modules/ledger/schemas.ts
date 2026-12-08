@@ -66,7 +66,13 @@ export const ItemOut = z.object({
 });
 z.globalRegistry.add(ItemOut, { id: "Item" });
 
-export const TagOut = z.object({ id: Uuid, name: z.string(), rev: z.number().int(), deleted: z.boolean() });
+export const TagOut = z.object({
+  id: Uuid,
+  name: z.string(),
+  itemId: Uuid.nullable(),
+  rev: z.number().int(),
+  deleted: z.boolean(),
+});
 z.globalRegistry.add(TagOut, { id: "Tag" });
 
 export const RepeatOut = z.object({

@@ -2107,6 +2107,7 @@ interface Props {
   onEditRepeat: (entry: Entry) => void;
   // Метки: false — новое имя не подошло
   onRenameTag: (from: string, to: string) => boolean;
+  onBindTag: (name: string, itemId: string | null) => void;
   onDeleteTag: (name: string) => void;
   notify: (message: string) => void;
   account?: Account;
@@ -2132,6 +2133,7 @@ export default function Settings({
   onExitDemo,
   onEditRepeat,
   onRenameTag,
+  onBindTag,
   onDeleteTag,
   notify,
   account,
@@ -3361,6 +3363,7 @@ export default function Settings({
         state={state}
         onBack={() => onPage("main")}
         onRename={onRenameTag}
+        onBind={onBindTag}
         onDelete={onDeleteTag}
       />
     );

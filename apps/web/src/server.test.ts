@@ -179,6 +179,36 @@ describe("изменения экрана — запросы к API", () => {
     ]);
   });
 
+  it("метки статьи: новая создается с itemId, привязка меняется запросом PATCH", () => {
+    const prev = base();
+    const entry = { ...prev.entries[0]!, tags: ["Бизнес ланч"] };
+    const next: FinanceState = {
+      ...prev,
+      entries: [entry, ...prev.entries.slice(1)],
+      tagItems: { "бизнес ЛАНЧ": "cafe", Отпуск: "food" },
+    };
+    const steps = planChanges(snapshot(), prev, next, ids);
+    expect(steps[0]).toEqual({
+      method: "POST",
+      path: "/books/b1/tags",
+      body: { id: "new-2", name: "Бизнес ланч", itemId: "cafe" },
+    });
+    expect(steps).toContainEqual({ method: "PATCH", path: "/books/b1/tags/t1", body: { itemId: "food" } });
+    const snap = mergeChanges(snapshot(), {
+      book: BOOK,
+      rev: 6,
+      items: [],
+      tags: [{ ...tag, itemId: "food" }],
+      operations: [],
+      repeats: [],
+    });
+    const bound = toState(snap, DEVICE, []);
+    expect(bound.tagItems).toEqual({ Отпуск: "food" });
+    expect(planChanges(snap, bound, { ...bound, tagItems: {} }, ids)).toEqual([
+      { method: "PATCH", path: "/books/b1/tags/t1", body: { itemId: null } },
+    ]);
+  });
+
   it("правка суммы и удаление повтора — один PATCH; удаление операции — DELETE", () => {
     const prev = base();
     const next: FinanceState = {

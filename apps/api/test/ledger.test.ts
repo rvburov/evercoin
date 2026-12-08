@@ -211,6 +211,19 @@ describe("метки", () => {
     expect(after.json().tagIds).toEqual([ids.tag]);
   });
 
+  it("метка привязывается к статье дохода или расхода и отвязывается", async () => {
+    const bound = await m({ url: url("/tags"), body: { name: "Бизнес ланч", itemId: ids.cafe } });
+    expect(bound.statusCode).toBe(201);
+    expect(bound.json().itemId).toBe(ids.cafe);
+    const toAccount = await m({ method: "PATCH", url: url(`/tags/${bound.json().id}`), body: { itemId: ids.card } });
+    expect(toAccount.json().error).toBe("common.validation");
+    const renamed = await m({ method: "PATCH", url: url(`/tags/${bound.json().id}`), body: { name: "Ланч" } });
+    expect(renamed.json()).toMatchObject({ name: "Ланч", itemId: ids.cafe });
+    const general = await m({ method: "PATCH", url: url(`/tags/${bound.json().id}`), body: { itemId: null } });
+    expect(general.json()).toMatchObject({ name: "Ланч", itemId: null });
+    expect((await m({ method: "DELETE", url: url(`/tags/${bound.json().id}`) })).statusCode).toBe(204);
+  });
+
   it("«Отменить» после удаления: метка возвращается на операции и повторы", async () => {
     const tag = (await m({ url: url("/tags"), body: { name: "Командировка" } })).json();
     const once = await op({ sourceId: ids.card, targetId: ids.cafe, amount: 100, date: "2027-03-01", tagIds: [tag.id] });

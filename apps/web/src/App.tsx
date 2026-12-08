@@ -12,7 +12,7 @@ import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
 import Stats from "./Stats";
-import { cleanTag } from "./Tags";
+import { bindNewTags, cleanTag, withTagItem } from "./Tags";
 import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
@@ -42,6 +42,7 @@ import {
   type OperationDraft,
   type Preferences,
   type ReportKind,
+  boundItem,
 } from "./data";
 import { ActionSheet, BottomSheet, ScreenHeader, useToast } from "./ui";
 import { fromRange, reveal, spanFor, type Span } from "./period";
@@ -277,7 +278,8 @@ export default function App({
       tagged.add(entry.id);
       return { ...entry, tags: entry.tags.filter((tag) => tag !== name) };
     });
-    const next = { ...prev, entries };
+    const owner = boundItem(prev, name);
+    const next = { ...prev, entries, tagItems: withTagItem(prev.tagItems, name, null) };
     let undo: Promise<TagUndo | null> | null = null;
     if (store) {
       showLocal(next);
@@ -287,6 +289,7 @@ export default function App({
       const current = stateRef.current;
       const back = {
         ...current,
+        tagItems: owner ? withTagItem(current.tagItems, name, owner) : current.tagItems,
         entries: current.entries.map((entry) =>
           tagged.has(entry.id) && !entry.tags.includes(name) ? { ...entry, tags: [...entry.tags, name] } : entry,
         ),
@@ -306,15 +309,19 @@ export default function App({
     }
     if (to === from) return true;
     const current = stateRef.current;
-    const taken = current.entries.some((entry) =>
-      entry.tags.some((tag) => tag !== from && tag.toLowerCase() === to.toLowerCase()),
-    );
+    const taken =
+      current.entries.some((entry) =>
+        entry.tags.some((tag) => tag !== from && tag.toLowerCase() === to.toLowerCase()),
+      ) ||
+      Object.keys(current.tagItems ?? {}).some((tag) => tag !== from && tag.toLowerCase() === to.toLowerCase());
     if (taken) {
       warn(t("tags.taken", { name: to }));
       return false;
     }
+    const owner = boundItem(current, from);
     const next = {
       ...current,
+      tagItems: owner ? withTagItem(withTagItem(current.tagItems, from, null), to, owner) : current.tagItems,
       entries: current.entries.map((entry) =>
         entry.tags.includes(from) ? { ...entry, tags: entry.tags.map((tag) => (tag === from ? to : tag)) } : entry,
       ),
@@ -324,6 +331,10 @@ export default function App({
       store.renameTag(from, to);
     } else updateState(next);
     return true;
+  }
+  // Метка — подгруппа статьи или общая (itemId null)
+  function bindTag(name: string, itemId: string | null) {
+    updateWith((current) => ({ ...current, tagItems: withTagItem(current.tagItems, name, itemId) }));
   }
   function setPreferences(preferences: Preferences) {
     if (preferences.period !== state.preferences.period)
@@ -512,7 +523,7 @@ export default function App({
           previous.id === editingEntryId ? entry : previous,
         )
       : [entry, ...state.entries];
-    updateState({ ...state, entries });
+    updateState({ ...state, entries, tagItems: bindNewTags(state, entry) });
     setSpan(reveal(span, entry.date));
     setOperation(null);
     setEditingEntryId(null);
@@ -860,6 +871,7 @@ export default function App({
           }
           onHelp={() => navigate("help")}
           onRenameTag={renameTag}
+          onBindTag={bindTag}
           onDeleteTag={deleteTag}
           onExport={exportEntries}
           onReset={store ? undefined : () => setResetConfirm(true)}

@@ -34,7 +34,7 @@ import {
 } from "./schemas.js";
 import { summary } from "./summary.js";
 import { changes } from "./sync.js";
-import { createTag, deleteTag, listTags, renameTag, restoreTag } from "./tags.js";
+import { createTag, deleteTag, listTags, restoreTag, updateTag } from "./tags.js";
 import { applyTemplate, templatesIn } from "./templates.js";
 import { getSettings } from "../me/settings.js";
 
@@ -261,7 +261,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
         summary: "Новая метка",
         tags: ["ledger"],
         params: BookParams,
-        body: z.object({ id: Uuid.optional(), name: z.string().max(40) }),
+        body: z.object({ id: Uuid.optional(), name: z.string().max(40), itemId: Uuid.nullable().optional() }),
         response: Created(TagOut),
       },
     },
@@ -275,14 +275,14 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/tags/:tagId",
     {
       schema: {
-        summary: "Переименовать метку",
+        summary: "Переименовать метку или привязать к статье (itemId null — общая)",
         tags: ["ledger"],
         params: TagParams,
-        body: z.object({ name: z.string().max(40) }),
+        body: z.object({ name: z.string().max(40).optional(), itemId: Uuid.nullable().optional() }),
         response: { 200: TagOut, ...errors },
       },
     },
-    async (req) => renameTag(ctx, await bookOf(req), req.params.tagId, req.body),
+    async (req) => updateTag(ctx, await bookOf(req), req.params.tagId, req.body),
   );
 
   app.delete(

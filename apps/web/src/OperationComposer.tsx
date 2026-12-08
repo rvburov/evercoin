@@ -33,6 +33,7 @@ import {
 } from "./OperationSheets";
 import { RepeatSheet, repeatLabel, repeatSummary } from "./RepeatSheet";
 import { BottomSheet, Icon } from "./ui";
+import { categoryOf } from "./Tags";
 import "./operation.css";
 import { language, locale, t } from "./i18n";
 
@@ -510,6 +511,7 @@ export default function OperationComposer({
         <TagSheet
           state={state}
           value={draft.tags}
+          itemId={categoryOf(state.items, draft)}
           onSave={(tags) => {
             update({ tags });
             setPanel(null);

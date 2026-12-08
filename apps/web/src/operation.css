@@ -859,3 +859,14 @@
   font-weight: 500;
   color: var(--bad-ink);
 }
+/* Метки статьи операции и общие — подписи групп */
+.op-taglist li.op-taglist-h {
+  padding: 14px 2px 6px;
+  border-top: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.op-taglist li.op-taglist-h + li {
+  border-top: 0;
+}

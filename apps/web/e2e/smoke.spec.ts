@@ -427,12 +427,30 @@ test("демо: «Настройки» → «Метки» — переимено
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Отпуск");
   await expect(rows.first()).toContainText("1");
+  // Новая метка — подгруппа статьи операции
+  const caption = page.locator(".st-cap");
+  await expect(caption).toHaveCount(1);
+  await expect(caption).not.toHaveText("Общие");
+  const owner = (await caption.textContent()) ?? "";
 
-  // Переименовать: операция та же, имя новое
+  // Статистика: статья раскрывается по меткам
+  await page.getByRole("button", { name: "Назад" }).click();
+  await nav.getByRole("button", { name: "Статистика" }).click();
+  const seg = page.getByRole("radiogroup", { name: "Что показать" });
+  if (!(await page.getByRole("button", { name: `${owner}: по меткам` }).count()))
+    await seg.getByRole("radio").nth(1).click();
+  await page.getByRole("button", { name: `${owner}: по меткам` }).click();
+  await expect(page.locator(".stats-tags")).toContainText("Отпуск");
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.getByRole("button", { name: /^Метки/ }).click();
+
+  // Переименовать и сделать общей: операция та же, имя новое
   await rows.first().click();
   await page.getByRole("textbox").last().fill("Поездка");
+  await page.getByRole("combobox", { name: "Статья" }).selectOption("");
   await page.getByRole("button", { name: "Сохранить" }).click();
   await expect(rows.first()).toContainText("Поездка");
+  await expect(caption).toHaveText("Общие");
 
   // Свайп влево — удалить: метка снята, операция осталась
   const box = await rows.first().boundingBox();

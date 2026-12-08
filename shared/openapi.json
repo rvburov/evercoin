@@ -476,6 +476,12 @@
           "name": {
             "type": "string"
           },
+          "itemId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -488,6 +494,7 @@
         "required": [
           "id",
           "name",
+          "itemId",
           "rev",
           "deleted"
         ]
@@ -1477,6 +1484,12 @@
           "name": {
             "type": "string"
           },
+          "itemId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -1489,6 +1502,7 @@
         "required": [
           "id",
           "name",
+          "itemId",
           "rev",
           "deleted"
         ],
@@ -4696,6 +4710,12 @@
                       "name": {
                         "type": "string"
                       },
+                      "itemId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
                       "rev": {
                         "type": "integer",
                         "minimum": -9007199254740991,
@@ -4713,6 +4733,7 @@
                     "required": [
                       "id",
                       "name",
+                      "itemId",
                       "rev",
                       "deleted",
                       "count"
@@ -4755,6 +4776,12 @@
                   "name": {
                     "type": "string",
                     "maxLength": 40
+                  },
+                  "itemId": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -4812,7 +4839,7 @@
     },
     "/api/v1/books/{bookId}/tags/{tagId}": {
       "patch": {
-        "summary": "Переименовать метку",
+        "summary": "Переименовать метку или привязать к статье (itemId null — общая)",
         "tags": [
           "ledger"
         ],
@@ -4826,11 +4853,14 @@
                   "name": {
                     "type": "string",
                     "maxLength": 40
+                  },
+                  "itemId": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
-                },
-                "required": [
-                  "name"
-                ]
+                }
               }
             }
           }

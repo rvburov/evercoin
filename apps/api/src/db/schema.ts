@@ -265,6 +265,8 @@ export const tags = pgTable(
       .notNull()
       .references(() => books.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    // Статья (доход или расход), к которой привязана метка; null — общая метка
+    itemId: uuid("item_id").references(() => items.id, { onDelete: "set null" }),
     rev: rev(),
     createdAt: at("created_at").notNull().defaultNow(),
     updatedAt: at("updated_at").notNull().defaultNow(),

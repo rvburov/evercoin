@@ -99,3 +99,26 @@
   font-size: var(--fs-xs);
   color: var(--fg-2);
 }
+
+/* Статья метки: системный выбор, на iPhone — колесо */
+.tg-owner {
+  margin-top: 12px;
+}
+.tg-owner select {
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--fg);
+}
+.tg-owner select:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.tg-owner + .st-field-hint {
+  margin: 6px 2px 0;
+}

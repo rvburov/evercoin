@@ -57,6 +57,7 @@ export interface ApiInterest {
 export interface ApiTag {
   id: string;
   name: string;
+  itemId?: string | null;
   rev: number;
   deleted: boolean;
 }

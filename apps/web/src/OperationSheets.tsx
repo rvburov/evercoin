@@ -27,6 +27,7 @@ import {
   weekdays,
 } from "./period";
 import { BottomSheet } from "./ui";
+import { tagOwner } from "./Tags";
 import { otherDay } from "./PeriodPlate";
 import { locale, t } from "./i18n";
 
@@ -456,10 +457,13 @@ export function NoteSheet({
 export function TagSheet({
   state,
   value,
+  itemId,
   onSave,
 }: {
   state: FinanceState;
   value: string[];
+  // Статья операции: ее метки сверху, метки других статей скрыты
+  itemId?: string;
   onSave: (tags: string[]) => void;
 }) {
   const [tags, setTags] = useState(value);
@@ -468,15 +472,25 @@ export function TagSheet({
   for (const entry of state.entries)
     for (const tag of entry.tags) counts.set(tag, (counts.get(tag) || 0) + 1);
   for (const tag of tags) if (!counts.has(tag)) counts.set(tag, 0);
-  const all = [...counts.entries()].sort(
-    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], locale()),
-  );
+  for (const tag of Object.keys(state.tagItems ?? {}))
+    if (!counts.has(tag) && tagOwner(state, tag)) counts.set(tag, 0);
+  const ownerOf = (tag: string) => tagOwner(state, tag)?.id;
+  const all = [...counts.entries()]
+    // Метка чужой статьи — только если уже стоит или ее ищут
+    .filter(([tag]) => {
+      const owner = ownerOf(tag);
+      return !owner || owner === itemId || tags.includes(tag);
+    })
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], locale()));
+  const item = itemId ? state.items.find((row) => row.id === itemId) : undefined;
   const typed = query.trim().replace(/\s+/g, " ").slice(0, 30);
   const search = typed.toLowerCase();
-  const shown = search
-    ? all.filter(([tag]) => tag.toLowerCase().includes(search))
+  const found = search
+    ? [...counts.entries()].filter(([tag]) => tag.toLowerCase().includes(search))
     : all;
-  const exact = all.some(([tag]) => tag.toLowerCase() === search);
+  const own = found.filter(([tag]) => itemId && ownerOf(tag) === itemId);
+  const rest = found.filter(([tag]) => !itemId || ownerOf(tag) !== itemId);
+  const exact = [...counts.keys()].some((tag) => tag.toLowerCase() === search);
   const toggle = (tag: string) =>
     setTags((current) =>
       current.includes(tag)
@@ -485,12 +499,27 @@ export function TagSheet({
     );
   function create() {
     if (!typed) return;
-    const found = all.find(([tag]) => tag.toLowerCase() === search);
-    if (found) {
-      if (!tags.includes(found[0])) toggle(found[0]);
+    const match = [...counts.keys()].find((tag) => tag.toLowerCase() === search);
+    if (match) {
+      if (!tags.includes(match)) toggle(match);
     } else setTags((current) => [...current, typed]);
     setQuery("");
   }
+  const row = ([tag, count]: [string, number]) => {
+          const on = tags.includes(tag);
+          return (
+            <li key={tag}>
+              <button type="button" aria-pressed={on} onClick={() => toggle(tag)}>
+                <Hash aria-hidden="true" />
+                <span>{tag}</span>
+                {count > 0 && <small>{count}</small>}
+                <i className={on ? "is-on" : ""} aria-hidden="true">
+                  {on && <Check />}
+                </i>
+              </button>
+            </li>
+          );
+  };
   return (
     <BottomSheet title={t("sheets.tags")} className="op-sheet op-tagsheet" onClose={() => onSave(tags)}>
       <form
@@ -518,21 +547,10 @@ export function TagSheet({
             </button>
           </li>
         )}
-        {shown.map(([tag, count]) => {
-          const on = tags.includes(tag);
-          return (
-            <li key={tag}>
-              <button type="button" aria-pressed={on} onClick={() => toggle(tag)}>
-                <Hash aria-hidden="true" />
-                <span>{tag}</span>
-                {count > 0 && <small>{count}</small>}
-                <i className={on ? "is-on" : ""} aria-hidden="true">
-                  {on && <Check />}
-                </i>
-              </button>
-            </li>
-          );
-        })}
+        {own.length > 0 && item && <li className="op-taglist-h">{item.name}</li>}
+        {own.map(row)}
+        {own.length > 0 && rest.length > 0 && <li className="op-taglist-h">{t("tags.general")}</li>}
+        {rest.map(row)}
         {!typed && !all.length && (
           <li className="op-empty">{t("sheets.noTags")}</li>
         )}

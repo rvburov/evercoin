@@ -1,0 +1,2 @@
+ALTER TABLE "tags" ADD COLUMN "item_id" uuid;--> statement-breakpoint
+ALTER TABLE "tags" ADD CONSTRAINT "tags_item_id_items_id_fk" FOREIGN KEY ("item_id") REFERENCES "public"."items"("id") ON DELETE set null ON UPDATE no action;

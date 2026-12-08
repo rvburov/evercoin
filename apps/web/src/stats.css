@@ -164,7 +164,8 @@
   gap: 12px;
   padding: 10px 16px;
 }
-.stats-cat + .stats-cat::before {
+.stats-list > * + .stats-cat::before,
+.stats-list > * + .stats-cat-box > .stats-cat::before {
   content: "";
   position: absolute;
   top: 0;
@@ -393,4 +394,64 @@
   font-weight: 600;
   line-height: 1.3;
   white-space: normal;
+}
+
+/* Статья с метками раскрывается: метки, их суммы и доля внутри статьи */
+button.stats-cat {
+  width: 100%;
+  text-align: left;
+}
+.stats-cat-chev {
+  flex: none;
+  margin-left: -4px;
+  color: var(--fg-3);
+  transition: transform 0.2s;
+}
+.is-open > .stats-cat .stats-cat-chev {
+  transform: rotate(180deg);
+}
+.stats-tags {
+  margin: 0 16px 8px 68px;
+  padding: 0;
+  list-style: none;
+}
+.stats-tags li {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+}
+.stats-tags li > svg {
+  flex: none;
+  color: var(--fg-3);
+}
+.stats-tag-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stats-tag-name small {
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.stats-tags strong {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.stats-tags li.is-none .stats-tag-name {
+  color: var(--fg-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .stats-cat-chev {
+    transition: none;
+  }
 }

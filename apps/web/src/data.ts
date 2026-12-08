@@ -472,6 +472,18 @@ export interface FinanceState {
   entries: Entry[];
   preferences: Preferences;
   chat: ChatMessage[];
+  // Метка → статья дохода или расхода, к которой она привязана
+  // (подгруппа статьи). Метки нет в списке — общая
+  tagItems?: Record<string, string>;
+}
+// Статья метки по имени без учета регистра
+export function boundItem(state: FinanceState, name: string): string | undefined {
+  const map = state.tagItems;
+  if (!map) return undefined;
+  if (map[name]) return map[name];
+  const key = name.trim().toLowerCase();
+  for (const [tag, itemId] of Object.entries(map)) if (tag.trim().toLowerCase() === key) return itemId;
+  return undefined;
 }
 // «Сегодня»: в демо — день демоданных, в приложении — дата устройства.
 // Импорт today везде видит текущее значение.
@@ -1470,6 +1482,14 @@ export function loadState(): FinanceState {
     )
       return createInitialState();
     if (!isCurrency(state.preferences.currency)) state.preferences.currency = "RUB";
+    const tagItems = state.tagItems as unknown;
+    if (
+      tagItems !== undefined &&
+      (typeof tagItems !== "object" ||
+        tagItems === null ||
+        Object.values(tagItems).some((itemId) => typeof itemId !== "string"))
+    )
+      delete state.tagItems;
     // Сохранено до настройки «Запись с первого нажатия»
     if (typeof state.preferences.voiceOnOpen !== "boolean") state.preferences.voiceOnOpen = true;
     state.preferences.confirm = { ...DEFAULT_CONFIRM, ...state.preferences.confirm };

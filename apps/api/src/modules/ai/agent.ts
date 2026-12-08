@@ -31,7 +31,7 @@ import { accountRest, createItem, currentMonth, hasInterest, removeItem, setBudg
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
-import { createTag, deleteTag, renameTag } from "../ledger/tags.js";
+import { createTag, deleteTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
 import type { CardChoose, CardDiff, CardOption, CardRow, Part } from "./card.js";
 import { ACCOUNT_TYPES, TYPE_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName } from "./rows.js";
@@ -1909,7 +1909,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         return { needs_confirmation: true };
       agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name } });
       try {
-        await renameTag(agent.ctx, agent.book, tag.id, { name });
+        await updateTag(agent.ctx, agent.book, tag.id, { name });
       } catch (error) {
         agent.steps.pop();
         if (error instanceof AppError && error.code === "ledger.tag_taken") throw new ToolError("такая метка уже есть: объедините их через merge_tags");

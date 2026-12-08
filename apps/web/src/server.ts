@@ -32,6 +32,7 @@ import {
   type InterestSettings,
   type Preferences,
   type RepeatRule,
+  boundItem,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
 import { t } from "./i18n";
@@ -154,6 +155,17 @@ function itemOf(item: ApiItem): FinanceItem {
 // (индекс остатков, группы ленты) не повторяются после каждой догрузки,
 // а тысячи операций не собираются заново
 const itemsMade = new WeakMap<Snapshot["items"], FinanceItem[]>();
+const tagItemsMade = new WeakMap<Snapshot["tags"], Record<string, string>>();
+// Привязка меток к статьям: имя метки → id статьи
+function tagItemsOf(snap: Snapshot) {
+  let made = tagItemsMade.get(snap.tags);
+  if (!made) {
+    made = {};
+    for (const tag of snap.tags.values()) if (!tag.deleted && tag.itemId) made[tag.name] = tag.itemId;
+    tagItemsMade.set(snap.tags, made);
+  }
+  return made;
+}
 type Made = { tags: Snapshot["tags"]; repeats: Snapshot["repeats"] };
 const entriesMade = new WeakMap<Snapshot["operations"], Made & { entries: Entry[] }>();
 const entryMade = new WeakMap<ApiOperation, Made & { entry: Entry }>();
@@ -221,6 +233,7 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       ...device,
     },
     chat,
+    tagItems: tagItemsOf(snap),
   };
 }
 
@@ -279,7 +292,17 @@ export function planChanges(
       if (!key || tagIds.has(key)) continue;
       const id = makeId();
       tagIds.set(key, id);
-      steps.push({ method: "POST", path: `${book}/tags`, body: { id, name: name.trim() } });
+      const itemId = boundItem(next, name);
+      steps.push({ method: "POST", path: `${book}/tags`, body: { id, name: name.trim(), ...(itemId ? { itemId } : {}) } });
+    }
+  }
+  // Метку привязали к статье или сделали общей
+  if (prev.tagItems !== next.tagItems) {
+    for (const tag of snap.tags.values()) {
+      if (tag.deleted) continue;
+      const itemId = boundItem(next, tag.name) ?? null;
+      if (itemId !== (boundItem(prev, tag.name) ?? null) && itemId !== (tag.itemId ?? null))
+        steps.push({ method: "PATCH", path: `${book}/tags/${tag.id}`, body: { itemId } });
     }
   }
   const idsOf = (tags: string[]) => [
