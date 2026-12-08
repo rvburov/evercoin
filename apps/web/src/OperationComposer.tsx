@@ -18,6 +18,7 @@ import {
   today,
   type FinanceItem,
   type FinanceState,
+  type EditScope,
   type OperationDraft,
 } from "./data";
 import { dots, shiftDays } from "./period";
@@ -49,7 +50,9 @@ interface Props {
   // дохода еще нет — окно выбора открыто сразу.
   intent?: Intent;
   initialPanel?: Panel;
-  onSave: (draft: OperationDraft) => void;
+  onSave: (draft: OperationDraft, scope?: EditScope) => void;
+  // Операция повтора на сервере: при правке спросить «Только эту / Эту и следующие»
+  askScope?: boolean;
   // Корзина при правке: удалить операцию или только ее повтор.
   onDelete: (repeatOnly: boolean) => void;
   onClose: () => void;
@@ -65,6 +68,7 @@ export type Panel =
   | "repeat"
   | "tags"
   | "delete"
+  | "scope"
   | null;
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"];
@@ -140,11 +144,18 @@ export default function OperationComposer({
   intent,
   initialPanel,
   onSave,
+  askScope,
   onDelete,
   onClose,
   onError,
 }: Props) {
   const [draft, setDraft] = useState<OperationDraft>(initialDraft);
+  // Исходная операция в том же виде, что уходит в onSave: для сравнения при правке
+  const initialFinal = {
+    ...initialDraft,
+    amount: (toKopeks(initialDraft.amount) / 100).toString(),
+    targetAmount: initialDraft.targetAmount ? (toKopeks(initialDraft.targetAmount) / 100).toString() : undefined,
+  };
   const [panel, setPanel] = useState<Panel>(initialPanel || null);
   // Какое поле набирают цифры при переводе между валютами
   const [field, setField] = useState<"amount" | "targetAmount">("amount");
@@ -235,11 +246,37 @@ export default function OperationComposer({
       onError(t("composer.pickDate"));
       return;
     }
-    onSave({
+    const final = {
       ...draft,
       amount: (kopeks / 100).toString(),
       targetAmount: cross ? (targetKopeks / 100).toString() : undefined,
-    });
+    };
+    // Правка операции повтора: изменилось что-то кроме самого повтора — спросить,
+    // только эта или эта и следующие. Поменяли повтор — это про следующие
+    const entry = entryId ? state.entries.find((row) => row.id === entryId) : undefined;
+    const changed = JSON.stringify({ ...final, repeat: null }) !== JSON.stringify({ ...initialFinal, repeat: null });
+    if (
+      askScope &&
+      entry &&
+      (entry.repeat || entry.repeatOf) &&
+      changed &&
+      JSON.stringify(final.repeat) === JSON.stringify(initialDraft.repeat)
+    ) {
+      setPanel("scope");
+      return;
+    }
+    onSave(final);
+  }
+  function saveScoped(scope: EditScope) {
+    setPanel(null);
+    onSave(
+      {
+        ...draft,
+        amount: (kopeks / 100).toString(),
+        targetAmount: cross ? (targetKopeks / 100).toString() : undefined,
+      },
+      scope,
+    );
   }
 
   function partyNote(item: FinanceItem, role: "source" | "target") {
@@ -544,6 +581,26 @@ export default function OperationComposer({
             setPanel(null);
           }}
         />
+      )}
+      {panel === "scope" && (
+        <BottomSheet title={t("composer.scopeQ")} className="op-sheet op-scope" onClose={() => setPanel(null)}>
+          <p className="op-del-text">{t("composer.scopeHint")}</p>
+          <div className="op-scope-list">
+            <button type="button" onClick={() => saveScoped("one")}>
+              <strong>{t("composer.scopeOne")}</strong>
+              <small>{t("composer.scopeOneHint")}</small>
+            </button>
+            <button type="button" onClick={() => saveScoped("following")}>
+              <strong>{t("composer.scopeFollowing")}</strong>
+              <small>{t("composer.scopeFollowingHint")}</small>
+            </button>
+          </div>
+          <div className="op-sheet-actions op-scope-cancel">
+            <button type="button" className="op-cancel" onClick={() => setPanel(null)}>
+              {t("common.cancel")}
+            </button>
+          </div>
+        </BottomSheet>
       )}
       {panel === "delete" && source && target && (
         <DeleteSheet

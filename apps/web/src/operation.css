@@ -870,3 +870,36 @@
 .op-taglist li.op-taglist-h + li {
   border-top: 0;
 }
+
+/* «Изменить повтор?»: два варианта строками, ниже «Отмена» */
+.op-scope-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.op-scope-list button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  text-align: left;
+}
+.op-scope-list button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.op-scope-list strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+.op-scope-list small {
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+}
+.op-scope-cancel {
+  grid-template-columns: 1fr;
+}

@@ -179,6 +179,21 @@ describe("изменения экрана — запросы к API", () => {
     ]);
   });
 
+  it("правка операции повтора: scope уходит с правкой, у операции повтора — repeatOf", () => {
+    const prev = base();
+    expect(prev.entries.find((entry) => entry.id === "rent-2")?.repeatOf).toBe("r1");
+    const next: FinanceState = {
+      ...prev,
+      entries: prev.entries.map((entry) =>
+        entry.id === "rent" ? { ...entry, amount: entry.amount + 100, scope: "one" as const } : entry,
+      ),
+    };
+    const steps = planChanges(snapshot(), prev, next, ids);
+    expect(steps).toEqual([
+      expect.objectContaining({ method: "PATCH", path: "/books/b1/operations/rent", body: expect.objectContaining({ scope: "one" }) }),
+    ]);
+  });
+
   it("метки статьи: новая создается с itemId, привязка меняется запросом PATCH", () => {
     const prev = base();
     const entry = { ...prev.entries[0]!, tags: ["Бизнес ланч"] };

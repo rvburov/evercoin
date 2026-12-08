@@ -113,6 +113,22 @@ describe("повторы", () => {
     const still = (await m({ method: "GET", url: url(`/operations/${opId}`) })).json();
     expect(still.repeat.amount).toBe(6_500_000);
 
+    // «Только эту» у начальной операции: шаблон прежний
+    const one = await m({ method: "PATCH", url: url(`/operations/${opId}`), body: { amount: 7_000_000, scope: "one" } });
+    expect(one.json()).toMatchObject({ amount: 7_000_000, repeat: { id: repeat.id, amount: 6_500_000 } });
+    // «Эту и следующие» у операции повтора: шаблон новый, расписание прежнее
+    const following = await m({
+      method: "PATCH",
+      url: url(`/operations/${made.id}`),
+      body: { amount: 6_800_000, targetId: ids.card, scope: "following" },
+    });
+    expect(following.json().amount).toBe(6_800_000);
+    const rules = (await m({ method: "GET", url: url("/repeats") })).json();
+    expect(rules.find((row: { id: string }) => row.id === repeat.id)).toMatchObject({
+      amount: 6_800_000,
+      nextDate: repeat.next[1],
+    });
+
     // repeat: null — повтор остановлен, прошлые операции остаются
     const stopped = await m({ method: "PATCH", url: url(`/operations/${opId}`), body: { repeat: null } });
     expect(stopped.json().repeat).toBeNull();

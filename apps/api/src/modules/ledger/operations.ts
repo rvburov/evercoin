@@ -27,7 +27,7 @@ export interface OperationInput {
   repeat?: RepeatInput | null;
 }
 
-export type OperationPatch = Partial<Omit<OperationInput, "id" | "origin">>;
+export type OperationPatch = Partial<Omit<OperationInput, "id" | "origin">> & { scope?: "one" | "following" };
 
 export function publicOperation(op: Operation, tagIds: string[]) {
   return {
@@ -178,7 +178,21 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
 
     let rule = await ownRule(tx, op);
     const template = { ...next, targetAmount: flow.targetAmount, tagIds };
-    if (patch.repeat === null && rule) {
+    if (patch.scope === "following" && op.origin === "repeat" && op.repeatRuleId) {
+      // Создана повтором: следующие операции пойдут по новому шаблону, расписание прежнее
+      const [parent] = await tx
+        .select()
+        .from(repeatRules)
+        .where(and(eq(repeatRules.id, op.repeatRuleId), isNull(repeatRules.deletedAt)))
+        .limit(1);
+      if (parent) {
+        const { date: _date, ...ruleTemplate } = template;
+        await changeRule(tx, book, parent, rev, ruleTemplate);
+      }
+    }
+    if (patch.scope === "one" && rule) {
+      // Только эта: повтор остается прежним и у операции
+    } else if (patch.repeat === null && rule) {
       await stopRule(tx, rule.id, rev);
       rule = null;
     } else if (rule) {

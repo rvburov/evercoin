@@ -550,7 +550,13 @@
     "deleteOperationHint": "The operation will disappear from the feed, totals will be recalculated.",
     "deleteWithRepeatHint": "This operation repeats — the repeat will be deleted with it. Past operations stay in the feed.",
     "deleteRepeatOnly": "Delete only the repeat",
-    "interestLocked": "Interest is added by the app: its accounts can't be changed. You can fix the amount and date."
+    "interestLocked": "Interest is added by the app: its accounts can't be changed. You can fix the amount and date.",
+    "scopeQ": "Change the repeat?",
+    "scopeHint": "This operation is part of a repeat. Past operations stay the same.",
+    "scopeOne": "This one only",
+    "scopeOneHint": "Next ones come as before",
+    "scopeFollowing": "This and following",
+    "scopeFollowingHint": "Next ones come with the new amount, accounts, note and tags"
   },
   "repeat": {
     "frequency": "Frequency",

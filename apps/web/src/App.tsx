@@ -39,6 +39,7 @@ import {
   type FinanceItem,
   type FinanceState,
   type ItemKind,
+  type EditScope,
   type OperationDraft,
   type Preferences,
   type ReportKind,
@@ -502,7 +503,7 @@ export default function App({
       notify(t("app.operationRestored"));
     });
   }
-  function saveOperation(draft: OperationDraft) {
+  function saveOperation(draft: OperationDraft, scope?: EditScope) {
     if (saveLock.current) return;
     saveLock.current = true;
     const { targetAmount, ...rest } = draft;
@@ -514,6 +515,7 @@ export default function App({
       ...rest,
       ...(interest ? { origin: "interest" as const } : {}),
       id: editingEntryId || newId(),
+      ...(scope ? { scope } : {}),
       amount: Math.round(Number(draft.amount.replace(",", ".")) * 100),
       // Окно операции оставляет «Зачислено» только у перевода между валютами
       ...(targetAmount ? { targetAmount: Math.round(Number(targetAmount.replace(",", ".")) * 100) } : {}),
@@ -777,6 +779,7 @@ export default function App({
       intent={intent}
       initialPanel={intent ? (intent === "income" ? "source" : "target") : undefined}
       onSave={saveOperation}
+      askScope={!!store}
       onDelete={deleteEntry}
       onClose={() => setOperation(null)}
       onError={warn}

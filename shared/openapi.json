@@ -5808,6 +5808,13 @@
                       "unit",
                       "every"
                     ]
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "one",
+                      "following"
+                    ]
                   }
                 }
               }

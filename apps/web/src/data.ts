@@ -274,7 +274,13 @@ export interface Entry {
   repeat: RepeatRule | null;
   // interest — проценты, которые приложение начислило само
   origin?: "assistant" | "interest";
+  // Создана действующим повтором (на сервере): правка может изменить и его
+  repeatOf?: string;
+  // Правка операции повтора: только эта или эта и следующие. Уходит на сервер
+  // с правкой, после ответа сервера пропадает
+  scope?: EditScope;
 }
+export type EditScope = "one" | "following";
 export interface OperationDraft {
   sourceId: string;
   targetId: string;

@@ -205,6 +205,9 @@ function entriesOf(snap: Snapshot): Entry[] {
       tags: op.tagIds.map((id) => tagName.get(id)).filter((name): name is string => !!name),
       repeat: ruleOf(snap, op),
       ...(op.origin === "assistant" || op.origin === "interest" ? { origin: op.origin } : {}),
+      ...(op.origin === "repeat" && op.repeatRuleId && snap.repeats.get(op.repeatRuleId)?.deleted === false
+        ? { repeatOf: op.repeatRuleId }
+        : {}),
     };
     entryMade.set(op, { tags: snap.tags, repeats: snap.repeats, entry });
     return entry;
@@ -403,8 +406,10 @@ export function planChanges(
     if (!same(entry.tags, old.tags)) patch.tagIds = idsOf(entry.tags);
     if (!sameRepeat(entry.repeat, old.repeat))
       patch.repeat = entry.repeat ? repeatIn(entry.repeat) : null;
-    if (Object.keys(patch).length)
+    if (Object.keys(patch).length) {
+      if (entry.scope) patch.scope = entry.scope;
       steps.push({ method: "PATCH", path: `${book}/operations/${entry.id}`, body: patch });
+    }
   }
   return [...steps, ...removeItems];
 }

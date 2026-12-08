@@ -172,7 +172,13 @@ export const OperationCreate = z.object({
   repeat: RepeatIn.nullable().optional(),
 });
 
-export const OperationPatch = OperationCreate.omit({ id: true, origin: true }).partial();
+export const OperationPatch = OperationCreate.omit({ id: true, origin: true })
+  .partial()
+  .extend({
+    // Операция повтора: one — только эта, following — эта и следующие (шаблон повтора).
+    // Без scope: начальная операция меняет повтор, созданная повтором — только себя
+    scope: z.enum(["one", "following"]).optional(),
+  });
 
 export const RepeatPatch = RepeatIn.partial().extend({
   amount: Amount.optional(),
