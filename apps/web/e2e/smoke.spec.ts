@@ -1024,6 +1024,15 @@ test("импорт из SMS: ключ, памятка, код скрыт, пок
 test("помощник-агент: «Подтвердить», «Отменить», файл, список и «Что умеет помощник»", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
+  // Тест импорта работает параллельно в том же аккаунте. Его SMS и ответы
+  // не входят в сценарий карточки, а обычная переписка сохраняется на сервере.
+  await page.route(/\/api\/v1\/me\/chat(?:\/changes)?(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const history = (await response.json()) as { messages: { smsId: number | null }[] };
+    await route.fulfill({ response, json: { ...history, messages: history.messages.filter((row) => row.smsId === null) } });
+  });
   // Ключа ИИ на стенде нет: статус и ответы агента подменяем, остальное — настоящий сервер
   await page.route(/\/api\/v1\/ai$/, async (route) => {
     const response = await route.fetch();
