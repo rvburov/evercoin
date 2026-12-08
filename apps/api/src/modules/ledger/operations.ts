@@ -178,6 +178,25 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
 
     let rule = await ownRule(tx, op);
     const template = { ...next, targetAmount: flow.targetAmount, tagIds };
+    // В шаблон повтора — только то, что поменяли сейчас. Операция могла раньше
+    // разойтись с повтором («Только эту»): ее прочие поля в шаблон не попадают
+    const ruleChanges = async (base: RepeatRule) => {
+      const changes: Partial<Omit<typeof template, "date">> = {};
+      if (patch.amount !== undefined) changes.amount = next.amount;
+      if (patch.note !== undefined) changes.note = next.note;
+      if (patch.tagIds !== undefined) changes.tagIds = tagIds;
+      if (patch.sourceId !== undefined || patch.targetId !== undefined || patch.targetAmount !== undefined) {
+        const merged = {
+          sourceId: patch.sourceId ?? base.sourceId,
+          targetId: patch.targetId ?? base.targetId,
+          amount: changes.amount ?? base.amount,
+          targetAmount: patch.targetAmount !== undefined ? patch.targetAmount : next.targetAmount,
+        };
+        const ruleFlow = await resolveFlow(tx, book.id, merged);
+        Object.assign(changes, { sourceId: merged.sourceId, targetId: merged.targetId, targetAmount: ruleFlow.targetAmount });
+      }
+      return changes;
+    };
     if (patch.scope === "following" && op.origin === "repeat" && op.repeatRuleId) {
       // Создана повтором: следующие операции пойдут по новому шаблону, расписание прежнее
       const [parent] = await tx
@@ -185,10 +204,7 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
         .from(repeatRules)
         .where(and(eq(repeatRules.id, op.repeatRuleId), isNull(repeatRules.deletedAt)))
         .limit(1);
-      if (parent) {
-        const { date: _date, ...ruleTemplate } = template;
-        await changeRule(tx, book, parent, rev, ruleTemplate);
-      }
+      if (parent) await changeRule(tx, book, parent, rev, await ruleChanges(parent));
     }
     if (patch.scope === "one" && rule) {
       // Только эта: повтор остается прежним и у операции
@@ -196,8 +212,7 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
       await stopRule(tx, rule.id, rev);
       rule = null;
     } else if (rule) {
-      const { date: startDate, ...ruleTemplate } = template;
-      rule = await changeRule(tx, book, rule, rev, ruleTemplate, patch.repeat ?? undefined, startDate);
+      rule = await changeRule(tx, book, rule, rev, await ruleChanges(rule), patch.repeat ?? undefined, next.date);
     } else if (patch.repeat && op.origin !== "repeat" && op.origin !== "interest") {
       const { date: startDate, ...ruleTemplate } = template;
       rule = await createRule(tx, book, userId, rev, ruleTemplate, patch.repeat, startDate, defaultTime);

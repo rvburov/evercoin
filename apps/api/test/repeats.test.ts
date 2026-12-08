@@ -128,6 +128,21 @@ describe("повторы", () => {
       amount: 6_800_000,
       nextDate: repeat.next[1],
     });
+    // Разовая сумма «Только эту», затем «Эту и следующие» только заметки:
+    // в шаблон уходит заметка, сумма повтора прежняя
+    await m({ method: "PATCH", url: url(`/operations/${made.id}`), body: { amount: 1_100, scope: "one" } });
+    const noted = await m({
+      method: "PATCH",
+      url: url(`/operations/${made.id}`),
+      body: { note: "Премия", scope: "following" },
+    });
+    expect(noted.json()).toMatchObject({ amount: 1_100, note: "Премия" });
+    const after = (await m({ method: "GET", url: url("/repeats") })).json();
+    expect(after.find((row: { id: string }) => row.id === repeat.id)).toMatchObject({ amount: 6_800_000, note: "Премия" });
+    // То же у начальной операции: разошлась суммой, правка заметки сумму повтора не трогает
+    await m({ method: "PATCH", url: url(`/operations/${opId}`), body: { note: "Оклад", scope: "following" } });
+    const start = (await m({ method: "GET", url: url(`/operations/${opId}`) })).json();
+    expect(start).toMatchObject({ amount: 7_000_000, repeat: { amount: 6_800_000, note: "Оклад" } });
 
     // repeat: null — повтор остановлен, прошлые операции остаются
     const stopped = await m({ method: "PATCH", url: url(`/operations/${opId}`), body: { repeat: null } });
