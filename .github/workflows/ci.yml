@@ -32,11 +32,13 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @evercoin/web test
       - run: pnpm build
-      - name: mockup/index.html совпадает со сборкой макета
+      - name: mockup/index.html и design-system.html совпадают со сборкой
         run: |
           pnpm build:mockup
           cmp apps/web/dist-mockup/index.html mockup/index.html \
             || { echo "Обновите mockup/index.html: pnpm build:mockup, затем скопируйте apps/web/dist-mockup/index.html" >&2; exit 1; }
+          cmp apps/web/dist-design/design.html mockup/design-system.html \
+            || { echo "Обновите mockup/design-system.html: pnpm build:mockup, затем скопируйте apps/web/dist-design/design.html" >&2; exit 1; }
       - run: pnpm --filter @evercoin/web exec playwright install --with-deps chromium
       - name: Экраны на 360, 375, 390 и 430 px
         run: pnpm test:e2e

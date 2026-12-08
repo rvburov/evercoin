@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-mockup/
+dist-design/
 .turbo/
 playwright-report/
 test-results/

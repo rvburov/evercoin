@@ -20,7 +20,8 @@
         "^build"
       ],
       "outputs": [
-        "dist-mockup/**"
+        "dist-mockup/**",
+        "dist-design/**"
       ]
     },
     "test": {

@@ -121,12 +121,21 @@ function mockupIcon(): Plugin {
 // только экран загрузки, по хешу), PWA.
 // Режим mockup — один автономный HTML для mockup/index.html, открывается без сервера.
 export default defineConfig(({ mode }) => {
-  const mockup = mode === "mockup";
+  // Режим design — витрина системы дизайна (src/design/) тем же способом,
+  // файл mockup/design-system.html
+  const design = mode === "design";
+  const mockup = mode === "mockup" || design;
   return {
-    plugins: mockup ? [react(), boot(), mockupIcon(), viteSingleFile()] : [react(), boot(), pwa()],
+    plugins: design
+      ? [react(), mockupIcon(), viteSingleFile()]
+      : mockup
+        ? [react(), boot(), mockupIcon(), viteSingleFile()]
+        : [react(), boot(), pwa()],
     base: mockup ? "./" : "/",
     publicDir: mockup ? false : "public",
-    build: { outDir: mockup ? "dist-mockup" : "dist" },
+    build: design
+      ? { outDir: "dist-design", rollupOptions: { input: "design.html" } }
+      : { outDir: mockup ? "dist-mockup" : "dist" },
     server: { host: "0.0.0.0", port: 3000, strictPort: true },
     preview: { host: "0.0.0.0", port: 3000, strictPort: true },
     // Тесты считают по-русски: язык системы на них не влияет

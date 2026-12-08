@@ -1,0 +1,462 @@
+// Система дизайна Evercoin — витрина. Все показано настоящими стилями
+// и компонентами приложения: поменялся экран — поменялась и витрина.
+// Основа берется прямо из shared/design-tokens/tokens.json.
+// Правила работы — docs/DESIGN.md.
+import { useState, type CSSProperties, type ReactNode } from "react";
+import {
+  Briefcase,
+  Check,
+  Delete,
+  MessageCircle,
+  Plus,
+  Repeat2,
+  ShoppingCart,
+  Wallet,
+} from "lucide-react";
+import tokens from "../../../../shared/design-tokens/tokens.json";
+import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet } from "../ui";
+import Home, { WaveFill } from "../Home";
+import Feed from "../Feed";
+import Stats from "../Stats";
+import { PeriodPlate } from "../PeriodPlate";
+import { createInitialState, DEMO_TODAY, setToday } from "../data";
+import { spanFor, type Span } from "../period";
+import "../period.css";
+import "../feed.css";
+import "../operation.css";
+import "../stats.css";
+
+setToday(DEMO_TODAY);
+const noop = () => {};
+
+const SECTIONS = [
+  ["principles", "Принципы"],
+  ["color", "Цвета"],
+  ["roles", "Роли цвета"],
+  ["type", "Шрифты"],
+  ["space", "Размеры и формы"],
+  ["circle", "Круг значка"],
+  ["tile", "Плитка"],
+  ["buttons", "Кнопки"],
+  ["controls", "Переключатели"],
+  ["toast", "Сообщения"],
+  ["plate", "Плашка периода"],
+  ["folder", "Папка"],
+  ["header", "Шапка и лист"],
+  ["sheets", "Окна"],
+  ["screens", "Экраны"],
+  ["process", "Как делать новое"],
+] as const;
+
+function Section({ id, title, lead, children }: { id: string; title: string; lead?: string; children: ReactNode }) {
+  return (
+    <section className="ds-section" id={id}>
+      <h2>{title}</h2>
+      {lead && <p className="ds-lead">{lead}</p>}
+      {children}
+    </section>
+  );
+}
+
+// Правила рядом с образцом: «так» и «не так»
+function Rules({ yes, no }: { yes: string[]; no?: string[] }) {
+  return (
+    <div className="ds-rules">
+      <ul className="ds-yes">
+        {yes.map((rule) => (
+          <li key={rule}>{rule}</li>
+        ))}
+      </ul>
+      {no && (
+        <ul className="ds-no">
+          {no.map((rule) => (
+            <li key={rule}>{rule}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Specimen({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <figure className={`ds-specimen ${wide ? "is-wide" : ""}`}>
+      <div className="ds-specimen-body">{children}</div>
+      <figcaption>{label}</figcaption>
+    </figure>
+  );
+}
+
+function Swatch({ name, note }: { name: string; note?: string }) {
+  const value =
+    (tokens.color as Record<string, string>)[name] ??
+    `→ ${(tokens.alias as Record<string, string>)[name] ?? "смесь"}`;
+  return (
+    <div className="ds-swatch">
+      <span style={{ background: `var(--${name})` }} />
+      <b>--{name}</b>
+      <code>{value}</code>
+      {note && <small>{note}</small>}
+    </div>
+  );
+}
+
+// Смысл цветов: роль → токен. Остальные цвета — служебные
+const ROLES: [string, string][] = [
+  ["income", "Доходы: круги, суммы, поле на главной"],
+  ["account", "Счета: круги и поле"],
+  ["positive", "Расход в пределах бюджета"],
+  ["expense", "Перерасход, ошибки, удаление"],
+  ["idle", "Пустая категория, доход без поступлений"],
+  ["accent", "Шапки, плашка периода, главные кнопки"],
+];
+
+const CIRCLES: { cls: string; label: string; icon: ReactNode; wave?: number }[] = [
+  { cls: "income", label: "Доход: план выполнен", icon: <Briefcase /> },
+  { cls: "income-fill", label: "Доход: часть плана", icon: <Briefcase />, wave: 45 },
+  { cls: "idle", label: "Пусто", icon: <Briefcase /> },
+  { cls: "account", label: "Счет", icon: <Wallet /> },
+  { cls: "expense under", label: "Расход: доля бюджета", icon: <ShoppingCart />, wave: 60 },
+  { cls: "expense under is-full", label: "Расход: бюджет исчерпан", icon: <ShoppingCart /> },
+  { cls: "expense over", label: "Перерасход", icon: <ShoppingCart /> },
+];
+
+function Phone({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <figure className="ds-phone-wrap">
+      <div className="ds-phone">{children}</div>
+      <figcaption>{title}</figcaption>
+    </figure>
+  );
+}
+
+function Screens() {
+  const [state] = useState(createInitialState);
+  const [span, setSpan] = useState<Span>(() => spanFor("month"));
+  const [filter, setFilter] = useState<string | null>(null);
+  return (
+    <div className="ds-phones">
+      <Phone title="Главная">
+        <Home
+          state={state}
+          span={span}
+          onSpan={setSpan}
+          editing={false}
+          onFeed={noop}
+          onStats={noop}
+          onEditor={noop}
+          onAdd={noop}
+          onRemove={noop}
+          onDone={noop}
+          onEditMode={noop}
+          onOrder={noop}
+          onDraft={noop}
+          notify={noop}
+        />
+      </Phone>
+      <Phone title="Лента">
+        <Feed
+          state={state}
+          span={span}
+          filterId={filter}
+          onFilter={setFilter}
+          onSpan={setSpan}
+          onSelectEntry={noop}
+          onDeleteEntry={noop}
+        />
+      </Phone>
+      <Phone title="Статистика">
+        <Stats state={state} span={span} onSpan={setSpan} initialKind="expense" />
+      </Phone>
+    </div>
+  );
+}
+
+export default function Design() {
+  const [sheet, setSheet] = useState<"none" | "bottom" | "action">("none");
+  const [toggle, setToggle] = useState(true);
+  const [seg, setSeg] = useState("today");
+  const [span, setSpan] = useState<Span>(() => spanFor("month"));
+  return (
+    <div className="ds">
+      <header className="ds-hero">
+        <AppIcon size={56} />
+        <div>
+          <h1>Evercoin — система дизайна</h1>
+          <p>
+            Стандарт для макетов и приложения. Все на этой странице нарисовано настоящими стилями
+            и компонентами сайта: витрина не может разойтись с приложением. Правила работы —{" "}
+            <code>docs/DESIGN.md</code>, исходник страницы — <code>apps/web/src/design/</code>.
+          </p>
+        </div>
+      </header>
+      <nav className="ds-nav" aria-label="Разделы">
+        {SECTIONS.map(([id, title]) => (
+          <a key={id} href={`#${id}`}>
+            {title}
+          </a>
+        ))}
+      </nav>
+
+      <Section id="principles" title="Принципы">
+        <ol className="ds-principles">
+          <li><b>Минимально и компактно.</b> Мобильный экран 360–430 px, ничего лишнего: без новостей, рекламы и украшений.</li>
+          <li><b>Цвет — это смысл.</b> Синий — доход, желтый — счет, зеленый — в пределах бюджета, красный — перерасход, серый — пусто. Цвет не используется «для красоты».</li>
+          <li><b>Одно — один вид.</b> Круг значка, окно снизу, календарь, плашка периода выглядят одинаково на всех экранах.</li>
+          <li><b>Только токены.</b> В CSS и компонентах — <code>var(--...)</code>, своих hex и px-шрифтов нет.</li>
+          <li><b>Папки.</b> Экран — стопка вложенных папок: зеленая шапка или плашка, под ней светлый лист со скругленным верхом.</li>
+          <li><b>Доступно.</b> Видимый фокус, подписи у кнопок-значков и полей, «уменьшить движение» останавливает украшения, пара «синий/красный» различима при дальтонизме.</li>
+        </ol>
+      </Section>
+
+      <Section id="color" title="Цвета" lead="Палитра из shared/design-tokens/tokens.json (дизайн-система AI Capper). Значения ниже читаются из этого файла.">
+        <div className="ds-swatches">
+          {Object.keys(tokens.color).map((name) => (
+            <Swatch key={name} name={name} />
+          ))}
+        </div>
+        <Rules
+          yes={["Новый цвет — сначала в tokens.json, затем pnpm --filter @evercoin/web gen:tokens", "Поверхности: --bg, --surface, --surface-2/3; текст: --fg, --fg-2, --fg-3; линии: --line"]}
+          no={["hex, rgb и именованные цвета в компонентах и CSS экранов", "Правка src/tokens.css руками — CI сверяет его с tokens.json"]}
+        />
+      </Section>
+
+      <Section id="roles" title="Роли цвета" lead="Экраны берут не цвет палитры, а роль. Роли — alias и mix в tokens.json.">
+        <div className="ds-swatches">
+          {ROLES.map(([name, note]) => (
+            <Swatch key={name} name={name} note={note} />
+          ))}
+        </div>
+        <Rules
+          yes={["Суммы текстом — темный вариант роли: --income-ink, --account-ink, --positive-ink, --expense-ink", "Мягкий фон плашек — --*-soft"]}
+          no={["Зеленый --positive для дохода или синий для расхода", "Красный не для перерасхода и ошибок"]}
+        />
+      </Section>
+
+      <Section id="type" title="Шрифты" lead="Текст — Golos Text, заголовки и крупные суммы — Geologica. Начертания 400–600.">
+        <div className="ds-type">
+          {Object.entries(tokens.fontSize)
+            .reverse()
+            .map(([name, size]) => (
+              <div key={name} className="ds-type-row">
+                <code>--fs-{name}</code>
+                <small>{size}</small>
+                <span
+                  style={{
+                    fontSize: `var(--fs-${name})`,
+                    fontFamily: name === "amount" || name.includes("xl") ? "var(--font-display)" : undefined,
+                    fontWeight: name === "amount" ? 600 : 400,
+                  }}
+                >
+                  {name === "amount" ? "25 000 ₽" : "Продукты и кафе"}
+                </span>
+              </div>
+            ))}
+        </div>
+        <Rules
+          yes={["Размер — только шкала --fs-*", "Длинные названия обрезаются многоточием, строка не растет", "Суммы с валютой: «25 000 ₽», через помощники src/data.ts"]}
+          no={["Букву «е» с двумя точками — пишем «е»", "Жирнее 600, курсив, подчеркивание кроме ссылок"]}
+        />
+      </Section>
+
+      <Section id="space" title="Размеры и формы">
+        <div className="ds-grid">
+          <Specimen label="Круг --c: 50 px, ниже 700 px высоты — 44 px">
+            <span className="circle-icon account"><Wallet /></span>
+          </Specimen>
+          <Specimen label="Лист: скругление 22 px сверху">
+            <span className="ds-shape" style={{ borderRadius: "22px 22px 0 0" }} />
+          </Specimen>
+          <Specimen label="Блок, карточка: 16–18 px">
+            <span className="ds-shape" style={{ borderRadius: 16 }} />
+          </Specimen>
+          <Specimen label="Кнопка-капсула: 999 px">
+            <span className="ds-shape" style={{ borderRadius: 999, height: 40 }} />
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Касание — не меньше 44 × 44 px", "Проверяем 360, 375, 390 и 430 px, safe area и открытую клавиатуру", "Тени мягкие и в цвете предмета (--orb у кругов)"]}
+          no={["Горизонтальная прокрутка страницы", "Полосы прокрутки и серые полосы под шапкой"]}
+        />
+      </Section>
+
+      <Section id="circle" title="Круг значка" lead="Один вид — «объем»: свет сверху и мягкая тень в цвете круга. Везде: главная, лента, статистика, окно операции, повторы, шаблоны, помощник.">
+        <div className="ds-grid">
+          {CIRCLES.map((circle) => (
+            <Specimen key={circle.label} label={circle.label}>
+              <span className={`circle-icon ${circle.cls}`}>
+                {circle.wave !== undefined && <WaveFill level={circle.wave} />}
+                {circle.icon}
+              </span>
+            </Specimen>
+          ))}
+          <Specimen label="Плюсик — добавить">
+            <span className="circle-icon add-circle" style={{ color: "var(--accent)" }}><Plus size={27} /></span>
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Заполнение — доля плана волной; при «уменьшить движение» волна стоит", "Значок lucide-react, контурный, через Icon из src/ui.tsx"]}
+          no={["Плоский круг без света и тени", "Свой размер круга вне --c"]}
+        />
+      </Section>
+
+      <Section id="tile" title="Плитка" lead="Название — круг — сумма — бюджет. Четыре в ряд, строки фиксированной высоты.">
+        <div className="ds-tiles income-band band">
+          {[
+            ["Зарплата", "briefcase", "income", "120 000 ₽", "120 000 ₽"],
+            ["Подработка", "briefcase", "idle", "0 ₽", "15 000 ₽"],
+          ].map(([name, icon, cls, value, budget]) => (
+            <div className="finance-tile" key={name}>
+              <span className="tile-button">
+                <span className="tile-name">{name}</span>
+                <span className={`circle-icon ${cls}`}><Icon name={icon} size={30} /></span>
+                <span className="tile-value income-value">{value}</span>
+                <span className="tile-budget">{budget}</span>
+              </span>
+            </div>
+          ))}
+          <div className="finance-tile">
+            <span className="tile-button">
+              <span className="tile-name">Продукты с очень длинным названием</span>
+              <span className="circle-icon expense over"><ShoppingCart /></span>
+              <span className="tile-value over-value">32 400 ₽</span>
+              <span className="tile-budget">25 000 ₽</span>
+            </span>
+          </div>
+          <div className="finance-tile add-tile">
+            <span className="tile-button">
+              <span className="tile-name">Доходы</span>
+              <span className="circle-icon add-circle"><Plus size={27} /></span>
+            </span>
+          </div>
+        </div>
+        <Rules yes={["Сумма в цвете роли, бюджет серым --fg-3", "Последняя плитка поля — плюсик с названием поля"]} />
+      </Section>
+
+      <Section id="buttons" title="Кнопки">
+        <div className="ds-grid">
+          <Specimen label="Пара внизу: Отмена | Добавить" wide>
+            <footer className="op-actions ds-static">
+              <button type="button" className="op-cancel">Отмена</button>
+              <button type="button" className="op-add">Добавить</button>
+            </footer>
+          </Specimen>
+          <Specimen label="Выбранная и обычная кнопка-инструмент" wide>
+            <div className="op-tools ds-static">
+              <button type="button" className="op-tool is-on"><MessageCircle aria-hidden="true" /><span>Обед с командой</span></button>
+              <button type="button" className="op-tool"><Repeat2 aria-hidden="true" /><span>Повтор</span></button>
+            </div>
+          </Specimen>
+          <Specimen label="Цифры: три столбца во всю ширину" wide>
+            <div className="op-keys ds-static">
+              {["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"].map((key) => (
+                <button type="button" key={key} aria-label={key === "back" ? "Стереть" : key}>
+                  {key === "back" ? <Delete aria-hidden="true" /> : key}
+                </button>
+              ))}
+            </div>
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Главное действие — зеленая --accent справа, отмена — серая слева, равной ширины", "Подпись — глагол, в одну строку; две кнопки рядом — по одному слову", "Кнопка-значок — с aria-label"]}
+          no={["Крестик и галочка вместо Отмена | Готово", "Больше одной зеленой кнопки на экране"]}
+        />
+      </Section>
+
+      <Section id="controls" title="Переключатели">
+        <div className="ds-grid">
+          <Specimen label="Сегменты: Вчера | Сегодня | Дата" wide>
+            <div className="op-seg op-dates ds-static" role="radiogroup" aria-label="Дата">
+              {[["yesterday", "Вчера"], ["today", "Сегодня"], ["other", "Дата"]].map(([id, label]) => (
+                <button type="button" key={id} role="radio" aria-checked={seg === id} className={seg === id ? "is-on" : ""} onClick={() => setSeg(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </Specimen>
+          <Specimen label="Вкл / выкл">
+            <button type="button" className={`ds-switch ${toggle ? "is-on" : ""}`} role="switch" aria-checked={toggle} aria-label="Пример" onClick={() => setToggle(!toggle)}>
+              <span />
+            </button>
+          </Specimen>
+          <Specimen label="Флажок метки">
+            <span className="ds-check"><Check size={16} /></span>
+          </Specimen>
+        </div>
+      </Section>
+
+      <Section id="toast" title="Сообщения" lead="Все сообщения и ошибки — одна черная плашка снизу (Toast, useToast в src/ui.tsx). Исчезает сама; ошибка — role=alert.">
+        <div className="ds-toasts">
+          <div className="toast ds-static has-action" role="status">
+            <span>Операция удалена</span>
+            <button type="button" className="toast-action">Отменить</button>
+          </div>
+          <div className="toast ds-static" role="status">
+            <span>Нет связи с сервером</span>
+          </div>
+        </div>
+        <Rules yes={["Удаление — сразу, с «Отменить», а не окно «Вы уверены?»"]} no={["Всплывающие окна посреди экрана, цветные плашки ошибок"]} />
+      </Section>
+
+      <Section id="plate" title="Плашка периода" lead="Одна на главной, в ленте и статистике: период крупно, стрелки, четыре суммы Баланс | Доход | Расход | Итог. Нажатие — «Листать по».">
+        <div className="ds-plate">
+          <PeriodPlate span={span} onSpan={setSpan} balance={18543000} income={14500000} expense={9820000} />
+        </div>
+      </Section>
+
+      <Section id="folder" title="Папка" lead="Поле экрана — папка: вкладка с названием от левого края, пологая волна, тень передней папки на заднюю. Живой образец — главная в разделе «Экраны»: доходы на голубом, счета на кремовом, расходы на белом.">
+        <Rules yes={["Вкладки одной ширины", "FolderTab из src/ui.tsx, волну и тень рисует CSS .band-tab"]} />
+      </Section>
+
+      <Section id="header" title="Шапка и лист" lead="Шапки экранов зеленые, под шапкой светлый лист со скругленным верхом, углы закреплены вместе с шапкой.">
+        <div className="ds-header">
+          <ScreenHeader title="Настройки" onBack={noop} />
+          <div className="ds-sheet-body">Содержимое экрана</div>
+        </div>
+      </Section>
+
+      <Section id="sheets" title="Окна" lead="Все окна — снизу, без крестика: закрываются выбором, свайпом вниз, нажатием вне окна или Escape.">
+        <div className="ds-row">
+          <button type="button" className="op-add ds-btn" onClick={() => setSheet("bottom")}>Окно снизу</button>
+          <button type="button" className="op-cancel ds-btn" onClick={() => setSheet("action")}>Меню действий</button>
+        </div>
+        <Rules yes={["BottomSheet и ActionSheet из src/ui.tsx", "Календарь везде одинаковый: 6 строк, соседние месяцы серые"]} no={["Окна по центру экрана, крестик закрытия"]} />
+        {sheet === "bottom" && (
+          <BottomSheet title="Листать по" onClose={() => setSheet("none")}>
+            <div className="ds-sheet-demo">
+              {["День", "Неделя", "Месяц", "Год"].map((label) => (
+                <button type="button" key={label} className="sheet-option" onClick={() => setSheet("none")}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </BottomSheet>
+        )}
+        {sheet === "action" && (
+          <ActionSheet title="Операция" onClose={() => setSheet("none")}>
+            <button type="button" className="sheet-option" onClick={() => setSheet("none")}>Изменить</button>
+            <button type="button" className="sheet-option destructive" onClick={() => setSheet("none")}>Удалить</button>
+          </ActionSheet>
+        )}
+      </Section>
+
+      <Section id="screens" title="Экраны" lead="Живые экраны на демоданных — те же компоненты, что в приложении. Полный кликабельный макет — mockup/index.html, согласованный вид — mockup/evercoin-mockup.png.">
+        <Screens />
+        <p className="ds-links">
+          <a href="index.html">Открыть кликабельный макет</a> · <a href="evercoin-mockup.png">Согласованный вид всех экранов (PNG)</a>
+        </p>
+      </Section>
+
+      <Section id="process" title="Как делать новое">
+        <ol className="ds-principles">
+          <li>Найти готовый блок на этой странице и взять его компонент и классы.</li>
+          <li>Нет подходящего — сначала добавить блок сюда (<code>src/design/Design.tsx</code>), согласовать, потом ставить на экран.</li>
+          <li>Нужен новый цвет или размер — в <code>tokens.json</code>, не в CSS экрана.</li>
+          <li>Тексты — в <code>shared/strings/ru.json</code> и <code>en.json</code>.</li>
+          <li>Проверить 360–430 px, затем <code>pnpm build:mockup</code> и скопировать оба файла в <code>mockup/</code>.</li>
+        </ol>
+      </Section>
+      <footer className="ds-foot" style={{ "--c": "50px" } as CSSProperties}>Evercoin · система дизайна · источник правды — код приложения</footer>
+    </div>
+  );
+}

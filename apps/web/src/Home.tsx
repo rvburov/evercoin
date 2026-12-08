@@ -406,7 +406,7 @@ function BandTab({ kind }: { kind: ItemKind }) {
 // Заполнение круга — доля использованного плана — с низкой мягкой волной
 // по кромке, как жидкость: одна волна на ширину круга, высота около 1 px.
 // Волна медленно бежит; при «уменьшить движение» стоит
-function WaveFill({ level }: { level: number }) {
+export function WaveFill({ level }: { level: number }) {
   const top = 100 - level;
   let path = `M0 ${top}`;
   for (let x = 0; x < 200; x += 50) path += ` q25 ${x % 100 ? 6 : -6} 50 0`;

@@ -19,7 +19,8 @@ https://github.com/rvburov/ai_agent_capper. В исходном проекте `
 не попадают.
 
 Согласованный вид всех экранов — `mockup/evercoin-mockup.png`, кликабельный
-макет — `mockup/index.html` (копия `apps/web/dist-mockup/index.html`). Прежние листы —
+макет — `mockup/index.html`, система дизайна — `mockup/design-system.html`
+и `docs/DESIGN.md` (копия `apps/web/dist-mockup/index.html`). Прежние листы —
 в `mockup/archive/`. Состояния, до которых администратор сам не дойдет,
 открываются ссылкой `?demo=member|setup|closed|nokey|limit`.
 
@@ -141,6 +142,14 @@ Push в `master` = выкладка на сайт.
 хуки — `useSomething`. Комментарии короткие, на русском, объясняют причину.
 
 ## Дизайн
+
+**Система дизайна — стандарт для всех агентов.** Перед любой работой с видом
+(новый экран, блок, макет, правка стилей) читаем `docs/DESIGN.md` и смотрим
+витрину `mockup/design-system.html` (исходник — `apps/web/src/design/`).
+Берем готовые токены, элементы и блоки оттуда; нового блока нет в витрине —
+сначала добавляем его туда и согласуем, потом ставим на экран. Ниже — вид
+каждого экрана.
+
 
 - Главный экран: сверху плашка периода, под ней доходы и счета — они листаются влево
   и вправо, ниже категории расходов прокручиваются вниз под нижним меню.
@@ -442,9 +451,10 @@ Node.js 24 и pnpm (`corepack enable`). Установка — `pnpm install`, �
 процессор замедлен в 4 раза; время шагов — строками `PERF` в выводе.
 Расчеты на экранах — через `useMemo` и индексы, не перебором всех операций
 на каждую отрисовку.
-`pnpm build:mockup` создает автономный `apps/web/dist-mockup/index.html`
-(`vite-plugin-singlefile`); после изменения экранов его копируем
-в `mockup/index.html` — CI сверяет их.
+`pnpm build:mockup` создает автономные `apps/web/dist-mockup/index.html`
+и `apps/web/dist-design/design.html` (`vite-plugin-singlefile`); после
+изменения экранов копируем их в `mockup/index.html`
+и `mockup/design-system.html` — CI сверяет их.
 Сервер: `pnpm test` — тесты API на настоящей PostgreSQL
 (`EVERCOIN_TEST_DATABASE_URL`, по умолчанию `127.0.0.1:5491`, как запустить —
 `apps/api/README.md`). После изменения `apps/api/src/db/schema.ts` —

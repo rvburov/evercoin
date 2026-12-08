@@ -7,7 +7,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
     "build": "vite build",
-    "build:mockup": "vite build --mode mockup",
+    "build:mockup": "vite build --mode mockup && vite build --mode design",
     "gen:icons": "node scripts/gen-icons.mjs",
     "preview": "vite preview",
     "test:e2e": "playwright test",
