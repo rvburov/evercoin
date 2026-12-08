@@ -406,6 +406,56 @@ test("демо: лента — свайп влево, корзина и «Отм
   expect(errors).toEqual([]);
 });
 
+test("демо: «Настройки» → «Метки» — переименовать, свайп удаляет, «Отменить» возвращает", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // Метка на операцию — из окна операции
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await page.locator(".feed-days > .feed-day-slot:first-child .feed-operation").nth(1).click();
+  await page.getByRole("button", { name: "Добавить метку" }).click();
+  const find = page.getByPlaceholder("Найти или создать метку");
+  await find.fill("Отпуск");
+  await find.press("Enter");
+  await page.getByRole("button", { name: "Готово" }).click();
+  await page.locator(".op-add").click();
+
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.getByRole("button", { name: /^Метки/ }).click();
+  const rows = page.locator(".tg-row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Отпуск");
+  await expect(rows.first()).toContainText("1");
+
+  // Переименовать: операция та же, имя новое
+  await rows.first().click();
+  await page.getByRole("textbox").last().fill("Поездка");
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  await expect(rows.first()).toContainText("Поездка");
+
+  // Свайп влево — удалить: метка снята, операция осталась
+  const box = await rows.first().boundingBox();
+  const touch = await touches(page);
+  await touch.swipe({ x: box!.x + box!.width - 40, y: box!.y + 25 }, { x: box!.x + box!.width - 160, y: box!.y + 27 });
+  await page.getByRole("button", { name: "Удалить метку «Поездка»" }).click();
+  await expect(page.getByRole("status")).toContainText("Метка снята с 1 операции");
+  await expect(rows).toHaveCount(0);
+  await page.getByRole("button", { name: "Отменить" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Поездка");
+
+  // Из окна метки — тоже удаление
+  await rows.first().click();
+  await expect(page.getByText("Снимется с 1 операции, сама операция останется")).toBeVisible();
+  await page.getByRole("button", { name: /^Удалить метку/ }).click();
+  await expect(rows).toHaveCount(0);
+  await page.getByRole("button", { name: "Назад" }).click();
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await expect(page.locator(".feed-days > .feed-day-slot:first-child .feed-operation")).not.toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Все повторы»", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));

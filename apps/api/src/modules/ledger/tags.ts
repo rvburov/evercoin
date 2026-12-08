@@ -95,3 +95,56 @@ export async function deleteTag(ctx: Ctx, book: BookAccess, tagId: string) {
     await tx.update(tags).set({ deletedAt: new Date(), rev, updatedAt: new Date() }).where(eq(tags.id, tag.id));
   });
 }
+
+// «Отменить» после удаления: метка возвращается на те же операции и повторы.
+// Удаленные с тех пор операции и повторы пропускаются; имя успели занять — ошибка
+export async function restoreTag(
+  ctx: Ctx,
+  book: BookAccess,
+  tagId: string,
+  input: { operationIds: string[]; repeatIds: string[] },
+) {
+  return ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const [tag] = await tx
+      .select()
+      .from(tags)
+      .where(and(eq(tags.id, tagId), eq(tags.bookId, book.id)))
+      .limit(1);
+    if (!tag) throw new AppError(404, "common.not_found");
+    if (tag.deletedAt) {
+      if (await nameTaken(tx, book.id, tag.name)) throw new AppError(409, "ledger.tag_taken");
+      await tx.update(tags).set({ deletedAt: null, rev, updatedAt: new Date() }).where(eq(tags.id, tag.id));
+    }
+    const opIds = [...new Set(input.operationIds)];
+    if (opIds.length) {
+      const live = await tx
+        .select({ id: operations.id })
+        .from(operations)
+        .where(and(eq(operations.bookId, book.id), inArray(operations.id, opIds), isNull(operations.deletedAt)));
+      const ids = live.map((op) => op.id);
+      if (ids.length) {
+        await tx
+          .insert(operationTags)
+          .values(ids.map((operationId) => ({ operationId, tagId: tag.id })))
+          .onConflictDoNothing();
+        await tx.update(operations).set({ rev, updatedAt: new Date() }).where(inArray(operations.id, ids));
+      }
+    }
+    const ruleIds = [...new Set(input.repeatIds)];
+    if (ruleIds.length)
+      await tx
+        .update(repeatRules)
+        .set({ tagIds: sql`array_append(${repeatRules.tagIds}, ${tag.id}::uuid)`, rev, updatedAt: new Date() })
+        .where(
+          and(
+            eq(repeatRules.bookId, book.id),
+            inArray(repeatRules.id, ruleIds),
+            isNull(repeatRules.deletedAt),
+            sql`not (${tag.id}::uuid = any(${repeatRules.tagIds}))`,
+          ),
+        );
+    const [restored] = await tx.select().from(tags).where(eq(tags.id, tag.id)).limit(1);
+    return publicTag(restored ?? tag);
+  });
+}

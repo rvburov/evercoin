@@ -210,6 +210,46 @@ describe("метки", () => {
     const after = await m({ method: "GET", url: url(`/operations/${tagged.id}`) });
     expect(after.json().tagIds).toEqual([ids.tag]);
   });
+
+  it("«Отменить» после удаления: метка возвращается на операции и повторы", async () => {
+    const tag = (await m({ url: url("/tags"), body: { name: "Командировка" } })).json();
+    const once = await op({ sourceId: ids.card, targetId: ids.cafe, amount: 100, date: "2027-03-01", tagIds: [tag.id] });
+    const repeated = (
+      await m({
+        url: url("/operations"),
+        body: {
+          sourceId: ids.card,
+          targetId: ids.cafe,
+          amount: 200,
+          date: "2027-03-01",
+          tagIds: [tag.id],
+          repeat: { unit: "month", every: 1 },
+        },
+      })
+    ).json();
+    expect((await m({ method: "DELETE", url: url(`/tags/${tag.id}`) })).statusCode).toBe(204);
+    const repeatOf = async () =>
+      (await m({ method: "GET", url: url("/repeats") })).json().find((row: { id: string }) => row.id === repeated.repeat.id);
+    expect((await repeatOf()).tagIds).toEqual([]);
+
+    const body = { operationIds: [once.id, repeated.id], repeatIds: [repeated.repeat.id] };
+    const back = await m({ url: url(`/tags/${tag.id}/restore`), body });
+    expect(back.statusCode, back.body).toBe(200);
+    expect(back.json()).toMatchObject({ id: tag.id, name: "Командировка", deleted: false });
+    expect((await m({ method: "GET", url: url(`/operations/${once.id}`) })).json().tagIds).toEqual([tag.id]);
+    expect((await m({ method: "GET", url: url(`/operations/${repeated.id}`) })).json().tagIds).toEqual([tag.id]);
+    expect((await repeatOf()).tagIds).toEqual([tag.id]);
+    // Второй раз — ничего не задваивает
+    await m({ url: url(`/tags/${tag.id}/restore`), body });
+    expect((await repeatOf()).tagIds).toEqual([tag.id]);
+
+    // Пока метки не было, имя заняли — вернуть нельзя
+    await m({ method: "DELETE", url: url(`/tags/${tag.id}`) });
+    await m({ url: url("/tags"), body: { name: "командировка" } });
+    expect((await m({ url: url(`/tags/${tag.id}/restore`), body })).json().error).toBe("ledger.tag_taken");
+    await m({ method: "DELETE", url: url(`/repeats/${repeated.repeat.id}`) });
+    for (const id of [once.id, repeated.id]) await m({ method: "DELETE", url: url(`/operations/${id}`) });
+  });
 });
 
 describe("лента, итоги, синхронизация", () => {

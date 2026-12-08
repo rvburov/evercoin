@@ -78,6 +78,8 @@ export interface ApiRepeat {
   time: string;
   startDate: string;
   nextDate: string | null;
+  // Метки шаблона повтора: по ним «Отменить» возвращает удаленную метку
+  tagIds?: string[];
   deleted: boolean;
 }
 export interface ApiOperation {

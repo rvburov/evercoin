@@ -12,6 +12,7 @@ import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
 import Stats from "./Stats";
+import { cleanTag } from "./Tags";
 import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
@@ -49,7 +50,7 @@ import { disablePush } from "./pwa";
 import { language, locale, setLanguage, t } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
-import type { ServerStore } from "./server";
+import type { ServerStore, TagUndo } from "./server";
 import { chatKeys } from "./chat";
 import { scrollScreen } from "./zoom";
 
@@ -261,6 +262,68 @@ export default function App({
   }
   function updateWith(change: (current: FinanceState) => FinanceState) {
     updateState(change(stateRef.current));
+  }
+  // Метки. На сервере — одним запросом по метке: правка каждой операции
+  // через planChanges — сотни запросов. Экран меняем сразу, без commit
+  function showLocal(next: FinanceState) {
+    stateRef.current = next;
+    setState(next);
+  }
+  function deleteTag(name: string) {
+    const prev = stateRef.current;
+    const tagged = new Set<string>();
+    const entries = prev.entries.map((entry) => {
+      if (!entry.tags.includes(name)) return entry;
+      tagged.add(entry.id);
+      return { ...entry, tags: entry.tags.filter((tag) => tag !== name) };
+    });
+    const next = { ...prev, entries };
+    let undo: Promise<TagUndo | null> | null = null;
+    if (store) {
+      showLocal(next);
+      undo = store.deleteTag(name);
+    } else updateState(next);
+    notify(t("tags.deleted", { count: tagged.size }), () => {
+      const current = stateRef.current;
+      const back = {
+        ...current,
+        entries: current.entries.map((entry) =>
+          tagged.has(entry.id) && !entry.tags.includes(name) ? { ...entry, tags: [...entry.tags, name] } : entry,
+        ),
+      };
+      if (store && undo) {
+        showLocal(back);
+        void undo.then((info) => info && store.restoreTag(info));
+      } else updateState(back);
+      notify(t("tags.restored"));
+    });
+  }
+  function renameTag(from: string, raw: string): boolean {
+    const to = cleanTag(raw);
+    if (!to) {
+      warn(t("tags.empty_name"));
+      return false;
+    }
+    if (to === from) return true;
+    const current = stateRef.current;
+    const taken = current.entries.some((entry) =>
+      entry.tags.some((tag) => tag !== from && tag.toLowerCase() === to.toLowerCase()),
+    );
+    if (taken) {
+      warn(t("tags.taken", { name: to }));
+      return false;
+    }
+    const next = {
+      ...current,
+      entries: current.entries.map((entry) =>
+        entry.tags.includes(from) ? { ...entry, tags: entry.tags.map((tag) => (tag === from ? to : tag)) } : entry,
+      ),
+    };
+    if (store) {
+      showLocal(next);
+      store.renameTag(from, to);
+    } else updateState(next);
+    return true;
   }
   function setPreferences(preferences: Preferences) {
     if (preferences.period !== state.preferences.period)
@@ -796,6 +859,8 @@ export default function App({
             store ? store.applyTemplate(template.id) : updateState(applyTemplate(state, template))
           }
           onHelp={() => navigate("help")}
+          onRenameTag={renameTag}
+          onDeleteTag={deleteTag}
           onExport={exportEntries}
           onReset={store ? undefined : () => setResetConfirm(true)}
           onExitDemo={onExitDemo}

@@ -685,14 +685,19 @@ const REVEAL = 76;
 const DELETE_AT = 0.6;
 const SETTLE = "transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1)";
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-function SwipeRow({
+export function SwipeRow({
   open,
   confirm,
   onOpen,
   onDelete,
   onSelect,
   children,
+  className = "feed-operation",
+  label = t("feed.deleteOperation"),
 }: {
+  // Класс строки и имя красной кнопки: строка ленты или метка в настройках
+  className?: string;
+  label?: string;
   open: boolean;
   // Удаление со своим вопросом (повтор): строка возвращается на место
   confirm: boolean;
@@ -835,7 +840,7 @@ function SwipeRow({
         <button
           type="button"
           className="feed-swipe-delete"
-          aria-label={t("feed.deleteOperation")}
+          aria-label={label}
           tabIndex={open ? 0 : -1}
           onClick={remove}
         >
@@ -844,7 +849,7 @@ function SwipeRow({
       </div>
       <button
         ref={rowRef}
-        className="feed-operation"
+        className={className}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}

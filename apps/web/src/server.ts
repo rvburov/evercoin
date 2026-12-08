@@ -417,6 +417,12 @@ function readDevice(): DevicePrefs {
   };
 }
 
+export interface TagUndo {
+  id: string;
+  operationIds: string[];
+  repeatIds: string[];
+}
+
 export interface StoreEvents {
   // Новое состояние с сервера: после записи, ошибки или догрузки
   onState: (state: FinanceState) => void;
@@ -562,6 +568,49 @@ export class ServerStore {
           this.saved = false;
         }
       }
+    });
+  }
+
+  // Удалить метку одним запросом: правка каждой операции — сотни запросов.
+  // Ответ — что вернуть по «Отменить»: операции и повторы, где метка была
+  deleteTag(name: string): Promise<TagUndo | null> {
+    return new Promise((resolve) => {
+      this.run(async () => {
+        const key = tagKey(name);
+        const tag = [...this.snap.tags.values()].find((row) => !row.deleted && tagKey(row.name) === key);
+        if (!tag) return resolve(null);
+        const operationIds = [...this.snap.operations.values()]
+          .filter((op) => !op.deleted && op.tagIds.includes(tag.id))
+          .map((op) => op.id);
+        const repeatIds = [...this.snap.repeats.values()]
+          .filter((rule) => !rule.deleted && (rule.tagIds ?? []).includes(tag.id))
+          .map((rule) => rule.id);
+        try {
+          await api.delete(`/books/${this.snap.book.id}/tags/${tag.id}`);
+        } catch (error) {
+          resolve(null);
+          throw error;
+        }
+        resolve({ id: tag.id, operationIds, repeatIds });
+      });
+    });
+  }
+
+  restoreTag(undo: TagUndo) {
+    this.run(async () => {
+      await api.post(`/books/${this.snap.book.id}/tags/${undo.id}/restore`, {
+        operationIds: undo.operationIds,
+        repeatIds: undo.repeatIds,
+      });
+    });
+  }
+
+  // Новое имя метки: операции ссылаются на нее по id и не меняются
+  renameTag(from: string, to: string) {
+    this.run(async () => {
+      const key = tagKey(from);
+      const tag = [...this.snap.tags.values()].find((row) => !row.deleted && tagKey(row.name) === key);
+      if (tag) await api.patch(`/books/${this.snap.book.id}/tags/${tag.id}`, { name: to });
     });
   }
 

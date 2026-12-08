@@ -33,6 +33,7 @@ import {
   Globe,
   Hourglass,
   KeyRound,
+  Hash,
   LayoutTemplate,
   LockKeyhole,
   LockKeyholeOpen,
@@ -113,6 +114,7 @@ import {
 import "./settings.css";
 import { language, locale, t, textOf } from "./i18n";
 import { Markdown } from "./Markdown";
+import { TagsPage, tagCounts } from "./Tags";
 
 export type Page =
   | "main"
@@ -133,7 +135,8 @@ export type Page =
   | "sms"
   | "sms-ios"
   | "sms-android"
-  | "templates";
+  | "templates"
+  | "tags";
 type Sheet =
   | ""
   | "currency"
@@ -2102,6 +2105,9 @@ interface Props {
   onReset?: () => void;
   onExitDemo?: () => void;
   onEditRepeat: (entry: Entry) => void;
+  // Метки: false — новое имя не подошло
+  onRenameTag: (from: string, to: string) => boolean;
+  onDeleteTag: (name: string) => void;
   notify: (message: string) => void;
   account?: Account;
   // Чей код-пароль на этом устройстве: «demo» или «u<id>»
@@ -2125,6 +2131,8 @@ export default function Settings({
   onReset,
   onExitDemo,
   onEditRepeat,
+  onRenameTag,
+  onDeleteTag,
   notify,
   account,
   lockScope = "demo",
@@ -2232,6 +2240,8 @@ export default function Settings({
     );
   }
 
+  // Сколько меток — только для строки на главной странице настроек
+  const tagCount = page === "main" ? tagCounts(state).length : 0;
   // Повторные операции: ближайшие сверху. Суммы — за следующий месяц.
   const recurring = state.entries
     .filter((entry) => entry.repeat)
@@ -3345,6 +3355,16 @@ export default function Settings({
     );
   }
 
+  if (page === "tags")
+    return (
+      <TagsPage
+        state={state}
+        onBack={() => onPage("main")}
+        onRename={onRenameTag}
+        onDelete={onDeleteTag}
+      />
+    );
+
   if (page === "templates") {
     const list = templates();
     const chosen = list.find((entry) => entry.id === tpl) || list[0];
@@ -3795,6 +3815,14 @@ export default function Settings({
             sub={t("settings.templatesHint")}
             chevron
             onClick={() => onPage("templates")}
+          />
+          <Row
+            icon={<Hash />}
+            label={t("settings.tags")}
+            sub={t("settings.tagsHint")}
+            value={String(tagCount)}
+            chevron
+            onClick={() => onPage("tags")}
           />
         </div>
         <Caption>{t("settings.recurring")}</Caption>

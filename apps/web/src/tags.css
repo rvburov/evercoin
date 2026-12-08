@@ -1,0 +1,101 @@
+/* Настройки → «Метки»: список как группа настроек, строка уезжает свайпом,
+   под ней красная кнопка, как в ленте. */
+.tg-search {
+  background: var(--surface);
+}
+.tg-list .feed-swipe-delete {
+  width: 76px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--accent-fg);
+}
+.tg-list .feed-swipe-delete:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: -4px;
+}
+.tg-row {
+  position: relative;
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  text-align: left;
+  touch-action: pan-y;
+}
+.feed-swipe + .feed-swipe .tg-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 46px;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.tg-hash {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.6;
+  color: var(--fg-3);
+}
+.tg-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-count {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.tg-list + .st-hint {
+  margin-top: 10px;
+}
+
+/* Окно метки: название, удаление строкой, Отмена | Сохранить */
+.tg-cap {
+  display: block;
+  margin: 0 2px 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.tg-delete {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  text-align: left;
+  color: var(--bad-ink);
+}
+.tg-delete > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.8;
+}
+.tg-delete b {
+  display: block;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.tg-delete small {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+}

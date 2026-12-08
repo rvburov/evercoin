@@ -294,7 +294,9 @@
       "repeat": "Operation repeats",
       "settings": "Changing settings",
       "template": "Home screen template"
-    }
+    },
+    "tags": "Tags",
+    "tagsHint": "Rename and delete"
   },
   "lock": {
     "closed": "Evercoin is locked on this device",
@@ -1342,5 +1344,24 @@
     "income": "Interest",
     "expense": "Loan interest",
     "linked": "“{{name}}” is used for interest on “{{account}}” — remove its rate first"
+  },
+  "tags": {
+    "find": "Find a tag",
+    "empty": "No tags yet. Add them in the operation window — the “Add tag” row.",
+    "nothing": "Nothing found",
+    "count_one": "{{count}} operation",
+    "count_other": "{{count}} operations",
+    "note": "Deleting removes the tag from operations and repeats. The operations stay.",
+    "edit": "Tag",
+    "name": "Name",
+    "delete": "Delete tag",
+    "deleteHint_one": "Will be removed from {{count}} operation, the operation stays",
+    "deleteHint_other": "Will be removed from {{count}} operations, the operations stay",
+    "deleteLabel": "Delete tag “{{name}}”",
+    "deleted_one": "Tag removed from {{count}} operation",
+    "deleted_other": "Tag removed from {{count}} operations",
+    "restored": "Tag restored",
+    "taken": "Tag “{{name}}” already exists",
+    "empty_name": "Enter a name"
   }
 }

@@ -34,7 +34,7 @@ import {
 } from "./schemas.js";
 import { summary } from "./summary.js";
 import { changes } from "./sync.js";
-import { createTag, deleteTag, listTags, renameTag } from "./tags.js";
+import { createTag, deleteTag, listTags, renameTag, restoreTag } from "./tags.js";
 import { applyTemplate, templatesIn } from "./templates.js";
 import { getSettings } from "../me/settings.js";
 
@@ -294,6 +294,20 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       await deleteTag(ctx, await bookOf(req), req.params.tagId);
       return reply.code(204).send(null);
     },
+  );
+
+  app.post(
+    "/books/:bookId/tags/:tagId/restore",
+    {
+      schema: {
+        summary: "Вернуть удаленную метку на ее операции и повторы — «Отменить»",
+        tags: ["ledger"],
+        params: TagParams,
+        body: z.object({ operationIds: z.array(Uuid).max(100_000), repeatIds: z.array(Uuid).max(10_000) }),
+        response: { 200: TagOut, ...errors },
+      },
+    },
+    async (req) => restoreTag(ctx, await bookOf(req), req.params.tagId, req.body),
   );
 
   // ---------- операции ----------
