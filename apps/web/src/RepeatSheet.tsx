@@ -231,6 +231,7 @@ export function RepeatSheet({
   date,
   value,
   time,
+  required = false,
   onSave,
   onClose,
 }: {
@@ -238,6 +239,8 @@ export function RepeatSheet({
   value: RepeatRule | null;
   // Время повторных операций из настроек, например 09:00.
   time: string;
+  // Новый повтор: без вкладки «Нет», иначе сохранится разовая операция
+  required?: boolean;
   onSave: (rule: RepeatRule | null) => void;
   onClose: () => void;
 }) {
@@ -345,7 +348,9 @@ export function RepeatSheet({
   return (
     <BottomSheet title={t("composer.repeat")} className="op-sheet op-repeat rp" onClose={onClose}>
       <div className="op-seg rp-tabs" role="radiogroup" aria-label={t("composer.repeat")}>
-        {tabs().map(([id, label]) => (
+        {tabs()
+          .filter(([id]) => !(required && id === "none"))
+          .map(([id, label]) => (
           <button
             type="button"
             key={id}

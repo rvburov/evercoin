@@ -651,13 +651,15 @@ export default function App({
     const ok = await updateState({ ...state, entries, tagItems: bindNewTags(state, entry) });
     saveLock.current = false;
     if (!ok) return;
-    // Новый повтор: остаемся в списке повторов, период не листаем
-    if (repeatFirst) setFreshRepeat(entry.id);
+    // Новый повтор: остаемся в списке повторов, период не листаем.
+    // Без правила это обычная операция — и сообщение обычное
+    const asRepeat = repeatFirst && Boolean(entry.repeat);
+    if (asRepeat) setFreshRepeat(entry.id);
     else setSpan((current) => reveal(current, entry.date));
     setOperation(null);
     setEditingEntryId(null);
     notify(
-      repeatFirst
+      asRepeat
         ? t("app.repeatSaved")
         : editingEntryId
           ? t("app.operationChanged")

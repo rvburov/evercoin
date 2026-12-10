@@ -253,6 +253,9 @@
   color: var(--fg-2);
   white-space: nowrap;
 }
+.op-seg > button:disabled {
+  color: var(--fg-3);
+}
 .op-seg > button svg {
   width: 16px;
   height: 16px;

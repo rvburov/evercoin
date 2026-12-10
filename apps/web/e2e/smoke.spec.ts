@@ -570,6 +570,26 @@ test("демо: «Добавить повтор» в «Повторных опе
   await page.locator(".rp-win .period-sheet-primary").click();
   await page.locator(".op-repeat .period-sheet-primary").click();
   await expect(page.locator(".op-dates")).toContainText("1 декабря");
+  // Повтор не в прошлом, «Сегодня» расписание не меняет: начало — его первая дата
+  const dates = page.getByRole("radiogroup", { name: "Дата операции" });
+  await expect(dates.getByRole("radio", { name: "Вчера" })).toBeDisabled();
+  await dates.getByRole("radio", { name: "Сегодня" }).click();
+  await expect(page.locator(".op-dates")).toContainText("1 декабря");
+  // Окно «Повтор» снова: «Нет» нет; другое число — первая дата с сегодня
+  const repeatTool = page.locator(".op-tools .op-tool").nth(1);
+  const pickDay = async (day: string) => {
+    await repeatTool.click();
+    await expect(tabs.getByRole("radio")).toHaveCount(4);
+    await expect(tabs.getByRole("radio", { name: "Нет" })).toHaveCount(0);
+    await page.locator(".rp-line").click();
+    await page.getByRole("group", { name: "Число" }).getByRole("button", { name: day, exact: true }).click();
+    await page.locator(".rp-win .period-sheet-primary").click();
+    await page.locator(".op-repeat .period-sheet-primary").click();
+  };
+  await pickDay("26");
+  await expect(page.locator(".op-dates")).toContainText("26 ноября");
+  await pickDay("1");
+  await expect(page.locator(".op-dates")).toContainText("1 декабря");
   for (const key of ["1", "2", "0", "0"]) await page.locator(".op-keys").getByRole("button", { name: key, exact: true }).click();
   await page.locator(".op-add").click();
 

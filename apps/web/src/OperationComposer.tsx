@@ -191,24 +191,20 @@ export default function OperationComposer({
     setDraft((previous) => ({ ...previous, ...values }));
   }
   const askedRepeat = useRef(false);
-  // У нового повтора дата операции и дата повтора идут вместе
+  // У нового повтора расписание задает окно «Повтор»: выбранная дата его
+  // не меняет, а только сдвигает начало — первая дата повтора с этого дня.
+  // Начало храним отдельно: дата операции — уже первая дата расписания
+  const startFrom = useRef(today);
   function setDate(date: string) {
     const rule = draft.repeat;
     if (!repeatFirst || !rule) return update({ date });
-    update({
-      date,
-      repeat:
-        rule.unit === "month" || rule.unit === "year"
-          ? { ...rule, anchor: date }
-          : rule.unit === "week" && (rule.days?.length ?? 0) <= 1
-            ? { ...rule, days: [weekdayOf(date)] }
-            : rule,
-    });
+    startFrom.current = date > today ? date : today;
+    update({ date: firstDate(rule) });
   }
-  // Первая операция повтора — его первая дата с сегодняшнего дня
-  // (или с выбранной даты): заранее ничего не списывается
+  // Первая операция повтора — его первая дата с начала (не раньше
+  // сегодня): заранее ничего не списывается
   function firstDate(rule: RepeatRule) {
-    const from = draft.date > today ? draft.date : today;
+    const from = startFrom.current;
     if (rule.unit === "day") return from;
     if (rule.unit === "week") {
       const days = rule.days?.length ? rule.days : [weekdayOf(from)];
@@ -511,6 +507,8 @@ export default function OperationComposer({
             role="radio"
             aria-checked={dateChoice === id}
             className={dateChoice === id ? "is-on" : ""}
+            // Повтор не начинается в прошлом
+            disabled={repeatFirst && id === "yesterday"}
             onClick={() =>
               id === "other"
                 ? setPanel("date")
@@ -602,6 +600,7 @@ export default function OperationComposer({
           date={draft.date}
           value={draft.repeat}
           time={state.preferences.repeatTime}
+          required={repeatFirst}
           onSave={(repeat) => {
             update(repeatFirst && repeat ? { repeat, date: firstDate(repeat) } : { repeat });
             setPanel(null);
