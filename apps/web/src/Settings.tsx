@@ -58,6 +58,7 @@ import {
   SquarePlus,
   Timer,
   TriangleAlert,
+  UserPen,
   UserPlus,
   Users,
   Volume2,
@@ -154,6 +155,8 @@ type Sheet =
   | "password"
   | "delete-account"
   | "delete-member"
+  | "rename"
+  | "member-rename"
   | "person"
   | "template";
 
@@ -266,6 +269,8 @@ export interface Account {
   onSync: () => void;
   onLogout: () => void;
   changePassword: (current: string, next: string) => Promise<void>;
+  // Свои имя и логин; логин — с текущим паролем
+  updateProfile: (values: { name?: string; login?: string; currentPassword?: string }) => Promise<void>;
   deleteAccount: (password: string) => Promise<void>;
   // Помощник: чьим ключом работает, расход; refreshAi — перечитать после изменений
   ai: AiStatus | null;
@@ -2196,6 +2201,9 @@ export default function Settings({
   const [secret2, setSecret2] = useState("");
   const [code, setCode] = useState("");
   const [otp, setOtp] = useState("");
+  // Имя и логин: свои в профиле, участника — в «Доступ»
+  const [editName, setEditName] = useState("");
+  const [editLogin, setEditLogin] = useState("");
   // Приглашение и выданный код.
   const [inviteName, setInviteName] = useState("");
   const [inviteLogin, setInviteLogin] = useState("");
@@ -2546,6 +2554,17 @@ export default function Settings({
           <Caption>{t("profile.signIn")}</Caption>
           <div className="st-group">
             <Row
+              icon={<UserPen />}
+              label={t("profile.nameLogin")}
+              chevron
+              onClick={() => {
+                setEditName(self.name);
+                setEditLogin(self.login);
+                setCode("");
+                setSheet("rename");
+              }}
+            />
+            <Row
               icon={<KeyRound />}
               label={t("auth.changePassword")}
               chevron
@@ -2648,6 +2667,63 @@ export default function Settings({
             </div>
           </BottomSheet>
         )}
+        {sheet === "rename" && (() => {
+          const name = editName.trim().replace(/\s+/g, " ");
+          const login = editLogin.trim().toLowerCase();
+          const loginChanged = login !== self.login;
+          const nameOk = Boolean(name) && name.length <= 60;
+          const loginOk = LOGIN_RE.test(login);
+          return (
+            <BottomSheet title={t("profile.nameLogin")} className="st-sheet" onClose={() => setSheet("")}>
+              <div className="au-form">
+                <Field label={t("access.name")} autoComplete="name" value={editName} onChange={setEditName} />
+                <Field
+                  label={t("auth.login")}
+                  autoComplete="username"
+                  value={editLogin}
+                  onChange={setEditLogin}
+                  hint={t("access.loginHint")}
+                  error={editLogin && !loginOk ? t("access.loginHint") : undefined}
+                />
+                {loginChanged && (
+                  <Field
+                    label={t("profile.passwordForLogin")}
+                    type="password"
+                    autoComplete="current-password"
+                    value={code}
+                    onChange={setCode}
+                  />
+                )}
+              </div>
+              {loginChanged && <p className="st-sheet-note">{t("profile.loginNote")}</p>}
+              <div className="op-sheet-actions">
+                <button type="button" className="op-cancel" onClick={() => setSheet("")}>
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="op-add"
+                  disabled={busy || !nameOk || !loginOk || (loginChanged && Boolean(account) && !code)}
+                  onClick={() => {
+                    if (!account) {
+                      setSheet("");
+                      return notify(t("profile.demoRename"));
+                    }
+                    void remote(async () => {
+                      await account.updateProfile(
+                        loginChanged ? { name, login, currentPassword: code } : { name },
+                      );
+                      setSheet("");
+                      notify(loginChanged ? t("profile.loginChanged", { login }) : t("profile.saved"));
+                    });
+                  }}
+                >
+                  {t("common.save")}
+                </button>
+              </div>
+            </BottomSheet>
+          );
+        })()}
         {sheet === "password" && (
           <BottomSheet
             title={t("auth.changePassword")}
@@ -2919,6 +2995,16 @@ export default function Settings({
               ) : (
                 <>
                   <Row
+                    icon={<UserPen />}
+                    label={t("access.rename")}
+                    sub={t("access.renameHint")}
+                    onClick={() => {
+                      setEditName(chosen.name);
+                      setEditLogin(chosen.login);
+                      setSheet("member-rename");
+                    }}
+                  />
+                  <Row
                     icon={<KeyRound />}
                     label={t("access.resetCode")}
                     sub={t("access.resetHint")}
@@ -2963,6 +3049,59 @@ export default function Settings({
             </div>
           </BottomSheet>
         )}
+        {sheet === "member-rename" && chosen && (() => {
+          const name = editName.trim().replace(/\s+/g, " ");
+          const login = editLogin.trim().toLowerCase();
+          const loginChanged = login !== chosen.login;
+          const busyLogin = loginChanged && members.some((entry) => entry.login === login);
+          const ok = Boolean(name) && name.length <= 60 && LOGIN_RE.test(login) && !busyLogin;
+          const done = () => {
+            setSheet("");
+            notify(
+              loginChanged
+                ? t("access.renamedLogin", { login })
+                : t("access.renamed", { name }),
+            );
+          };
+          return (
+            <BottomSheet title={t("access.rename")} className="st-sheet" onClose={() => setSheet("member")}>
+              <div className="au-form">
+                <Field label={t("access.name")} autoComplete="off" value={editName} onChange={setEditName} />
+                <Field
+                  label={t("auth.login")}
+                  autoComplete="off"
+                  value={editLogin}
+                  onChange={setEditLogin}
+                  hint={t("access.loginHint")}
+                  error={busyLogin ? t("errors.admin.login_taken") : undefined}
+                />
+              </div>
+              <p className="st-sheet-note">{t("access.renameNote")}</p>
+              <div className="op-sheet-actions">
+                <button type="button" className="op-cancel" onClick={() => setSheet("member")}>
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="op-add"
+                  disabled={busy || !ok}
+                  onClick={() => {
+                    if (account)
+                      return void remote(async () => {
+                        await admin.rename(apiId(chosen), { name, login });
+                        await loadPeople();
+                        done();
+                      });
+                    update(chosen, { name, login });
+                    done();
+                  }}
+                >
+                  {t("common.save")}
+                </button>
+              </div>
+            </BottomSheet>
+          );
+        })()}
         {sheet === "delete-member" && chosen && (
           <BottomSheet title={t("access.deleteQ", { name: chosen.name })} className="st-sheet" onClose={() => setSheet("")}>
             <p className="op-del-text">

@@ -489,7 +489,8 @@ export class ServerStore {
   offline = false;
 
   private constructor(
-    readonly user: ApiUser,
+    // Имя и логин меняются в профиле — копия книги сохраняется уже с новыми
+    public user: ApiUser,
     snap: Snapshot,
     cached = false,
   ) {

@@ -261,6 +261,9 @@ export const auth = {
   changePassword: (currentPassword: string, password: string) =>
     api.post<void>("/me/password", { currentPassword, password }),
   deleteAccount: (password: string) => api.delete("/me", { password }),
+  // Свои имя и логин; новый логин — с текущим паролем
+  updateProfile: (values: { name?: string; login?: string; currentPassword?: string }) =>
+    api.patch<ApiUser>("/me/profile", values),
 };
 
 export const admin = {
@@ -274,6 +277,8 @@ export const admin = {
   block: (id: number, blocked: boolean) =>
     api.post<ApiUser>(`/admin/users/${id}/${blocked ? "block" : "unblock"}`),
   remove: (id: number) => api.delete(`/admin/users/${id}`),
+  rename: (id: number, values: { name?: string; login?: string }) =>
+    api.patch<ApiUser>(`/admin/users/${id}`, values),
 };
 
 // ---------- помощник ----------

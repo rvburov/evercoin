@@ -43,10 +43,12 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `GET /api/v1/auth/session` | все | кто вошел; без входа — `user: null` и 200, приложение решает, показать ли вход |
 | `POST /api/v1/auth/logout` | все | сессия завершается |
 | `GET /api/v1/me`, `POST /api/v1/me/password` | вошедший | кто вошел; смена пароля, другие сессии завершаются |
+| `PATCH /api/v1/me/profile` | вошедший | свои имя и логин; новый логин — с текущим паролем, сессии остаются |
 | `DELETE /api/v1/me` | участник | удалить свой аккаунт со всем учетом, нужен пароль; администратора — только командой на сервере |
 | `GET /api/v1/admin/people` | администратор | участники и действующие приглашения |
 | `POST /api/v1/admin/invites`, `.../invites/:id/renew`, `DELETE .../invites/:id` | администратор | приглашение на 7 дней, новый код, отзыв |
 | `POST /api/v1/admin/users/:id/reset-code` | администратор | код сброса на 24 часа, только участникам |
+| `PATCH /api/v1/admin/users/:id` | администратор | имя и логин участника, сессии остаются |
 | `POST /api/v1/admin/users/:id/block`, `.../unblock` | администратор | закрыть и открыть доступ |
 | `DELETE /api/v1/admin/users/:id` | администратор | удалить участника со всем его учетом |
 

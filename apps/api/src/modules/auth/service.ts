@@ -13,6 +13,7 @@ import { audit } from "../audit.js";
 import {
   LOGIN_RE,
   assertNotLocked,
+  checkLogin,
   createSession,
   findUserByLogin,
   lockAccess,
@@ -22,6 +23,7 @@ import {
   normalizeLogin,
   recordFailure,
   removeUser,
+  renameUser,
   revokeSessions,
 } from "../users.js";
 
@@ -250,6 +252,24 @@ export async function deleteAccount(ctx: Ctx, user: User, input: { password: str
     throw new AppError(400, "auth.password_wrong");
   }
   await removeUser(ctx, user, user.id, client);
+}
+
+// Свои имя и логин. Логин — только с текущим паролем: иначе чужой человек
+// с разблокированным телефоном сменит его, и владелец не войдет
+export async function updateProfile(
+  ctx: Ctx,
+  user: User,
+  input: { name?: string; login?: string; currentPassword?: string },
+  client: Client,
+) {
+  const newLogin = input.login !== undefined && checkLogin(input.login) !== user.login;
+  if (!newLogin) return renameUser(ctx, user, { name: input.name }, user.id, client);
+  await assertNotLocked(ctx.db, client);
+  if (!input.currentPassword || !(await verifyPassword(user.passwordHash, input.currentPassword))) {
+    await recordFailure(ctx.db, client, "password", user.login);
+    throw new AppError(400, "auth.password_wrong");
+  }
+  return renameUser(ctx, user, input, user.id, client, user);
 }
 
 export async function changePassword(

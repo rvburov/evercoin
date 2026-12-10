@@ -7,6 +7,7 @@ import {
   createResetCode,
   deleteMember,
   listPeople,
+  renameMember,
   renewInvite,
   revokeInvite,
   setBlocked,
@@ -103,6 +104,20 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
       await deleteMember(ctx, currentUser(req).user, req.params.id, clientOf(req));
       return reply.code(204).send(null);
     },
+  );
+
+  app.patch(
+    "/users/:id",
+    {
+      schema: {
+        summary: "Имя и логин участника. Сессии остаются, новый логин сообщают участнику",
+        tags: ["admin"],
+        params: IdParams,
+        body: z.object({ name: z.string().max(200).optional(), login: z.string().max(64).optional() }),
+        response: { 200: UserOut, ...errors },
+      },
+    },
+    async (req) => renameMember(ctx, currentUser(req).user, req.params.id, req.body, clientOf(req)),
   );
 
   for (const [path, blocked] of [["block", true], ["unblock", false]] as const) {

@@ -607,6 +607,43 @@ test("демо: «Добавить повтор» в «Повторных опе
   expect(errors).toEqual([]);
 });
 
+test("демо: «Имя и логин» — в профиле с паролем для логина, у участника — в «Доступ»", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-profile").click();
+
+  // Свой профиль: новый логин просит пароль, неверный формат — подсказка, «Сохранить» выключена
+  await page.locator("button.st-row", { hasText: "Имя и логин" }).click();
+  const own = page.getByRole("dialog", { name: "Имя и логин" });
+  await expect(own.getByLabel("Текущий пароль — чтобы сменить логин")).toHaveCount(0);
+  await own.getByLabel("Логин", { exact: true }).fill("r");
+  await expect(own.getByRole("button", { name: "Сохранить" })).toBeDisabled();
+  await own.getByLabel("Логин", { exact: true }).fill("roman.b");
+  await expect(own.getByLabel("Текущий пароль — чтобы сменить логин")).toBeVisible();
+  await expect(own).toContainText("Сеансы не завершаются");
+  await own.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByText("В демо имя и логин не меняются")).toBeVisible();
+
+  // Участник: занятый логин — ошибка; новые имя и логин — в списке и сообщение
+  await page.locator("button.st-row", { hasText: "Доступ" }).click();
+  await page.locator("button.st-member", { hasText: "maria" }).click();
+  await page.locator("button.st-row", { hasText: "Имя и логин" }).click();
+  const member = page.getByRole("dialog", { name: "Имя и логин" });
+  await expect(member).toContainText("сообщите ему новый");
+  await member.getByLabel("Логин", { exact: true }).fill("dmitry");
+  await expect(member).toContainText("Такой логин уже есть");
+  await expect(member.getByRole("button", { name: "Сохранить" })).toBeDisabled();
+  await member.getByLabel("Имя", { exact: true }).fill("Маша");
+  await member.getByLabel("Логин", { exact: true }).fill("Masha");
+  await member.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByText("Новый логин masha — сообщите участнику")).toBeVisible();
+  await expect(page.locator("button.st-member", { hasText: "masha" })).toContainText("Маша");
+  expect(errors).toEqual([]);
+});
+
 test("демо: «Помощь» — показ на экране по шагам, экран под ним не нажимается, «Готово» — обратно в «Помощь»", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));

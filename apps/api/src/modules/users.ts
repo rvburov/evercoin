@@ -18,6 +18,18 @@ const ACCESS_LOCK = 0x45564331;
 
 export const normalizeLogin = (raw: string) => raw.trim().toLowerCase();
 
+export function checkName(raw: string) {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (!name || name.length > 60) throw new AppError(400, "common.validation", { field: "name" });
+  return name;
+}
+
+export function checkLogin(raw: string) {
+  const login = normalizeLogin(raw);
+  if (!LOGIN_RE.test(login)) throw new AppError(400, "common.validation", { field: "login" });
+  return login;
+}
+
 export async function lockAccess(db: Exec) {
   await db.execute(sql`select pg_advisory_xact_lock(${ACCESS_LOCK})`);
 }
@@ -184,5 +196,34 @@ export async function removeUser(ctx: Ctx, user: User, actorId: number | null, c
       details: { login: user.login },
     });
     await tx.delete(users).where(eq(users.id, user.id));
+  });
+}
+
+// Новые имя и логин: свои или участника. Логин не занят ни аккаунтом, ни
+// приглашением. Сессии остаются: вход держится на номере аккаунта, не на логине.
+// verified — свой аккаунт после проверки пароля: пока шла проверка, пароль
+// не сменился и доступ не закрыт
+export async function renameUser(
+  ctx: Ctx,
+  target: User,
+  input: { name?: string; login?: string },
+  actorId: number,
+  client: Client,
+  verified?: User,
+) {
+  const name = input.name === undefined ? target.name : checkName(input.name);
+  const login = input.login === undefined ? target.login : checkLogin(input.login);
+  if (name === target.name && login === target.login) return publicUser(target);
+  return ctx.db.transaction(async (tx) => {
+    await lockAccess(tx);
+    if (verified) await lockVerifiedUser(tx, verified);
+    if (login !== target.login && (await loginTaken(tx, login))) throw new AppError(409, "admin.login_taken");
+    const [updated] = await tx.update(users).set({ name, login }).where(eq(users.id, target.id)).returning();
+    if (!updated) throw new AppError(404, "common.not_found");
+    const details: Record<string, unknown> = {};
+    if (name !== target.name) details.name = { from: target.name, to: name };
+    if (login !== target.login) details.login = { from: target.login, to: login };
+    await audit(tx, client, "profile", { actorId, targetUserId: target.id, details });
+    return publicUser(updated);
   });
 }

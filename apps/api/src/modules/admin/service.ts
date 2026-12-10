@@ -7,14 +7,15 @@ import { generateCode, hashCode, type CodeKind } from "../../lib/codes.js";
 import { AppError } from "../../lib/errors.js";
 import { audit } from "../audit.js";
 import {
-  LOGIN_RE,
+  checkLogin,
+  checkName,
   findUserByLogin,
   lockAccess,
   loginTaken,
   newPasswordHash,
-  normalizeLogin,
   publicUser,
   removeUser,
+  renameUser,
   revokeSessions,
 } from "../users.js";
 
@@ -37,18 +38,6 @@ export function publicInvite(invite: AccessCode) {
     createdAt: invite.createdAt.toISOString(),
     expiresAt: invite.expiresAt.toISOString(),
   };
-}
-
-function checkName(raw: string) {
-  const name = raw.trim().replace(/\s+/g, " ");
-  if (!name || name.length > 60) throw new AppError(400, "common.validation", { field: "name" });
-  return name;
-}
-
-function checkLogin(raw: string) {
-  const login = normalizeLogin(raw);
-  if (!LOGIN_RE.test(login)) throw new AppError(400, "common.validation", { field: "login" });
-  return login;
 }
 
 // ---------- терминал ----------
@@ -214,4 +203,18 @@ export async function setBlocked(ctx: Ctx, actor: User | null, userId: number, b
     await audit(tx, client, blocked ? "block" : "unblock", { actorId: actor?.id, targetUserId: user.id });
     return publicUser(updated ?? user);
   });
+}
+
+// Имя и логин участника. Свои администратор меняет в профиле (с паролем)
+export async function renameMember(
+  ctx: Ctx,
+  actor: User,
+  userId: number,
+  input: { name?: string; login?: string },
+  client: Client,
+) {
+  const [user] = await ctx.db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) throw new AppError(404, "common.not_found");
+  if (user.role !== "member" || user.id === actor.id) throw new AppError(403, "admin.not_member");
+  return renameUser(ctx, user, input, actor.id, client);
 }

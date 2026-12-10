@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { changePassword, deleteAccount } from "../auth/service.js";
+import { changePassword, deleteAccount, updateProfile } from "../auth/service.js";
 import { Password, UserOut, errors } from "../schemas.js";
 import { clearSessionCookie, clientOf, currentUser, requireUser } from "../session.js";
 import { publicUser } from "../users.js";
@@ -14,6 +14,23 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
     "/",
     { prefixTrailingSlash: "no-slash", schema: { summary: "Кто вошел", tags: ["me"], response: { 200: UserOut, ...errors } } },
     async (req) => publicUser(currentUser(req).user),
+  );
+
+  app.patch(
+    "/profile",
+    {
+      schema: {
+        summary: "Свои имя и логин. Новый логин — с текущим паролем, сессии остаются",
+        tags: ["me"],
+        body: z.object({
+          name: z.string().max(200).optional(),
+          login: z.string().max(64).optional(),
+          currentPassword: Password.optional(),
+        }),
+        response: { 200: UserOut, ...errors },
+      },
+    },
+    async (req) => updateProfile(app.ctx, currentUser(req).user, req.body, clientOf(req)),
   );
 
   app.post(

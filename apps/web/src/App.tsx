@@ -829,6 +829,8 @@ export default function App({
     notify(t("app.exported"));
   }
 
+  // Новые имя и логин в профиле: store.user уже другой, экран перерисовываем
+  const [, setUserRev] = useState(0);
   const leaving = useRef(false);
   async function logout() {
     if (leaving.current) return;
@@ -863,6 +865,11 @@ export default function App({
       void logout().catch((error: unknown) => warn(error instanceof Error ? error.message : t("app.noServer")));
     },
     changePassword: (current, next) => auth.changePassword(current, next),
+    updateProfile: async (values) => {
+      const user = await auth.updateProfile(values);
+      store.user = user;
+      setUserRev((rev) => rev + 1);
+    },
     ai: aiInfo,
     refreshAi,
     deleteAccount: async (password) => {

@@ -1111,7 +1111,7 @@
     "loadFailed": "Couldn't load members",
     "title": "Access",
     "summary": "Members, invitations, codes",
-    "ownPassword": "Your own password — in Profile → Change password",
+    "ownPassword": "Your own name, login and password — in Profile",
     "invite": "Invite",
     "name": "Name",
     "namePlaceholder": "How to label them in the list",
@@ -1150,7 +1150,12 @@
     "opened": "Access opened: {{name}}",
     "closed": "Access closed: {{name}}",
     "deleteQ": "Delete {{name}}?",
-    "deleted": "Deleted: {{name}}"
+    "deleted": "Deleted: {{name}}",
+    "rename": "Name and login",
+    "renameHint": "Tell the member their new login",
+    "renameNote": "The member can't sign in with the old login — tell them the new one. They stay signed in.",
+    "renamed": "{{name}}: saved",
+    "renamedLogin": "New login {{login}} — tell the member"
   },
   "ai": {
     "cheap": "Fast and cheap — enough for recording",
@@ -1245,7 +1250,7 @@
     "delete": "Delete account",
     "adminDeleteTerminal": "The administrator account is deleted by a command on the server",
     "storedAdmin": "Operations are stored on the server and visible only to you.",
-    "storedMember": "The administrator changes logins and gives you a code if you forget your password. Operations are stored on the server and visible only to you.",
+    "storedMember": "If you forget your password, the administrator gives you a reset code. Operations are stored on the server and visible only to you.",
     "deleteQ": "Delete account?",
     "confirmPassword": "Password to confirm",
     "currentPassword": "Current password",
@@ -1254,7 +1259,13 @@
     "signIn": "Sign-in",
     "deleteHint": "All operations, income, accounts, expenses and settings will be deleted. This can't be undone — you can save an “Export” first.",
     "otherSessions": "Your other sessions on phones and computers will end.",
-    "memberSince": "Member since {{date}}"
+    "memberSince": "Member since {{date}}",
+    "nameLogin": "Name and login",
+    "loginNote": "Use the new login next time you sign in on any device. You stay signed in.",
+    "passwordForLogin": "Current password — to change the login",
+    "saved": "Name and login saved",
+    "loginChanged": "Login changed: {{login}}",
+    "demoRename": "Name and login don't change in the demo"
   },
   "passcode": {
     "change": "Change passcode",
