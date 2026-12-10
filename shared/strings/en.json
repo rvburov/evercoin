@@ -665,16 +665,122 @@
   },
   "help": {
     "title": "Help",
-    "howRecord": "How to record an operation",
-    "howRecordText": "Press and hold an income source and drag it onto an account. To record an expense, drag an account onto an expense; to move money, onto another account. Type the amount and tap “Add”.",
-    "howEdit": "How to change income, accounts and expenses",
-    "howEditText": "In Settings choose “Edit home screen” and tap the pencil on an income, account or expense. Swipe income and accounts left and right; expense categories scroll down.",
-    "assistant": "Financial assistant",
-    "assistantText": "The round “Assistant” button in the middle of the bottom menu starts recording right away; tap again to send. The assistant records the operation and replies with what it recorded; “Edit” opens it. You can also type or ask, for example “How much went on cafes?”.",
     "centerAdd": "Instead of the assistant, you can put the “Add” button in the middle of the menu — Settings → Assistant.",
     "openAssistant": "Open assistant",
     "aiApp": "In the app, AI on the server reads your phrases. It records operations and answers from your data, adds items and tags, changes plans, repeats and settings — every change can be undone. Deleting or editing several operations is first shown as a “What I'll do” card with a “Confirm” button. Examples are behind the “?” button at the top of the assistant.",
-    "aiDemo": "The demo has no AI: phrases are parsed with simple rules; keys, members and spending in Settings are demo data. If the browser can't recognize speech, a sample phrase is sent."
+    "aiDemo": "The demo has no AI: phrases are parsed with simple rules; keys, members and spending in Settings are demo data. If the browser can't recognize speech, a sample phrase is sent.",
+    "lead": "Tap a topic and I will show on the screen where to tap.",
+    "show": "Show on screen",
+    "open": "Open",
+    "nothing": "Nothing to show yet: add income, accounts and operations",
+    "group": {
+      "home": "Home",
+      "center": "Center button",
+      "feed": "Feed",
+      "stats": "Statistics",
+      "settings": "Settings"
+    },
+    "topic": {
+      "record": {
+        "title": "Record income, expense, transfer",
+        "sub": "Drag income to an account, an account to an expense"
+      },
+      "period": {
+        "title": "Period",
+        "sub": "Day, week, month, year or custom"
+      },
+      "tile": {
+        "title": "Operations of an item",
+        "sub": "Tap a tile"
+      },
+      "edit": {
+        "title": "Edit the home screen",
+        "sub": "Hold a tile for a second"
+      },
+      "center": {
+        "title": "Assistant",
+        "sub": "By voice or text"
+      },
+      "centerAdd": {
+        "title": "“Add” button",
+        "sub": "Expense, income or transfer"
+      },
+      "search": {
+        "title": "Search and filter",
+        "sub": "Amount, item, note, tag"
+      },
+      "swipe": {
+        "title": "Delete an operation",
+        "sub": "Swipe the row left"
+      },
+      "ring": {
+        "title": "Neighbouring period",
+        "sub": "Drag the ring"
+      },
+      "repeats": {
+        "title": "Repeats",
+        "sub": "Salary, rent, subscriptions",
+        "step1": "In the operation window tap “Repeat” and choose how often.",
+        "step2": "Or Settings → “All repeats” → “Add repeat”."
+      },
+      "sms": {
+        "title": "SMS import",
+        "sub": "Guides for iOS and Android",
+        "step1": "Settings → “Assistant” → “SMS import”: create a key.",
+        "step2": "Set up the phone with the iOS or Android guide — bank SMS will be recorded on their own."
+      }
+    }
+  },
+  "tour": {
+    "step": "{{n}} of {{count}}",
+    "next": "Next",
+    "close": "Close",
+    "holdOn": "hold",
+    "second": "1 second",
+    "income": {
+      "title": "Record income",
+      "text": "Press an income and drag it to an account. Release — a window opens: type the amount and tap “Add”."
+    },
+    "expense": {
+      "title": "Record an expense",
+      "text": "Drag an account to an expense. Expenses below scroll, and scroll by themselves at the screen edge."
+    },
+    "transfer": {
+      "title": "Transfer between accounts",
+      "text": "Hold an account until its name is highlighted, then drag it to another account."
+    },
+    "period": {
+      "title": "Period",
+      "text": "Tap the period: day, week, month, year or custom. Arrows page through. The period is shared by home, feed and statistics."
+    },
+    "tile": {
+      "title": "Operations of an item",
+      "text": "Tap a tile — the feed shows only its operations."
+    },
+    "edit": {
+      "title": "Edit the home screen",
+      "text": "Hold a tile for a second — tiles start to wiggle. Pencil — edit, cross — delete, drag — reorder. Exit — “Done”."
+    },
+    "center": {
+      "title": "Assistant",
+      "text": "Tap and speak: “Coffee 350 from card”. Tap again to send. The assistant records it and shows what it recorded."
+    },
+    "centerAdd": {
+      "title": "“Add” button",
+      "text": "Tap — choose expense, income or transfer, then the item and the amount."
+    },
+    "search": {
+      "title": "Search and filter",
+      "text": "Search by amount, item, note or tag. Tap the field for the filter: expenses, income, transfers, tags and amount."
+    },
+    "swipe": {
+      "title": "Delete an operation",
+      "text": "Swipe the row left and tap the bin. “Undo” appears below."
+    },
+    "ring": {
+      "title": "Neighbouring period",
+      "text": "Drag the ring — the neighbouring period slides in. Or tap the small ring at the side."
+    }
   },
   "addKind": {
     "expense": {

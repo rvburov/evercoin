@@ -1,12 +1,21 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   Banknote,
+  CalendarDays,
+  ChartPie,
   ChevronRight,
+  CirclePlay,
   CloudOff,
+  LayoutGrid,
+  MessageSquareText,
+  MessageCircle,
   Mic,
-  PencilLine,
+  Pointer,
+  Repeat2,
+  Search,
   ShoppingCart,
+  Trash2,
 } from "lucide-react";
 import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
@@ -49,11 +58,21 @@ import { ActionSheet, BottomSheet, ScreenHeader, useToast } from "./ui";
 import { fromRange, reveal, spanFor, type Span } from "./period";
 import { ApiError, ai, auth, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
-import { language, locale, setLanguage, t } from "./i18n";
+import { language, locale, setLanguage, t, textOf } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
 import type { ServerStore, TagUndo } from "./server";
 import { scrollScreen } from "./zoom";
+import Tour from "./Tour";
+import {
+  FIRST_RUN,
+  TOUR_SCREEN,
+  markTipsSeen,
+  tipsSeen,
+  tourSteps,
+  type TourId,
+  type TourScreen,
+} from "./tours";
 
 // Демо-состояния по ссылке — то, до чего администратор сам не дойдет:
 // ?demo=member — настройки помощника глазами участника; setup — первый
@@ -62,6 +81,35 @@ import { scrollScreen } from "./zoom";
 const demo = new URLSearchParams(location.search).get("demo") || "";
 
 // Кнопка «Добавить» в центре меню: сначала вид операции.
+// «Помощь»: темы по экранам. tour — показ на экране, sheet — шаги в окне
+type HelpTopic = { id: string; icon: ReactNode; tour?: TourId; sheet?: "repeats" | "sms" };
+const HELP_GROUPS: { id: string; topics: HelpTopic[] }[] = [
+  {
+    id: "home",
+    topics: [
+      { id: "record", icon: <ArrowLeftRight />, tour: "record" },
+      { id: "period", icon: <CalendarDays />, tour: "period" },
+      { id: "tile", icon: <Pointer />, tour: "tile" },
+      { id: "edit", icon: <LayoutGrid />, tour: "edit" },
+    ],
+  },
+  { id: "center", topics: [{ id: "center", icon: <Mic />, tour: "center" }] },
+  {
+    id: "feed",
+    topics: [
+      { id: "search", icon: <Search />, tour: "search" },
+      { id: "swipe", icon: <Trash2 />, tour: "swipe" },
+    ],
+  },
+  { id: "stats", topics: [{ id: "ring", icon: <ChartPie />, tour: "ring" }] },
+  {
+    id: "settings",
+    topics: [
+      { id: "repeats", icon: <Repeat2 />, sheet: "repeats" },
+      { id: "sms", icon: <MessageSquareText />, sheet: "sms" },
+    ],
+  },
+];
 const ADD_KINDS: { id: Intent; icon: ReactNode }[] = [
   { id: "expense", icon: <ShoppingCart /> },
   { id: "income", icon: <Banknote /> },
@@ -132,6 +180,12 @@ export default function App({
   const [repeatFirst, setRepeatFirst] = useState(false);
   // Только что добавленный повтор подсвечивается в списке
   const [freshRepeat, setFreshRepeat] = useState("");
+  // Показ на экране: из «Помощи» (back — вернуться в нее) или при первом
+  // входе на экран (first)
+  const [tour, setTour] = useState<{ ids: TourId[]; first?: TourScreen; back?: boolean } | null>(null);
+  // Экраны, где показать нечего (нет счетов, лента пустая): до перезапуска не пробуем
+  const tourEmpty = useRef(new Set<TourScreen>());
+  const [helpSheet, setHelpSheet] = useState<"" | "repeats" | "sms">("");
   useEffect(() => {
     if (!freshRepeat) return;
     const timer = window.setTimeout(() => setFreshRepeat(""), 3000);
@@ -386,6 +440,34 @@ export default function App({
     setReport(kind);
     navigate("stats");
   }
+  // «Помощь» → тема: нужный экран и показ на нем
+  function startTour(id: TourId) {
+    const where = TOUR_SCREEN[id];
+    if (where === "feed") openFeed();
+    else if (where === "stats") openStats();
+    else navigate("home");
+    setTour({ ids: [id], back: true });
+  }
+  // Первый вход на главную, в ленту и статистику: показ один раз, после
+  // экрана загрузки и не поверх окон
+  useEffect(() => {
+    if (tour || locked || operation || editor || editing || addSheet) return;
+    if (screen !== "home" && screen !== "feed" && screen !== "stats") return;
+    const where: TourScreen = screen;
+    if (tipsSeen(where) || tourEmpty.current.has(where)) return;
+    const timer = window.setInterval(() => {
+      const boot = document.getElementById("boot");
+      if (boot && !boot.classList.contains("is-gone")) return;
+      window.clearInterval(timer);
+      setTour({ ids: FIRST_RUN[where], first: where });
+    }, 300);
+    return () => window.clearInterval(timer);
+  }, [tour, locked, operation, editor, editing, addSheet, screen]);
+  const center = state.preferences.center;
+  const tourList = useMemo(
+    () => (tour ? tour.ids.flatMap((id) => tourSteps(id, center)) : []),
+    [tour, center],
+  );
   // Из карточки помощника: лента только с ее операциями, период — от первой
   // до последней из них
   function showFeedIds(ids: string[]) {
@@ -1005,42 +1087,84 @@ export default function App({
         <section className="settings-screen st help-screen">
           <ScreenHeader title={t("help.title")} onBack={() => navigate("settings")} />
           <div className="st-scroll">
-            <article className="st-group help-card">
-              <h2>
-                <span className="st-icon">
-                  <ArrowLeftRight />
-                </span>
-                {t("help.howRecord")}
-              </h2>
-              <p>{t("help.howRecordText")}</p>
-              <button className="st-primary" onClick={() => openOperation()}>
-                {t("nav.addOperation")}
-              </button>
-            </article>
-            <article className="st-group help-card">
-              <h2>
-                <span className="st-icon">
-                  <PencilLine />
-                </span>
-                {t("help.howEdit")}
-              </h2>
-              <p>{t("help.howEditText")}</p>
-            </article>
-            <article className="st-group help-card">
-              <h2>
-                <span className="st-icon">
-                  <Mic />
-                </span>
-                {t("help.assistant")}
-              </h2>
-              <p>{t("help.assistantText")}</p>
-              <p>{store ? t("help.aiApp") : t("help.aiDemo")}</p>
-              <p>{t("help.centerAdd")}</p>
-              <button className="st-primary" onClick={() => navigate("assistant")}>
-                {t("help.openAssistant")}
-              </button>
-            </article>
+            <p className="st-lead">{t("help.lead")}</p>
+            {HELP_GROUPS.map((group) => {
+              // Импорт из SMS — только в приложении
+              const topics = group.topics.filter((topic) => topic.id !== "sms" || store);
+              return (
+                <Fragment key={group.id}>
+                  <h2 className="st-cap">{textOf(`help.group.${group.id}`)}</h2>
+                  <div className="st-group">
+                    {topics.map((topic) => {
+                      const key = topic.id === "center" && center === "add" ? "centerAdd" : topic.id;
+                      return (
+                        <button
+                          type="button"
+                          key={topic.id}
+                          className="st-row"
+                          onClick={() => (topic.tour ? startTour(topic.tour) : setHelpSheet(topic.sheet!))}
+                        >
+                          <span className="st-icon" aria-hidden="true">
+                            {topic.icon}
+                          </span>
+                          <span className="st-text">
+                            <span className="st-label">{textOf(`help.topic.${key}.title`)}</span>
+                            <small>{textOf(`help.topic.${key}.sub`)}</small>
+                          </span>
+                          {topic.tour ? (
+                            <CirclePlay className="help-play" aria-label={t("help.show")} />
+                          ) : (
+                            <ChevronRight className="st-chev" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                    {group.id === "center" && (
+                      // Чат без записи голоса
+                      <button type="button" className="st-row" onClick={() => navigate("assistant")}>
+                        <span className="st-icon" aria-hidden="true">
+                          <MessageCircle />
+                        </span>
+                        <span className="st-text">
+                          <span className="st-label">{t("help.openAssistant")}</span>
+                        </span>
+                        <ChevronRight className="st-chev" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  {group.id === "center" && (
+                    <p className="st-hint">
+                      {store ? t("help.aiApp") : t("help.aiDemo")} {t("help.centerAdd")}
+                    </p>
+                  )}
+                </Fragment>
+              );
+            })}
           </div>
+          {helpSheet && (
+            <BottomSheet
+              title={textOf(`help.topic.${helpSheet}.title`)}
+              className="st-sheet help-sheet"
+              onClose={() => setHelpSheet("")}
+            >
+              <ol className="help-steps">
+                {[1, 2].map((n) => (
+                  <li key={n}>{textOf(`help.topic.${helpSheet}.step${n}`)}</li>
+                ))}
+              </ol>
+              <button
+                type="button"
+                className="period-sheet-primary"
+                onClick={() => {
+                  setHelpSheet("");
+                  setSettingsPage(helpSheet === "sms" ? "sms" : "recurring");
+                  navigate("settings");
+                }}
+              >
+                {t("help.open")}
+              </button>
+            </BottomSheet>
+          )}
         </section>
       )}
     </>
@@ -1238,6 +1362,18 @@ export default function App({
       })()}
       {toast}
     </div>
+    {tour && !locked && (
+      <Tour
+        steps={tourList}
+        onShown={() => tour.first && markTipsSeen(tour.first)}
+        onClose={(empty) => {
+          if (empty && tour.first) tourEmpty.current.add(tour.first);
+          if (empty && !tour.first) notify(t("help.nothing"));
+          setTour(null);
+          if (tour.back) navigate("help");
+        }}
+      />
+    )}
     {lockLayer}
     </>
   );

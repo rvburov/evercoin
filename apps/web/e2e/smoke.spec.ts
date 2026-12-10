@@ -177,12 +177,12 @@ test("демо: полоса под часами в цвет верха, мен�
   await page.locator(".stats-ring-row").getByRole("button", { name: "Следующий месяц" }).click();
   await expect(title).toHaveText(before!);
 
-  // «Помощь» — карточки, кнопки как в приложении; шапка зеленая,
+  // «Помощь» — темы по экранам строками настроек; шапка зеленая,
   // полоса под часами тоже
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
-  await expect(page.locator(".help-card")).toHaveCount(3);
-  await expect(page.locator(".help-card .st-primary")).toHaveText(["Добавить операцию", "Открыть помощника"]);
+  await expect(page.locator(".help-screen .st-cap")).toHaveText(["Главная", "Кнопка по центру", "Лента", "Статистика", "Настройки"]);
+  await expect(page.locator(".help-screen .help-play")).toHaveCount(8);
   await expect(strip).toHaveCSS("background-color", "rgb(20, 104, 74)");
   expect(errors).toEqual([]);
 });
@@ -584,6 +584,83 @@ test("демо: «Добавить повтор» в «Повторных опе
   const hint = await screen.locator(".st-hint").boundingBox();
   const button = await page.locator(".st-float").boundingBox();
   expect(hint!.y + hint!.height).toBeLessThanOrEqual(button!.y);
+  expect(errors).toEqual([]);
+});
+
+test("демо: «Помощь» — показ на экране по шагам, экран под ним не нажимается, «Готово» — обратно в «Помощь»", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+
+  // Запись операции: три шага на главной
+  await page.locator(".help-screen button.st-row", { hasText: "Записать доход, расход, перевод" }).click();
+  const bubble = page.locator(".tour-bubble");
+  await expect(page.getByRole("dialog", { name: "Записать доход" })).toBeVisible();
+  await expect(bubble).toContainText("1 из 3");
+  await expect(page.locator(".tour-hole")).toBeVisible();
+  // Нажатие мимо подсказки не доходит до экрана
+  await page.mouse.click(200, 400);
+  await expect(page.locator(".op-keys")).toHaveCount(0);
+  await bubble.getByRole("button", { name: "Далее" }).click();
+  await expect(page.getByRole("dialog", { name: "Записать расход" })).toBeVisible();
+  await bubble.getByRole("button", { name: "Далее" }).click();
+  await expect(page.getByRole("dialog", { name: "Перевод между счетами" })).toContainText("3 из 3");
+  await bubble.getByRole("button", { name: "Готово" }).click();
+  await expect(page.locator(".tour")).toHaveCount(0);
+  await expect(page.locator(".help-screen")).toBeVisible();
+
+  // Лента: смахнуть строку, «Закрыть» — тоже обратно; Escape закрывает
+  await page.locator(".help-screen button.st-row", { hasText: "Удалить операцию" }).click();
+  await expect(page.getByRole("dialog", { name: "Удалить операцию" })).toBeVisible();
+  await expect(page.locator(".feed-screen, .feed-header").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".tour")).toHaveCount(0);
+  await expect(page.locator(".help-screen")).toBeVisible();
+
+  // Повторы — шаги в окне и «Открыть»
+  await page.locator(".help-screen button.st-row", { hasText: "Повторы" }).click();
+  await expect(page.locator(".help-steps li")).toHaveCount(2);
+  await page.getByRole("button", { name: "Открыть", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Добавить повтор" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("демо: при первом входе показ на главной и в ленте — один раз", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem("evercoin-demo", "1");
+    // Новое устройство: ничего не показано (без записи тесты показ не видят)
+    if (!sessionStorage.getItem("tips-init")) {
+      localStorage.setItem("evercoin-tips", "[]");
+      sessionStorage.setItem("tips-init", "1");
+    }
+  });
+  await page.goto("/");
+  const bubble = page.locator(".tour-bubble");
+  await expect(page.getByRole("dialog", { name: "Записать доход" })).toBeVisible({ timeout: 10_000 });
+  await expect(bubble).toContainText("1 из 5");
+  await bubble.getByRole("button", { name: "Закрыть" }).click();
+  await expect(page.locator(".tour")).toHaveCount(0);
+
+  // Лента — свой показ, тоже один раз
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await expect(page.getByRole("dialog", { name: "Поиск и фильтр" })).toBeVisible();
+  await bubble.getByRole("button", { name: "Далее" }).click();
+  await bubble.getByRole("button", { name: "Готово" }).click();
+  await expect(page.locator(".tour")).toHaveCount(0);
+
+  // После перезапуска показа нет
+  await page.reload();
+  await expect(nav.getByRole("button", { name: "Главная" })).toBeVisible();
+  await page.waitForTimeout(4500);
+  await expect(page.locator(".tour")).toHaveCount(0);
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await page.waitForTimeout(800);
+  await expect(page.locator(".tour")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import tokens from "../../../../shared/design-tokens/tokens.json";
 import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet } from "../ui";
+import { TourBubble } from "../Tour";
 import Home, { WaveFill } from "../Home";
 import Feed from "../Feed";
 import Stats from "../Stats";
@@ -45,6 +46,7 @@ const SECTIONS = [
   ["folder", "Папка"],
   ["header", "Шапка и лист"],
   ["sheets", "Окна"],
+  ["tour", "Показ на экране"],
   ["screens", "Экраны"],
   ["process", "Как делать новое"],
 ] as const;
@@ -444,6 +446,24 @@ export default function Design() {
             <button type="button" className="sheet-option destructive" onClick={() => setSheet("none")}>Удалить</button>
           </ActionSheet>
         )}
+      </Section>
+
+      <Section id="tour" title="Показ на экране" lead="«Помощь» и первый вход на главную, в ленту и статистику: все затемнено, место подсвечено белым контуром, палец и пунктирная стрелка показывают жест, подсказка — с другой стороны от места. Tour и TourBubble из src/Tour.tsx, шаги — src/tours.ts.">
+        <div className="ds-grid">
+          <Specimen label="Подсказка показа: заголовок, «1 из 3», что сделать, Закрыть | Далее" wide>
+            <TourBubble
+              step={{ title: "Записать доход", text: "Зажмите доход и ведите на счет. Отпустите — откроется окно: наберите сумму и нажмите «Добавить»." }}
+              number={1}
+              count={3}
+              autoFocus={false}
+              style={{ position: "static", transform: "none", width: "100%", boxShadow: "var(--float-shadow)" }}
+            />
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Одна мысль на шаг, текст — что сделать пальцем", "Пока идет показ, экран не нажимается и ничего не записывается", "При «уменьшить движение» палец стоит, стрелка видна"]}
+          no={["Подсказки посреди экрана без подсветки места", "Показ при первом входе больше одного раза"]}
+        />
       </Section>
 
       <Section id="screens" title="Экраны" lead="Живые экраны на демоданных — те же компоненты, что в приложении. Полный кликабельный макет — mockup/index.html, согласованный вид — mockup/evercoin-mockup.png.">
