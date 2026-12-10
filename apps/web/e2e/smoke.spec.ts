@@ -386,6 +386,8 @@ test("демо: лента — свайп влево, корзина и «Отм
   await touch.swipe({ x: row!.x + row!.width - 40, y: row!.y + 30 }, { x: row!.x + row!.width - 160, y: row!.y + 32 });
   await page.getByRole("button", { name: "Удалить операцию" }).click();
   await expect(page.getByRole("status")).toContainText("Операция удалена");
+  // Сообщение — белый островок со значком слева
+  await expect(page.locator(".toast .toast-icon svg")).toBeVisible();
   await expect(rows).toHaveCount(count - 1);
   await page.getByRole("button", { name: "Отменить" }).click();
   await expect(rows).toHaveCount(count);
@@ -614,6 +616,11 @@ test("демо: «Имя и логин» — в профиле с паролем
   const nav = page.getByRole("navigation", { name: "Основное меню" });
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator(".st-profile").click();
+
+  // Подсказки — в строках, без плашки по нажатию; администратора удаляет только сервер
+  await expect(page.locator("button.st-row", { hasText: "Код из приложения" })).toContainText("reset-2fa");
+  await expect(page.getByText("Удалить аккаунт", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".st-hint")).toContainText("удаляется командой на сервере");
 
   // Свой профиль: новый логин просит пароль, неверный формат — подсказка, «Сохранить» выключена
   await page.locator("button.st-row", { hasText: "Имя и логин" }).click();

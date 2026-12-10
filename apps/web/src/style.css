@@ -918,37 +918,58 @@ svg {
   transform: translateX(-50%);
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   z-index: 120;
-  max-width: min(420px, calc(100vw - 32px));
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--fg);
-  color: var(--bg);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(420px, calc(100vw - 32px));
+  min-height: 52px;
+  padding: 10px 14px 10px 10px;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--fg);
   font-size: var(--fs-sm);
-  line-height: 1.4;
-  text-align: center;
-  box-shadow: var(--shadow);
+  line-height: 1.35;
+  text-align: left;
+  /* Островок, как нижнее меню и поле помощника */
+  box-shadow: var(--float-shadow);
   /* Сообщение не перехватывает нажатия на кнопки под ним. */
   pointer-events: none;
 }
+.toast-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.toast.is-alert .toast-icon {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.toast-text {
+  flex: 1;
+  min-width: 0;
+}
 /* «Операция удалена · Отменить»: кнопка нажимается, остальное — нет */
 .toast.has-action {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: max-content;
-  padding: 6px 6px 6px 14px;
-  text-align: left;
+  padding-right: 8px;
 }
 .toast-action {
+  flex: none;
   pointer-events: auto;
   min-height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-fg);
   font-weight: 600;
-  color: var(--accent-soft);
 }
 .toast-action:focus-visible {
-  outline: 2px solid var(--bg);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 /* На карточке и в операции сообщение выше кнопок Отмена | Добавить. */
 .app-shell:has(.item-editor-actions, .op-actions) .toast {

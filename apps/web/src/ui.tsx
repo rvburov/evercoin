@@ -7,13 +7,14 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft, CircleAlert, Info, Trash2, X } from "lucide-react";
 import { iconMap } from "./data";
 import "./period.css";
 import { t, textOf } from "./i18n";
 
-// Сообщение снизу — одно на все экраны: черная плашка, исчезает сама.
-// undo — кнопка «Отменить» рядом; alert — ошибка, читается сразу.
+// Сообщение снизу — одно на все экраны: белый островок, как нижнее меню,
+// значок слева, исчезает само. undo — удаление с «Отменить»; alert — ошибка,
+// читается сразу. Подсказки к строкам пишем в самой строке, не сюда.
 export interface ToastOptions {
   undo?: () => void;
   alert?: boolean;
@@ -23,10 +24,18 @@ export function Toast({
   undo,
   alert,
   onUndo,
-}: { text: string; onUndo?: () => void } & ToastOptions) {
+  className = "",
+}: { text: string; onUndo?: () => void; className?: string } & ToastOptions) {
+  const Mark = alert ? CircleAlert : undo ? Trash2 : Info;
   return (
-    <div className={`toast ${undo ? "has-action" : ""}`} role={alert ? "alert" : "status"}>
-      <span>{text}</span>
+    <div
+      className={`toast ${alert ? "is-alert" : ""} ${undo ? "has-action" : ""} ${className}`}
+      role={alert ? "alert" : "status"}
+    >
+      <span className="toast-icon" aria-hidden="true">
+        <Mark size={18} strokeWidth={1.8} />
+      </span>
+      <span className="toast-text">{text}</span>
       {undo && (
         <button type="button" className="toast-action" onClick={onUndo}>
           {t("app.undo")}

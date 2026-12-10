@@ -2579,11 +2579,8 @@ export default function Settings({
               <Row
                 icon={<ShieldCheck />}
                 label={t("auth.totpCode")}
-                sub={t("profile.askEachTime")}
+                sub={t("profile.newPhone")}
                 value={t("common.onOne")}
-                onClick={() =>
-                  notify(t("profile.newPhone"))
-                }
               />
             )}
           </div>
@@ -2613,16 +2610,17 @@ export default function Settings({
                 account ? account.onLogout() : onExitDemo ? onExitDemo() : authTo("login")
               }
             />
-            <Row
-              label={t("profile.delete")}
-              danger
-              onClick={() => {
-                if (self.admin)
-                  return notify(t("profile.adminDeleteTerminal"));
-                setCode("");
-                setSheet("delete-account");
-              }}
-            />
+            {/* Администратора удаляет только команда на сервере: строки нет, сказано ниже */}
+            {!self.admin && (
+              <Row
+                label={t("profile.delete")}
+                danger
+                onClick={() => {
+                  setCode("");
+                  setSheet("delete-account");
+                }}
+              />
+            )}
           </div>
           <p className="st-hint">
             {self.admin
@@ -2821,8 +2819,8 @@ export default function Settings({
                 key={person.id}
                 className="st-person st-member"
                 onClick={() => {
-                  if (person.id === self.id)
-                    return notify(t("access.ownPassword"));
+                  // Свои имя, логин и пароль — в «Профиль»
+                  if (person.id === self.id) return onPage("profile");
                   setMemberId(person.id);
                   setSheet("member");
                 }}
@@ -3940,9 +3938,7 @@ export default function Settings({
             sub={installed ? t("settings.appInstalledHint") : t("settings.appHint")}
             value={installed ? t("settings.installed") : undefined}
             action={installed ? undefined : t("settings.install")}
-            onClick={() =>
-              installed ? notify(t("settings.alreadyInstalled")) : openInstall()
-            }
+            onClick={installed ? undefined : openInstall}
           />
         </div>
         <div className="st-group">

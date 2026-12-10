@@ -14,7 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import tokens from "../../../../shared/design-tokens/tokens.json";
-import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet } from "../ui";
+import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet, Toast } from "../ui";
 import { TourBubble } from "../Tour";
 import Home, { WaveFill } from "../Home";
 import Feed from "../Feed";
@@ -393,17 +393,16 @@ export default function Design() {
         </div>
       </Section>
 
-      <Section id="toast" title="Сообщения" lead="Все сообщения и ошибки — одна черная плашка снизу (Toast, useToast в src/ui.tsx). Исчезает сама; ошибка — role=alert.">
+      <Section id="toast" title="Сообщения" lead="Все сообщения и ошибки — один белый островок снизу, как нижнее меню (Toast, useToast в src/ui.tsx): значок в круге слева, текст слева. Исчезает сам; ошибка — красный значок и role=alert. Подтверждения, которые и так видны на экране, не показываем.">
         <div className="ds-toasts">
-          <div className="toast ds-static has-action" role="status">
-            <span>Операция удалена</span>
-            <button type="button" className="toast-action">Отменить</button>
-          </div>
-          <div className="toast ds-static" role="status">
-            <span>Нет связи с сервером</span>
-          </div>
+          <Toast className="ds-static" text="Операция удалена" undo={() => {}} />
+          <Toast className="ds-static" text="Нет связи с сервером" alert />
+          <Toast className="ds-static" text="Поставьте приложение на экран «Домой», чтобы получать уведомления" />
         </div>
-        <Rules yes={["Удаление — сразу, с «Отменить», а не окно «Вы уверены?»"]} no={["Всплывающие окна посреди экрана, цветные плашки ошибок"]} />
+        <Rules
+          yes={["Удаление — сразу, с «Отменить», а не окно «Вы уверены?»", "Подсказка к строке — мелким текстом в самой строке"]}
+          no={["Всплывающие окна посреди экрана, цветные плашки ошибок", "Плашка «Сохранено» и подсказки по нажатию на строку"]}
+        />
       </Section>
 
       <Section id="plate" title="Плашка периода" lead="Одна на главной, в ленте и статистике: период крупно, стрелки, четыре суммы Баланс | Доход | Расход | Итог. Нажатие — «Листать по».">
