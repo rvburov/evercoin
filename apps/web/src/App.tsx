@@ -126,7 +126,17 @@ export default function App({
   );
   // Помощник на сервере: чьим ключом работает, лимит, голос
   const [aiInfo, setAiInfo] = useState<AiStatus | null>(null);
-  const [addSheet, setAddSheet] = useState(false);
+  // Окно «Добавить»: op — из нижнего меню, repeat — «Новый повтор» с экрана повторов
+  const [addSheet, setAddSheet] = useState<"" | "op" | "repeat">("");
+  // Новый повтор: окно «Повтор» открывается после выбора статьи
+  const [repeatFirst, setRepeatFirst] = useState(false);
+  // Только что добавленный повтор подсвечивается в списке
+  const [freshRepeat, setFreshRepeat] = useState("");
+  useEffect(() => {
+    if (!freshRepeat) return;
+    const timer = window.setTimeout(() => setFreshRepeat(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [freshRepeat]);
   const [intent, setIntent] = useState<Intent | undefined>();
   // Период плашки общий для главной, ленты и статистики.
   const [span, setSpan] = useState<Span>(() => spanFor(state.preferences.period));
@@ -222,7 +232,7 @@ export default function App({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (addSheet) setAddSheet(false);
+      if (addSheet) setAddSheet("");
       else if (pendingDelete) setPendingDelete(null);
       else if (resetConfirm) setResetConfirm(false);
       else if (operation) setOperation(null);
@@ -394,7 +404,7 @@ export default function App({
   }
   function pressAssistant() {
     if (state.preferences.center === "add") {
-      setAddSheet(true);
+      setAddSheet("op");
       return;
     }
     // Без ключа и после лимита запись не начинается: помощник сразу
@@ -443,6 +453,7 @@ export default function App({
     setOperation(initial);
     setEditingEntryId(entryId);
     setIntent(undefined);
+    setRepeatFirst(false);
     saveLock.current = false;
     draftId.current = null;
   }
@@ -467,7 +478,7 @@ export default function App({
   }
   // «Добавить»: вид выбран, расход или источник дохода — в окне выбора.
   // Счет — тот, с которого записывали в последний раз.
-  function openNew(kind: Intent) {
+  function openNew(kind: Intent, repeat = false) {
     const accounts = state.items.filter(
       (item) => item.kind === "account" && !item.archived,
     );
@@ -477,14 +488,17 @@ export default function App({
     for (const entry of state.entries)
       if (open.has(entry.sourceId) && (!last || entry.date > last.date)) last = entry;
     const account = last?.sourceId || accounts[0]?.id || "";
-    setAddSheet(false);
+    setAddSheet("");
     setOperation({
       ...defaultDraft(),
       sourceId: kind === "income" ? "" : account,
       targetId: kind === "income" ? account : "",
+      // Новый повтор: сразу «Каждый месяц» с сегодняшнего дня
+      ...(repeat ? { repeat: { every: 1, unit: "month" as const, until: "", anchor: today } } : {}),
     });
     setEditingEntryId(null);
     setIntent(kind);
+    setRepeatFirst(repeat);
     saveLock.current = false;
     draftId.current = null;
   }
@@ -555,10 +569,19 @@ export default function App({
     const ok = await updateState({ ...state, entries, tagItems: bindNewTags(state, entry) });
     saveLock.current = false;
     if (!ok) return;
-    setSpan((current) => reveal(current, entry.date));
+    // Новый повтор: остаемся в списке повторов, период не листаем
+    if (repeatFirst) setFreshRepeat(entry.id);
+    else setSpan((current) => reveal(current, entry.date));
     setOperation(null);
     setEditingEntryId(null);
-    notify(editingEntryId ? t("app.operationChanged") : t("app.operationSaved"));
+    notify(
+      repeatFirst
+        ? t("app.repeatSaved")
+        : editingEntryId
+          ? t("app.operationChanged")
+          : t("app.operationSaved"),
+    );
+    setRepeatFirst(false);
   }
   function addItem(kind: ItemKind) {
     setEditor({
@@ -832,6 +855,7 @@ export default function App({
       entryId={editingEntryId}
       intent={intent}
       initialPanel={intent ? (intent === "income" ? "source" : "target") : undefined}
+      repeatFirst={repeatFirst}
       onSave={saveOperation}
       askScope={!!store}
       onDelete={deleteEntry}
@@ -937,6 +961,8 @@ export default function App({
           lockScope={lockScope}
           orphanRepeats={store?.orphanRepeats()}
           onEditRepeat={(entry) => entry.repeatOf === entry.id ? setRepeatToStop(entry.id) : editEntry(entry.id)}
+          onAddRepeat={() => setAddSheet("repeat")}
+          freshRepeat={freshRepeat}
           notify={notify}
         />
       )}
@@ -969,7 +995,7 @@ export default function App({
             navigate("home");
             notify(t("app.centerAdd"));
           }}
-          onManual={() => setAddSheet(true)}
+          onManual={() => setAddSheet("op")}
           onShowFeed={showFeedIds}
           onOpenStats={openStatsFor}
           notify={notify}
@@ -1076,13 +1102,13 @@ export default function App({
       )}
       {addSheet && (
         <BottomSheet
-          title={t("nav.add")}
+          title={addSheet === "repeat" ? t("settings.newRepeat") : t("nav.add")}
           className="st-sheet as-add"
-          onClose={() => setAddSheet(false)}
+          onClose={() => setAddSheet("")}
         >
           <div className="as-add-list">
             {ADD_KINDS.map((kind) => (
-              <button type="button" key={kind.id} onClick={() => openNew(kind.id)}>
+              <button type="button" key={kind.id} onClick={() => openNew(kind.id, addSheet === "repeat")}>
                 <span className={`as-add-icon is-${kind.id}`} aria-hidden="true">
                   {kind.icon}
                 </span>
@@ -1094,11 +1120,13 @@ export default function App({
               </button>
             ))}
           </div>
-          <p className="st-sheet-note">
-            {state.preferences.center === "add"
-              ? t("app.assistantOff")
-              : t("app.assistantUnavailable")}
-          </p>
+          {addSheet === "op" && (
+            <p className="st-sheet-note">
+              {state.preferences.center === "add"
+                ? t("app.assistantOff")
+                : t("app.assistantUnavailable")}
+            </p>
+          )}
         </BottomSheet>
       )}
       {pendingDelete?.kind === "account" && balanceOf(state, pendingDelete, today) !== 0 ? (

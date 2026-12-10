@@ -1,4 +1,4 @@
-import { isAmount, MAX_AMOUNT } from "@evercoin/domain";
+import { isAmount, MAX_AMOUNT, nextDates, weekdayOf } from "@evercoin/domain";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -21,6 +21,7 @@ import {
   type FinanceState,
   type EditScope,
   type OperationDraft,
+  type RepeatRule,
 } from "./data";
 import { dots, shiftDays } from "./period";
 import {
@@ -51,6 +52,9 @@ interface Props {
   // дохода еще нет — окно выбора открыто сразу.
   intent?: Intent;
   initialPanel?: Panel;
+  // Новый повтор из настроек: после выбора статьи сразу окно «Повтор»,
+  // дата операции — первая дата повтора, не раньше сегодня
+  repeatFirst?: boolean;
   onSave: (draft: OperationDraft, scope?: EditScope) => void;
   // Операция повтора на сервере: при правке спросить «Только эту / Эту и следующие»
   askScope?: boolean;
@@ -144,6 +148,7 @@ export default function OperationComposer({
   entryId,
   intent,
   initialPanel,
+  repeatFirst,
   onSave,
   askScope,
   onDelete,
@@ -184,6 +189,33 @@ export default function OperationComposer({
 
   function update(values: Partial<OperationDraft>) {
     setDraft((previous) => ({ ...previous, ...values }));
+  }
+  const askedRepeat = useRef(false);
+  // У нового повтора дата операции и дата повтора идут вместе
+  function setDate(date: string) {
+    const rule = draft.repeat;
+    if (!repeatFirst || !rule) return update({ date });
+    update({
+      date,
+      repeat:
+        rule.unit === "month" || rule.unit === "year"
+          ? { ...rule, anchor: date }
+          : rule.unit === "week" && (rule.days?.length ?? 0) <= 1
+            ? { ...rule, days: [weekdayOf(date)] }
+            : rule,
+    });
+  }
+  // Первая операция повтора — его первая дата с сегодняшнего дня
+  // (или с выбранной даты): заранее ничего не списывается
+  function firstDate(rule: RepeatRule) {
+    const from = draft.date > today ? draft.date : today;
+    if (rule.unit === "day") return from;
+    if (rule.unit === "week") {
+      const days = rule.days?.length ? rule.days : [weekdayOf(from)];
+      if (days.includes(weekdayOf(from))) return from;
+      return nextDates(from, rule, 1)[0] ?? from;
+    }
+    return nextDates(shiftDays(from, -1), rule, 1)[0] ?? from;
   }
   function press(key: string) {
     setDraft((previous) => {
@@ -334,6 +366,10 @@ export default function OperationComposer({
     }
     if (sourceId === targetId) return;
     update({ sourceId, targetId });
+    if (repeatFirst && !askedRepeat.current) {
+      askedRepeat.current = true;
+      setPanel("repeat");
+    }
   }
 
   const dateChoice =
@@ -478,7 +514,7 @@ export default function OperationComposer({
             onClick={() =>
               id === "other"
                 ? setPanel("date")
-                : update({ date: id === "today" ? today : yesterday })
+                : setDate(id === "today" ? today : yesterday)
             }
           >
             {label}
@@ -545,7 +581,7 @@ export default function OperationComposer({
           title={t("composer.dateLabel")}
           value={draft.date}
           onPick={(date) => {
-            update({ date });
+            setDate(date);
             setPanel(null);
           }}
           onClose={() => setPanel(null)}
@@ -567,7 +603,7 @@ export default function OperationComposer({
           value={draft.repeat}
           time={state.preferences.repeatTime}
           onSave={(repeat) => {
-            update({ repeat });
+            update(repeatFirst && repeat ? { repeat, date: firstDate(repeat) } : { repeat });
             setPanel(null);
           }}
           onClose={() => setPanel(null)}

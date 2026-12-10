@@ -25,6 +25,7 @@ import "../period.css";
 import "../feed.css";
 import "../operation.css";
 import "../stats.css";
+import "../settings.css";
 
 setToday(DEMO_TODAY);
 const noop = () => {};
@@ -347,6 +348,11 @@ export default function Design() {
               <button type="button" className="op-tool"><Repeat2 aria-hidden="true" /><span>Повтор</span></button>
             </div>
           </Specimen>
+          <Specimen label="Кнопка-островок внизу экрана: «Добавить повтор» в «Повторных операциях»" wide>
+            <footer className="st-float ds-static" style={{ width: "100%" }}>
+              <button type="button" className="st-primary">Добавить повтор</button>
+            </footer>
+          </Specimen>
           <Specimen label="Цифры: три столбца во всю ширину" wide>
             <div className="op-keys ds-static">
               {["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"].map((key) => (
@@ -358,7 +364,7 @@ export default function Design() {
           </Specimen>
         </div>
         <Rules
-          yes={["Главное действие — зеленая --accent справа, отмена — серая слева, равной ширины", "Подпись — глагол, в одну строку; две кнопки рядом — по одному слову", "Кнопка-значок — с aria-label"]}
+          yes={["Главное действие — зеленая --accent справа, отмена — серая слева, равной ширины", "Подпись — глагол, в одну строку; две кнопки рядом — по одному слову", "Кнопка-значок — с aria-label", "Главное действие экрана-списка — кнопка-островок внизу: висит без подложки, с тенью нижнего меню, список докручивается выше нее"]}
           no={["Крестик и галочка вместо Отмена | Готово", "Больше одной зеленой кнопки на экране"]}
         />
       </Section>

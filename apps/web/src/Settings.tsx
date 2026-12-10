@@ -2105,6 +2105,10 @@ interface Props {
   onReset?: () => void;
   onExitDemo?: () => void;
   onEditRepeat: (entry: Entry) => void;
+  // «Добавить повтор»: окно Расход | Доход | Перевод, затем окно операции
+  onAddRepeat: () => void;
+  // Только что добавленный повтор — подсветить в списке
+  freshRepeat?: string;
   orphanRepeats?: Entry[];
   // Метки: false — новое имя не подошло
   onRenameTag: (from: string, to: string) => boolean;
@@ -2133,6 +2137,8 @@ export default function Settings({
   onReset,
   onExitDemo,
   onEditRepeat,
+  onAddRepeat,
+  freshRepeat = "",
   orphanRepeats = [],
   onRenameTag,
   onBindTag,
@@ -2247,12 +2253,15 @@ export default function Settings({
   // Сколько меток — только для строки на главной странице настроек
   const tagCount = page === "main" ? tagCounts(state).length : 0;
   // Повторные операции: ближайшие сверху. Суммы — за следующий месяц.
+  // Первая операция повтора может быть впереди — тогда она и есть ближайшая;
+  // у повтора без первой операции (orphanRepeats) ее нет.
+  const ahead1 = (entry: Entry) => entry.repeatOf !== entry.id && entry.date > today;
   const recurring = state.entries
     .filter((entry) => entry.repeat)
     .concat(orphanRepeats)
     .map((entry) => ({
       entry,
-      next: nextDates(entry.date, entry.repeat!, 1, today)[0] || "",
+      next: ahead1(entry) ? entry.date : nextDates(entry.date, entry.repeat!, 1, today)[0] || "",
     }))
     .filter((rec) => rec.next)
     .sort((left, right) => left.next.localeCompare(right.next));
@@ -2267,7 +2276,7 @@ export default function Settings({
       { ...rule, until },
       100,
       shiftDays(monthStart, -1),
-    ).length;
+    ).length + (ahead1(entry) && entry.date >= monthStart && entry.date <= monthEnd ? 1 : 0);
     if (item(entry.sourceId)?.kind === "income") ahead.income += count * entry.amount;
     else if (item(entry.targetId)?.kind === "expense")
       ahead.expense += count * entry.amount;
@@ -3414,7 +3423,7 @@ export default function Settings({
 
   if (page === "recurring")
     return (
-      <section className="settings-screen st">
+      <section className="settings-screen st st-has-float">
         <ScreenHeader title={t("settings.recurring")} onBack={() => onPage("main")} />
         <div className="st-scroll">
           {recurring.length > 0 && (
@@ -3443,7 +3452,8 @@ export default function Settings({
                   <button
                     type="button"
                     key={entry.id}
-                    className="st-rec"
+                    className={`st-rec ${entry.id === freshRepeat ? "is-fresh" : ""}`}
+                    ref={entry.id === freshRepeat ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
                     onClick={() => onEditRepeat(entry)}
                   >
                     <span className={`st-rec-icon is-${main.kind}`} aria-hidden="true">
@@ -3472,6 +3482,11 @@ export default function Settings({
               : t("settings.noRepeats")}
           </p>
         </div>
+        <footer className="st-float">
+          <button type="button" className="st-primary" onClick={onAddRepeat}>
+            {t("settings.addRepeat")}
+          </button>
+        </footer>
       </section>
     );
 

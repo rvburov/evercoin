@@ -547,6 +547,46 @@ test("демо: доход на счет — «Отмена» ничего не 
   expect(errors).toEqual([]);
 });
 
+test("демо: «Добавить повтор» в «Повторных операциях» — первая операция в день повтора, сегодня ничего не списано", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Все повторы/ }).first().click();
+  const screen = page.locator(".settings-screen");
+  await expect(screen.getByText(/11\s?399/)).toBeVisible();
+
+  // Кнопка-островок внизу: Расход → статья → окно «Повтор» открывается само
+  await page.getByRole("button", { name: "Добавить повтор" }).click();
+  await expect(page.getByRole("dialog", { name: "Новый повтор" })).toBeVisible();
+  await page.locator(".as-add-list button", { hasText: "Расход" }).click();
+  await page.locator(".period-sheet button", { hasText: "Связь" }).first().click();
+  const tabs = page.getByRole("radiogroup", { name: "Повтор" });
+  await expect(tabs.getByRole("radio", { name: "Месяц" })).toHaveAttribute("aria-checked", "true");
+  // Каждый месяц 1-го: первая операция — 1 декабря, не сегодня
+  await page.locator(".rp-line").click();
+  await page.getByRole("group", { name: "Число" }).getByRole("button", { name: "1", exact: true }).click();
+  await page.locator(".rp-win .period-sheet-primary").click();
+  await page.locator(".op-repeat .period-sheet-primary").click();
+  await expect(page.locator(".op-dates")).toContainText("1 декабря");
+  for (const key of ["1", "2", "0", "0"]) await page.locator(".op-keys").getByRole("button", { name: key, exact: true }).click();
+  await page.locator(".op-add").click();
+
+  // Снова в списке: повтор первый, ближайшая дата — сама первая операция
+  await expect(page.getByText("Повтор добавлен")).toBeVisible();
+  const first = screen.locator(".st-rec").first();
+  await expect(first).toContainText("Связь");
+  await expect(first).toContainText("1 декабря");
+  await expect(screen.getByText(/12\s?599/)).toBeVisible();
+  // Кнопка не закрывает последнюю строку списка
+  await screen.locator(".st-hint").scrollIntoViewIfNeeded();
+  const hint = await screen.locator(".st-hint").boundingBox();
+  const button = await page.locator(".st-float").boundingBox();
+  expect(hint!.y + hint!.height).toBeLessThanOrEqual(button!.y);
+  expect(errors).toEqual([]);
+});
+
 test("демо: помощник записывает расход по фразе, «Изменить» открывает операцию", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));

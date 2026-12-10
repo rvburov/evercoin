@@ -1816,3 +1816,43 @@ img.au-qr {
 .st-guide-trouble .md-list li + li {
   margin-top: 10px;
 }
+
+/* Кнопка-островок внизу экрана настроек («Добавить повтор»): висит над
+   списком без подложки, с тенью островков; список докручивается выше нее */
+.st-float {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: var(--nav-bottom);
+  width: min(100% - 32px, 448px);
+  transform: translateX(-50%);
+}
+.st-float .st-primary {
+  box-shadow: var(--float-shadow);
+}
+.st-has-float .st-scroll {
+  padding-bottom: calc(var(--nav-bottom) + 52px + 24px);
+}
+.app-shell:has(.st-has-float) .toast {
+  bottom: calc(var(--nav-bottom) + 52px + 10px);
+}
+/* Только что добавленный повтор: подсветка гаснет сама */
+.st-rec.is-fresh {
+  animation: st-fresh 3s ease-out both;
+}
+@keyframes st-fresh {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+/* Цвет, не движение: при «уменьшить движение» подсветка стоит, пока есть класс */
+@media (prefers-reduced-motion: reduce) {
+  .st-rec.is-fresh {
+    animation: none;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
