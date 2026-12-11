@@ -343,11 +343,30 @@ export function BottomSheet({
 }
 
 // Вкладка папки с названием — главная и статистика. Волну и тень рисует
-// CSS (.band-tab); раздел подписан сам, поэтому вкладка скрыта от чтения
-export function FolderTab({ title }: { title: string }) {
+// CSS (.band-tab); раздел подписан сам, поэтому вкладка скрыта от чтения.
+// С onClick вкладка — кнопка: на главной открывает и сворачивает папку
+export function FolderTab({
+  title,
+  onClick,
+  expanded,
+}: {
+  title: string;
+  onClick?: () => void;
+  expanded?: boolean;
+}) {
+  if (!onClick)
+    return (
+      <div className="band-tab" aria-hidden="true">
+        <span>{title}</span>
+      </div>
+    );
   return (
-    <div className="band-tab" aria-hidden="true">
-      <span>{title}</span>
+    <div className="band-tab">
+      <span>
+        <button type="button" className="band-tab-button" aria-expanded={expanded} onClick={onClick}>
+          {title}
+        </button>
+      </span>
     </div>
   );
 }

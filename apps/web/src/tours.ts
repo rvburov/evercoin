@@ -3,7 +3,7 @@
 // (нет счетов, лента пустая), пропускается.
 import { t, textOf } from "./i18n";
 
-export type TourId = "record" | "period" | "tile" | "edit" | "center" | "search" | "swipe" | "ring";
+export type TourId = "record" | "period" | "folders" | "tile" | "edit" | "center" | "search" | "swipe" | "ring";
 export type TourScreen = "home" | "feed" | "stats";
 
 // Точка жеста: центр места, сдвинутый на долю ширины и высоты
@@ -31,6 +31,7 @@ const EXPENSE = '.tile-button[data-kind="expense"]';
 export const TOUR_SCREEN: Record<TourId, TourScreen> = {
   record: "home",
   period: "home",
+  folders: "home",
   tile: "home",
   edit: "home",
   center: "home",
@@ -41,7 +42,7 @@ export const TOUR_SCREEN: Record<TourId, TourScreen> = {
 
 // При первом входе на экран — один раз
 export const FIRST_RUN: Record<TourScreen, TourId[]> = {
-  home: ["record", "period", "center"],
+  home: ["record", "period", "folders", "center"],
   feed: ["search", "swipe"],
   stats: ["ring"],
 };
@@ -66,6 +67,13 @@ export function tourSteps(id: TourId, center: "assistant" | "add"): TourStep[] {
       ];
     case "period":
       return [step("period", { spot: [".period-plate-title"], from: { sel: ".period-plate-title" }, round: 999 })];
+    case "folders":
+      return [
+        step("folders", {
+          spot: [".income-band .band-tab-button"],
+          from: { sel: ".income-band .band-tab-button" },
+        }),
+      ];
     case "tile":
       return [step("tile", { spot: [EXPENSE], from: { sel: EXPENSE } })];
     case "edit":

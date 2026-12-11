@@ -10,3 +10,5 @@ deploy/backups/
 .DS_Store
 *.log
 .pnpm-store/
+# Прежние листы макетов — только на сервере, в git не отправляем
+mockup/archive/

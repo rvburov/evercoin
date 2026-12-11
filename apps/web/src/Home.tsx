@@ -43,6 +43,10 @@ interface HomeProps {
   onOrder: (kind: ItemKind, ids: string[]) => void;
   onDraft: (draft: Partial<OperationDraft>) => void;
   notify: (message: string) => void;
+  // Открытая папка: она во всю высоту, остальные — строкой; null — все
+  // папки в один ряд
+  fold: ItemKind | null;
+  onFold: (fold: ItemKind | null) => void;
 }
 export default function Home({
   state,
@@ -59,6 +63,8 @@ export default function Home({
   onOrder,
   onDraft,
   notify,
+  fold,
+  onFold,
 }: HomeProps) {
   const [incomePage, setIncomePage] = useState(0);
   const [accountPage, setAccountPage] = useState(0);
@@ -66,9 +72,16 @@ export default function Home({
   const incomeRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode);
+  const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode, onFold);
   const reorder = useReorder(onOrder);
   const lifted = reorder.lifted;
+  // Папку открыли или вернули все в ряд — поля с начала: открытая сверху,
+  // страницы с первой. При смене периода папка и прокрутка остаются
+  useEffect(() => {
+    for (const ref of [incomeRef, accountRef]) ref.current?.scrollTo({ left: 0, top: 0 });
+    setIncomePage(0);
+    setAccountPage(0);
+  }, [fold]);
   // Поднятая плитка: палец не листает страницы и не прокручивает расходы.
   // Слушатель стоит заранее и не пассивный — иначе браузер начнет прокрутку сам
   useEffect(() => {
@@ -120,6 +133,33 @@ export default function Home({
   const hasAlt = accounts.some((item) => currencyOf(item) !== main);
   const expenses = field("expense");
   const fields = { income: incomes, account: accounts, expense: expenses };
+  // Строка свернутой папки: сколько статей и сумма — у доходов и расходов
+  // с планом за период, у счетов — баланс
+  const planOf = (list: FinanceItem[]) =>
+    list.reduce((sum, item) => sum + prorate((month) => monthlyBudget(item, month), range), 0);
+  const foldLine = (kind: ItemKind) => {
+    const list = fields[kind];
+    return (
+      <FoldLine
+        kind={kind}
+        count={list.length}
+        value={kind === "income" ? summary.income : kind === "expense" ? summary.expense : totalBalance(state, to)}
+        plan={kind === "account" ? 0 : planOf(list)}
+        currency={main}
+        over={state.preferences.colorOverspend}
+        onOpen={() => onFold(kind)}
+      />
+    );
+  };
+  const bandClass = (kind: ItemKind) => (fold === null ? "" : fold === kind ? "is-open" : "is-folded");
+  // Вкладка открытой папки — снова все папки в ряд, другой — открыть ее
+  const tab = (kind: ItemKind) => (
+    <FolderTab
+      title={t(BAND_TITLE[kind])}
+      expanded={fold === kind}
+      onClick={() => onFold(fold === kind ? null : kind)}
+    />
+  );
   const incomePages = Math.max(1, Math.ceil((incomes.length + 1) / 4));
   const accountPages = Math.max(1, Math.ceil((accounts.length + 1) / 4));
   function selectPage(kind: "account" | "income", index: number) {
@@ -191,6 +231,8 @@ export default function Home({
               item.kind !== "expense"
                 ? { kind: item.kind, id: item.id, name: item.name, icon: item.icon }
                 : undefined,
+              // Открытая папка листается вверх-вниз, страницы — вбок
+              fold === item.kind ? "y" : "x",
             );
           }}
           onClick={() => {
@@ -262,7 +304,7 @@ export default function Home({
   return (
     <div
       ref={rootRef}
-      className={`home-screen ${editing ? "home-editing" : ""} ${drag ? `dragging-mode drag-${drag.kind}` : ""} ${lifted ? `reorder-mode reorder-${lifted.kind}` : ""}`}
+      className={`home-screen ${fold ? "has-fold" : ""} ${editing ? "home-editing" : ""} ${drag ? `dragging-mode drag-${drag.kind}` : ""} ${lifted ? `reorder-mode reorder-${lifted.kind}` : ""}`}
     >
       {!editing && (
         <PeriodPlate
@@ -276,11 +318,13 @@ export default function Home({
           onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}
         />
       )}
-      <section className="band income-band" aria-label={t("home.incomes")}>
-        <BandTab kind="income" />
+      <section className={`band income-band ${bandClass("income")}`} aria-label={t("home.incomes")}>
+        {tab("income")}
+        {fold && fold !== "income" && foldLine("income")}
         <div
           className="income-pages"
           ref={incomeRef}
+          data-autoscroll={fold === "income" ? "income" : undefined}
           onScroll={(event) =>
             setIncomePage(
               Math.round(
@@ -312,11 +356,16 @@ export default function Home({
           </div>
         )}
       </section>
-      <section className={`band account-band ${hasAlt ? "has-alt" : ""}`} aria-label={t("home.accounts")}>
-        <BandTab kind="account" />
+      <section
+        className={`band account-band ${hasAlt ? "has-alt" : ""} ${bandClass("account")}`}
+        aria-label={t("home.accounts")}
+      >
+        {tab("account")}
+        {fold && fold !== "account" && foldLine("account")}
         <div
           className="account-pages"
           ref={accountRef}
+          data-autoscroll={fold === "account" ? "account" : undefined}
           onScroll={(event) =>
             setAccountPage(
               Math.round(
@@ -346,9 +395,10 @@ export default function Home({
           ))}
         </div>
       </section>
-      <section className="band expense-band" aria-label={t("home.expenses")}>
-        <BandTab kind="expense" />
-        <div className="expense-scroll" data-autoscroll>
+      <section className={`band expense-band ${bandClass("expense")}`} aria-label={t("home.expenses")}>
+        {tab("expense")}
+        {fold && fold !== "expense" && foldLine("expense")}
+        <div className="expense-scroll" data-autoscroll="expense">
           <div className="expense-grid item-grid">
             {expenses.map(tile)}
             {addTile("expense")}
@@ -406,9 +456,53 @@ const BAND_TITLE = {
   expense: "home.expenses",
 } as const;
 
-// Вкладка поля с названием, одной ширины у всех трех
-function BandTab({ kind }: { kind: ItemKind }) {
-  return <FolderTab title={t(BAND_TITLE[kind])} />;
+// Строка свернутой папки: число статей, у доходов и расходов полоса
+// плана и «сумма из плана», у счетов баланс. Нажатие открывает папку;
+// при переносе над ней держат палец — подсказка вместо числа
+export function FoldLine({
+  kind,
+  count,
+  value,
+  plan,
+  currency,
+  over,
+  onOpen,
+}: {
+  kind: ItemKind;
+  count: number;
+  value: number;
+  plan: number;
+  currency: string;
+  // Красить перерасход, как плитки
+  over?: boolean;
+  onOpen?: () => void;
+}) {
+  const rub = (kopeks: number) => money(Math.round(kopeks / 100) * 100, currency);
+  const share = plan > 0 ? Math.min(100, (value / plan) * 100) : 0;
+  return (
+    <button type="button" className={`fold-line fold-${kind}`} data-fold={kind} onClick={onOpen}>
+      <span className="fold-count">{t(`home.fold.${kind}`, { count })}</span>
+      <span className="fold-hint">{t(`home.fold.hold.${kind}`)}</span>
+      {plan > 0 && (
+        <span className={`fold-bar ${over && kind === "expense" && value > plan ? "is-over" : ""}`} aria-hidden="true">
+          <i style={{ width: `${share}%` }} />
+        </span>
+      )}
+      <span className="fold-sum">
+        {kind === "account" ? (
+          <>
+            {t("home.fold.balance")} <b>{rub(value)}</b>
+          </>
+        ) : plan > 0 ? (
+          <>
+            <b>{rub(value)}</b> {t("home.fold.of")} {rub(plan)}
+          </>
+        ) : (
+          <b>{rub(value)}</b>
+        )}
+      </span>
+    </button>
+  );
 }
 
 // Заполнение круга — доля использованного плана — с низкой мягкой волной

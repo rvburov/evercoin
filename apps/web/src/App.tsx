@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CirclePlay,
   CloudOff,
+  FolderOpen,
   LayoutGrid,
   MessageSquareText,
   MessageCircle,
@@ -80,6 +81,17 @@ import {
 // «Доступ закрыт»; nokey и limit — помощник без ключа ИИ и после лимита.
 const demo = new URLSearchParams(location.search).get("demo") || "";
 
+// Открытая папка главной — на этом устройстве: при запуске та же
+const FOLD_KEY = "evercoin-home-fold";
+function loadFold(): ItemKind | null {
+  try {
+    const saved = localStorage.getItem(FOLD_KEY);
+    return saved === "income" || saved === "account" || saved === "expense" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 // Кнопка «Добавить» в центре меню: сначала вид операции.
 // «Помощь»: темы по экранам. tour — показ на экране, sheet — шаги в окне
 type HelpTopic = { id: string; icon: ReactNode; tour?: TourId; sheet?: "repeats" | "sms" };
@@ -90,6 +102,7 @@ const HELP_GROUPS: { id: string; topics: HelpTopic[] }[] = [
       { id: "record", icon: <ArrowLeftRight />, tour: "record" },
       { id: "period", icon: <CalendarDays />, tour: "period" },
       { id: "tile", icon: <Pointer />, tour: "tile" },
+      { id: "folders", icon: <FolderOpen />, tour: "folders" },
       { id: "edit", icon: <LayoutGrid />, tour: "edit" },
     ],
   },
@@ -199,6 +212,16 @@ export default function App({
   const [feedIds, setFeedIds] = useState<string[] | null>(null);
   const [report, setReport] = useState<ReportKind | undefined>();
   const [editing, setEditing] = useState(false);
+  const [fold, setFoldState] = useState(loadFold);
+  function setFold(next: ItemKind | null) {
+    setFoldState(next);
+    try {
+      if (next) localStorage.setItem(FOLD_KEY, next);
+      else localStorage.removeItem(FOLD_KEY);
+    } catch {
+      // Без памяти папка просто не запомнится
+    }
+  }
   const [editor, setEditor] = useState<FinanceItem | null>(null);
   // Код-пароль этого устройства: свой у демо и у каждого вошедшего
   const lockScope = store ? `u${store.user.id}` : "demo";
@@ -445,7 +468,11 @@ export default function App({
     const where = TOUR_SCREEN[id];
     if (where === "feed") openFeed();
     else if (where === "stats") openStats();
-    else navigate("home");
+    else {
+      // Показ на главной — по всем папкам в ряд: плитки должны быть видны
+      setFold(null);
+      navigate("home");
+    }
     setTour({ ids: [id], back: true });
   }
   // Первый вход на главную, в ленту и статистику: показ один раз, после
@@ -987,6 +1014,8 @@ export default function App({
           onOrder={orderItems}
           onDraft={openOperation}
           notify={notify}
+          fold={fold}
+          onFold={setFold}
         />
       )}
       {screen === "stats" && (

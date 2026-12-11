@@ -15,7 +15,7 @@ Geologica) — из дизайн-системы AI Capper, токены в на�
   TypeScript, iOS на Swift, Android на Kotlin, сервер на Node.js и PostgreSQL.
 - `docs/ROADMAP.md` — план работ и решения, которые нужно принять.
 - `mockup/evercoin-mockup.png` — согласованный вид всех экранов,
-  `mockup/archive/` — прежние листы.
+  `mockup/archive/` — прежние листы (только на сервере, не в git).
 
 ## Запуск
 

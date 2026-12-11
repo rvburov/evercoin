@@ -178,13 +178,15 @@ export function useReorder(onOrder: (kind: ItemKind, ids: string[]) => void) {
       };
       pageTimer = window.setTimeout(flip, PAGE_MS);
     }
-    // Расходов больше, чем видно: у верхнего и нижнего края список
-    // прокручивается сам
+    // Расходов или плиток открытой папки больше, чем видно: у верхнего
+    // и нижнего края список прокручивается сам
     function autoScroll() {
       scrollFrame = 0;
       const point = active.current;
-      const area = document.querySelector<HTMLElement>("[data-autoscroll]");
-      if (!point || item.kind !== "expense" || !area) return;
+      const area = [...document.querySelectorAll<HTMLElement>(`[data-autoscroll="${item.kind}"]`)].find(
+        (element) => element.getClientRects().length > 0,
+      );
+      if (!point || !area) return;
       const box = area.getBoundingClientRect();
       const visibleBottom = box.bottom - (parseFloat(getComputedStyle(area).paddingBottom) || 0);
       let step = 0;

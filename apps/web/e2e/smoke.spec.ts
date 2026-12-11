@@ -182,7 +182,7 @@ test("демо: полоса под часами в цвет верха, мен�
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await expect(page.locator(".help-screen .st-cap")).toHaveText(["Главная", "Кнопка по центру", "Лента", "Статистика", "Настройки"]);
-  await expect(page.locator(".help-screen .help-play")).toHaveCount(8);
+  await expect(page.locator(".help-screen .help-play")).toHaveCount(9);
   await expect(strip).toHaveCSS("background-color", "rgb(20, 104, 74)");
   expect(errors).toEqual([]);
 });
@@ -331,6 +331,56 @@ test("демо: перенос счета сразу вниз, вбок посл
   // Точки страниц стоят в полосе над расходами и нажимаются сквозь нее
   await page.getByRole("button", { name: "Счета, страница 1" }).click();
   await expect.poll(() => pages.evaluate((element) => element.scrollLeft)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("демо: папки главной — вкладка и строка открывают папку, перенос через свернутую, запоминается", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const tab = (name: string) => page.getByRole("button", { name, exact: true });
+  const line = (kind: string) => page.locator(`.fold-line[data-fold="${kind}"]`);
+  await expect(page.locator(".fold-line")).toHaveCount(0);
+  // Вкладка открывает папку целиком, остальные — строкой с числом и суммой
+  await tab("Доходы").click();
+  await expect(tab("Доходы")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".income-band")).toHaveClass(/is-open/);
+  await expect(line("income")).toHaveCount(0);
+  await expect(line("account")).toContainText("6 счетов");
+  await expect(line("account")).toContainText("баланс");
+  await expect(line("expense")).toContainText(/\d+ категори/);
+  await expect(page.getByRole("button", { name: "Добавить доход" })).toBeVisible();
+  await expect(tab("Дебетовая карта")).toBeHidden();
+
+  // Перенос: доход подержали и задержали над строкой счетов — счета
+  // открылись, доходы свернулись, доход ложится на счет
+  const touch = await touches(page);
+  const salary = middle(await tab("Зарплата").boundingBox());
+  await touch.down(salary);
+  await page.waitForTimeout(350);
+  await touch.move({ x: salary.x, y: salary.y + 20 });
+  await touch.move(middle(await line("account").boundingBox()));
+  await expect(page.locator(".account-band")).toHaveClass(/is-open/);
+  await expect(line("income")).toBeVisible();
+  const card = middle(await tab("Дебетовая карта").boundingBox());
+  await touch.move({ x: card.x, y: card.y - 10 });
+  await touch.move(card);
+  await touch.up();
+  await expect(page.getByText("Новый доход")).toBeVisible();
+  await page.getByRole("button", { name: "Отмена" }).click();
+
+  // Вкладка открытой папки — снова все папки в ряд
+  await tab("Счета").click();
+  await expect(page.locator(".fold-line")).toHaveCount(0);
+  await expect(tab("Зарплата")).toBeVisible();
+  await expect(tab("Дебетовая карта")).toBeVisible();
+  // Строка свернутой папки открывает ее; открытая папка запоминается
+  await tab("Расходы").click();
+  await line("income").click();
+  await expect(page.locator(".income-band")).toHaveClass(/is-open/);
+  await page.reload();
+  await expect(page.locator(".income-band")).toHaveClass(/is-open/);
+  await expect(line("expense")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -698,6 +748,13 @@ test("демо: «Помощь» — показ на экране по шага�
   await expect(page.locator(".tour")).toHaveCount(0);
   await expect(page.locator(".help-screen")).toBeVisible();
 
+  // Папки главной: подсвечена вкладка «Доходы», папки — все в ряд
+  await page.locator(".help-screen button.st-row", { hasText: "Папки главной" }).click();
+  await expect(page.getByRole("dialog", { name: "Папки" })).toBeVisible();
+  await expect(page.locator(".fold-line")).toHaveCount(0);
+  await bubble.getByRole("button", { name: "Готово" }).click();
+  await expect(page.locator(".help-screen")).toBeVisible();
+
   // Лента: смахнуть строку, «Закрыть» — тоже обратно; Escape закрывает
   await page.locator(".help-screen button.st-row", { hasText: "Удалить операцию" }).click();
   await expect(page.getByRole("dialog", { name: "Удалить операцию" })).toBeVisible();
@@ -727,7 +784,7 @@ test("демо: при первом входе показ на главной и
   await page.goto("/");
   const bubble = page.locator(".tour-bubble");
   await expect(page.getByRole("dialog", { name: "Записать доход" })).toBeVisible({ timeout: 10_000 });
-  await expect(bubble).toContainText("1 из 5");
+  await expect(bubble).toContainText("1 из 6");
   await bubble.getByRole("button", { name: "Закрыть" }).click();
   await expect(page.locator(".tour")).toHaveCount(0);
 

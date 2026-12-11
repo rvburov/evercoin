@@ -16,11 +16,11 @@ import {
 import tokens from "../../../../shared/design-tokens/tokens.json";
 import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet, Toast } from "../ui";
 import { TourBubble } from "../Tour";
-import Home, { WaveFill } from "../Home";
+import Home, { FoldLine, WaveFill } from "../Home";
 import Feed from "../Feed";
 import Stats from "../Stats";
 import { PeriodPlate } from "../PeriodPlate";
-import { createInitialState, DEMO_TODAY, setToday } from "../data";
+import { createInitialState, DEMO_TODAY, setToday, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
 import "../period.css";
 import "../feed.css";
@@ -137,6 +137,7 @@ function Screens() {
   const [state] = useState(createInitialState);
   const [span, setSpan] = useState<Span>(() => spanFor("month"));
   const [filter, setFilter] = useState<string | null>(null);
+  const [fold, setFold] = useState<ItemKind | null>(null);
   return (
     <div className="ds-phones">
       <Phone title="Главная">
@@ -155,6 +156,8 @@ function Screens() {
           onOrder={noop}
           onDraft={noop}
           notify={noop}
+          fold={fold}
+          onFold={setFold}
         />
       </Phone>
       <Phone title="Лента">
@@ -434,7 +437,28 @@ export default function Design() {
       </Section>
 
       <Section id="folder" title="Папка" lead="Поле экрана — папка: вкладка с названием от левого края, пологая волна, тень передней папки на заднюю. Живой образец — главная в разделе «Экраны»: доходы на голубом, счета на кремовом, расходы на белом.">
-        <Rules yes={["Вкладки одной ширины", "FolderTab из src/ui.tsx, волну и тень рисует CSS .band-tab"]} />
+        <div className="ds-folds">
+          <div className="ds-fold income-band">
+            <FoldLine kind="income" count={5} value={11756700} plan={12100000} currency="RUB" />
+          </div>
+          <div className="ds-fold account-band">
+            <FoldLine kind="account" count={6} value={27484000} plan={0} currency="RUB" />
+          </div>
+          <div className="ds-fold expense-band">
+            <FoldLine kind="expense" count={20} value={7500000} plan={9020000} currency="RUB" />
+          </div>
+        </div>
+        <Rules
+          yes={[
+            "Вкладки одной ширины",
+            "FolderTab из src/ui.tsx, волну и тень рисует CSS .band-tab",
+            "Главная: вкладка или строка свернутой папки открывает ее во всю высоту, плитки рядами по 4 листаются вверх-вниз; остальные папки на своих местах — строкой FoldLine: число статей и сумма",
+            "Вкладка открытой папки — снова все папки в один ряд; открытая папка запоминается на устройстве",
+            "Перенос: палец держат над строкой папки — она открывается, папка-источник сворачивается",
+            "Строки внизу на одной высоте над нижним меню и над «Готово»",
+          ]}
+          no={["Отдельная кнопка «Свернуть все» или «Все папки»", "Поджимать нижние папки под короткий список"]}
+        />
       </Section>
 
       <Section id="header" title="Шапка и лист" lead="Шапки экранов зеленые, под шапкой светлый лист со скругленным верхом, углы закреплены вместе с шапкой.">

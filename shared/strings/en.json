@@ -164,7 +164,22 @@
     "dropOnAccount": "Drop on an account",
     "dropOnExpense": "Drop on an expense",
     "dragIncome": "Drag income onto an account",
-    "dragAccount": "Drag an account onto an expense or another account"
+    "dragAccount": "Drag an account onto an expense or another account",
+    "fold": {
+      "income_one": "{{count}} source",
+      "income_other": "{{count}} sources",
+      "account_one": "{{count}} account",
+      "account_other": "{{count}} accounts",
+      "expense_one": "{{count}} category",
+      "expense_other": "{{count}} categories",
+      "of": "of",
+      "balance": "balance",
+      "hold": {
+        "income": "Hold to open incomes",
+        "account": "Hold to open accounts",
+        "expense": "Hold to open expenses"
+      }
+    }
   },
   "root": {
     "openFailed": "Could not open your ledger",
@@ -687,6 +702,10 @@
         "title": "Period",
         "sub": "Day, week, month, year or custom"
       },
+      "folders": {
+        "title": "Home folders",
+        "sub": "Open a folder and return to all"
+      },
       "tile": {
         "title": "Operations of an item",
         "sub": "Tap a tile"
@@ -750,6 +769,10 @@
     "period": {
       "title": "Period",
       "text": "Tap the period: day, week, month, year or custom. Arrows page through. The period is shared by home, feed and statistics."
+    },
+    "folders": {
+      "title": "Folders",
+      "text": "Tap a tab or a line — the whole folder opens, the others fold into a line. Tap the tab again — all folders are back."
     },
     "tile": {
       "title": "Operations of an item",

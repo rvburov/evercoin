@@ -4,7 +4,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { OperationDraft } from "./data";
+import type { ItemKind, OperationDraft } from "./data";
 import { t } from "./i18n";
 export interface DragSource {
   kind: "income" | "account";
@@ -22,6 +22,8 @@ const SCROLL_EDGE = 56;
 // края полосы счетов держат PAGE_MS — полоса листается на страницу
 const PAGE_EDGE = 36;
 const PAGE_MS = 550;
+// Палец со статьей задержали над строкой свернутой папки — она открывается
+const FOLD_MS = 450;
 
 // Куда можно перенести: доход — на счет; счет — на расход или на другой счет
 // (перевод между своими счетами)
@@ -29,6 +31,15 @@ function canDrop(source: DragSource, target: HTMLElement | null | undefined): ta
   if (!target) return false;
   if (source.kind === "income") return target.dataset.drop === "account";
   return target.dataset.drop === "expense" || (target.dataset.drop === "account" && target.dataset.id !== source.id);
+}
+// Поле, куда можно нести статью: доход — в счета, счет — в расходы и счета
+const accepts = (source: DragSource, kind: string | undefined) =>
+  source.kind === "income" ? kind === "account" : kind === "expense" || kind === "account";
+// Видимая прокрутка поля, куда несут: расходы или открытая папка счетов
+function scrollArea(source: DragSource) {
+  return [...document.querySelectorAll<HTMLElement>("[data-autoscroll]")].find(
+    (area) => area.getClientRects().length > 0 && accepts(source, area.dataset.autoscroll),
+  );
 }
 // Доход или счет ведут сразу: пальцем вверх или вниз, мышью — в любую
 // сторону. Вбок палец листает страницы, поэтому вбок ведут после
@@ -47,6 +58,8 @@ export function useFinanceDrag(
   onDraft: (draft: Partial<OperationDraft>) => void,
   notify: (message: string) => void,
   onEditMode: () => void,
+  // Строка свернутой папки под пальцем — открыть эту папку
+  onFold?: (kind: ItemKind) => void,
 ) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const active = useRef<DragState | null>(null);
@@ -60,8 +73,9 @@ export function useFinanceDrag(
   useEffect(() => () => cleanupRef.current(), []);
 
   // source — что можно перенести; без него (расходы) нажатие только
-  // включает режим изменения
-  function beginHold(event: ReactPointerEvent<HTMLElement>, source?: DragSource) {
+  // включает режим изменения. axis — куда палец листает поле: страницы
+  // вбок, открытая папка — вверх-вниз; поперек ведут сразу
+  function beginHold(event: ReactPointerEvent<HTMLElement>, source?: DragSource, axis: "x" | "y" = "x") {
     if (event.button !== 0) return;
     cleanupRef.current();
     const tileElement = event.currentTarget;
@@ -71,6 +85,8 @@ export function useFinanceDrag(
     let scrollFrame = 0;
     let pageTimer = 0;
     let pageSide = 0;
+    let foldTimer = 0;
+    let foldLine: HTMLElement | null = null;
     let last = start;
     const armTimer = source
       ? setTimeout(() => {
@@ -104,6 +120,9 @@ export function useFinanceDrag(
       cancelAnimationFrame(scrollFrame);
       cancelAnimationFrame(moveFrame);
       clearTimeout(pageTimer);
+      clearTimeout(foldTimer);
+      foldLine?.classList.remove("fold-hover");
+      foldLine = null;
       tileElement.classList.remove("is-lifted");
       holding.current = false;
       window.removeEventListener("pointermove", move);
@@ -121,6 +140,24 @@ export function useFinanceDrag(
         .elementFromPoint(x, y)
         ?.closest<HTMLElement>("[data-drop]");
       if (source && canDrop(source, target)) target.classList.add("drop-hover");
+    }
+    // Палец держат над строкой свернутой папки, куда можно нести, —
+    // папка открывается, папка-источник сворачивается, перенос идет дальше
+    function foldAt(x: number, y: number) {
+      const line = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-fold]");
+      const next = source && line && accepts(source, line.dataset.fold) ? line : null;
+      if (next === foldLine) return;
+      foldLine?.classList.remove("fold-hover");
+      clearTimeout(foldTimer);
+      foldLine = next;
+      if (!next) return;
+      next.classList.add("fold-hover");
+      foldTimer = window.setTimeout(() => {
+        next.classList.remove("fold-hover");
+        foldLine = null;
+        navigator.vibrate?.(10);
+        onFold?.(next.dataset.fold as ItemKind);
+      }, FOLD_MS);
     }
     // Палец держат у края полосы счетов — следующая страница счетов
     function pageAccounts(x: number, y: number) {
@@ -150,13 +187,13 @@ export function useFinanceDrag(
       };
       pageTimer = window.setTimeout(flip, PAGE_MS);
     }
-    // Список расходов длиннее экрана: у верхнего и нижнего края он
-    // прокручивается сам, пока палец держит счет.
+    // Список расходов или открытая папка счетов длиннее экрана: у верхнего
+    // и нижнего края он прокручивается сам, пока палец держит статью
     function autoScroll() {
       scrollFrame = 0;
       const point = active.current;
-      const area = document.querySelector<HTMLElement>("[data-autoscroll]");
-      if (!point || source?.kind !== "account" || !area) return;
+      const area = source && scrollArea(source);
+      if (!point || !area) return;
       const box = area.getBoundingClientRect();
       const visibleBottom =
         box.bottom - (parseFloat(getComputedStyle(area).paddingBottom) || 0);
@@ -179,6 +216,7 @@ export function useFinanceDrag(
       if (!point) return;
       if (ghost.current) ghost.current.style.transform = ghostTransform(point.x, point.y);
       highlight(point.x, point.y);
+      foldAt(point.x, point.y);
       pageAccounts(point.x, point.y);
       if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
     }
@@ -187,10 +225,11 @@ export function useFinanceDrag(
       const moved = Math.hypot(last.x - start.x, last.y - start.y) > MOVE_PX;
       if (!active.current) {
         if (!moved) return;
-        // Повели сразу: вверх-вниз пальцем или мышью в любую сторону —
-        // перенос; вбок пальцем и у расходов — листание или прокрутка
+        // Повели сразу поперек листания или мышью в любую сторону —
+        // перенос; вдоль пальцем и у расходов — листание или прокрутка
         const vertical = Math.abs(last.y - start.y) > Math.abs(last.x - start.x);
-        if (!armed && !(source && (pointer.pointerType === "mouse" || vertical))) return cancel();
+        const across = axis === "x" ? vertical : !vertical;
+        if (!armed && !(source && (pointer.pointerType === "mouse" || across))) return cancel();
         startDrag(last.x, last.y);
       }
       pointer.preventDefault();

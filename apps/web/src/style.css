@@ -865,6 +865,146 @@ svg {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Папки открываются: вкладка или строка свернутой папки открывает ее
+   во всю высоту — плитки рядами по 4, листаются вверх-вниз; остальные
+   папки на своих местах свернуты в строку. Вкладка открытой папки —
+   снова все в один ряд. Строки внизу на той же высоте, что и в режиме
+   изменения: над нижним меню и над «Готово» одинаково */
+.home-screen {
+  --fold-h: 38px;
+}
+.band-tab-button {
+  width: 100%;
+  height: 100%;
+  font: inherit;
+  color: inherit;
+  pointer-events: auto;
+  border-top-left-radius: var(--tab-r);
+}
+.band-tab-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.band.is-folded {
+  flex: none;
+  height: calc(var(--tab) + var(--fold-h) + var(--tab));
+  padding-bottom: var(--tab);
+}
+.home-editing .income-band.is-folded {
+  height: calc(var(--edit-top) + var(--tab) + var(--fold-h) + var(--tab));
+}
+/* Свернутые расходы — внизу над меню; в режиме изменения меню нет,
+   внизу «Готово» (10 + 52 + 12 px): строка на той же высоте */
+.expense-band.is-folded {
+  height: auto;
+  padding-bottom: var(--nav-space);
+}
+.home-editing .expense-band.is-folded {
+  padding-bottom: max(8px, calc(var(--nav-space) - 74px - env(safe-area-inset-bottom, 0px)));
+}
+.band.is-folded :is(.income-pages, .account-pages, .expense-scroll),
+.band:is(.is-folded, .is-open) :is(.income-page-control, .account-page-control) {
+  display: none;
+}
+.income-band.is-open,
+.account-band.is-open {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.home-editing .income-band.is-open {
+  height: auto;
+}
+/* Открытая папка: страницы по 4 плитки встают рядами одна под другой */
+.band.is-open :is(.income-pages, .account-pages) {
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: none;
+}
+.band.is-open :is(.income-pages, .account-pages) > .item-grid {
+  flex: none;
+  height: calc(var(--c) + var(--text-h));
+  margin-bottom: 14px;
+}
+.account-band.is-open:not(.has-alt) .account-pages > .item-grid {
+  height: calc(var(--c) + var(--text-h) - var(--budget-lh));
+}
+/* В открытой папке палец вверх-вниз листает ее, перенос — поперек
+   или после удержания (useFinanceDrag) */
+.band.is-open .draggable {
+  touch-action: pan-y;
+}
+/* Строка — над краем поля под вкладкой (.band-tab::before), он рисует тень */
+.fold-line {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  width: calc(100% - 8px);
+  height: var(--fold-h);
+  margin: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.fold-line:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.fold-bar {
+  flex: 1;
+  min-width: 24px;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  overflow: hidden;
+}
+.fold-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--band-ink);
+}
+.fold-bar.is-over > i {
+  background: var(--expense);
+}
+.fold-sum {
+  margin-left: auto;
+  flex: none;
+}
+.fold-sum b {
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--band-ink);
+}
+/* Перенос: палец над строкой папки, куда можно нести, — подсказка,
+   через долю секунды папка откроется */
+.fold-hint {
+  display: none;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--fg);
+}
+.fold-line.fold-hover {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+.fold-line.fold-hover .fold-count,
+.fold-line.fold-hover .fold-bar {
+  display: none;
+}
+.fold-line.fold-hover .fold-hint {
+  display: inline;
+}
 /* «Готово» — обычная зеленая кнопка, как «Добавить» в окне операции */
 .home-footer {
   flex: none;
