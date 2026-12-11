@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import {
   balanceOf,
+  altMoney,
   currencyOf,
+  inMain,
   isValidDate,
   monthlyBudget,
   signOf,
@@ -184,6 +186,7 @@ export default function OperationComposer({
         : "expense";
   const title = entryId ? t(`composer.edit.${kind}`) : t(`composer.new.${kind}`);
   const kopeks = toKopeks(draft.amount);
+  const alt = kopeks > 0 ? altMoney(state, kopeks, currency, draft.date) : undefined;
   const targetKopeks = toKopeks(draft.targetAmount);
   const { listRef, hidden } = useHiddenCount(draft.tags);
 
@@ -322,13 +325,13 @@ export default function OperationComposer({
     const inMonth = t("format.monthsIn").split(",")[Number(month.slice(5, 7)) - 1];
     return {
       text: plan
-        ? t("composer.inMonthOf", { month: inMonth, spent: rub(spent), plan: rub(plan) })
-        : t("composer.inMonth", { month: inMonth, spent: rub(spent) }),
+        ? t("composer.inMonthOf", { month: inMonth, spent: rub(spent, main), plan: rub(plan, main) })
+        : t("composer.inMonth", { month: inMonth, spent: rub(spent, main) }),
       // Перерасход плохой только у расхода; доход сверх плана — хорошо.
       over:
         item.kind === "expense" &&
         plan > 0 &&
-        spent + (currency === main ? kopeks : 0) > plan,
+        spent + (inMain(state, kopeks, currency, draft.date) ?? 0) > plan,
     };
   }
   // Проценты начисляет приложение: счета у них не меняются, только сумма и дата
@@ -496,6 +499,8 @@ export default function OperationComposer({
         <output aria-label={t("composer.amountLabel")} aria-live="polite">
           {prettyAmount(draft.amount)} <span>{signOf(currency)}</span>
         </output>
+        {/* Счет в другой валюте — серым та же сумма в основной по курсу дня */}
+        {alt && <small className="op-alt">{alt}</small>}
         {draft.origin === "assistant" && <small>{t("composer.draft")}</small>}
       </div>
       )}

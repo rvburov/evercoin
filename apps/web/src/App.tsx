@@ -960,6 +960,7 @@ export default function App({
       items={state.items}
       balance={balanceOf(state, editor, today)}
       isNew={!state.items.some((item) => item.id === editor.id)}
+      main={state.preferences.currency}
       used={state.entries.some(
         (entry) => entry.sourceId === editor.id || entry.targetId === editor.id,
       )}

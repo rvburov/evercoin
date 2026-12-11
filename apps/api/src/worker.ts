@@ -8,6 +8,7 @@ import { createDb } from "./db/client.js";
 import { resumeSms } from "./modules/import/sms.js";
 import { runDueInterest } from "./modules/ledger/interest.js";
 import { runDueRepeats } from "./modules/ledger/repeats.js";
+import { syncRates } from "./modules/rates/service.js";
 import { cleanupPush, deliver, planDigests } from "./modules/push/service.js";
 import { cleanup } from "./modules/users.js";
 
@@ -49,6 +50,15 @@ await boss.work("notify", async () => {
   const sent = await deliver(ctx);
   if (sent > 0) log("info", "уведомления", { sent });
 });
+
+// Курсы валют: свежий день и недостающие прошлые, раз в час и сразу при запуске
+await boss.createQueue("rates", { policy: "exclusive", expireInSeconds: 600, retryLimit: 0 });
+await boss.schedule("rates", "23 * * * *");
+await boss.work("rates", async () => {
+  const saved = await syncRates(ctx);
+  if (saved > 0) log("info", "курсы валют", { saved });
+});
+await boss.send("rates", {});
 
 await boss.createQueue("cleanup", { policy: "exclusive" });
 await boss.schedule("cleanup", "17 * * * *");

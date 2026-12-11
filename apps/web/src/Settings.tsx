@@ -71,6 +71,9 @@ import {
   currencyName,
   monthName,
   money,
+  inMain,
+  currencyOf,
+  altMoney,
   today,
   type AlertKey,
   type Entry,
@@ -2263,6 +2266,8 @@ export default function Settings({
   // Повторные операции: ближайшие сверху. Суммы — за следующий месяц.
   // Первая операция повтора может быть впереди — тогда она и есть ближайшая;
   // у повтора без первой операции (orphanRepeats) ее нет.
+  // Счет повтора: у дохода — получатель, у расхода и перевода — источник
+  const repeatAccount = (entry: Entry) => (item(entry.sourceId)?.kind === "income" ? entry.targetId : entry.sourceId);
   const ahead1 = (entry: Entry) => entry.repeatOf !== entry.id && entry.date > today;
   const recurring = state.entries
     .filter((entry) => entry.repeat)
@@ -2285,9 +2290,10 @@ export default function Settings({
       100,
       shiftDays(monthStart, -1),
     ).length + (ahead1(entry) && entry.date >= monthStart && entry.date <= monthEnd ? 1 : 0);
-    if (item(entry.sourceId)?.kind === "income") ahead.income += count * entry.amount;
-    else if (item(entry.targetId)?.kind === "expense")
-      ahead.expense += count * entry.amount;
+    // Другие валюты — по последнему курсу: будущих курсов нет
+    const amount = count * (inMain(state, entry.amount, currencyOf(item(repeatAccount(entry)))) ?? 0);
+    if (item(entry.sourceId)?.kind === "income") ahead.income += amount;
+    else if (item(entry.targetId)?.kind === "expense") ahead.expense += amount;
   }
   const inMonth = textOf("format.monthsIn").split(",")[Number(nextMonth.slice(5)) - 1];
 
@@ -3567,11 +3573,11 @@ export default function Settings({
             <div className="st-sum">
               <div>
                 <small>{t("settings.incomeIn", { month: inMonth })}</small>
-                <b className="is-plus">+{rub(ahead.income)}</b>
+                <b className="is-plus">+{rub(ahead.income, state.preferences.currency)}</b>
               </div>
               <div>
                 <small>{t("settings.expenseIn", { month: inMonth })}</small>
-                <b className="is-minus">−{rub(ahead.expense)}</b>
+                <b className="is-minus">−{rub(ahead.expense, state.preferences.currency)}</b>
               </div>
             </div>
           )}
@@ -3585,6 +3591,9 @@ export default function Settings({
                 const income = source.kind === "income";
                 const transfer = target.kind === "account" && !income;
                 const main = income ? source : target;
+                // Сумма в валюте счета, ниже серым — в основной по последнему курсу
+                const currency = currencyOf(income ? target : source);
+                const alt = entry.targetAmount === undefined ? altMoney(state, entry.amount, currency) : undefined;
                 return (
                   <button
                     type="button"
@@ -3603,8 +3612,9 @@ export default function Settings({
                     <span className="st-rec-values">
                       <b className={income ? "is-plus" : transfer ? "" : "is-minus"}>
                         {income ? "+" : transfer ? "" : "−"}
-                        {rub(entry.amount)}
+                        {rub(entry.amount, currency)}
                       </b>
+                      {alt && <small>{alt}</small>}
                       <small>{nextText(next)}</small>
                     </span>
                     <ChevronRight className="st-chev" aria-hidden="true" />

@@ -1,29 +1,49 @@
 // Итоги периода — их окончательно считает сервер (docs/ARCHITECTURE.md, решение 3).
 // Суммы в валюте счета: доход — в валюте счета зачисления, расход — счета списания.
+// С основной валютой main все пересчитано в нее по курсу (packages/domain, convert):
+// доход и расход — на день операции, остаток счета — на день to.
+import { convert, NO_RATES, type Rates } from "@evercoin/domain";
 import { sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
+import { loadRates } from "../rates/service.js";
 import type { BookAccess } from "./books.js";
 
 const num = (value: unknown) => Number(value ?? 0);
 
-export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: string, to: string) {
+export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: string, to: string, main?: string) {
+  const rates = main ? await loadRates(ctx.db) : NO_RATES;
   return ctx.db.transaction(
-    (tx) => summarize(tx, book, from, to),
+    (tx) => summarize(tx, book, from, to, main, rates),
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
 }
 
-async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, to: string) {
-  const categories = await db.execute<{ item_id: string; kind: string; currency: string; amount: string; count: number }>(sql`
+async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, to: string, main: string | undefined, rates: Rates) {
+  // По дням: другая валюта переводится по курсу дня операции
+  const days = await db.execute<{ item_id: string; kind: string; currency: string; date: string; amount: string; count: number }>(sql`
     select case when o.kind = 'income' then o.source_id else o.target_id end as item_id,
-           o.kind, a.currency, sum(o.amount) as amount, count(*)::int as count
+           o.kind, a.currency, o.date::text as date, sum(o.amount) as amount, count(*)::int as count
     from operations o
     join items a on a.id = case when o.kind = 'income' then o.target_id else o.source_id end
     where o.book_id = ${book.id} and o.deleted_at is null and o.kind in ('income', 'expense')
       and o.date between ${from} and ${to}
-    group by 1, 2, 3
-    order by 2, 4 desc`);
+    group by 1, 2, 3, 4`);
+  const lines = new Map<string, { item_id: string; kind: string; currency: string; amount: number; count: number }>();
+  for (const row of days.rows) {
+    const currency = main ?? row.currency;
+    const amount = convert(num(row.amount), row.currency, currency, rates, row.date);
+    // Курса нет: сумма остается в своей валюте отдельной строкой
+    const own = amount === undefined;
+    const key = `${row.item_id}|${row.kind}|${own ? row.currency : currency}`;
+    let line = lines.get(key);
+    if (!line) lines.set(key, (line = { item_id: row.item_id, kind: row.kind, currency: own ? row.currency : currency, amount: 0, count: 0 }));
+    line.amount += amount ?? num(row.amount);
+    line.count += row.count;
+  }
+  const categories = {
+    rows: [...lines.values()].sort((a, b) => (a.kind === b.kind ? b.amount - a.amount : a.kind < b.kind ? -1 : 1)),
+  };
   // Остаток счета на конец периода: начальный + зачисления − списания по дату to
   const accounts = await db.execute<{ id: string; currency: string; included: boolean; archived: boolean; balance: string }>(sql`
     select i.id, i.currency, i.included, i.archived,
@@ -42,10 +62,16 @@ async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, t
     if (!row) totals.set(currency, (row = { currency, balance: 0, income: 0, expense: 0, net: 0 }));
     return row;
   };
+  // Остаток в основной валюте — по курсу на конец периода
+  const inMain = (row: { currency: string; balance: string }) =>
+    main ? convert(num(row.balance), row.currency, main, rates, to) : undefined;
   for (const row of accounts.rows) {
     // В общий баланс — счета с «Учитывать в общем балансе». Архивный тоже:
     // в архив уходит пустой счет, а на конец прошлого периода деньги на нем были
-    if (row.included) total(row.currency).balance += num(row.balance);
+    if (!row.included) continue;
+    const converted = inMain(row);
+    if (converted === undefined) total(row.currency).balance += num(row.balance);
+    else total(main!).balance += converted;
   }
   for (const row of categories.rows) {
     const line = total(row.currency);
@@ -61,10 +87,18 @@ async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, t
       itemId: row.item_id,
       kind: row.kind as "income" | "expense",
       currency: row.currency,
-      amount: num(row.amount),
+      amount: row.amount,
       count: row.count,
     })),
-    accounts: accounts.rows.map((row) => ({ itemId: row.id, currency: row.currency, balance: num(row.balance) })),
+    accounts: accounts.rows.map((row) => {
+      const converted = inMain(row);
+      return {
+        itemId: row.id,
+        currency: row.currency,
+        balance: num(row.balance),
+        ...(converted !== undefined ? { mainBalance: converted } : {}),
+      };
+    }),
     totals: [...totals.values()],
   };
 }

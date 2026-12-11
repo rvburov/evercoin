@@ -333,7 +333,29 @@ export default function Design() {
             </span>
           </div>
         </div>
-        <Rules yes={["Сумма в цвете роли, бюджет серым --fg-3", "Последняя плитка поля — плюсик с названием поля"]} />
+        <div className="ds-tiles account-band band has-alt">
+          {[
+            ["Карта", "56 200 ₽", " "],
+            ["Доллары", "56,94 $", "4 696 ₽"],
+          ].map(([name, value, alt]) => (
+            <div className="finance-tile" key={name}>
+              <span className="tile-button">
+                <span className="tile-name">{name}</span>
+                <span className="circle-icon account"><Wallet /></span>
+                <span className="tile-value account-value">{value}</span>
+                <span className="tile-budget">{alt}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+        <Rules
+          yes={[
+            "Сумма в цвете роли, бюджет серым --fg-3",
+            "Последняя плитка поля — плюсик с названием поля",
+            "Сумма в другой валюте — ниже серым та же сумма в основной (--fg-3, --fs-xs): плитка счета, лента, окно операции, повторы, помощник",
+          ]}
+          no={["Знак «≈» и строка курса под суммами", "Отдельная строка «Без пересчета»: итоги — в основной валюте по курсу"]}
+        />
       </Section>
 
       <Section id="buttons" title="Кнопки">

@@ -4,6 +4,7 @@ export * from "./dates.js";
 export * from "./repeat.js";
 export * from "./period.js";
 export * from "./money.js";
+export * from "./rates.js";
 export * from "./balance.js";
 export * from "./interest.js";
 export * from "./names.js";

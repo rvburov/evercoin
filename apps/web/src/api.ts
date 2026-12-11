@@ -103,6 +103,12 @@ export interface ApiOperation {
   rev: number;
   deleted: boolean;
 }
+// Курсы валют на день: сколько единиц валюты за 1 доллар США
+export interface ApiRate {
+  date: string;
+  values: Record<string, number>;
+}
+
 export interface ApiChanges {
   book: ApiBook;
   rev: number;

@@ -29,10 +29,12 @@ import {
   entryById,
   accountTypeOf,
   dateLabel,
+  altMoney,
+  amountIn,
   currencyOf,
+  inMain,
   entriesBetween,
   entriesIn,
-  itemTotal,
   money,
   monthName,
   newId,
@@ -186,6 +188,7 @@ function answer(text: string, state: FinanceState): Reply {
         name: item.name,
         sub: [t(`assistant.card.types.${type}`), rate, currencyOf(item) !== main ? currencyOf(item) : ""].filter(Boolean).join(" · "),
         sum: `${balance < 0 ? "−" : ""}${money(Math.abs(balance), currencyOf(item))}`,
+        alt: altMoney(state, balance, currencyOf(item)),
         ...(balance < 0 ? { tone: "minus" as const } : {}),
       };
     };
@@ -197,17 +200,16 @@ function answer(text: string, state: FinanceState): Reply {
         card: { total: { label: t("assistant.card.balanceOf", { name: account.name }), value }, rows: [row(account)] },
       };
     }
-    const accounts = live(state, "account").sort((a, b) => balanceOf(state, b) - balanceOf(state, a));
-    const own = accounts.filter((item) => currencyOf(item) === main);
-    const others = accounts.filter((item) => currencyOf(item) !== main);
+    // По остатку в основной валюте; без курса — в конце
+    const inMainOf = (item: FinanceItem) => inMain(state, balanceOf(state, item), currencyOf(item)) ?? -Infinity;
+    const accounts = live(state, "account").sort((a, b) => inMainOf(b) - inMainOf(a));
     const total = totalBalance(state);
     const value = `${total < 0 ? "−" : ""}${money(Math.abs(total), main)}`;
     return {
       title: `${t("assistant.card.balanceToday")}: ${value}`,
       card: {
         total: { label: t("assistant.card.balanceToday"), value, ...(total < 0 ? { tone: "minus" as const } : {}) },
-        rows: own.map(row),
-        ...(others.length ? { rest: t("plate.other", { text: others.map((item) => `${row(item).sum} · ${item.name}`).join("; ") }) } : {}),
+        rows: accounts.map(row),
       },
     };
   }
@@ -217,12 +219,17 @@ function answer(text: string, state: FinanceState): Reply {
   const month = `${year}-${String(index + 1).padStart(2, "0")}`;
   const range = monthRange(month);
   const entries = entriesIn(state, entriesBetween(state.entries, range));
+  // Сумма статьи в основной валюте: другие валюты по курсу дня операции
+  const byId = new Map(state.items.map((one) => [one.id, one]));
+  const main = state.preferences.currency;
+  const sumOf = (list: Entry[]) => list.reduce((total, entry) => total + (amountIn(state, byId, entry) ?? 0), 0);
+  const ownOf = (item: FinanceItem) => entries.filter((entry) => (item.kind === "income" ? entry.sourceId : entry.targetId) === item.id);
   const stats = { from: range[0], to: range[1] };
   // На что ушло больше всего — список с долями, как в статистике
   if (/больше всего|на что (ушло|ушли|потратил)|куда ушл|топ|most|biggest|\btop\b/.test(lower)) {
     const sums = state.items
       .filter((entry) => entry.kind === "expense")
-      .map((entry) => ({ item: entry, amount: itemTotal(entry.id, entries) }))
+      .map((entry) => ({ item: entry, amount: sumOf(ownOf(entry)) }))
       .filter((row) => row.amount > 0)
       .sort((a, b) => b.amount - a.amount);
     const total = sums.reduce((value, row) => value + row.amount, 0);
@@ -234,10 +241,10 @@ function answer(text: string, state: FinanceState): Reply {
         card: {
           rank: {
             label: t("assistant.card.rankLabel", { month: monthName(month) }),
-            total: money(total),
-            rows: sums.slice(0, 5).map((row) => ({ item: row.item.id, name: row.item.name, sum: money(row.amount), share: row.amount / total })),
+            total: money(total, main),
+            rows: sums.slice(0, 5).map((row) => ({ item: row.item.id, name: row.item.name, sum: money(row.amount, main), share: row.amount / total })),
             ...(rest.length
-              ? { rest: t("assistant.card.rankRest", { count: rest.length, sum: money(rest.reduce((value, row) => value + row.amount, 0)) }) }
+              ? { rest: t("assistant.card.rankRest", { count: rest.length, sum: money(rest.reduce((value, row) => value + row.amount, 0), main) }) }
               : {}),
           },
           stats: { ...stats, kind: "expense" },
@@ -250,15 +257,15 @@ function answer(text: string, state: FinanceState): Reply {
     lower,
   )[0];
   if (item) {
-    const own = entries.filter((entry) => (item.kind === "income" ? entry.sourceId : entry.targetId) === item.id);
-    const spent = item.kind === "income" ? own.reduce((total, entry) => total + entry.amount, 0) : itemTotal(item.id, entries);
+    const own = ownOf(item);
+    const spent = sumOf(own);
     const label = `${item.name} · ${monthName(month)}`;
     // Шаблон «Итог по статье»: сумма крупно, число операций, план полосой
     return {
-      title: `${label}: ${money(spent)}`,
+      title: `${label}: ${money(spent, main)}`,
       card: {
-        total: { label, value: money(spent) },
-        note: [t("assistant.card.ops", { count: own.length }), ...(item.budget ? [t("assistant.card.plan", { sum: money(item.budget) })] : [])].join(" · "),
+        total: { label, value: money(spent, main) },
+        note: [t("assistant.card.ops", { count: own.length }), ...(item.budget ? [t("assistant.card.plan", { sum: money(item.budget, main) })] : [])].join(" · "),
         ...(item.budget ? { bar: { item: item.id, month } } : {}),
         stats: { ...stats, kind: item.kind === "income" ? "income" : "expense" },
       },
@@ -274,10 +281,10 @@ function answer(text: string, state: FinanceState): Reply {
     card: {
       title,
       plate: [
-        { label: t("plate.balance"), value: `${balance < 0 ? "−" : ""}${money(Math.abs(balance))}`, ...(balance < 0 ? { tone: "minus" as const } : {}) },
-        { label: t("plate.income"), value: "+" + money(income), tone: "plus" },
-        { label: t("plate.expense"), value: "−" + money(expense), tone: "minus" },
-        { label: t("plate.total"), value: (net < 0 ? "−" : "+") + money(Math.abs(net)), tone: net < 0 ? "minus" : "plus" },
+        { label: t("plate.balance"), value: `${balance < 0 ? "−" : ""}${money(Math.abs(balance), main)}`, ...(balance < 0 ? { tone: "minus" as const } : {}) },
+        { label: t("plate.income"), value: "+" + money(income, main), tone: "plus" },
+        { label: t("plate.expense"), value: "−" + money(expense, main), tone: "minus" },
+        { label: t("plate.total"), value: (net < 0 ? "−" : "+") + money(Math.abs(net), main), tone: net < 0 ? "minus" : "plus" },
       ],
       stats,
     },

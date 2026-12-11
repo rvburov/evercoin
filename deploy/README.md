@@ -9,6 +9,7 @@
 Интернет ─ 443 ─▶ edge (/opt/edge: порты, сертификаты) ─ caddy-ingress ─▶ web (Caddy сайта)
 web ─ /api/* ─ сеть app (10.206.0.0/24) ─▶ api ─ сеть db ─▶ postgres ◀─ worker (повторы)
 api ─ сеть egress ─▶ интернет (только проверка паролей по базе утечек)
+worker ─ сеть egress ─▶ интернет (уведомления, ИИ, курсы валют: cdn.jsdelivr.net, currency-api.pages.dev)
 ```
 
 | Файл | Что делает |
@@ -134,6 +135,7 @@ sudo -u deploy docker compose start api worker web
 |---|---|
 | Контейнеры | `cd /opt/evercoin/deploy && sudo -u deploy docker compose ps` и `logs --tail=100 web api worker postgres` |
 | Повторы не создаются | `docker logs --tail=50 evercoin-worker-1` |
+| Курсы не обновляются | `docker logs evercoin-worker-1 2>&1 \| grep "курсы валют"`; пустой ответ `GET /api/v1/rates` — worker не достал источник |
 | Нет свежей копии базы | `docker logs --tail=20 evercoin-backup-1`, `sudo -u deploy ls -l /opt/evercoin/deploy/backups/daily` |
 | API и база | `curl -s https://evercoin.duckdns.org/api/health` — `"db":"fail"` значит нет связи с базой |
 | Файл сайта | `cat /opt/edge/sites/evercoin.caddy` |

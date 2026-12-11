@@ -43,7 +43,7 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
   const listRef = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const unit = useRef(0);
-  // База — у самого простого блока (без строки «Без пересчета»): меньшая
+  // База — у самого простого блока: меньшая
   // из измеренных, кроме первого. Блоки сложнее меряются, когда видны
   const base = useRef(Infinity);
   const [measured, setMeasured] = useState(0);

@@ -26,6 +26,7 @@ import { ledgerRoutes } from "./modules/ledger/routes.js";
 import { meRoutes } from "./modules/me/routes.js";
 import { aiRoutes } from "./modules/ai/routes.js";
 import { importRoutes } from "./modules/import/routes.js";
+import { ratesRoutes } from "./modules/rates/routes.js";
 import { pushRoutes } from "./modules/push/routes.js";
 
 declare module "fastify" {
@@ -127,5 +128,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(ledgerRoutes, { prefix: "/api/v1" });
   await app.register(aiRoutes, { prefix: "/api/v1" });
   await app.register(importRoutes, { prefix: "/api/v1/import" });
+  await app.register(ratesRoutes, { prefix: "/api/v1" });
   return app;
 }

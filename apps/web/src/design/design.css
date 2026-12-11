@@ -207,6 +207,10 @@ body {
   padding: 14px 8px 12px;
   border-radius: 16px;
 }
+.ds-tiles + .ds-tiles {
+  height: auto;
+  margin-top: 12px;
+}
 .ds-switch {
   width: 51px;
   height: 31px;

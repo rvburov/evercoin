@@ -632,3 +632,12 @@ export const chatMessages = pgTable(
 );
 
 export type ChatRow = typeof chatMessages.$inferSelect;
+
+// ---------- курсы валют ----------
+// Курсы на день из открытого источника (modules/rates): сколько единиц валюты
+// стоит 1 доллар США. Общие для всех книг, пишет только worker
+export const fxRates = pgTable("fx_rates", {
+  date: day("date").primaryKey(),
+  values: jsonb("values").$type<Record<string, number>>().notNull(),
+  fetchedAt: at("fetched_at").notNull().defaultNow(),
+});

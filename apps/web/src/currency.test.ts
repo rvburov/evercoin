@@ -1,13 +1,12 @@
-// Счета в разных валютах: остаток с «Зачислено», итоги по валютам, запросы к API.
+// Счета в разных валютах: остаток с «Зачислено», итоги по курсу, запросы к API.
 import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiSettings } from "./api";
 import {
   accountBalance,
+  altMoney,
   defaultPreferences,
   entriesIn,
   money,
-  otherCurrencies,
-  otherCurrenciesText,
   sharePercent,
   totalBalance,
   totals,
@@ -71,6 +70,16 @@ function state(): FinanceState {
   };
 }
 
+// Рублей за доллар: 90 с 1 ноября, 80 с 20 ноября
+const RATES = {
+  dates: ["2026-11-01", "2026-11-20"],
+  values: [
+    { USD: 1, RUB: 90 },
+    { USD: 1, RUB: 80 },
+  ],
+};
+const plain = (text?: string) => text?.replace(/\s/g, " ");
+
 describe("счета в разных валютах", () => {
   it("на счет приходит «Зачислено», со счета уходит «Списано»", () => {
     const s = state();
@@ -78,23 +87,36 @@ describe("счета в разных валютах", () => {
     expect(accountBalance(s.items[2]!, s.entries)).toBe(10_000 + 12_500 - 2_000);
   });
 
-  it("итоги и планы — в основной валюте, остальное — отдельно", () => {
+  it("без курсов в итоги идет только основная валюта", () => {
     const s = state();
     expect(totalBalance(s)).toBe(5_830_000);
     expect(totals(s, s.entries)).toEqual({ income: 5_000_000, expense: 50_000 });
     expect(entriesIn(s, s.entries).map((e) => e.id)).toEqual(["in", "fx", "lunch"]);
-    const other = otherCurrencies(s, s.entries);
-    expect(other).toEqual([{ currency: "USD", balance: 20_500, income: 0, expense: 2_000 }]);
-    expect(otherCurrenciesText(other).replace(/ /g, " ")).toBe("205 $ · расход −20 $");
-    expect(otherCurrenciesText(other, false).replace(/ /g, " ")).toBe("расход −20 $");
+    expect(altMoney(s, 2_000, "USD")).toBeUndefined();
   });
 
-  it("основная валюта — доллар: рубли уходят в строку «Без пересчета»", () => {
-    const s = state();
+  it("другие валюты — по курсу: операции на их день, баланс на конец периода", () => {
+    const s = { ...state(), rates: RATES };
+    // 205 $ по 80 ₽
+    expect(totalBalance(s)).toBe(5_830_000 + 1_640_000);
+    // 10 ноября операций еще нет: 20 000 ₽ и 100 $ по 90 ₽
+    expect(totalBalance(s, "2026-11-10")).toBe(2_000_000 + 900_000);
+    expect(totals(s, s.entries)).toEqual({ income: 5_000_000, expense: 50_000 + 160_000 });
+    expect(entriesIn(s, s.entries).map((e) => e.id)).toEqual(["in", "fx", "lunch", "trip"]);
+    // Серым под суммой в другой валюте — в основной на день операции
+    expect(plain(altMoney(s, 2_000, "USD", "2026-11-20"))).toBe("1 600 ₽");
+    expect(plain(altMoney(s, 2_000, "USD", "2026-11-05"))).toBe("1 800 ₽");
+    expect(plain(altMoney(s, -2_000, "USD"))).toBe("−1 600 ₽");
+    expect(altMoney(s, 2_000, "RUB")).toBeUndefined();
+    expect(altMoney(s, 2_000, "EUR")).toBeUndefined();
+  });
+
+  it("основная валюта — доллар: рубли пересчитаны по курсу", () => {
+    const s = { ...state(), rates: RATES };
     s.preferences.currency = "USD";
-    expect(totalBalance(s)).toBe(20_500);
-    expect(totals(s, s.entries)).toEqual({ income: 0, expense: 2_000 });
-    expect(otherCurrencies(s, s.entries)[0]).toMatchObject({ currency: "RUB", expense: 50_000 });
+    expect(totalBalance(s)).toBe(20_500 + 72_875);
+    expect(totals(s, s.entries)).toEqual({ income: 62_500, expense: 2_000 + 625 });
+    expect(plain(altMoney(s, 50_000, "RUB", "2026-11-20"))).toBe("6,25 $");
   });
 
   it("знак валюты в суммах", () => {
@@ -160,6 +182,16 @@ describe("валюта и «Зачислено» на сервере", () => {
       repeats: [],
     });
   const ids = () => "x";
+
+  it("с сервера: курсы по дням", () => {
+    const s = toState(
+      { ...snap(), rates: [{ date: "2026-11-20", values: { USD: 1, RUB: 80 } }, { date: "2026-11-01", values: { USD: 1, RUB: 90 } }] },
+      { password: false, gracePeriod: true, biometric: true },
+      [],
+    );
+    expect(s.rates).toEqual(RATES);
+    expect(totalBalance(s)).toBe(-1_120_000 + 1_000_000);
+  });
 
   it("с сервера: валюта счета и сумма зачисления", () => {
     const s = toState(snap(), { password: false, gracePeriod: true, biometric: true }, []);

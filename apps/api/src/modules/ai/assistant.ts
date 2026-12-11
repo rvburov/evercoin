@@ -547,14 +547,15 @@ async function answer(agent: Agent, intent: Extract<Intent, { action: "query" }>
 
   if (intent.metric === "balance") {
     if (item?.kind === "account") {
-      const data = await summary(ctx, book, to, to);
-      const balance = data.accounts.find((account) => account.itemId === item.id)?.balance ?? 0;
+      const data = await summary(ctx, book, to, to, agent.currency);
+      const found = data.accounts.find((account) => account.itemId === item.id);
+      const balance = found?.balance ?? 0;
       const label = to === today ? say.balance : say.balanceOn(dateText(to, today, lang));
       const value = signed(balance, item.currency ?? "RUB", lang);
       return {
         kind: "answer",
         title: `${item.name}: ${value}`,
-        card: { total: { label: `${item.name} · ${label.toLowerCase()}`, value, ...(balance < 0 ? { tone: "minus" as const } : {}) }, rows: [accountRow(agent, item, balance, agent.currency)] },
+        card: { total: { label: `${item.name} · ${label.toLowerCase()}`, value, ...(balance < 0 ? { tone: "minus" as const } : {}) }, rows: [accountRow(agent, item, balance, agent.currency, found?.mainBalance)] },
       };
     }
     return (await templateReply(agent, { t: "balances", date: to }, "")) ?? notUnderstood(lang);

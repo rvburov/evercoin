@@ -26,7 +26,7 @@ import {
   type Tag,
   type User,
 } from "../../db/schema.js";
-import { MAX_RATE, addDays, cleanName, daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf } from "@evercoin/domain";
+import { MAX_RATE, addDays, altRound, cleanName, convert, daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf, type Rates } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
@@ -35,6 +35,7 @@ import { accountRest, closeAccount, createItem, currentMonth, hasInterest, remov
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
+import { loadRates } from "../rates/service.js";
 import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
 import type { CardChoose, CardDiff, CardOption, CardRow, Part } from "./card.js";
@@ -481,8 +482,9 @@ export interface Agent {
   views: View[];
   // Вопрос, который задал сам сервер: тип счета, имя с повтором
   asking?: { text: string; options: CardOption[] };
-  // Основная валюта: итоги и баланс
+  // Основная валюта: итоги и баланс; другие валюты — по курсам rates
   currency: string;
+  rates: Rates;
   // Что человек просит подтверждать; confirmed — вызов после «Подтвердить»
   confirmOn: Settings["confirm"];
   confirmed: boolean;
@@ -516,6 +518,7 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
   const agent: Agent = {
     views: [],
     currency: settings.currency,
+    rates: await loadRates(ctx.db),
     ctx,
     user,
     book,
@@ -599,6 +602,21 @@ export const nameOf = (agent: Agent, id: string) => itemById(agent, id)?.name ??
 // Валюта операции — валюта счета: зачисления у дохода, списания у расхода и перевода
 export const currencyOf = (agent: Agent, op: Pick<Operation, "kind" | "sourceId" | "targetId">) =>
   itemById(agent, op.kind === "income" ? op.targetId : op.sourceId)?.currency ?? "RUB";
+// Сумма операции в основной валюте по курсу дня операции; курса нет — в своей
+export function inMain(agent: Agent, op: Pick<Operation, "kind" | "sourceId" | "targetId" | "amount" | "date">) {
+  const own = currencyOf(agent, op);
+  const cents = convert(op.amount, own, agent.currency, agent.rates, op.date);
+  return cents === undefined ? { currency: own, cents: op.amount } : { currency: agent.currency, cents };
+}
+// Та же сумма в основной валюте — серым под суммой в другой валюте
+export function altSum(agent: Agent, cents: number, currency: string, date?: string): string | undefined {
+  if (currency === agent.currency) return undefined;
+  const converted = convert(cents, currency, agent.currency, agent.rates, date);
+  if (converted === undefined) return undefined;
+  // От 100 единиц — до целых, как на сайте
+  const value = altRound(converted);
+  return `${value < 0 ? "−" : ""}${cash(Math.abs(value), agent.currency, agent.lang)}`;
+}
 
 // «5 000», 5000.5, «5000,50» → копейки; null — суммы нет или она неверная
 export function toCents(value: unknown): number | null {
@@ -726,9 +744,9 @@ const hasCondition = (raw: unknown) => {
 export function sumsByCurrency(agent: Agent, rows: Operation[], signed = true) {
   const sums = new Map<string, number>();
   for (const op of rows) {
-    const currency = currencyOf(agent, op);
+    const { currency, cents } = inMain(agent, op);
     const sign = !signed || op.kind === "transfer" ? 1 : op.kind === "income" ? 1 : -1;
-    sums.set(currency, (sums.get(currency) ?? 0) + sign * op.amount);
+    sums.set(currency, (sums.get(currency) ?? 0) + sign * cents);
   }
   return [...sums].map(([currency, cents]) => `${cents < 0 ? "−" : signed && cents > 0 ? "+" : ""}${money(agent, Math.abs(cents), currency)}`);
 }
@@ -799,6 +817,10 @@ export function opCardRow(agent: Agent, op: Operation): CardRow {
     sub: [transfer ? `${nameOf(agent, via)} → ${nameOf(agent, main)}` : nameOf(agent, via), dayText(agent, op.date)].join(" · "),
     sum: `${op.kind === "income" ? "+" : op.kind === "expense" ? "−" : ""}${money(agent, op.amount, currencyOf(agent, op))}`,
     ...(op.kind === "income" ? { tone: "plus" as const } : op.kind === "expense" ? { tone: "minus" as const } : {}),
+    ...(() => {
+      const alt = transfer ? undefined : altSum(agent, op.amount, currencyOf(agent, op), op.date);
+      return alt ? { alt } : {};
+    })(),
   };
 }
 
@@ -1191,10 +1213,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const tagName = new Map(agent.tags.map((tag) => [tag.id, tag.name]));
       const groups = new Map<string, { label: string; currency: string; cents: number; count: number; order: string }>();
       const put = (key: string, label: string, order: string, op: Operation) => {
-        const currency = currencyOf(agent, op);
+        const { currency, cents } = inMain(agent, op);
         const id = `${key}|${currency}`;
         const row = groups.get(id) ?? { label, currency, cents: 0, count: 0, order };
-        row.cents += op.amount;
+        row.cents += cents;
         row.count += 1;
         groups.set(id, row);
       };
@@ -1284,7 +1306,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     },
     async run(agent, args) {
       const date = typeof args.date === "string" && isDate(args.date) ? args.date : agent.today;
-      const data = await summary(agent.ctx, agent.book, date, date);
+      const data = await summary(agent.ctx, agent.book, date, date, agent.currency);
       agent.views.push({ t: "balances", date });
       return {
         date,
@@ -1313,7 +1335,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     async run(agent, args) {
       const month = typeof args.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month) ? `${args.month}-01` : monthStart(agent.today);
       const end = monthEndOf(month);
-      const data = await summary(agent.ctx, agent.book, month, end);
+      const data = await summary(agent.ctx, agent.book, month, end, agent.currency);
       agent.views.push({ t: "plans", month });
       const plans = await agent.ctx.db.execute<{ item_id: string; amount: string }>(sql`
         select distinct on (b.item_id) b.item_id, b.amount from budgets b
@@ -2237,10 +2259,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const pool = refs.length
         ? refs.map((ref) => itemArg(agent, ref, ["expense"]))
         : agent.items.filter((item) => item.kind === "expense" && !item.archived);
-      const data = await summary(agent.ctx, agent.book, from, to);
-      const last = await summary(agent.ctx, agent.book, monthStart(to), to);
+      const data = await summary(agent.ctx, agent.book, from, to, agent.currency);
+      const last = await summary(agent.ctx, agent.book, monthStart(to), to, agent.currency);
       const spentIn = (rows: typeof data.categories, id: string) =>
-        rows.filter((row) => row.itemId === id && row.currency === "RUB").reduce((total, row) => total + row.amount, 0);
+        rows.filter((row) => row.itemId === id && row.currency === agent.currency).reduce((total, row) => total + row.amount, 0);
       const rows: { item: Item; plan: number; suggested: number; average: number; last: number }[] = [];
       for (const item of pool) {
         const average = Math.round(spentIn(data.categories, item.id) / 3);

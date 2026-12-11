@@ -371,6 +371,28 @@ test("демо: счет с остатком удаляется только с 
   expect(errors).toEqual([]);
 });
 
+test("демо: счет в долларах — серым сумма в рублях по курсу, баланс пересчитан", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const balance = page.locator(".home-screen .period-plate-sums > *").first();
+  const before = (await balance.textContent()) ?? "";
+  await page.getByRole("button", { name: "Добавить счет" }).first().click();
+  await page.getByPlaceholder("Введите название").fill("Доллары");
+  await page.getByRole("button", { name: /Валюта/ }).click();
+  await page.getByRole("radio", { name: /Доллар США/ }).click();
+  await page.locator(".item-editor-amount").fill("56,94");
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  // Демо-курс 82,5 ₽ за доллар: 56,94 $ — 4 698 ₽ серым под суммой, центы видны
+  const tile = page.locator(".finance-tile", { hasText: "Доллары" });
+  await expect(tile.locator(".tile-value")).toHaveText(/56,94\s\$/);
+  await expect(tile.locator(".tile-budget")).toHaveText(/4\s698\s₽/);
+  await expect(balance).not.toHaveText(before);
+  // Строка «Без пересчета» больше не нужна
+  await expect(page.getByText(/Без пересчета/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("демо: лента — свайп влево, корзина и «Отменить»", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
@@ -1340,6 +1362,9 @@ test("помощник-агент: «Подтвердить», «Отменит�
   await expect(page.getByRole("button", { name: "Удалить 1" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Продукты.*−3 500 ₽/ })).toBeVisible();
   expect(errors).toEqual([]);
+  // После перезагрузки помощник перечитывает статус ИИ — подмену снимаем,
+  // не дожидаясь его: иначе ответ закрывается вместе со страницей
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("счет в долларах и перевод с «Зачислено»: сервер хранит обе суммы", async ({ page }) => {
@@ -1377,7 +1402,11 @@ test("счет в долларах и перевод с «Зачислено»: 
   await page.locator(".op-add").click();
   await expect(page.getByRole("status").filter({ hasText: "Операция записана" })).toBeVisible();
   await nav.getByRole("button", { name: "Главная" }).click();
-  await expect(page.locator(".period-plate-more")).toContainText("$");
+  // Плитка счета — в долларах; серая сумма в рублях — когда worker загрузил курсы
+  await expect(page.locator(".finance-tile", { hasText: name }).locator(".tile-value")).toContainText("100 $");
+  const rates = await page.request.get("/api/v1/rates");
+  expect(rates.status()).toBe(200);
+  expect(Array.isArray((await rates.json()).rates)).toBe(true);
 
   await page.reload();
   await expect(nav).toBeVisible();

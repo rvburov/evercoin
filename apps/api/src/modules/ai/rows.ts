@@ -2,6 +2,7 @@
 // (docs/ASSISTANT.md, «Стандарт ответа»): сумма с валютой счета, дата
 // «3 декабря», счет — тип, ставка и остаток, статья — потрачено из плана,
 // повтор — как часто и когда следующий
+import { altRound } from "@evercoin/domain";
 import type { Item, RepeatRule } from "../../db/schema.js";
 import type { Lang } from "../push/format.js";
 import type { CardRow } from "./card.js";
@@ -125,12 +126,15 @@ export function accountSub(fmt: Fmt, item: Item, main: string): string {
 }
 
 // Счет строкой: круг, название, что это, справа остаток (долг — минусом)
-export function accountRow(fmt: Fmt, item: Item, balance: number, main: string): CardRow {
+// Счет в другой валюте: под остатком серым — он же в основной (inMain)
+export function accountRow(fmt: Fmt, item: Item, balance: number, main: string, inMain?: number): CardRow {
+  const own = item.currency ?? "RUB";
   return {
     item: item.id,
     name: item.name,
     sub: accountSub(fmt, item, main),
-    sum: signed(balance, item.currency ?? "RUB", fmt.lang),
+    sum: signed(balance, own, fmt.lang),
+    ...(own !== main && inMain !== undefined ? { alt: signed(altRound(inMain), main, fmt.lang) } : {}),
     ...(balance < 0 ? { tone: "minus" as const } : {}),
     ...(item.archived ? { muted: true } : {}),
   };

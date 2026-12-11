@@ -29,6 +29,8 @@ export const CardRow = z.object({
   now: z.string().optional(),
   tag: z.enum(["delete", "archive", "choose"]).optional(),
   sum: z.string().optional(),
+  // Сумма в другой валюте: та же в основной по курсу, серым под sum
+  alt: z.string().optional(),
   tone: Tone.optional(),
   // Полоса под названием: доля плана или от большего (0–1), over — перерасход
   bar: z.number().optional(),

@@ -18,8 +18,8 @@ import {
   entriesBetween,
   entryCurrency,
   money,
-  otherCurrencies,
-  otherCurrenciesText,
+  altMoney,
+  amountIn,
   totalBalance,
   type Entry,
   type FinanceItem,
@@ -112,24 +112,18 @@ export default function Feed({
     itemsById.get(entry.sourceId)?.kind === "income";
   const isExpense = (entry: Entry) =>
     itemsById.get(entry.targetId)?.kind === "expense";
-  // Итоги — в валюте выбранного счета, без него — в основной.
-  // Остальные валюты — строкой «Без пересчета»
+  // Итоги — в валюте выбранного счета, без него — в основной. Другие
+  // валюты — по курсу дня операции, без курса в итоги не входят
   const currency =
     selectedItem?.kind === "account" ? currencyOf(selectedItem) : state.preferences.currency;
-  // Операция в валюте итогов: как entriesIn — переводы между счетами всегда
-  const inCurrency = (entry: Entry) => {
-    const source = itemsById.get(entry.sourceId);
-    const target = itemsById.get(entry.targetId);
-    return (source?.kind === "account" && target?.kind === "account") || entryCurrency(itemsById, entry) === currency;
-  };
+  const inCurrency = (entry: Entry) => amountIn(state, itemsById, entry, currency) ?? 0;
   const sumIncome = (entries: Entry[]) =>
-    entries.reduce((value, entry) => value + (isIncome(entry) && inCurrency(entry) ? entry.amount : 0), 0);
+    entries.reduce((value, entry) => value + (isIncome(entry) ? inCurrency(entry) : 0), 0);
   const sumExpense = (entries: Entry[]) =>
-    entries.reduce((value, entry) => value + (isExpense(entry) && inCurrency(entry) ? entry.amount : 0), 0);
-  const otherText = (entries: Entry[], date?: string) =>
-    selectedItem?.kind === "account"
-      ? ""
-      : otherCurrenciesText(otherCurrencies(state, entries, date), date !== undefined);
+    entries.reduce((value, entry) => value + (isExpense(entry) ? inCurrency(entry) : 0), 0);
+  // Сумма операции в другой валюте — серым в основной по курсу ее дня
+  const altOf = (entry: Entry) =>
+    altMoney(state, entry.amount, entryCurrency(itemsById, entry), entry.date);
   const totalIncome = sumIncome(periodEntries);
   const totalExpense = sumExpense(periodEntries);
   // Поиск по всей информации операции: категория, счет, заметка, метки,
@@ -241,7 +235,7 @@ export default function Feed({
       sumIncome,
       sumExpense,
       dailyChange,
-      otherText,
+      altOf,
       onOpen: (id) => setOpenRow(id),
       onDelete: (entry) => {
         setOpenRow(null);
@@ -406,7 +400,6 @@ export default function Feed({
         income={totalIncome}
         expense={totalExpense}
         currency={currency}
-        other={otherText(periodEntries, to)}
         onStep={() => setSheet("step")}
       />
       <header className="feed-header">
@@ -517,7 +510,7 @@ interface DayContext {
   sumIncome: (entries: Entry[]) => number;
   sumExpense: (entries: Entry[]) => number;
   dailyChange: (entries: Entry[]) => number;
-  otherText: (entries: Entry[], date?: string) => string;
+  altOf: (entry: Entry) => string | undefined;
   onOpen: (id: string | null) => void;
   onDelete: (entry: Entry) => void;
   onSelect: (entry: Entry) => void;
@@ -547,7 +540,6 @@ const FeedDay = memo(function FeedDay({
   const net = context.dailyChange(dayEntries);
   const dayIncome = context.sumIncome(dayEntries);
   const dayExpense = context.sumExpense(dayEntries);
-  const dayOther = context.otherText(dayEntries);
   return (
     <div className="feed-day-slot" data-key={dayKey} data-index={index}>
       <section className={`feed-day ${index ? "" : "is-first"}`}>
@@ -582,6 +574,7 @@ const FeedDay = memo(function FeedDay({
               : t("feed.debited", { sum: money(entry.amount, sourceCurrency) })
             : "";
           const meta = [
+            cross ? "" : context.altOf(entry),
             entry.origin === "interest" ? t("feed.interestAuto") : "",
             second,
             ...entry.tags.map((value) => "#" + value),
@@ -667,7 +660,6 @@ const FeedDay = memo(function FeedDay({
               {signed(net, currency)}
             </b>
           </span>
-          {dayOther && <small className="feed-day-other">{t("plate.other", { text: dayOther })}</small>}
         </div>
       </section>
     </div>

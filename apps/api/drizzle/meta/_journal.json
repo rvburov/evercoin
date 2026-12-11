@@ -71,6 +71,13 @@
       "when": 1796738366728,
       "tag": "0009_audit_consistency",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796993985944,
+      "tag": "0010_fx_rates",
+      "breakpoints": true
     }
   ]
 }

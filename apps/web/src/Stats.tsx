@@ -5,9 +5,7 @@ import {
   entriesBetween,
   money,
   monthlyBudget,
-  entriesIn,
-  otherCurrencies,
-  otherCurrenciesText,
+  amountIn,
   sharePercent,
   today,
   totalBalance,
@@ -190,17 +188,19 @@ function categoryRows(
 ): Row[] {
   const byId = new Map(state.items.map((item) => [item.id, item]));
   const rows = new Map<string, Row>();
-  // Доли и планы — в основной валюте
-  for (const entry of entriesIn(state, entriesBetween(state.entries, range))) {
+  // Доли и планы — в основной валюте, другие валюты по курсу дня операции
+  for (const entry of entriesBetween(state.entries, range)) {
     const item = byId.get(kind === "expense" ? entry.targetId : entry.sourceId);
     if (!item || item.kind !== kind) continue;
+    const amount = amountIn(state, byId, entry);
+    if (amount === undefined) continue;
     const row = rows.get(item.id) || { item, amount: 0, count: 0, tags: new Map(), untagged: 0 };
-    row.amount += entry.amount;
+    row.amount += amount;
     row.count += 1;
-    if (!entry.tags.length) row.untagged += entry.amount;
+    if (!entry.tags.length) row.untagged += amount;
     for (const tag of entry.tags) {
       const part = row.tags.get(tag) || { amount: 0, count: 0 };
-      part.amount += entry.amount;
+      part.amount += amount;
       part.count += 1;
       row.tags.set(tag, part);
     }
@@ -585,14 +585,11 @@ export default function Stats({
   const [from, to] = range;
   // Итоги периода и его частей — при смене данных или периода, а не на каждую
   // отрисовку: операций бывают тысячи
-  const { sums, other } = useMemo(() => {
-    const periodEntries = entriesBetween(state.entries, [from, to]);
-    return {
-      sums: totals(state, periodEntries),
-      other: otherCurrenciesText(otherCurrencies(state, periodEntries, to)),
-    };
+  const sums = useMemo(
+    () => totals(state, entriesBetween(state.entries, [from, to])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.entries, state.items, state.preferences.currency, from, to]);
+    [state.entries, state.items, state.rates, state.preferences.currency, from, to],
+  );
 
   // Текущий период и по два соседних с каждой стороны — для карусели колец
   const rings = useMemo(
@@ -613,7 +610,7 @@ export default function Stats({
         return { ...item, ...totals(state, entriesBetween(state.entries, item.range)) };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [split, span, state.entries, state.items, state.preferences.currency],
+    [split, span, state.entries, state.items, state.rates, state.preferences.currency],
   );
   const partTitle = split ? t(PART_TITLE[split.unit]) : "";
   const partColumn = split ? t(`period.step.${split.unit}`) : "";
@@ -635,7 +632,6 @@ export default function Stats({
         income={sums.income}
         expense={sums.expense}
         currency={state.preferences.currency}
-        other={other}
       />
       <section className="band stats-categories" aria-label={t("stats.categories")}>
         <FolderTab title={t("stats.categories")} />

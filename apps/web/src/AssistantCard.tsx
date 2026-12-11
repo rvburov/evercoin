@@ -24,8 +24,10 @@ import {
 import {
   colorCss,
   entryById,
+  altMoney,
   currencyOf,
   money,
+  plainAmount,
   monthlyBudget,
   sharePercent,
   type ChatCard,
@@ -89,7 +91,10 @@ function opLine(entry: Entry, state: FinanceState, day?: string) {
   const via = kind === "income" ? target : source;
   const account = kind === "income" ? target : source;
   const sum = money(entry.amount, account ? currencyOf(account) : undefined);
+  // Счет в другой валюте — серым сумма в основной по курсу дня операции
+  const alt = account && entry.targetAmount === undefined ? altMoney(state, entry.amount, currencyOf(account), entry.date) : undefined;
   return {
+    alt,
     kind,
     main,
     name: kind === "transfer" ? t("feed.transfer") : (main?.name ?? ""),
@@ -110,7 +115,10 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
       <b>{row.now}</b>
     </span>
   ) : row.sum ? (
-    <span className={`as-op-sum ${row.tone ? "is-" + row.tone : ""}`}>{row.sum}</span>
+    <span className={`as-op-sum ${row.tone ? "is-" + row.tone : ""}`}>
+      {row.sum}
+      {row.alt && <small>{row.alt}</small>}
+    </span>
   ) : null;
   const body = (
     <>
@@ -149,7 +157,7 @@ function PlanBar({ item, month, state }: { item: FinanceItem; month: string; sta
     <div className={`as-bar ${over ? "is-over" : ""} ${item.kind === "income" ? "is-income" : ""}`}>
       <p>
         <span>{t("assistant.card.barLabel", { name: item.name, month: name })}</span>
-        <b>{t("assistant.card.barValue", { spent: money(spent).replace(/\s₽$/, ""), plan: money(plan) })}</b>
+        <b>{t("assistant.card.barValue", { spent: plainAmount(spent), plan: money(plan, state.preferences.currency) })}</b>
       </p>
       <i>
         <em style={{ width: `${Math.min(100, Math.round((spent / plan) * 100))}%` }} />
@@ -273,7 +281,10 @@ export function CardBody({
             <b>{line.name}</b>
             <small>{line.sub}</small>
           </span>
-          <span className={`as-op-sum ${line.tone}`}>{line.sum}</span>
+          <span className={`as-op-sum ${line.tone}`}>
+            {line.sum}
+            {line.alt && <small>{line.alt}</small>}
+          </span>
         </button>
       )}
       {entryItem && !faded && <PlanBar item={entryItem} month={entry!.date.slice(0, 7)} state={state} />}

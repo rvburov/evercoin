@@ -108,14 +108,15 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/summary",
     {
       schema: {
-        summary: "Итоги периода: суммы по доходам и расходам, остатки счетов на конец, баланс",
+        summary:
+          "Итоги периода: суммы по доходам и расходам, остатки счетов на конец, баланс. С currency — все в этой валюте по курсу: доход и расход — на день операции, остаток — на конец периода",
         tags: ["ledger"],
         params: BookParams,
-        querystring: z.object({ from: Day, to: Day }),
+        querystring: z.object({ from: Day, to: Day, currency: z.string().regex(/^[A-Z]{3}$/).optional() }),
         response: { 200: SummaryOut, ...errors },
       },
     },
-    async (req) => summary(ctx, await bookOf(req), req.query.from, req.query.to),
+    async (req) => summary(ctx, await bookOf(req), req.query.from, req.query.to, req.query.currency),
   );
 
   app.get(

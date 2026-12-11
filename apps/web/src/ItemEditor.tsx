@@ -115,6 +115,8 @@ interface ItemEditorProps {
   items: FinanceItem[];
   balance: number;
   isNew: boolean;
+  // Основная валюта: в ней план дохода и расхода
+  main?: Currency;
   // У счета есть операции: валюту сменить нельзя, суммы уже в ней.
   used?: boolean;
   onSave: (item: FinanceItem, desiredBalance?: number) => void;
@@ -129,6 +131,7 @@ export default function ItemEditor({
   items,
   balance,
   isNew,
+  main = "RUB",
   used = false,
   onSave,
   onDelete,
@@ -200,7 +203,7 @@ export default function ItemEditor({
     }
     const parsed = parseAmount(amount);
     if (parsed === null || (!isAccount && parsed < 0)) {
-      onError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : "RUB") }));
+      onError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : main) }));
       return;
     }
     if (withInterest && parseRate(rate) === null) {
@@ -297,7 +300,7 @@ export default function ItemEditor({
                 onChange={(event) => setAmount(formatAmount(event.target.value, isAccount))}
               />
             </span>
-            <em className="item-editor-sign">{signOf(isAccount ? currency : "RUB")}</em>
+            <em className="item-editor-sign">{signOf(isAccount ? currency : main)}</em>
           </label>
           {isAccount && (
             <button

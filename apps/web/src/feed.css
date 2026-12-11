@@ -586,14 +586,3 @@
   font-weight: 600;
 }
 
-/* Итоги дня в других валютах — строкой под четырьмя ячейками. */
-.feed-day-total:has(.feed-day-other) {
-  flex-wrap: wrap;
-}
-.feed-day-other {
-  flex-basis: 100%;
-  padding-top: 6px;
-  font-size: var(--fs-xs);
-  text-align: center;
-  color: var(--fg-3);
-}

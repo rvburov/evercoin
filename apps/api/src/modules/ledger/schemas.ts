@@ -210,7 +210,8 @@ export const SummaryOut = z.object({
       count: z.number().int(),
     }),
   ),
-  accounts: z.array(z.object({ itemId: Uuid, currency: z.string(), balance: z.number().int() })),
+  // mainBalance — остаток в основной валюте по курсу на конец периода
+  accounts: z.array(z.object({ itemId: Uuid, currency: z.string(), balance: z.number().int(), mainBalance: z.number().int().optional() })),
   totals: z.array(
     z.object({
       currency: z.string(),

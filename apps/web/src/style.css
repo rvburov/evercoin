@@ -363,6 +363,13 @@ svg {
       var(--band-bottom) + var(--tab)
   );
 }
+/* Есть счет в другой валюте — под суммой серая строка в основной */
+.account-band.has-alt {
+  height: calc(
+    var(--tab) + var(--band-top) + var(--c) + var(--text-h) + var(--band-bottom) +
+      var(--tab)
+  );
+}
 /* В режиме изменения плашки периода нет: доходы — верх экрана, вкладка
    не уходит под полосу с часами, над ней белое — тень обычная */
 .home-editing .income-band {

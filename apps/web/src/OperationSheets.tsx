@@ -4,7 +4,7 @@ import {
   balanceOf,
   entryById,
   currencyOf,
-  entriesIn,
+  amountIn,
   colorCss,
   iconMap,
   monthLabel,
@@ -68,14 +68,18 @@ function sumsOf(state: FinanceState, month: string): Map<string, number> {
   if (!byItems) monthSums.set(state.entries, (byItems = new WeakMap()));
   let byMonth = byItems.get(state.items);
   if (!byMonth) byItems.set(state.items, (byMonth = new Map()));
-  const key = `${month}|${state.preferences.currency}`;
+  // Курсы подгружаются отдельно — их число и последний день в ключе
+  const key = `${month}|${state.preferences.currency}|${state.rates?.dates.length ?? 0}|${state.rates?.dates.at(-1) ?? ""}`;
   let sums = byMonth.get(key);
   if (!sums) {
     sums = new Map();
-    for (const entry of entriesIn(state, state.entries)) {
+    const byId = new Map(state.items.map((item) => [item.id, item]));
+    for (const entry of state.entries) {
       if (!entry.date.startsWith(month)) continue;
-      sums.set(entry.targetId, (sums.get(entry.targetId) ?? 0) + entry.amount);
-      sums.set("from:" + entry.sourceId, (sums.get("from:" + entry.sourceId) ?? 0) + entry.amount);
+      const amount = amountIn(state, byId, entry);
+      if (amount === undefined) continue;
+      sums.set(entry.targetId, (sums.get(entry.targetId) ?? 0) + amount);
+      sums.set("from:" + entry.sourceId, (sums.get("from:" + entry.sourceId) ?? 0) + amount);
     }
     byMonth.set(key, sums);
   }
@@ -88,18 +92,13 @@ export function monthTotal(
   month: string,
   skipId: string | null,
 ) {
-  // План — в основной валюте: операции счетов в других валютах не считаются
+  // План — в основной валюте: другие валюты по курсу дня операции
   const key = item.kind === "income" ? "from:" + item.id : item.id;
   let total = sumsOf(state, month).get(key) ?? 0;
   // Операция, которую правят, в сумму не входит
   const skip = skipId ? entryById(state, skipId) : undefined;
-  if (
-    skip &&
-    skip.date.startsWith(month) &&
-    (item.kind === "income" ? skip.sourceId : skip.targetId) === item.id &&
-    entriesIn(state, [skip]).length
-  )
-    total -= skip.amount;
+  if (skip && skip.date.startsWith(month) && (item.kind === "income" ? skip.sourceId : skip.targetId) === item.id)
+    total -= amountIn(state, new Map(state.items.map((one) => [one.id, one])), skip) ?? 0;
   return total;
 }
 
@@ -181,8 +180,8 @@ export function PartySheet({
                   item.kind === "account"
                     ? t("sheets.left", { sum: rub(balanceOf(state, item), currencyOf(item)) })
                     : item.budget
-                      ? t("sheets.of", { spent: plainAmount(spent), plan: rub(item.budget) })
-                      : rub(spent);
+                      ? t("sheets.of", { spent: plainAmount(spent), plan: rub(item.budget, state.preferences.currency) })
+                      : rub(spent, state.preferences.currency);
                 return (
                   <button
                     type="button"

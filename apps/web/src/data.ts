@@ -91,8 +91,8 @@ import {
 import { hasText, language, locale, t, textIn, textOf, type Language } from "./i18n";
 
 export type ItemKind = "income" | "account" | "expense";
-// Валюта счета. Курсов нет: итоги считаются по каждой валюте отдельно,
-// главная, лента и статистика показывают основную валюту из настроек.
+// Валюта счета. Итоги главной, ленты и статистики — в основной валюте
+// из настроек, другие валюты пересчитываются по курсу дня (state.rates).
 export type Currency = "RUB" | "USD" | "EUR" | "GBP" | "CNY";
 export const CURRENCIES: { id: Currency; sign: string }[] = [
   { id: "RUB", sign: "₽" },
@@ -401,6 +401,8 @@ export interface ChatCardRow {
   now?: string;
   tag?: "delete" | "archive" | "choose";
   sum?: string;
+  // Та же сумма в основной валюте — серым под sum
+  alt?: string;
   tone?: "plus" | "minus";
   // Полоса под названием (0–1): доля плана или от большего; over — перерасход
   bar?: number;
@@ -491,7 +493,16 @@ export interface FinanceState {
   // Метка → статья дохода или расхода, к которой она привязана
   // (подгруппа статьи). Метки нет в списке — общая
   tagItems?: Record<string, string>;
+  // Курсы валют по дням: итоги в основной валюте. В демо — DEMO_RATES,
+  // в приложении — с сервера; в localStorage не сохраняются
+  rates?: domain.Rates;
 }
+// Курсы демо: примерные, один день — на любую дату
+export const DEMO_RATES: domain.Rates = {
+  dates: ["2026-01-01"],
+  values: [{ USD: 1, RUB: 82.5, EUR: 0.92, GBP: 0.77, CNY: 6.67 }],
+};
+const ratesOf = (state: FinanceState) => state.rates ?? domain.NO_RATES;
 // Статья метки по имени без учета регистра
 export function boundItem(state: FinanceState, name: string): string | undefined {
   const map = state.tagItems;
@@ -648,15 +659,34 @@ export const currencyOf = (item?: FinanceItem): Currency => item?.currency ?? "R
 // и перевода — счет-источник.
 export const entryCurrency = (byId: Map<string, FinanceItem>, entry: Entry) =>
   domain.entryCurrency(byId, entry) as Currency;
-// Доходы и расходы одной валюты: в итоги и планы идут только они.
-// Переводы остаются — на доходы и расходы они не влияют.
+// Доходы и расходы, которые идут в итоги валюты: ее собственные и другие
+// валюты, у которых есть курс. Переводы остаются — на доходы и расходы
+// они не влияют.
 export const entriesIn = (
   state: FinanceState,
   entries: Entry[],
   currency: Currency = state.preferences.currency,
-): Entry[] => domain.entriesIn(state.items, entries, currency);
+): Entry[] => domain.entriesIn(state.items, entries, currency, ratesOf(state));
+// Сумма операции в основной валюте по курсу дня операции; курса нет — undefined
+export const amountIn = (
+  state: FinanceState,
+  byId: ReadonlyMap<string, FinanceItem>,
+  entry: Entry,
+  currency: Currency = state.preferences.currency,
+) => domain.amountIn(byId, entry, currency, ratesOf(state));
+// Сумма в основной валюте — серым под суммой в другой валюте: «1 031 ₽»,
+// от 100 единиц до целых. Та же валюта или курса нет — undefined
+export function altMoney(state: FinanceState, kopeks: number, currency: Currency, date?: string): string | undefined {
+  const main = state.preferences.currency;
+  if (currency === main) return undefined;
+  const value = inMain(state, kopeks, currency, date);
+  return value === undefined ? undefined : money(domain.altRound(value), main).replace("-", "−");
+}
+// Сумма в основной валюте по курсу дня; курса нет — undefined
+export const inMain = (state: FinanceState, kopeks: number, currency: Currency, date?: string) =>
+  domain.convert(kopeks, currency, state.preferences.currency, ratesOf(state), date);
 // Остатки, суммы статей и периоды — packages/domain, общие с сервером.
-export { accountBalance, credited, entriesBetween, itemTotal } from "@evercoin/domain";
+export { accountBalance, altRound, credited, entriesBetween, itemTotal } from "@evercoin/domain";
 export const monthLabel = (period: string) =>
   new Intl.DateTimeFormat(locale(), { month: "long", year: "numeric" })
     .format(new Date(period + "-15T12:00:00"))
@@ -708,14 +738,21 @@ export function newId(): string {
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-// Остаток на счетах одной валюты, включенных в расчет; с датой — на конец этого дня.
-// Считает индекс ledger.ts: тот же расчет, что domain.totalBalance, без перебора
-// всех операций на каждый вызов
-export const totalBalance = (
+// Общий баланс в валюте (основной по умолчанию): счета, включенные в расчет,
+// другие валюты — по курсу дня; с датой — на конец этого дня. Считает индекс
+// ledger.ts по каждой валюте: тот же расчет, что domain.totalBalance, без
+// перебора всех операций на каждый вызов
+export function totalBalance(
   state: FinanceState,
   date?: string,
   currency: Currency = state.preferences.currency,
-) => ledgerOf(state.items, state.entries).total(currency, date);
+): number {
+  const ledger = ledgerOf(state.items, state.entries);
+  let total = 0;
+  for (const own of CURRENCIES)
+    total += domain.convert(ledger.total(own.id, date), own.id, currency, ratesOf(state), date) ?? 0;
+  return total;
+}
 // Операция по id: карточки помощника спрашивают о своей операции каждую
 // отрисовку, а операций тысячи — словарь один на массив операций
 const entryMaps = new WeakMap<Entry[], Map<string, Entry>>();
@@ -731,45 +768,13 @@ export const balanceOf = (state: FinanceState, item: FinanceItem, date?: string)
 export function entriesForPeriod(entries: Entry[], period: string): Entry[] {
   return entries.filter((entry) => entry.date.startsWith(period));
 }
-// Доходы и расходы по операциям периода в одной валюте.
+// Доходы и расходы по операциям периода в валюте (основной по умолчанию):
+// другие валюты — по курсу дня операции.
 export const totals = (
   state: FinanceState,
   all: Entry[],
   currency: Currency = state.preferences.currency,
-) => domain.totals(state.items, all, currency);
-// Счета в других валютах: остаток и движение без пересчета в основную.
-// Пусто, если все счета в основной валюте.
-export function otherCurrencies(state: FinanceState, entries: Entry[], date?: string) {
-  const main = state.preferences.currency;
-  const used = new Set(
-    state.items
-      .filter((item) => item.kind === "account" && !item.archived && currencyOf(item) !== main)
-      .map((item) => currencyOf(item)),
-  );
-  return CURRENCIES.filter((entry) => used.has(entry.id)).map(({ id }) => ({
-    currency: id,
-    balance: totalBalance(state, date, id),
-    ...totals(state, entries, id),
-  }));
-}
-// «1 200 $ · расход −20 $» — строка под итогами
-export function otherCurrenciesText(
-  list: ReturnType<typeof otherCurrencies>,
-  withBalance = true,
-): string {
-  return list
-    .map(({ currency, balance, income, expense }) =>
-      [
-        withBalance ? money(balance, currency).replace(/^-/, "−") : "",
-        income ? t("format.otherIncome", { sum: money(income, currency) }) : "",
-        expense ? t("format.otherExpense", { sum: money(expense, currency) }) : "",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    )
-    .filter(Boolean)
-    .join("; ");
-}
+) => domain.totals(state.items, all, currency, ratesOf(state));
 export function defaultDraft(): OperationDraft {
   return {
     sourceId: "card",
@@ -1199,6 +1204,7 @@ export function createInitialState(): FinanceState {
     entries: finalEntries,
     preferences: defaultPreferences(),
     chat: demoChat(finalEntries),
+    rates: DEMO_RATES,
   };
 }
 
@@ -1512,14 +1518,16 @@ export function loadState(): FinanceState {
     if (typeof state.preferences.alerts.sms !== "boolean") state.preferences.alerts.sms = true;
     if (typeof state.preferences.summaryTime !== "string") state.preferences.summaryTime = "21:00";
     if (typeof state.preferences.remindTime !== "string") state.preferences.remindTime = "21:00";
-    return state;
+    return { ...state, rates: DEMO_RATES };
   } catch {
     return createInitialState();
   }
 }
 export function saveState(state: FinanceState): boolean {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
+    // Курсы не храним: в демо они постоянные
+    const { rates: _rates, ...rest } = state;
+    localStorage.setItem(storageKey, JSON.stringify(rest));
     return true;
   } catch {
     return false;

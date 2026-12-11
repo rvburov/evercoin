@@ -1,3 +1,5 @@
+import { convert, NO_RATES, type Rates } from "./rates.js";
+
 // Остатки, суммы статей и итоги периода по операциям. Доход — источник →
 // счет, расход — счет → расход, перевод — счет → свой счет.
 export type ItemKind = "income" | "account" | "expense";
@@ -50,36 +52,86 @@ export function entryCurrency(byId: ReadonlyMap<string, LedgerItem>, entry: Ledg
   return currencyOf(source?.kind === "account" ? source : byId.get(entry.targetId));
 }
 
-// Доходы и расходы одной валюты: в итоги и планы идут только они.
-// Переводы остаются — на доходы и расходы они не влияют
-export function entriesIn<T extends LedgerEntry>(items: readonly LedgerItem[], entries: readonly T[], currency: string): T[] {
+// Сумма операции в валюте currency: своя валюта — как есть, другая —
+// по курсу дня операции. Курса нет — undefined, в итоги она не идет
+export function amountIn(
+  byId: ReadonlyMap<string, LedgerItem>,
+  entry: LedgerEntry,
+  currency: string,
+  rates: Rates = NO_RATES,
+): number | undefined {
+  return convert(entry.amount, entryCurrency(byId, entry), currency, rates, entry.date);
+}
+
+// Доходы и расходы, которые идут в итоги валюты currency: ее собственные
+// и другие валюты, если есть курс. Переводы остаются — на доходы
+// и расходы они не влияют
+export function entriesIn<T extends LedgerEntry>(
+  items: readonly LedgerItem[],
+  entries: readonly T[],
+  currency: string,
+  rates: Rates = NO_RATES,
+): T[] {
   const byId = new Map(items.map((item) => [item.id, item]));
   return entries.filter((entry) => {
     const source = byId.get(entry.sourceId);
     const target = byId.get(entry.targetId);
     if (source?.kind === "account" && target?.kind === "account") return true;
-    return entryCurrency(byId, entry) === currency;
+    return amountIn(byId, entry, currency, rates) !== undefined;
   });
 }
 
-// Доход и расход по операциям в одной валюте
-export function totals(items: readonly LedgerItem[], entries: readonly LedgerEntry[], currency: string) {
+// Доход и расход в валюте currency: другие валюты — по курсу дня операции.
+// Без курсов — только операции этой валюты
+export function totals(items: readonly LedgerItem[], entries: readonly LedgerEntry[], currency: string, rates: Rates = NO_RATES) {
   const byId = new Map(items.map((item) => [item.id, item]));
   let income = 0;
   let expense = 0;
-  for (const entry of entriesIn(items, entries, currency)) {
-    if (byId.get(entry.sourceId)?.kind === "income") income += entry.amount;
-    if (byId.get(entry.targetId)?.kind === "expense") expense += entry.amount;
+  for (const entry of entries) {
+    const source = byId.get(entry.sourceId)?.kind;
+    const target = byId.get(entry.targetId)?.kind;
+    if (source !== "income" && target !== "expense") continue;
+    const value = amountIn(byId, entry, currency, rates);
+    if (value === undefined) continue;
+    if (source === "income") income += value;
+    if (target === "expense") expense += value;
   }
   return { income, expense };
 }
 
-// Остаток на счетах одной валюты, включенных в общий баланс; с датой —
-// на конец этого дня. Кредит — минусом. Архивный счет тоже считается:
-// в архив уходит только пустой счет, а в прошлых периодах деньги на нем были
-export function totalBalance(items: readonly LedgerItem[], entries: readonly LedgerEntry[], currency: string, date?: string): number {
+// Сколько пришло в статью в валюте currency (расход, а у счета — без
+// списаний); доход статьи-источника — по sourceId
+export function itemTotalIn(
+  items: readonly LedgerItem[],
+  id: string,
+  entries: readonly LedgerEntry[],
+  currency: string,
+  rates: Rates = NO_RATES,
+): number {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const side = byId.get(id)?.kind === "income" ? "sourceId" : "targetId";
+  let total = 0;
+  for (const entry of entries) if (entry[side] === id) total += amountIn(byId, entry, currency, rates) ?? 0;
+  return total;
+}
+
+// Общий баланс в валюте currency на конец дня date (без даты — сейчас):
+// счета, включенные в баланс, кредит — минусом. Счет в другой валюте —
+// по курсу этого дня; без курсов — только счета этой валюты. Архивный счет
+// тоже считается: в архив уходит только пустой счет, а в прошлых периодах
+// деньги на нем были
+export function totalBalance(
+  items: readonly LedgerItem[],
+  entries: readonly LedgerEntry[],
+  currency: string,
+  date?: string,
+  rates: Rates = NO_RATES,
+): number {
   const upTo = date ? entries.filter((entry) => entry.date <= date) : entries;
-  return items
-    .filter((item) => item.kind === "account" && item.included && currencyOf(item) === currency)
-    .reduce((total, item) => total + accountBalance(item, upTo), 0);
+  let total = 0;
+  for (const item of items) {
+    if (item.kind !== "account" || !item.included) continue;
+    total += convert(accountBalance(item, upTo), currencyOf(item), currency, rates, date) ?? 0;
+  }
+  return total;
 }

@@ -11,6 +11,7 @@ import {
   type ApiChanges,
   type ApiItem,
   type ApiOperation,
+  type ApiRate,
   type ApiRepeat,
   type ApiRepeatIn,
   type ApiSettings,
@@ -35,6 +36,7 @@ import {
   boundItem,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
+import { ratesFrom, type Rates } from "@evercoin/domain";
 import { t } from "./i18n";
 
 export interface Snapshot {
@@ -45,6 +47,17 @@ export interface Snapshot {
   operations: Map<string, ApiOperation>;
   repeats: Map<string, ApiRepeat>;
   settings: ApiSettings;
+  // Курсы валют по дням; в копии до курсов их нет
+  rates?: ApiRate[];
+}
+
+// Курсы для расчетов — одни на массив строк с сервера
+const ratesMade = new WeakMap<ApiRate[], Rates>();
+function ratesOfSnap(snap: Snapshot): Rates | undefined {
+  if (!snap.rates) return undefined;
+  let rates = ratesMade.get(snap.rates);
+  if (!rates) ratesMade.set(snap.rates, (rates = ratesFrom(snap.rates)));
+  return rates;
 }
 
 // Настройки устройства: код-пароль и Face ID на сервер не уходят.
@@ -242,6 +255,7 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
     },
     chat,
     tagItems: tagItemsOf(snap),
+    rates: ratesOfSnap(snap),
   };
 }
 
@@ -509,11 +523,13 @@ export class ServerStore {
   // Книга, ее данные и настройки. Новой книге — «Базовый» шаблон и пояс браузера.
   static async open(user: ApiUser): Promise<ServerStore> {
     const [book] = await api.get<ApiBook[]>("/books");
-    const [changes, settings] = await Promise.all([
+    const [changes, settings, rates] = await Promise.all([
       api.get<ApiChanges>(`/books/${book.id}/changes?since=0`),
       api.get<ApiSettings>("/me/settings"),
+      // Без курсов книга все равно открывается: итоги — только основной валюты
+      api.get<{ rates: ApiRate[] }>("/rates").then((body) => body.rates, () => undefined),
     ]);
-    const store = new ServerStore(user, mergeChanges(emptySnapshot(book, settings), changes));
+    const store = new ServerStore(user, { ...mergeChanges(emptySnapshot(book, settings), changes), ...(rates ? { rates } : {}) });
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (zone && zone !== book.timezone)
       await api.patch(`/books/${book.id}`, { timezone: zone }).catch(() => undefined);
@@ -546,9 +562,35 @@ export class ServerStore {
     return store;
   }
 
-  // Первая сверка после открытия: изменения, переписка, а у копии
+  // Новые курсы валют: после последнего известного дня. Ошибка не мешает
+  // работе — итоги считаются по прежним курсам
+  async pullRates() {
+    if (this.closed || this.offline) return;
+    const known = this.snap.rates ?? [];
+    const last = known.length ? known[known.length - 1]!.date : undefined;
+    try {
+      const { rates } = await api.get<{ rates: ApiRate[] }>(`/rates${last ? `?since=${last}` : ""}`);
+      const byDate = new Map(known.map((row) => [row.date, row]));
+      let changed = !this.snap.rates;
+      for (const row of rates) {
+        if (same(byDate.get(row.date), row)) continue;
+        byDate.set(row.date, row);
+        changed = true;
+      }
+      if (!changed || this.closed) return;
+      this.snap = { ...this.snap, rates: [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1)) };
+      this.saved = false;
+      this.events?.onState(this.state());
+      this.save();
+    } catch {
+      // Курсы догрузит следующая сверка
+    }
+  }
+
+  // Первая сверка после открытия: изменения, переписка, курсы, а у копии
   // с устройства еще настройки и часовой пояс книги
   async refresh(): Promise<boolean> {
+    void this.pullRates();
     if (this.resumed && !this.offline) {
       try {
         const settings = await api.get<ApiSettings>("/me/settings");
@@ -846,12 +888,12 @@ export class ServerStore {
     // Номер изменений на сервере меньше нашего — базу вернули из копии:
     // наша копия книги могла разойтись с ней, берем книгу целиком
     if (this.needsBudgetHistory) {
-      this.snap = mergeChanges(emptySnapshot(changes.book, this.snap.settings), changes);
+      this.snap = { ...mergeChanges(emptySnapshot(changes.book, this.snap.settings), changes), rates: this.snap.rates };
       this.needsBudgetHistory = false;
       this.saved = false;
     } else if (changes.rev < rev) {
       const all = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=0`);
-      this.snap = mergeChanges(emptySnapshot(all.book, this.snap.settings), all);
+      this.snap = { ...mergeChanges(emptySnapshot(all.book, this.snap.settings), all), rates: this.snap.rates };
       this.saved = false;
     } else {
       this.snap = mergeChanges(this.snap, changes);

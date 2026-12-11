@@ -9,11 +9,12 @@ interface Case {
   expected: unknown;
 }
 const fixtures = JSON.parse(readFileSync(new URL("../../../shared/fixtures/domain.json", import.meta.url), "utf8")) as {
-  ledger: { items: LedgerItem[]; entries: LedgerEntry[] };
+  ledger: { items: LedgerItem[]; entries: LedgerEntry[]; rates: { date: string; values: Record<string, number> }[] };
   interest: { ledger: { items: LedgerItem[]; entries: LedgerEntry[] } } & Record<"accrualDates" | "interestFor", Case[]>;
-} & Record<"dates" | "repeat" | "period" | "money" | "balance", Record<string, Case[]>>;
+} & Record<"dates" | "repeat" | "period" | "money" | "balance" | "rates", Record<string, Case[]>>;
 
 const { items, entries } = fixtures.ledger;
+const rates = domain.ratesFrom(fixtures.ledger.rates);
 const upTo = (date: string | null) => entries.filter((entry) => !date || entry.date <= date);
 // Аргументы примеров баланса — короче, чем у функций: книга общая
 const balance: Record<string, (...args: never[]) => unknown> = {
@@ -21,12 +22,22 @@ const balance: Record<string, (...args: never[]) => unknown> = {
   itemTotal: (id: string, date: string | null) => domain.itemTotal(id, upTo(date)),
   totals: (currency: string, range: [string, string]) => domain.totals(items, domain.entriesBetween(entries, range), currency),
   totalBalance: (currency: string, date: string | null) => domain.totalBalance(items, entries, currency, date ?? undefined),
+  totalsConverted: (currency: string, range: [string, string]) =>
+    domain.totals(items, domain.entriesBetween(entries, range), currency, rates),
+  totalBalanceConverted: (currency: string, date: string | null) =>
+    domain.totalBalance(items, entries, currency, date ?? undefined, rates),
+  itemTotalIn: (id: string, currency: string, date: string | null) => domain.itemTotalIn(items, id, upTo(date), currency, rates),
+};
+// Курсы — общие с книгой; null в ответе — курса нет
+const rated: Record<string, (...args: never[]) => unknown> = {
+  convert: (amount: number, from: string, to: string, date: string | null) =>
+    domain.convert(amount, from, to, rates, date ?? undefined) ?? null,
 };
 
-for (const section of ["dates", "repeat", "period", "money", "balance"] as const)
+for (const section of ["dates", "repeat", "period", "money", "balance", "rates"] as const)
   describe(section, () => {
     for (const [name, cases] of Object.entries(fixtures[section])) {
-      const fn = (section === "balance" ? balance[name] : (domain as unknown as Record<string, unknown>)[name]) as (...args: unknown[]) => unknown;
+      const fn = (section === "balance" ? balance[name] : section === "rates" ? rated[name] : (domain as unknown as Record<string, unknown>)[name]) as (...args: unknown[]) => unknown;
       it(name, () => {
         expect(typeof fn, name).toBe("function");
         for (const { args, expected } of cases) expect(fn(...args), `${name}(${JSON.stringify(args)})`).toEqual(expected);

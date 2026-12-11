@@ -5,11 +5,11 @@ import {
   compactMoney,
   currencyOf,
   entriesBetween,
-  entriesIn,
+  altMoney,
+  altRound,
+  amountIn,
   money,
   monthlyBudget,
-  otherCurrencies,
-  otherCurrenciesText,
   totalBalance,
   totals,
   type FinanceItem,
@@ -88,23 +88,23 @@ export default function Home({
   const main = state.preferences.currency;
   // Суммы считаются при смене данных или периода, а не на каждый кадр
   // перетаскивания: операций бывают тысячи
-  const { summary, other, sums } = useMemo(() => {
+  const { summary, sums } = useMemo(() => {
     const periodEntries = entriesBetween(state.entries, [from, to]);
-    // Доход — по источнику, расход и счет — по назначению, как itemTotal
+    // Доход — по источнику, расход — по назначению, как itemTotal; другие
+    // валюты — по курсу дня операции, без курса не входят
     const sums = new Map<string, number>();
     const add = (id: string, value: number) => sums.set(id, (sums.get(id) ?? 0) + value);
-    for (const entry of entriesIn(state, periodEntries, main)) {
-      add(entry.targetId, entry.amount);
-      add("from:" + entry.sourceId, entry.amount);
+    const byId = new Map(state.items.map((item) => [item.id, item]));
+    for (const entry of periodEntries) {
+      const value = amountIn(state, byId, entry, main);
+      if (value === undefined) continue;
+      add(entry.targetId, value);
+      add("from:" + entry.sourceId, value);
     }
-    return {
-      summary: totals(state, periodEntries, main),
-      other: otherCurrenciesText(otherCurrencies(state, periodEntries, to)),
-      sums,
-    };
-    // state.items и state.entries — все, от чего зависит расчет
+    return { summary: totals(state, periodEntries, main), sums };
+    // state.items, state.entries и курсы — все, от чего зависит расчет
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.items, state.entries, from, to, main]);
+  }, [state.items, state.entries, state.rates, from, to, main]);
   // Пока плитку переставляют, поле идет в порядке перестановки
   const field = (kind: ItemKind) => {
     const list = state.items.filter((item) => item.kind === kind && !item.archived);
@@ -115,6 +115,9 @@ export default function Home({
   };
   const incomes = field("income");
   const accounts = field("account");
+  // Счет в другой валюте — серой строкой сумма в основной; поле счетов
+  // выше на эту строку
+  const hasAlt = accounts.some((item) => currencyOf(item) !== main);
   const expenses = field("expense");
   const fields = { income: incomes, account: accounts, expense: expenses };
   const incomePages = Math.max(1, Math.ceil((incomes.length + 1) / 4));
@@ -204,8 +207,14 @@ export default function Home({
           <span
             className={`tile-value ${item.kind === "expense" ? (isOver ? "over-value" : "under-value") : item.kind + "-value"}`}
           >
-            {compactMoney(amount, item.kind === "account" ? currencyOf(item) : main)}
+            {/* Счет в другой валюте: до 100 единиц с центами («56,94 $»), дальше до целых */}
+            {item.kind === "account" && currencyOf(item) !== main
+              ? money(altRound(amount), currencyOf(item))
+              : compactMoney(amount, item.kind === "account" ? currencyOf(item) : main)}
           </span>
+          {item.kind === "account" && hasAlt && (
+            <span className="tile-budget">{altMoney(state, amount, currencyOf(item), to) ?? " "}</span>
+          )}
           {item.kind !== "account" && (
             <span className="tile-budget">
               {budget > 0 ? money(budget, main) : " "}
@@ -263,7 +272,6 @@ export default function Home({
           income={summary.income}
           expense={summary.expense}
           currency={main}
-          other={other}
           onStep={() => setSheet("step")}
           onSum={(kind) => onStats(kind === "income" ? "income" : "expense")}
         />
@@ -304,7 +312,7 @@ export default function Home({
           </div>
         )}
       </section>
-      <section className="band account-band" aria-label={t("home.accounts")}>
+      <section className={`band account-band ${hasAlt ? "has-alt" : ""}`} aria-label={t("home.accounts")}>
         <BandTab kind="account" />
         <div
           className="account-pages"

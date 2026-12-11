@@ -13,6 +13,8 @@ import {
   condOf,
   findOps,
   currencyOf,
+  inMain,
+  altSum,
   dayText,
   itemById,
   monthEndOf,
@@ -293,7 +295,7 @@ async function totalCard(agent: Agent, view: Extract<View, { t: "total" }>): Pro
 // Итог за период — четыре суммы, как на плашке: Баланс | Доход | Расход | Итог
 async function periodCard(agent: Agent, view: { from: string; to: string }): Promise<ViewCard> {
   const say = SAY[agent.lang];
-  const data = await summary(agent.ctx, agent.book, view.from, view.to);
+  const data = await summary(agent.ctx, agent.book, view.from, view.to, agent.currency);
   const main = agent.currency;
   const row = data.totals.find((line) => line.currency === main) ?? { currency: main, balance: 0, income: 0, expense: 0, net: 0 };
   const others = data.totals.filter((line) => line.currency !== main && (line.balance || line.income || line.expense));
@@ -450,24 +452,24 @@ export function timelineOf(
   };
 }
 
-// Остатки: баланс крупно, как на главной, счета основной валюты — от большего,
-// другие валюты — строкой «Без пересчета»
+// Остатки: баланс крупно, как на главной, счета — от большего в основной валюте
 async function balancesCard(agent: Agent, view: Extract<View, { t: "balances" }>): Promise<ViewCard> {
   const say = SAY[agent.lang];
-  const data = await summary(agent.ctx, agent.book, view.date, view.date);
+  const data = await summary(agent.ctx, agent.book, view.date, view.date, agent.currency);
   const main = agent.currency;
+  // Счета в других валютах — по курсу на дату, серым под остатком; без курса — строкой «Без пересчета»
   const list = data.accounts
-    .map((row) => ({ item: itemById(agent, row.itemId), balance: row.balance, currency: row.currency }))
-    .filter((row): row is { item: Item; balance: number; currency: string } => !!row.item && (!row.item.archived || row.balance !== 0))
-    .sort((a, b) => b.balance - a.balance);
-  const own = list.filter((row) => row.currency === main);
-  const others = list.filter((row) => row.currency !== main);
+    .map((row) => ({ item: itemById(agent, row.itemId), balance: row.balance, currency: row.currency, inMain: row.mainBalance }))
+    .filter((row): row is { item: Item; balance: number; currency: string; inMain: number | undefined } => !!row.item && (!row.item.archived || row.balance !== 0))
+    .sort((a, b) => (b.inMain ?? b.balance) - (a.inMain ?? a.balance));
+  const own = list.filter((row) => row.inMain !== undefined);
+  const others = list.filter((row) => row.inMain === undefined);
   const total = data.totals.find((line) => line.currency === main)?.balance ?? 0;
   const label = view.date === agent.today ? say.balanceToday : say.balanceOn(dayText(agent, view.date));
   return {
     card: {
       total: { label, value: signed(total, main, agent.lang), ...(total < 0 ? { tone: "minus" as const } : {}) },
-      rows: own.map((row) => accountRow(agent, row.item, row.balance, main)),
+      rows: own.map((row) => accountRow(agent, row.item, row.balance, main, row.inMain)),
       ...(others.length
         ? { rest: say.noConvert(others.map((row) => `${signed(row.balance, row.currency, agent.lang)} · ${row.item.name}`).join("; ")) }
         : {}),
@@ -480,7 +482,7 @@ async function balancesCard(agent: Agent, view: Extract<View, { t: "balances" }>
 async function plansCard(agent: Agent, view: Extract<View, { t: "plans" }>): Promise<ViewCard> {
   const say = SAY[agent.lang];
   const month = view.month;
-  const data = await summary(agent.ctx, agent.book, month, monthEndOf(month));
+  const data = await summary(agent.ctx, agent.book, month, monthEndOf(month), agent.currency);
   const plans = await agent.ctx.db.execute<{ item_id: string; amount: string }>(sql`
     select distinct on (b.item_id) b.item_id, b.amount from budgets b
     where b.book_id = ${agent.book.id} and b.month <= ${month}
@@ -531,6 +533,11 @@ async function repeatsCard(agent: Agent): Promise<ViewCard> {
       sub: repeatSub(agent, rule),
       sum: kind === "income" ? `+${sum}` : kind === "expense" ? `−${sum}` : sum,
       ...(kind === "income" ? { tone: "plus" as const } : kind === "expense" ? { tone: "minus" as const } : {}),
+      // Повтор в другой валюте: серым — по курсу дня следующей операции
+      ...(() => {
+        const alt = kind === "transfer" ? undefined : altSum(agent, rule.amount, currency, rule.nextDate ?? undefined);
+        return alt ? { alt } : {};
+      })(),
     };
   });
   const title = say.repeats(live.length);
@@ -583,10 +590,11 @@ export async function totalView(agent: Agent, filter: Record<string, unknown>): 
 }
 
 export function totalOf(agent: Agent, filter: unknown, rows: Operation[]): Extract<View, { t: "total" }> {
+  // В основной валюте по курсу дня операции; без курса — в своей
   const sums = new Map<string, number>();
   for (const op of rows) {
-    const currency = currencyOf(agent, op);
-    sums.set(currency, (sums.get(currency) ?? 0) + op.amount);
+    const { currency, cents } = inMain(agent, op);
+    sums.set(currency, (sums.get(currency) ?? 0) + cents);
   }
   const [first] = [...sums].sort((a, b) => b[1] - a[1]);
   return {

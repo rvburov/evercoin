@@ -263,8 +263,8 @@
     "howTo": "How to use",
     "sync": "Sync",
     "demoSaved": "Demo data is saved in this browser",
-    "currencyNote": "Totals on the home screen, feed and statistics, plans and new accounts use it. There are no exchange rates: accounts in other currencies are counted separately.",
-    "currencySet": "Totals are in this currency; accounts in other currencies go on the “Not converted” line",
+    "currencyNote": "All totals and plans use it. Accounts in other currencies are converted at the exchange rate: income and expenses at the rate of the operation day, the balance at the end of the period.",
+    "currencySet": "Totals are in this currency; other currencies are converted at the exchange rate",
     "period": "Reporting period",
     "periodNote": "Home, feed and statistics open with this period.",
     "startCaption": "Calculations start from this date: balances, feed and statistics.",
@@ -352,7 +352,6 @@
     "balance": "Balance",
     "income": "Income",
     "expense": "Spent",
-    "other": "Not converted: {{text}}",
     "custom": "Custom period",
     "from": "Period start",
     "to": "Period end",
@@ -420,7 +419,7 @@
       "graphite": "Graphite"
     },
     "accountCurrency": "Account currency",
-    "currencyNote": "The currency can be changed while the account has no operations. There are no exchange rates: totals for this account go on a separate “Not converted” line.",
+    "currencyNote": "The currency can be changed while the account has no operations. In totals the account is converted to the main currency; that amount is shown in gray under the account amount.",
     "pickIcon": "Choose an icon",
     "iconGroup": {
       "money": "Money and work",

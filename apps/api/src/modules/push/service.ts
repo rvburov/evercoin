@@ -151,7 +151,7 @@ export async function deliver(ctx: Ctx, now = new Date()): Promise<number> {
 
 type Totals = Awaited<ReturnType<typeof summary>>["totals"];
 
-// «расход 2 340 ₽, доход 50 000 ₽» по каждой валюте, где были деньги
+// «расход 2 340 ₽, доход 50 000 ₽»: в основной валюте; без курса — по каждой валюте, где были деньги
 function totalsText(totals: Totals, withNet: boolean, lang: Lang): string {
   return totals
     .filter((line) => line.income !== 0 || line.expense !== 0)
@@ -200,7 +200,7 @@ export async function planDigests(ctx: Ctx, now = new Date()): Promise<number> {
     const book = { id: owner.book_id };
     for (const item of wanted) {
       if (done.some((row) => row.key === item.key)) continue;
-      const input = await digest(ctx, book, item.kind, item.key, item.from, date, settings.language);
+      const input = await digest(ctx, book, item.kind, item.key, item.from, date, settings.language, settings.currency);
       await queueNotification(ctx.db, owner.user_id, input);
       if (!input.skip) queued += 1;
     }
@@ -216,6 +216,7 @@ async function digest(
   from: string,
   to: string,
   lang: Lang,
+  currency: string,
 ): Promise<NotificationInput> {
   const words = PUSH[lang];
   if (kind === "remind") {
@@ -231,7 +232,8 @@ async function digest(
       skip: (row?.count ?? 0) > 0,
     };
   }
-  const totals = await summary(ctx, book, from, to);
+  // Все валюты — в основной по курсу, как плашка периода
+  const totals = await summary(ctx, book, from, to, currency);
   const count = totals.categories.reduce((sum, line) => sum + line.count, 0);
   const text = totalsText(totals.totals, kind !== "day", lang);
   const title =
