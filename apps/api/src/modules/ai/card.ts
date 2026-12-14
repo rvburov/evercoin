@@ -37,6 +37,8 @@ export const CardRow = z.object({
   over: z.boolean().optional(),
   // Счет в архиве — серым
   muted: z.boolean().optional(),
+  // Строка — метка: вместо круга статьи значок #
+  glyph: z.enum(["tag"]).optional(),
 });
 export type CardRow = z.infer<typeof CardRow>;
 

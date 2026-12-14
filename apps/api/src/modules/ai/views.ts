@@ -25,6 +25,7 @@ import {
   planOf,
   sumOf,
   type Agent,
+  type CountRange,
   type Totals,
 } from "./agent.js";
 import type { Card, CardRow } from "./card.js";
@@ -38,13 +39,15 @@ export type View =
   | { t: "list"; filter: unknown; ids: string[] }
   | { t: "total"; filter: unknown; ids: string[]; cents: number; currency: string; sums: string; count: number }
   | { t: "top"; totals: Totals }
+  // Метки, статьи или счета по числу операций: «метки, у которых до 10»
+  | { t: "groups"; filter: unknown; group: string; range: CountRange; rows: { id: string; name: string; count: number; sum: string }[] }
   | { t: "timeline"; filter: unknown; group: string; rows: { key: string; cents: number; currency: string; count: number }[] }
   | { t: "compare"; subject: string; rows: CompareRow[] }
   | { t: "balances"; date: string }
   | { t: "plans"; month: string }
   | { t: "repeats" };
 // Шаблоны, которые называет модель
-export const VIEW_NAMES = ["list", "total", "period", "top", "compare", "balances", "plans", "repeats"] as const;
+export const VIEW_NAMES = ["list", "total", "period", "top", "groups", "compare", "balances", "plans", "repeats"] as const;
 export type ViewName = (typeof VIEW_NAMES)[number];
 export const nameOfView = (view: View): ViewName =>
   view.t === "total" ? (isPeriodOnly(view.filter) ? "period" : "total") : view.t === "timeline" ? "compare" : view.t;
@@ -94,6 +97,8 @@ const SAY = {
     and: (a: string, b: string) => `${a} и ${b}`,
     byParts: { month: "по месяцам", week: "по неделям", day: "по дням" } as Record<string, string>,
     diff: "Разница",
+    allTime: "за все время",
+    moreRows: (n: number) => `И еще ${n}`,
     basis: {
       list: (cond: string) => (cond ? `операции: ${cond}` : "операции"),
       total: (cond: string) => (cond ? `суммы: ${cond}` : "суммы"),
@@ -138,6 +143,8 @@ const SAY = {
     and: (a: string, b: string) => `${a} and ${b}`,
     byParts: { month: "by month", week: "by week", day: "by day" } as Record<string, string>,
     diff: "Difference",
+    allTime: "all time",
+    moreRows: (n: number) => `And ${n} more`,
     basis: {
       list: (cond: string) => (cond ? `operations: ${cond}` : "operations"),
       total: (cond: string) => (cond ? `sums: ${cond}` : "sums"),
@@ -212,6 +219,8 @@ export function basisOf(agent: Agent, view: View): string {
       return say.basis.total(condOf(agent, view.filter).join(", "));
     case "top":
       return say.basis.top(periodLabel(agent, view.totals.from, view.totals.to));
+    case "groups":
+      return `${groupTitle(agent, view)}: ${rangeText(agent, view.range)}`;
     case "compare":
       return say.basis.compare;
     case "balances":
@@ -325,7 +334,8 @@ function topCard(agent: Agent, view: Extract<View, { t: "top" }>): ViewCard | nu
   if (!totals.rows.length || totals.currencies !== 1) return null;
   const lang = agent.lang;
   const say = TOP[lang];
-  const money = (cents: number) => cash(cents, totals.currency, lang);
+  // Доли — без копеек: сумма целиком помещается в строку
+  const money = (cents: number) => cash(Math.round(cents / 100) * 100, totals.currency, lang);
   const all = totals.cents || 1;
   const rest = totals.rows.slice(5);
   const base = totals.kind === "income" ? say.incomes : totals.kind === "expense" ? say.expenses : say.total;
@@ -351,6 +361,48 @@ function topCard(agent: Agent, view: Extract<View, { t: "top" }>): ViewCard | nu
         : {}),
     },
     title: `${label}: ${money(totals.cents)}`,
+  };
+}
+
+// «20 меток», «3 статьи»: сколько подошло
+function groupTitle(agent: Agent, view: Extract<View, { t: "groups" }>): string {
+  const n = view.rows.length;
+  if (agent.lang === "en") return `${n} ${view.group === "tag" ? "tag" : view.group === "account" ? "account" : "item"}${n === 1 ? "" : "s"}`;
+  return `${n} ${plural(n, view.group === "tag" ? ["метка", "метки", "меток"] : view.group === "account" ? ["счет", "счета", "счетов"] : ["статья", "статьи", "статей"])}`;
+}
+
+// «до 10 операций», «от 100 операций», «без операций»
+function rangeText(agent: Agent, { min, max }: CountRange): string {
+  const en = agent.lang === "en";
+  const ops = (n: number) => (en ? `${n} ${n === 1 ? "operation" : "operations"}` : `${n} ${n % 10 === 1 && n % 100 !== 11 ? "операции" : "операций"}`);
+  if (max === 0) return en ? "no operations" : "без операций";
+  if (min && max) return en ? `${min}–${ops(max)}` : `${min}–${max} ${plural(max, ["операция", "операции", "операций"])}`;
+  if (max !== undefined) return en ? `up to ${ops(max)}` : `до ${ops(max)}`;
+  return en ? `from ${ops(min ?? 0)}` : `от ${ops(min ?? 0)}`;
+}
+
+// Метки, статьи или счета по числу операций: справа число, мелко —
+// статья метки и сумма
+const GROUP_ROWS = 60;
+function groupsCard(agent: Agent, view: Extract<View, { t: "groups" }>): ViewCard {
+  const say = SAY[agent.lang];
+  const chips = condOf(agent, view.filter);
+  const filter = Filter.safeParse(view.filter ?? {}).data ?? {};
+  const cond = [rangeText(agent, view.range), ...(filter.from || filter.to ? [] : [say.allTime]), ...chips];
+  const title = view.rows.length ? groupTitle(agent, view) : say.nothing;
+  const rows: CardRow[] = view.rows.slice(0, GROUP_ROWS).map((row) => {
+    const parent = view.group === "tag" ? agent.tags.find((tag) => tag.id === row.id)?.itemId : undefined;
+    const sub = [parent ? itemById(agent, parent)?.name : undefined, row.sum].filter(Boolean).join(" · ");
+    return {
+      ...(view.group === "tag" ? { glyph: "tag" as const } : { item: row.id }),
+      name: row.name,
+      ...(sub ? { sub } : {}),
+      sum: say.opsCount(row.count),
+    };
+  });
+  return {
+    card: { title, cond, ...(rows.length ? { rows } : {}), ...(view.rows.length > rows.length ? { rest: say.moreRows(view.rows.length - rows.length) } : {}) },
+    title,
   };
 }
 
@@ -556,6 +608,8 @@ export async function viewCard(agent: Agent, view: View): Promise<ViewCard | nul
     }
     case "top":
       return topCard(agent, view);
+    case "groups":
+      return groupsCard(agent, view);
     case "timeline":
       return compareCard(agent, timelineOf(agent, view.filter, view.group, view.rows));
     case "compare":

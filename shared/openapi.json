@@ -7708,6 +7708,12 @@
                               },
                               "muted": {
                                 "type": "boolean"
+                              },
+                              "glyph": {
+                                "type": "string",
+                                "enum": [
+                                  "tag"
+                                ]
                               }
                             },
                             "required": [
@@ -8301,6 +8307,12 @@
                               },
                               "muted": {
                                 "type": "boolean"
+                              },
+                              "glyph": {
+                                "type": "string",
+                                "enum": [
+                                  "tag"
+                                ]
                               }
                             },
                             "required": [
@@ -8928,6 +8940,12 @@
                               },
                               "muted": {
                                 "type": "boolean"
+                              },
+                              "glyph": {
+                                "type": "string",
+                                "enum": [
+                                  "tag"
+                                ]
                               }
                             },
                             "required": [
@@ -9501,6 +9519,12 @@
                               },
                               "muted": {
                                 "type": "boolean"
+                              },
+                              "glyph": {
+                                "type": "string",
+                                "enum": [
+                                  "tag"
+                                ]
                               }
                             },
                             "required": [

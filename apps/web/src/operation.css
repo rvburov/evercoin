@@ -201,9 +201,10 @@
   color: var(--fg-2);
 }
 
+/* Место под сумму не сжимается: высоты не хватает — ниже становятся клавиши */
 .op-amount {
-  flex: 1 0 64px;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: 64px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -313,10 +314,11 @@
 }
 /* Цифры без + − × ÷: три столбца во всю ширину. */
 .op-keys {
-  flex: none;
+  flex: 0 1 276px;
+  min-height: 160px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(4, 60px);
+  grid-template-rows: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 2px 12px 10px;
 }
@@ -661,14 +663,14 @@
     --sheet-r: 12px;
   }
   .op-amount {
-    flex-basis: 56px;
+    min-height: 56px;
   }
   .op-party {
     min-height: 54px;
     padding-block: 6px;
   }
   .op-keys {
-    grid-template-rows: repeat(4, 48px);
+    flex-basis: 228px;
   }
   .op-until {
     margin-top: 8px;
@@ -768,89 +770,67 @@
   color: var(--accent-fg);
 }
 
-/* Перевод между счетами в разных валютах: «Списано» и «Зачислено».
-   Цифры набирают выделенное поле, курс внизу — для проверки. */
+/* Перевод между счетами в разных валютах: «Списано» и «Зачислено» рядом
+   одной плашкой, выбранная сумма — в зеленой рамке, под ними курс. */
 .op-amount.op-fx {
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
+  padding: 8px 12px;
 }
-.op-fx-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 52px;
-  padding: 4px 16px;
+.op-fx-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--surface);
+}
+.op-fx-row {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1px;
+  min-width: 0;
+  min-height: 60px;
+  margin: -1px;
+  padding: 6px 14px;
+  border: 2px solid transparent;
+  border-radius: 16px;
   color: var(--fg-2);
-  font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .op-fx-row small {
-  flex: none;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--fg-3);
 }
 .op-fx-row output {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--font-display);
   font-size: var(--fs-xl);
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.2;
 }
-.op-fx-row output > span {
-  font-weight: 500;
-  color: var(--fg-3);
+/* «1 234 567,89 ₽» на узком экране — целиком, мельче */
+.op-fx-row.is-long output {
+  font-size: var(--fs-lg);
+}
+.op-fx-row.is-tiny output {
+  font-size: var(--fs-md);
 }
 .op-fx-row.is-on {
-  min-height: 62px;
-  border: 2px solid var(--accent);
+  border-color: var(--accent);
   color: var(--fg);
-}
-.op-fx-row.is-on output {
-  font-size: calc(var(--fs-amount) * 0.8);
 }
 .op-fx > small {
   min-height: 1.3em;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
 }
-/* Низкий экран: поля рядом, подпись над суммой */
 @media (max-height: 700px) {
   .op-amount.op-fx {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    align-content: center;
-    gap: 4px 8px;
+    gap: 2px;
+    padding-block: 4px;
   }
-  .op-fx-row,
-  .op-fx-row.is-on {
-    min-height: 0;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-    padding: 4px 12px;
-  }
-  .op-fx-row small {
-    font-size: var(--fs-xs);
-  }
-  .op-fx-row output,
-  .op-fx-row.is-on output {
-    max-width: 100%;
-    font-size: var(--fs-lg);
-  }
-  .op-fx > small {
-    grid-column: 1 / -1;
-    min-height: 0;
-    font-size: var(--fs-xs);
-  }
-  /* Курс не помещается — его видно на экранах выше; ошибка остается */
-  .op-fx > small {
-    display: none;
+  .op-fx-row {
+    min-height: 50px;
+    padding-block: 3px;
   }
 }
 /* Из ленты: убрать только повтор, оставив операцию */

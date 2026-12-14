@@ -922,6 +922,47 @@ describe("агент", () => {
     expect(rows[0]!.share).toBeGreaterThan(rows[1]!.share);
   });
 
+  it("метки по числу операций: «до 10» — сами метки и сколько операций, а не рейтинг по суммам", async () => {
+    const add = (amount: number, tags: string[]) =>
+      as(admin.cookie)({ url: `/api/v1/books/${book}/assistant`, body: { text: `запиши ${amount} ${tags.join()}` } });
+    for (const [amount, tags] of [[10, ["частая"]], [20, ["частая"]], [30, ["частая", "редкая"]]] as const) {
+      replies.push({ tools: [["create_operation", { kind: "expense", amount, source: "a1", target: "e1", tags }]] }, '{"action":"reply","text":""}');
+      expect((await add(amount, [...tags])).statusCode).toBe(200);
+    }
+    replies.push({ tools: [["totals", { group: "tag", max_count: 2 }]] }, '{"action":"show","view":"groups","text":"В основном разовые покупки."}');
+    const rare = (await say(admin.cookie, "метки у которых до 2 операций")).json();
+    expect(rare).toMatchObject({ kind: "answer", text: "В основном разовые покупки.", card: { cond: ["до 2 операций", "за все время"] } });
+    expect(rare.title).toMatch(/^\d+ мет(ка|ки|ок)$/);
+    expect(rare.card.rank).toBeUndefined();
+    const names = rare.card.rows.map((row: { name: string }) => row.name);
+    expect(names).toContain("редкая");
+    expect(names).not.toContain("частая");
+    expect(rare.card.rows.find((row: { name: string }) => row.name === "редкая")).toEqual({ glyph: "tag", name: "редкая", sub: "30 ₽", sum: "1 операция" });
+    replies.push({ tools: [["totals", { group: "tag", min_count: 3, filter: { kind: "expense" } }]] }, '{"action":"show","view":"groups","text":""}');
+    const often = (await say(admin.cookie, "частые метки")).json();
+    expect(often.card.rows).toContainEqual({ glyph: "tag", name: "частая", sub: "60 ₽", sum: "3 операции" });
+    expect(often.card.cond).toContain("от 3 операций");
+    // Статьи без операций — тоже список
+    replies.push({ tools: [["totals", { group: "item", max_count: 0 }]] }, '{"action":"show","view":"groups","text":""}');
+    expect((await say(admin.cookie, "статьи без операций")).json().card.cond).toEqual(["без операций", "за все время"]);
+  });
+
+  it("одно и то же удаление дважды — один шаг в карточке; варианты без архива и второго «Другое…»", async () => {
+    replies.push({ tools: [["create_operation", { kind: "income", amount: 6000, source: "i1", target: "a1", note: "повтор удаления" }]] }, '{"action":"reply","text":""}');
+    await say(admin.cookie, "запиши 6000");
+    const filter = { text: "повтор удаления" };
+    replies.push({ tools: [["delete_operations", { filter }], ["delete_operations", { filter }]] }, { tools: [["delete_operations", { filter }]] }, '{"action":"reply","text":""}');
+    const reply = (await say(admin.cookie, "удали ее")).json();
+    expect(reply.card).toMatchObject({ status: "wait", title: "Удалить операцию", button: "Удалить" });
+    expect(reply.card.steps).toBeUndefined();
+    await as(admin.cookie)({ url: `/api/v1/ai/actions/${reply.actionId}/cancel` });
+
+    const old = (await as(admin.cookie)({ url: `/api/v1/books/${book}/items`, body: { kind: "income", name: "Старый источник", icon: "money" } })).json().id;
+    expect((await as(admin.cookie)({ method: "PATCH", url: `/api/v1/books/${book}/items/${old}`, body: { archived: true } })).statusCode).toBe(200);
+    replies.push('{"action":"ask","text":"Какой это доход?","options":["Старый источник","зарплата","Другой источник…","Премия за год…"]}');
+    expect((await say(admin.cookie, "пришло 6000")).json().card.options).toEqual([{ label: "Зарплата", item: ids.salary }, { label: "Премия за год…" }, { label: "Другое…" }]);
+  });
+
   it("ошибка в аргументах — модели, а не человеку; шагов не больше шести", async () => {
     replies.push({ tools: [["create_operation", { kind: "expense", amount: 100, source: "a1", target: "e99" }]] }, '{"action":"ask","text":"На какой расход?"}');
     expect((await say(admin.cookie, "100 на что-то")).json()).toEqual({ kind: "ask", text: "На какой расход?", card: { status: "ask" } });

@@ -347,3 +347,11 @@ body {
 .ds-folds .expense-band {
   box-shadow: inset 0 0 0 1px var(--line);
 }
+.op-keys.ds-static {
+  height: 276px;
+}
+/* Карточка помощника — шириной, как на телефоне 360 px */
+.ds-answer.as-bot {
+  width: 100%;
+  max-width: 296px;
+}

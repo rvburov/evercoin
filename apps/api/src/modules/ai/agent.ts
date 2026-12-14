@@ -280,6 +280,7 @@ const T = {
     settingsDone: "Изменил настройки",
     settingNames: { currency: "Валюта", language: "Язык", period: "Период", repeatTime: "Время повторов", center: "Кнопка в центре" } as Record<string, string>,
     record: { income: "Записать доход", transfer: "Записать перевод", expense: "Записать расход" },
+    fromSms: { income: "Доход из SMS", transfer: "Перевод из SMS", expense: "Расход из SMS" },
     // Новый счет: вопросы по одному и параметры
     askType: "Какой это счет?",
     askBalance: "Сколько сейчас на счете?",
@@ -415,6 +416,7 @@ const T = {
     settingsDone: "Changed settings",
     settingNames: { currency: "Currency", language: "Language", period: "Period", repeatTime: "Repeat time", center: "Center button" } as Record<string, string>,
     record: { income: "Record income", transfer: "Record transfer", expense: "Record expense" },
+    fromSms: { income: "Income from SMS", transfer: "Transfer from SMS", expense: "Expense from SMS" },
     askType: "What kind of account is it?",
     askBalance: "How much is in the account now?",
     askDebt: "How much is owed on the loan?",
@@ -442,6 +444,12 @@ export const monthEndOf = (date: string) =>
 // ---------- книга для агента ----------
 
 // Подсчет по группам для списка с долями в ответе
+// Сколько операций у группы: «до 10», «от 100» — для меток, статей и счетов
+export interface CountRange {
+  min?: number;
+  max?: number;
+}
+
 export interface Totals {
   group: string;
   currency: string;
@@ -935,6 +943,8 @@ export async function planOf(agent: Agent, itemId: string, month: string): Promi
 // Действие ждет «Подтвердить»: что сделать, часть карточки и строки
 // «ключ: значение» для поиска и прежних экранов
 function hold(agent: Agent, plan: Plan, part: Part, facts: Fact[]) {
+  // То же действие еще раз — модель повторила вызов: в карточке один шаг
+  if (agent.pending.some((entry) => JSON.stringify(entry.plan) === JSON.stringify(plan))) return;
   agent.pending.push({ plan, part, facts });
 }
 
@@ -1157,6 +1167,58 @@ function askName(agent: Agent, issue: "repeat" | "long", name: string, fixed: st
   return serverAsks(agent, issue === "repeat" ? say.nameRepeat(name, fixed) : say.nameLong(fixed), [{ label: fixed }, { label: say.other }]);
 }
 
+function countRange(args: Record<string, unknown>): CountRange | undefined {
+  const whole = (value: unknown) => {
+    const number = value === null || value === undefined || value === "" ? NaN : Math.floor(Number(value));
+    return Number.isFinite(number) && number >= 0 ? number : undefined;
+  };
+  const min = whole(args.min_count);
+  const max = whole(args.max_count);
+  return min === undefined && max === undefined ? undefined : { ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) };
+}
+
+// Метки, статьи или счета по числу операций, частые сверху. Те, у кого
+// операций нет, тоже подходят под «до 10» — если условие не уже периода и вида
+function countGroups(
+  agent: Agent,
+  raw: unknown,
+  group: string,
+  range: CountRange,
+  groups: Map<string, { label: string; currency: string; cents: number; count: number }>,
+) {
+  const filter = Filter.safeParse(raw ?? {}).data ?? {};
+  const rows = new Map<string, { name: string; count: number; sums: Map<string, number> }>();
+  for (const [key, row] of groups) {
+    const id = key.split("|")[0]!;
+    if (id === "-") continue;
+    const found = rows.get(id) ?? { name: row.label, count: 0, sums: new Map<string, number>() };
+    found.count += row.count;
+    found.sums.set(row.currency, (found.sums.get(row.currency) ?? 0) + row.cents);
+    rows.set(id, found);
+  }
+  const narrow = filter.items?.length || filter.tags?.length || filter.no_tags || filter.text?.trim() || filter.min || filter.max || filter.repeat || filter.ops?.length;
+  if (!range.min && !narrow) {
+    const kinds = group === "account" ? ["account"] : filter.kind === "income" ? ["income"] : filter.kind === "expense" ? ["expense"] : ["income", "expense"];
+    const all = group === "tag" ? agent.tags : agent.items.filter((item) => kinds.includes(item.kind) && !item.archived);
+    for (const row of all) if (!rows.has(row.id)) rows.set(row.id, { name: row.name, count: 0, sums: new Map() });
+  }
+  const list = [...rows]
+    .filter(([, row]) => row.count >= (range.min ?? 0) && row.count <= (range.max ?? Infinity))
+    .map(([id, row]) => ({
+      id,
+      name: row.name,
+      count: row.count,
+      sum: [...row.sums].map(([currency, cents]) => money(agent, cents, currency)).join(" · "),
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, agent.lang));
+  agent.views.push({ t: "groups", filter: raw ?? {}, group, range, rows: list });
+  return {
+    count: list.length,
+    groups: list.slice(0, 40).map((row) => ({ name: row.name, count: row.count, ...(row.sum ? { sum: row.sum } : {}) })),
+    ...(list.length > 40 ? { more_groups: list.length - 40 } : {}),
+  };
+}
+
 const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   find_operations: {
     spec: {
@@ -1195,13 +1257,15 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     spec: {
       name: "totals",
       description:
-        "Суммы по условию с разбивкой: по статьям (item), счетам (account), меткам (tag), месяцам, неделям или дням. Сумма, число операций и средняя. Для сравнений, топа и средних",
+        "Суммы по условию с разбивкой: по статьям (item), счетам (account), меткам (tag), месяцам, неделям или дням. Сумма, число операций и средняя. Для сравнений, топа и средних. Редкие и частые метки, статьи и счета — min_count и max_count",
       parameters: {
         type: "object",
         properties: {
           filter: FILTER_SCHEMA,
           group: { type: "string", enum: ["none", "item", "account", "tag", "month", "week", "day"] },
           top: { type: "integer", description: "Сколько групп вернуть, до 40 (по умолчанию 12)" },
+          min_count: { type: "integer", description: "Только группы, где операций не меньше: «больше 100 операций» — 101" },
+          max_count: { type: "integer", description: "Только группы, где операций не больше: «до 10 операций» — 10, «без операций» — 0" },
         },
         required: ["group"],
       },
@@ -1239,6 +1303,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         } else if (group === "day") put(op.date, op.date, op.date, op);
         else put("all", agent.lang === "en" ? "total" : "всего", "", op);
       }
+      // Отбор по числу операций: ответ — сами метки, статьи или счета
+      const range = countRange(args);
+      if (range && ["item", "account", "tag"].includes(group)) return countGroups(agent, args.filter, group, range, groups);
       const timeline = ["month", "week", "day"].includes(group);
       const list = [...groups.values()].sort((a, b) => (timeline ? a.order.localeCompare(b.order) : b.cents - a.cents));
       // По статьям, счетам и меткам ответ покажет список с долями
@@ -1466,7 +1533,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       };
       const part: Part = {
         kind: "op.new",
-        title: say.record[kind],
+        title: agent.sms ? say.fromSms[kind] : say.record[kind],
         doneTitle: say.recorded[kind],
         status: "recorded",
         rows: [row],
@@ -1594,6 +1661,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const found = await findOps(agent, args.filter, BULK_LIMIT);
       if (found.truncated) throw new ToolError(`больше ${BULK_LIMIT} операций — сузьте условие`);
       if (!found.rows.length) return { count: 0 };
+      // Уже ждут удаления в этой карточке — второй раз не предлагаем
+      const held = new Set(agent.pending.flatMap((entry) => (entry.plan.tool === "delete_operations" ? entry.plan.ids : [])));
+      found.rows = found.rows.filter((op) => !held.has(op.id));
+      if (!found.rows.length) return { needs_confirmation: true, note: "эти операции уже в карточке на удаление" };
       const say = T[agent.lang];
       const n = found.rows.length;
       const plan: Plan = { tool: "delete_operations", ids: found.rows.map((op) => op.id) };
@@ -2720,6 +2791,7 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - total — сколько по статье, счету или метке: totals с group none и filter.items или tags;
 - period — итог за период (баланс, доход, расход, итог): totals с group none и только from и to;
 - top — на что больше всего: totals с group item (account, tag);
+- groups — какие метки, статьи или счета редкие или частые («метки, у которых до 10 операций», «статьи без операций»): totals с group tag (item, account) и min_count или max_count. Здесь важно число операций, а не сумма;
 - compare — сравнить: два вызова totals с group none (два периода или две статьи) или totals с group month, week, day;
 - balances — сколько денег, остатки: balances;
 - plans — как с планами: plans;
@@ -2728,14 +2800,16 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз, с вариантами ответа options: названия статей или счетов из списков, до 6.
 - Завести счет — create_item с тем, что сказал человек: тип, остаток или долг, ставка, валюта. Чего нет — не выдумывай: сервер спросит сам (asked_user), тогда ответь reply с пустым text. Название — как сказал человек, сервер его проверит.
 - Что можно спланировать, какие поставить планы — suggest_plans: средние считает сервер, человек нажмет «Поставить».
-- Изменения инструменты делают сразу или откладывают до «Подтвердить» — так решают настройки человека. needs_confirmation — действие ждет; можно продолжать: следующие изменения встанут в ту же карточку по порядку, одна кнопка и одно «Отменить» на все. Когда все вызвано — ответ reply с одной фразой или пустым text.
+- Изменения инструменты делают сразу или откладывают до «Подтвердить» — так решают настройки человека. needs_confirmation — действие ждет: не пиши, что записал или сделал, и не вызывай его второй раз; можно продолжать: следующие изменения встанут в ту же карточку по порядку, одна кнопка и одно «Отменить» на все. Когда все вызвано — ответ reply с одной фразой или пустым text.
+- «Отмена», «не надо», «не записывай» в ответ на твой вопрос — человек отказался отвечать: ничего не вызывай, не удаляй и не меняй, ответь reply «Хорошо, ничего не записываю». Удалить или отменить уже сделанное — только когда человек прямо назвал операцию.
+- В options только статьи и счета из списков, без архива и без «Другой…»: «Другое…» сервер добавит сам.
 - Удалить счет с остатком или долгом — delete_item; rest_to — только если человек сказал, куда остаток. Не сказал — карточка спросит сама.
 - Для правки и удаления передай условие в filter или o… из find_operations.
 - Удалять или менять все операции без условия нельзя — ответь refuse с подсказками options, как сузить: «За октябрь», «С меткой…», «Старше года», «Меньше 100 ₽».
 - Нельзя: пароль, вход, доступ участников, коды приглашения, ключи ИИ, удаление аккаунта — refuse: это делается в настройках вручную.
 - Вопрос не подходит ни к одному шаблону («хватит ли до зарплаты») — answer: до 3 коротких фраз с выводом, числа только из инструментов; что использовал, сервер покажет сам.
 Ответ после инструментов — один JSON-объект:
-{"action":"show","view":"list|total|period|top|compare|balances|plans|repeats","text":"одна фраза или пустая строка"};
+{"action":"show","view":"list|total|period|top|groups|compare|balances|plans|repeats","text":"одна фраза или пустая строка"};
 {"action":"answer","text":"свободный ответ до 3 фраз"};
 {"action":"ask","text":"один вопрос","options":["вариант",...]};
 {"action":"refuse","text":"почему нельзя и что можно","options":["подсказка",...]};

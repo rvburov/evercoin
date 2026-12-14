@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  atRate,
   balanceOf,
   altMoney,
   currencyOf,
@@ -176,6 +177,11 @@ export default function OperationComposer({
   const cross =
     source?.kind === "account" && target?.kind === "account" && currency !== targetCurrency;
   const active = cross ? field : "amount";
+  // «Зачислено» по курсу дня, пока человек не набрал свое: банк мог
+  // зачислить другую сумму. Курса нет — поле пустое
+  const [ownTarget, setOwnTarget] = useState(Boolean(initialDraft.targetAmount));
+  const byRate = cross && !ownTarget ? atRate(state, toKopeks(draft.amount), currency, targetCurrency, draft.date) : undefined;
+  const targetAmount = cross && !ownTarget ? (byRate ? (byRate / 100).toFixed(2).replace(/\.?0+$/, "").replace(".", ",") : "") : (draft.targetAmount ?? "");
   const yesterday = shiftDays(today, -1);
   const month = draft.date.slice(0, 7);
   const kind =
@@ -187,7 +193,7 @@ export default function OperationComposer({
   const title = entryId ? t(`composer.edit.${kind}`) : t(`composer.new.${kind}`);
   const kopeks = toKopeks(draft.amount);
   const alt = kopeks > 0 ? altMoney(state, kopeks, currency, draft.date) : undefined;
-  const targetKopeks = toKopeks(draft.targetAmount);
+  const targetKopeks = toKopeks(targetAmount);
   const { listRef, hidden } = useHiddenCount(draft.tags);
 
   function update(values: Partial<OperationDraft>) {
@@ -217,8 +223,12 @@ export default function OperationComposer({
     return nextDates(shiftDays(from, -1), rule, 1)[0] ?? from;
   }
   function press(key: string) {
+    // Первая цифра в «Зачислено» заменяет сумму по курсу, стирание — правит ее
+    const own = active === "targetAmount";
+    const fresh = own && !ownTarget && key !== "back" ? "" : targetAmount;
+    if (own) setOwnTarget(true);
     setDraft((previous) => {
-      const current = previous[active] ?? "";
+      const current = own ? (ownTarget ? (previous.targetAmount ?? "") : fresh) : previous.amount;
       let amount = current;
       if (key === "back") amount = current.slice(0, -1);
       else if (key === ",") {
@@ -364,6 +374,13 @@ export default function OperationComposer({
         sourceId = (target?.kind === "account" ? target.id : otherAccount(item.id)?.id) ?? sourceId;
     }
     if (sourceId === targetId) return;
+    // Другая пара валют — прежнее «Зачислено» уже не про нее
+    const pair = (from: string, to: string) =>
+      [from, to].map((id) => currencyOf(state.items.find((row) => row.id === id))).join();
+    if (pair(sourceId, targetId) !== pair(draft.sourceId, draft.targetId)) {
+      setOwnTarget(false);
+      setField("amount");
+    }
     update({ sourceId, targetId });
     if (repeatFirst && !askedRepeat.current) {
       askedRepeat.current = true;
@@ -474,21 +491,30 @@ export default function OperationComposer({
       </div>
       {cross ? (
         <div className="op-amount op-fx">
-          {(["amount", "targetAmount"] as const).map((key) => (
-            <button
-              type="button"
-              key={key}
-              className={`op-fx-row ${active === key ? "is-on" : ""}`}
-              aria-pressed={active === key}
-              onClick={() => setField(key)}
-            >
-              <small>{key === "amount" ? t("composer.debited") : t("composer.credited")}</small>
-              <output aria-label={key === "amount" ? t("composer.debited") : t("composer.credited")} aria-live="polite">
-                {prettyAmount(draft[key] ?? "")}{" "}
-                <span>{signOf(key === "amount" ? currency : targetCurrency)}</span>
-              </output>
-            </button>
-          ))}
+          <div className="op-fx-pair">
+            {(["amount", "targetAmount"] as const).map((key) => {
+              const value = prettyAmount(key === "amount" ? draft.amount : targetAmount);
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  // Длинная сумма — мельче, чтобы была видна целиком
+                  className={`op-fx-row ${active === key ? "is-on" : ""} ${value.length > 12 ? "is-tiny" : value.length > 9 ? "is-long" : ""}`}
+                  aria-pressed={active === key}
+                  onClick={() => {
+                    // Стерли «Зачислено» целиком — снова по курсу
+                    if (key === "amount" && !draft.targetAmount) setOwnTarget(false);
+                    setField(key);
+                  }}
+                >
+                  <small>{key === "amount" ? t("composer.debited") : t("composer.credited")}</small>
+                  <output aria-label={key === "amount" ? t("composer.debited") : t("composer.credited")} aria-live="polite">
+                    {value} <span>{signOf(key === "amount" ? currency : targetCurrency)}</span>
+                  </output>
+                </button>
+              );
+            })}
+          </div>
           <small>
             {rateText(kopeks, targetKopeks, currency, targetCurrency) ||
               t("composer.creditedHint", { sign: signOf(targetCurrency) })}

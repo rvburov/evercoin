@@ -167,11 +167,10 @@ describe("импорт SMS", () => {
     // Для переписки: что поменялось после since
     const feed = (await as("GET", `/api/v1/import/sms?since=${encodeURIComponent(before)}`)).json();
     expect(feed.messages.map((message: { id: number }) => message.id)).toEqual([waiting.id]);
-    // Ответ «ждет разбора» остается, ниже — «Записал расход из SMS»
+    // Одна SMS — один ответ: «ждет разбора» стал «Записал расход из SMS»
     expect((await smsChat(waiting.id)).map((message) => message.id)).toEqual([
       `sms-${waiting.id}`,
       `sms-${waiting.id}-unparsed`,
-      `sms-${waiting.id}-recorded`,
     ]);
     expect((await smsChat(waiting.id)).at(-1)!.body).toMatchObject({ sms: { status: "recorded", operationId: parsed.operationId, reply: { title: "Записал расход из SMS" } } });
   });
@@ -179,10 +178,12 @@ describe("импорт SMS", () => {
   it("запись просят подтверждать — SMS ждет «Подтвердить» в переписке", async () => {
     await call(env.app, { method: "PATCH", url: "/api/v1/me/settings", body: { confirm: { record: true } }, cookie: admin.cookie });
     replies.push({ tools: [["create_operation", { kind: "expense", amount: 300, source: "a1", target: "e1", note: "SHOKOLADNITSA" }]] });
+    // Модель поторопилась: запись еще ждет, вместо ее фразы — вопрос
+    replies.push('{"action":"reply","text":"Записал покупку в Шоколаднице — ждет подтверждения"}');
     const res = (await sms(key, { text: "Покупка 300р SHOKOLADNITSA, карта *1234" })).json();
     expect(res).toMatchObject({ status: "asked" });
     const [row] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, res.id));
-    expect(row).toMatchObject({ reason: "confirm", reply: { kind: "confirm", title: "Записать расход" } });
+    expect(row).toMatchObject({ reason: "confirm", reply: { kind: "confirm", title: "Расход из SMS", text: "Записать расход?" } });
     const [, reply] = await smsChat(res.id);
     expect(reply).toMatchObject({ id: `sms-${res.id}-asked`, body: { sms: { status: "asked", reason: "confirm" } } });
     const actionId = (row!.reply as { actionId: string }).actionId;
@@ -193,6 +194,9 @@ describe("импорт SMS", () => {
     // Подтвердили — SMS записана, в «ждут разбора» ее нет
     const [after] = await env.ctx.db.select().from(smsMessages).where(eq(smsMessages.id, res.id));
     expect(after).toMatchObject({ status: "recorded", reason: null, operationId: done.operationId });
+    // Второго ответа нет: после «Записать» изменился тот же
+    const answers = (await smsChat(res.id)).slice(1);
+    expect(answers).toMatchObject([{ id: `sms-${res.id}-asked`, body: { sms: { status: "recorded", operationId: done.operationId } } }]);
     await call(env.app, { method: "PATCH", url: "/api/v1/me/settings", body: { confirm: { record: false } }, cookie: admin.cookie });
   });
 
@@ -223,7 +227,7 @@ describe("импорт SMS", () => {
     // Без времени SMS: та же SMS сразу же — дубль
     expect((await sms(key, { text: "Покупка 1 200р PYATEROCHKA, карта *9999" })).json()).toEqual({ status: "duplicate" });
     const [asked] = (await as("GET", "/api/v1/import/sms?status=asked")).json().messages;
-    expect(asked.reply).toEqual({ kind: "ask", text: "С какой карты оплата?", card: { status: "ask" } });
+    expect(asked.reply).toEqual({ kind: "ask", text: "С какой карты оплата?", card: { status: "ask", options: [{ label: "Не записывать" }] } });
     expect((await as("DELETE", `/api/v1/import/sms/${asked.id}`)).statusCode).toBe(204);
     expect((await as("GET", "/api/v1/import/sms?status=asked")).json().messages).toEqual([]);
     expect((await as("DELETE", "/api/v1/import/sms/key")).statusCode).toBe(204);

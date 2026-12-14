@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Clock3,
   Filter,
+  Hash,
   Lightbulb,
   MessageCircleQuestion,
   Pencil,
@@ -75,8 +76,14 @@ const STATUS_TONE: Record<NonNullable<ChatCard["status"]>, string> = {
 // Строк на объект сразу видно пять, остальное — «Показать все»
 const ROWS_SHOWN = 5;
 
-// Круг статьи из книги; статьи уже нет — серый круг
-function Orb({ item }: { item?: FinanceItem }) {
+// Круг статьи из книги; статьи уже нет — серый круг, метка — #
+function Orb({ item, tag }: { item?: FinanceItem; tag?: boolean }) {
+  if (tag && !item)
+    return (
+      <span className="op-circle as-hash" aria-hidden="true">
+        <Hash />
+      </span>
+    );
   return item ? <ItemCircle item={item} /> : <span className="op-circle" aria-hidden="true" />;
 }
 
@@ -110,8 +117,8 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
     <span className={`as-tag is-${row.tag}`}>{t(`assistant.card.tag.${row.tag}`)}</span>
   ) : row.now ? (
     <span className="as-chg">
+      {/* Было — сверху, стало — снизу: названию хватает места */}
       {row.was && <s>{row.was}</s>}
-      {row.was && <ArrowRight aria-hidden="true" />}
       <b>{row.now}</b>
     </span>
   ) : row.sum ? (
@@ -122,7 +129,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
   ) : null;
   const body = (
     <>
-      <Orb item={item} />
+      <Orb item={item} tag={row.glyph === "tag"} />
       <span className="as-op-names">
         <b>{row.name}</b>
         {row.sub && <small>{row.sub}</small>}
@@ -213,8 +220,9 @@ export function CardBody({
           ? t(`assistant.card.status.${status}`)
           : "";
   const faded = status === "deleted" || status === "cancelled" || status === "undone";
-  // Ответ по данным: заголовок сообщения («Октябрь»)
-  const title = single ? "" : (card.title ?? msg.title);
+  // Ответ по данным: заголовок сообщения («Октябрь»). Итог уже крупно
+  // в карточке — второй раз его не пишем
+  const title = single ? "" : (card.title ?? (card.total || card.rank ? "" : msg.title));
   const rows = card.rows ?? [];
   const shown = all || card.feed ? rows.slice(0, card.feed ? ROWS_SHOWN : rows.length) : rows.slice(0, rows.length > ROWS_SHOWN + 1 ? ROWS_SHOWN : rows.length);
   const hidden = rows.length - shown.length;
@@ -290,7 +298,7 @@ export function CardBody({
       {entryItem && !faded && <PlanBar item={entryItem} month={entry!.date.slice(0, 7)} state={state} />}
       {barItem && <PlanBar item={barItem} month={card.bar!.month} state={state} />}
       {/* Запись уже не найти в книге — прежние строки «ключ: значение» */}
-      {msg.facts && !line && (
+      {msg.facts && status === "recorded" && !line && !rows.length && (
         <dl className="as-facts">
           {msg.facts.map(([key, value, tone]) => (
             <div key={key}>
@@ -311,17 +319,18 @@ export function CardBody({
             const color = item?.kind === "account" ? "var(--account)" : item ? colorCss(item.color || (item.kind === "income" ? "s1" : undefined)) : "var(--idle)";
             return (
               <div className="as-rank-row" key={row.name}>
-                <Orb item={item} />
+                <Orb item={item} tag />
                 <span className="as-rank-main">
-                  <span className="as-rank-top">
-                    <b>{row.name}</b>
-                    <span>{row.sum}</span>
-                  </span>
+                  <b>{row.name}</b>
                   <i>
                     <em style={{ width: `${Math.max(2, Math.round((row.share / top) * 100))}%`, background: color } as CSSProperties} />
                   </i>
+                  {/* Сумма под полосой: названию — вся ширина */}
+                  <span className="as-rank-sum">
+                    <span>{row.sum}</span>
+                    <small>{sharePercent(row.share, 1)}</small>
+                  </span>
                 </span>
-                <small>{sharePercent(row.share, 1)}</small>
               </div>
             );
           })}
@@ -349,7 +358,7 @@ export function CardBody({
       ) : null}
       {card.diff?.map((row, index) => (
         // Длинное «было → стало» — столбиком: имя целиком, без обрезки
-        <p className={`as-diff ${(row.was ?? "").length + row.now.length > 28 ? "is-col" : ""}`} key={`${row.label}-${index}`}>
+        <p className={`as-diff ${(row.was ?? "").length + row.now.length > 22 ? "is-col" : ""}`} key={`${row.label}-${index}`}>
           <span>{row.label}</span>
           {row.was && <s>{row.was}</s>}
           {row.was && <ArrowRight aria-hidden="true" />}
@@ -377,11 +386,15 @@ export function CardBody({
                   {step.sub && <span className="as-step-s">{step.sub}</span>}
                   {from && to && (
                     <span className="as-move">
-                      <Orb item={from} />
-                      {from.name}
-                      <ArrowRight aria-hidden="true" />
-                      <Orb item={to} />
-                      {to.name}
+                      <span>
+                        <Orb item={from} />
+                        {from.name}
+                      </span>
+                      <span>
+                        <ArrowRight aria-hidden="true" />
+                        <Orb item={to} />
+                        {to.name}
+                      </span>
                     </span>
                   )}
                 </span>
@@ -460,7 +473,7 @@ export function CardBody({
             {card.button || t("assistant.confirm")}
           </button>
           <button type="button" className="as-act" disabled={busy} onClick={() => onAct(msg, "cancel")}>
-            {t("common.cancel")}
+            {t(msg.id.startsWith("sms-") ? "assistant.card.noRecord" : "common.cancel")}
           </button>
         </div>
       )}

@@ -73,7 +73,7 @@ export function searchable(text: string): string {
 // Служебное в теле сообщения: идентификаторы, состояния и числа карточки
 const HIDDEN = new Set([
   "id", "entryId", "operationId", "actionId", "action", "ask", "kind", "state", "status", "reason", "tone", "undo", "date", "settings",
-  "op", "item", "bar", "move", "value", "share", "count", "feed", "key", "stats", "danger", "tag", "icon",
+  "op", "item", "bar", "move", "value", "share", "count", "feed", "key", "stats", "danger", "tag", "icon", "glyph",
 ]);
 export function searchText(body: unknown): string {
   const parts: string[] = [];
@@ -177,9 +177,9 @@ export async function listChat(ctx: Ctx, user: User, query: z.infer<typeof ChatQ
 }
 
 // SMS в переписке: сама SMS сразу, ответ — когда помощник ее разобрал.
-// id ответа — SMS и ее состояние: SMS, разобранная позже, получает новый
-// ответ, а прежний («ждет разбора») остается, как было. Ответ — данными
-// SMS: текст по состоянию пишет экран на языке человека
+// Одна SMS — один ответ: разобрана позже или записана после «Записать» —
+// меняется тот же ответ, его id остается от первого состояния. Ответ —
+// данными SMS: текст по состоянию пишет экран на языке человека
 export async function smsToChat(db: Exec, row: SmsMessage, parsing: boolean) {
   await db
     .insert(chatMessages)
@@ -195,6 +195,20 @@ export async function smsToChat(db: Exec, row: SmsMessage, parsing: boolean) {
     .onConflictDoNothing();
   if (parsing) return;
   const sms = { status: row.status, reason: row.reason, reply: row.reply, operationId: row.operationId };
+  const search = searchText(row.reply ?? {});
+  const [last] = await db
+    .select({ id: chatMessages.id })
+    .from(chatMessages)
+    .where(and(eq(chatMessages.userId, row.userId), eq(chatMessages.smsId, row.id), eq(chatMessages.who, "bot")))
+    .orderBy(desc(chatMessages.n))
+    .limit(1);
+  if (last) {
+    await db
+      .update(chatMessages)
+      .set({ body: { sms }, search, rev: sql`nextval('chat_rev')` })
+      .where(and(eq(chatMessages.userId, row.userId), eq(chatMessages.id, last.id)));
+    return;
+  }
   await db
     .insert(chatMessages)
     .values({
@@ -203,7 +217,7 @@ export async function smsToChat(db: Exec, row: SmsMessage, parsing: boolean) {
       who: "bot",
       at: row.receivedAt,
       body: { sms },
-      search: searchText(row.reply ?? {}),
+      search,
       smsId: row.id,
     })
     .onConflictDoNothing();

@@ -861,9 +861,8 @@ test("демо: помощник записывает расход по фраз
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await page.getByRole("button", { name: "Открыть помощника" }).click();
-  // SMS банка в переписке — отдельно, под ней что записал помощник
-  await expect(page.locator(".as-sms").first()).toContainText("PEREKRESTOK");
-  await expect(page.getByText("Записал расход из SMS")).toBeVisible();
+  // SMS банка и что записал помощник — одна карточка
+  await expect(page.locator(".as-bot", { hasText: "Записал расход из SMS" }).locator(".as-sms")).toContainText("PEREKRESTOK");
   const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
   // В демо-переписке уже есть записанные операции: ждем новую карточку
   const edits = page.getByRole("button", { name: "Изменить", exact: true });
@@ -876,6 +875,88 @@ test("демо: помощник записывает расход по фраз
   await expect(page.getByRole("heading", { name: "Изменить расход" })).toBeVisible();
   await expect(page.getByRole("status", { name: "Сумма операции" })).toContainText("870");
   await page.locator(".op-cancel").click();
+
+  // «Отмена» на вопрос закрывает его: ничего не записано и не удалено
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+  await field.fill("Потратил 400");
+  await field.press("Enter");
+  await expect(page.getByText("Уточняю").last()).toBeVisible();
+  await field.fill("Отмена");
+  await field.press("Enter");
+  const last = page.locator(".as-card").last();
+  await expect(last).toContainText("Отменено");
+  await expect(last).toContainText("Ничего не изменилось");
+  await expect(edits).toHaveCount(count + 1);
+
+  // Доли: итог один раз, сумма под полосой, ничего не вылезает из карточки
+  await field.fill("На что ушло больше всего?");
+  await field.press("Enter");
+  const rank = page.locator(".as-card").last().locator(".as-rank");
+  await expect(rank.locator(".as-rank-row").first()).toBeVisible();
+  await expect(page.locator(".as-card").last().locator(".as-card-title")).toHaveCount(0);
+  const spill = await rank.evaluate((node) => {
+    const right = node.getBoundingClientRect().right;
+    return [...node.querySelectorAll("b, span, small")].filter((child) => child.getBoundingClientRect().right > right + 0.6).length;
+  });
+  expect(spill).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("демо: перевод между валютами — суммы рядом и не наезжают, «Зачислено» по курсу, можно исправить", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await page.getByRole("button", { name: "Добавить счет" }).first().click();
+  await page.getByPlaceholder("Введите название").fill("Доллары");
+  await page.getByRole("button", { name: /Валюта/ }).click();
+  await page.getByRole("radio", { name: /Доллар США/ }).click();
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator(".st-scroll").getByRole("button", { name: /^Помощник/ }).click();
+  await page.getByRole("radio", { name: /^Добавить/ }).click();
+  await page.getByRole("button", { name: "Назад" }).click();
+  await nav.getByRole("button", { name: "Добавить операцию" }).click();
+  await page.getByRole("button", { name: /^Перевод/ }).click();
+  await page.getByRole("button", { name: /^Доллары/ }).last().click();
+
+  const press = async (keys: string) => {
+    for (const key of keys) await page.getByRole("button", { name: key, exact: true }).click();
+  };
+  const spent = page.getByRole("status", { name: "Списано" });
+  const got = page.getByRole("status", { name: "Зачислено" });
+  await press("8250");
+  await expect(spent).toContainText("8 250 ₽");
+  await expect(got).toContainText("100 $");
+  await expect(page.getByText("Курс 82,5 ₽ за 1 $")).toBeVisible();
+  for (const size of [{ width: 360, height: 740 }, { width: 375, height: 667 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+    await page.setViewportSize(size);
+    // Высоту экрана приложение пересчитывает чуть позже смены размера окна
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+            return Math.min(
+              rect(".op-fx-pair").top - rect(".op-parties").bottom,
+              rect(".op-dates").top - rect(".op-fx > small").bottom,
+              innerHeight - rect(".op-actions").bottom,
+            );
+          }),
+        { message: `${size.width}×${size.height}` },
+      )
+      .toBeGreaterThanOrEqual(0);
+  }
+  // Банк зачислил другую сумму: первая цифра заменяет сумму по курсу
+  await got.click();
+  await press("99");
+  await expect(got).toContainText("99 $");
+  await spent.click();
+  await press("0");
+  await expect(spent).toContainText("82 500 ₽");
+  await expect(got).toContainText("99 $");
   expect(errors).toEqual([]);
 });
 
@@ -1496,9 +1577,8 @@ test("счет в долларах и перевод с «Зачислено»: 
   await page.getByRole("button", { name: /^Карта/ }).last().click();
 
   for (const digit of ["9", "0", "0", "0"]) await page.getByRole("button", { name: digit, exact: true }).click();
-  // Без «Зачислено» не сохраняется
-  await page.locator(".op-add").click();
-  await expect(page.getByRole("alert")).toContainText("сколько зачислено");
+  // «Зачислено» по курсу дня, если worker его загрузил; свое — заменяет
+  await page.getByRole("status", { name: "Зачислено" }).click();
   for (const digit of ["1", "0", "0"]) await page.getByRole("button", { name: digit, exact: true }).click();
   await expect(page.getByText("Курс 90 ₽ за 1 $")).toBeVisible();
   await page.locator(".op-add").click();

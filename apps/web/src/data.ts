@@ -409,6 +409,8 @@ export interface ChatCardRow {
   over?: boolean;
   // Счет в архиве — серым
   muted?: boolean;
+  // Строка — метка: значок # вместо круга статьи
+  glyph?: "tag";
 }
 // Вариант ответа: нажатие отправляет label, «…» в конце — в поле ввода.
 // В выборе «Что мешает» value — что выбрано
@@ -685,6 +687,9 @@ export function altMoney(state: FinanceState, kopeks: number, currency: Currency
 // Сумма в основной валюте по курсу дня; курса нет — undefined
 export const inMain = (state: FinanceState, kopeks: number, currency: Currency, date?: string) =>
   domain.convert(kopeks, currency, state.preferences.currency, ratesOf(state), date);
+// Сколько придет на счет в другой валюте по курсу дня; курса нет — undefined
+export const atRate = (state: FinanceState, kopeks: number, from: Currency, to: Currency, date?: string) =>
+  domain.convert(kopeks, from, to, ratesOf(state), date);
 // Остатки, суммы статей и периоды — packages/domain, общие с сервером.
 export { accountBalance, altRound, credited, entriesBetween, itemTotal } from "@evercoin/domain";
 export const monthLabel = (period: string) =>

@@ -20,7 +20,10 @@ import Home, { FoldLine, WaveFill } from "../Home";
 import Feed from "../Feed";
 import Stats from "../Stats";
 import { PeriodPlate } from "../PeriodPlate";
-import { createInitialState, DEMO_TODAY, setToday, type ItemKind } from "../data";
+// Раньше карточек: их стили уточняют общие стили переписки
+import "../assistant.css";
+import { CardBody, CardFoot } from "../AssistantCard";
+import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
 import "../period.css";
 import "../feed.css";
@@ -42,6 +45,7 @@ const SECTIONS = [
   ["buttons", "Кнопки"],
   ["controls", "Переключатели"],
   ["toast", "Сообщения"],
+  ["answers", "Ответы помощника"],
   ["plate", "Плашка периода"],
   ["folder", "Папка"],
   ["header", "Шапка и лист"],
@@ -50,6 +54,69 @@ const SECTIONS = [
   ["screens", "Экраны"],
   ["process", "Как делать новое"],
 ] as const;
+
+// Карточки помощника на длинных названиях и крупных суммах
+const answer = (id: string, rest: Partial<ChatMessage>): ChatMessage => ({ id, who: "bot", date: DEMO_TODAY, time: "16:14", ...rest });
+const ANSWER_BOOK = createInitialState();
+const ANSWERS: [string, ChatMessage, string?][] = [
+  [
+    "SMS и ответ — одна карточка; после «Записать» меняется она же",
+    answer("sms-1", {
+      text: "Записать покупку в Перекрестке?",
+      card: {
+        status: "wait",
+        title: "Расход из SMS",
+        rows: [{ item: "food", name: "Продукты", sub: "Карта · 14 декабря", sum: "−348,98 ₽", tone: "minus" }],
+        button: "Записать",
+      },
+      action: { id: "1", kind: "confirm" },
+    }),
+    "Счет карты MIR-1000 16:14 Покупка 348.98р Перекресток Баланс: 25 846.68р",
+  ],
+  [
+    "Доли: сумма и процент под полосой, итог один раз, без копеек",
+    answer("rank", {
+      card: {
+        rank: {
+          label: "Всего",
+          total: "21 525 562 ₽",
+          rows: [
+            { name: "Продукты первой необходимости", sum: "15 286 773 ₽", share: 0.71 },
+            { name: "На личные расходы", sum: "532 020 ₽", share: 0.02 },
+          ],
+          rest: "Еще 56 меток — 5 706 769 ₽",
+        },
+      },
+    }),
+  ],
+  [
+    "Метки по числу операций",
+    answer("groups", {
+      card: {
+        title: "20 меток",
+        cond: ["до 10 операций", "за все время"],
+        rows: [
+          { glyph: "tag", name: "Подписки на музыку и кино", sub: "Связь · 1 290 ₽", sum: "9 операций" },
+          { glyph: "tag", name: "Парковка", sub: "Транспорт · 1 850 ₽", sum: "1 операция" },
+        ],
+      },
+    }),
+  ],
+  [
+    "Итог за период: четыре суммы по две в ряд",
+    answer("plate", {
+      card: {
+        title: "Декабрь",
+        plate: [
+          { label: "Баланс", value: "−1 668 452,37 ₽", tone: "minus" },
+          { label: "Доход", value: "+116 321,50 ₽", tone: "plus" },
+          { label: "Расход", value: "−93 837,09 ₽", tone: "minus" },
+          { label: "Итог", value: "+22 484,41 ₽", tone: "plus" },
+        ],
+      },
+    }),
+  ],
+];
 
 function Section({ id, title, lead, children }: { id: string; title: string; lead?: string; children: ReactNode }) {
   return (
@@ -380,6 +447,15 @@ export default function Design() {
               <button type="button" className="st-primary">Добавить повтор</button>
             </footer>
           </Specimen>
+          <Specimen label="Перевод между валютами: две суммы рядом, выбранная в зеленой рамке" wide>
+            <div className="op-amount op-fx ds-static">
+              <div className="op-fx-pair">
+                <button type="button" className="op-fx-row is-on"><small>Списано</small><output>10 000 <span>₽</span></output></button>
+                <button type="button" className="op-fx-row"><small>Зачислено</small><output>121,21 <span>$</span></output></button>
+              </div>
+              <small>Курс 82,5 ₽ за 1 $</small>
+            </div>
+          </Specimen>
           <Specimen label="Цифры: три столбца во всю ширину" wide>
             <div className="op-keys ds-static">
               {["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"].map((key) => (
@@ -427,6 +503,29 @@ export default function Design() {
         <Rules
           yes={["Удаление — сразу, с «Отменить», а не окно «Вы уверены?»", "Подсказка к строке — мелким текстом в самой строке"]}
           no={["Всплывающие окна посреди экрана, цветные плашки ошибок", "Плашка «Сохранено» и подсказки по нажатию на строку"]}
+        />
+      </Section>
+
+      <Section id="answers" title="Ответы помощника" lead="Карточки с блоками (AssistantCard.tsx, стандарт — docs/ASSISTANT.md). Одно правило на все виды: сумма всегда целиком, длинное название переносится, ничего не обрезается и не выходит за край.">
+        <div className="ds-grid">
+          {ANSWERS.map(([label, msg, sms]) => (
+            <Specimen key={msg.id} label={label} wide>
+              <div className={`as-bot as-card ds-answer ${sms ? "has-sms is-wait" : ""}`}>
+                {sms && (
+                  <div className="as-sms">
+                    <p className="as-sms-from">SMS</p>
+                    <p className="as-sms-text">{sms}</p>
+                  </div>
+                )}
+                <CardBody msg={msg} card={msg.card!} state={ANSWER_BOOK} open={msg.action?.kind === "confirm"} busy={false} onEdit={noop} onAct={noop} onOption={noop} />
+                <CardFoot msg={msg} card={msg.card!} state={ANSWER_BOOK} onEdit={noop} />
+              </div>
+            </Specimen>
+          ))}
+        </div>
+        <Rules
+          yes={["Одна SMS — одна карточка: текст SMS сверху на сером, ответ под ним", "Метка — серый круг с #, а не круг статьи", "«Отмена» на вопрос закрывает его и ничего не удаляет"]}
+          no={["Многоточие в названии или сумме", "Второй ответ на ту же SMS", "Один итог дважды: в заголовке и крупно"]}
         />
       </Section>
 

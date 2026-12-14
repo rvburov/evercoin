@@ -53,7 +53,16 @@ import {
 } from "./data";
 import { dayMonth } from "./OperationSheets";
 import { PeriodSheet, type SheetKind } from "./PeriodPlate";
-import { NO_SEARCH, clockOf, searchLocal, searching, type ChatSearch } from "./chat";
+import {
+  type ChatSearch,
+  clockOf,
+  foldSms,
+  isRefusal,
+  NO_SEARCH,
+  openQuestion,
+  searching,
+  searchLocal,
+} from "./chat";
 import { capital, monthRange, rangeLabel, shiftDays, spanFor, spanRange, type Span } from "./period";
 import { QUESTION, complete, findItems, live, normalize, parse } from "./phrases";
 import "./assistant.css";
@@ -233,6 +242,8 @@ function answer(text: string, state: FinanceState): Reply {
       .filter((row) => row.amount > 0)
       .sort((a, b) => b.amount - a.amount);
     const total = sums.reduce((value, row) => value + row.amount, 0);
+    // Доли — без копеек, как на сервере
+    const whole = (kopeks: number) => money(Math.round(kopeks / 100) * 100, main);
     if (sums.length > 1 && total) {
       const rest = sums.slice(5);
       const first = sums[0]!;
@@ -241,10 +252,10 @@ function answer(text: string, state: FinanceState): Reply {
         card: {
           rank: {
             label: t("assistant.card.rankLabel", { month: monthName(month) }),
-            total: money(total, main),
-            rows: sums.slice(0, 5).map((row) => ({ item: row.item.id, name: row.item.name, sum: money(row.amount, main), share: row.amount / total })),
+            total: whole(total),
+            rows: sums.slice(0, 5).map((row) => ({ item: row.item.id, name: row.item.name, sum: whole(row.amount), share: row.amount / total })),
             ...(rest.length
-              ? { rest: t("assistant.card.rankRest", { count: rest.length, sum: money(rest.reduce((value, row) => value + row.amount, 0), main) }) }
+              ? { rest: t("assistant.card.rankRest", { count: rest.length, sum: whole(rest.reduce((value, row) => value + row.amount, 0)) }) }
               : {}),
           },
           stats: { ...stats, kind: "expense" },
@@ -363,8 +374,11 @@ function Bubble({
   onFeed,
   onStats,
   fileUrl,
+  sms,
 }: {
   msg: ChatMessage;
+  // SMS, на которую отвечает карточка: ее текст — сверху той же карточки
+  sms?: ChatMessage;
   state: FinanceState;
   busy: boolean;
   onEdit: (entryId: string) => void;
@@ -391,24 +405,16 @@ function Bubble({
         </span>
       </div>
     );
-  // SMS банка из импорта: под ней ответ помощника
-  if (msg.who === "sms")
-    return (
-      <div className="as-sms">
-        <p className="as-sms-from">
-          <MessageSquareText aria-hidden="true" />
-          {msg.sender ? t("sms.from", { sender: msg.sender }) : "SMS"}
-        </p>
-        <p className="as-sms-text">{msg.text}</p>
-        <span className="as-meta">{msg.time}</span>
-      </div>
-    );
+  // SMS банка из импорта, пока помощник ее разбирает; с ответом — одна карточка
+  if (msg.who === "sms") return <SmsText sms={msg} alone />;
+  const head = sms && <SmsText sms={sms} />;
   const action = msg.action;
   const open = action && !action.state;
   const card = cardFor(msg, state);
   if (card)
     return (
-      <div className={`as-bot as-card ${open && action.kind === "confirm" ? "is-wait" : ""}`}>
+      <div className={`as-bot as-card ${open && action.kind === "confirm" ? "is-wait" : ""} ${sms ? "has-sms" : ""}`}>
+        {head}
         <CardBody
           msg={msg}
           card={card}
@@ -426,7 +432,8 @@ function Bubble({
       </div>
     );
   return (
-    <div className={`as-bot ${msg.facts || msg.rows ? "has-facts" : ""} ${action?.kind === "confirm" ? "is-confirm" : ""}`}>
+    <div className={`as-bot ${msg.facts || msg.rows ? "has-facts" : ""} ${action?.kind === "confirm" ? "is-confirm" : ""} ${sms ? "has-sms" : ""}`}>
+      {head}
       {msg.title && (
         <p className="as-bot-title">
           {(msg.entryId || action?.kind === "undo") && (
@@ -490,6 +497,20 @@ function Bubble({
         {action?.state === "undone" && <span className="as-act-state">{t("assistant.stateUndone")}</span>}
         <span className="as-time">{msg.time}</span>
       </div>
+    </div>
+  );
+}
+
+// Текст SMS банка: отдельно или сверху карточки ответа
+function SmsText({ sms, alone }: { sms: ChatMessage; alone?: boolean }) {
+  return (
+    <div className="as-sms">
+      <p className="as-sms-from">
+        <MessageSquareText aria-hidden="true" />
+        {sms.sender ? t("sms.from", { sender: sms.sender }) : "SMS"}
+      </p>
+      <p className="as-sms-text">{sms.text}</p>
+      {alone && <span className="as-meta">{sms.time}</span>}
     </div>
   );
 }
@@ -750,6 +771,8 @@ export default function Assistant({
               : {
                   ...item,
                   card: next,
+                  // «Записать покупку?» и строки предложения уже не про то
+                  ...(what === "undo" ? {} : { text: answer.kind === "done" ? answer.text : undefined, facts: undefined }),
                   ...(done && answer.title ? { title: answer.title } : {}),
                   ...(done && answer.facts?.length ? { facts: answer.facts } : {}),
                   ...(done && answer.operationId ? { entryId: answer.operationId } : {}),
@@ -776,7 +799,8 @@ export default function Assistant({
   }
 
   // Вариант ответа: нажатие отправляет, «…» в конце — подставляет в поле
-  function pickOption(option: ChatOption) {
+  function pickOption(option: ChatOption, question: ChatMessage) {
+    if (isRefusal(option.label)) return refuse(option.label, question);
     if (option.label.endsWith("…")) {
       setText(option.label === t("assistant.card.other") ? "" : option.label.slice(0, -1).trimEnd() + " ");
       field.current?.focus();
@@ -795,9 +819,30 @@ export default function Assistant({
     }
   }
 
+  // «Отмена» на вопрос помощника закрывает его: ничего не пишем и не удаляем,
+  // ИИ не нужен
+  function refuse(message: string, question: ChatMessage, voice?: string) {
+    onChange((current) => ({
+      ...current,
+      chat: [
+        ...current.chat,
+        { id: newId(), who: "me", ...stamp(), text: message, ...(voice ? { voice } : {}) },
+        {
+          id: newId(),
+          who: "bot",
+          ...stamp(),
+          text: t(question.id.startsWith("sms-") ? "assistant.card.skippedSms" : "assistant.card.skipped"),
+          card: { status: "cancelled" },
+        },
+      ],
+    }));
+  }
+
   function send(raw: string, voice?: string) {
     const message = raw.trim();
     if (!message) return;
+    const question = isRefusal(message) ? openQuestion(state.chat) : undefined;
+    if (question) return refuse(message, question, voice);
     const mine: ChatMessage = {
       id: newId(),
       who: "me",
@@ -1055,7 +1100,7 @@ export default function Assistant({
         {found === null && hasServer ? t("assistant.find.loading") : t("assistant.find.none")}
       </p>,
     );
-  for (const msg of results ?? shownChat) {
+  for (const { msg, sms } of foldSms(results ?? shownChat)) {
     if (msg.date !== day) {
       day = msg.date;
       lines.push(
@@ -1066,14 +1111,15 @@ export default function Assistant({
     }
     lines.push(
       <Bubble
-        key={msg.id}
+        key={(sms ?? msg).id}
         msg={msg}
+        sms={sms}
         state={state}
         busy={busy}
         onEdit={onEdit}
         onEditItem={onEditItem}
         onAct={server ? act : undefined}
-        onOption={pickOption}
+        onOption={(option) => pickOption(option, msg)}
         onFeed={server ? showFeed : undefined}
         onStats={onOpenStats}
         fileUrl={server?.fileUrl}

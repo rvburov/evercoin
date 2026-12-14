@@ -1,6 +1,7 @@
 // Переписка с помощником в аккаунте: сохранение с устройства, догрузка
 // изменений, страницы истории, поиск, вид и период, чужая переписка
 // не видна, SMS банка меняет только сервер. Настройка кнопки помощника
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chatMessages, smsMessages } from "../src/db/schema.js";
 import { searchText, searchable, smsToChat } from "../src/modules/me/chat.js";
@@ -94,6 +95,22 @@ describe("переписка в аккаунте", () => {
     expect(sms[0]!.body).toEqual({ sender: "PEREKRESTOK", text: "Покупка 1 860р PEREKRESTOK" });
     expect(sms[1]!.body.action).toEqual({ id: "s1", kind: "undo", state: "undone" });
     expect(await env.ctx.db.select().from(chatMessages)).toHaveLength(6);
+  });
+
+  it("одна SMS — один ответ: разобрана позже — меняется тот же ответ, устройство это видит", async () => {
+    const [book] = (await get(admin.cookie, "/api/v1/books")).json();
+    const [row] = await env.ctx.db
+      .insert(smsMessages)
+      .values({ userId: admin.user.id, bookId: book.id, hash: "h-one", sender: "900", text: "Покупка 77р", receivedAt: new Date(at(11)), status: "asked", reason: "confirm", reply: { kind: "confirm", title: "Расход из SMS", actionId: "c1" } })
+      .returning();
+    await smsToChat(env.ctx.db, row!, false);
+    const { rev } = (await get(admin.cookie, "/api/v1/me/chat")).json();
+    await smsToChat(env.ctx.db, { ...row!, status: "recorded", reason: null, reply: { kind: "done", title: "Записал расход из SMS" } }, false);
+    const answers = (await env.ctx.db.select().from(chatMessages)).filter((message) => message.smsId === row!.id && message.who === "bot");
+    expect(answers).toMatchObject([{ id: `sms-${row!.id}-asked`, body: { sms: { status: "recorded", reply: { title: "Записал расход из SMS" } } } }]);
+    const changes = (await get(admin.cookie, `/api/v1/me/chat/changes?since=${rev}`)).json().messages as Out[];
+    expect(changes.map((message) => message.id)).toEqual([`sms-${row!.id}-asked`]);
+    await env.ctx.db.delete(smsMessages).where(eq(smsMessages.id, row!.id));
   });
 
   it("поиск находит SMS вместе с ответом, вид и период отбирают, страницы идут назад", async () => {

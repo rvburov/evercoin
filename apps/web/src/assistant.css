@@ -317,6 +317,19 @@
 .as-sms .as-meta {
   color: var(--fg-3);
 }
+/* SMS и ответ по ней — одна карточка: текст SMS сверху на сером */
+.as-bot .as-sms {
+  max-width: none;
+  margin: -10px -14px 10px;
+  border-radius: 17px 17px 0 0;
+}
+.as-bot.has-sms {
+  width: 86%;
+  padding-top: 10px;
+}
+.as-bot .as-sms-text {
+  color: var(--fg-2);
+}
 .as-bot {
   align-self: flex-start;
   max-width: 86%;
@@ -715,9 +728,7 @@
 }
 .as-row-main b,
 .as-row-main small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .as-row-main b {
   font-size: var(--fs-sm);
@@ -741,7 +752,11 @@
   color: var(--good-ink);
 }
 .as-bot .as-actions {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* «Не записывать» помещается целиком и на 360 px */
+.as-bot .as-act {
+  padding: 0 6px;
 }
 .as-bot a.as-act {
   grid-column: 1 / -1;

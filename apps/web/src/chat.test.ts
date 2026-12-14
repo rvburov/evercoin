@@ -2,7 +2,7 @@
 // склейка с устройством, порядок, поиск в демо и сообщение для сервера.
 import { describe, expect, it } from "vitest";
 import type { ApiChatMessage } from "./api";
-import { atOf, bodyOf, fromRow, mergeRows, rangeIso, searchLocal, sortChat, NO_SEARCH } from "./chat";
+import { atOf, bodyOf, foldSms, fromRow, isRefusal, mergeRows, openQuestion, rangeIso, searchLocal, sortChat, NO_SEARCH } from "./chat";
 import type { ChatMessage } from "./data";
 
 let n = 0;
@@ -104,6 +104,32 @@ describe("переписка в аккаунте", () => {
       { id: "sms-demo-2-skipped", who: "bot", date: "2026-12-01", time: "13:05", text: "Не записал" },
     ];
     expect(searchLocal(demo, { ...NO_SEARCH, q: "perekrestok" }).map((message) => message.id)).toEqual(["sms-demo-1", "sms-demo-1-recorded"]);
+  });
+
+  it("SMS и ответ — одна карточка; из двух прежних ответов виден последний, отмененный — если запись отменили", () => {
+    const at = { date: "2026-12-01", time: "12:40" };
+    const sms = (id: string): ChatMessage => ({ id, who: "sms", ...at, text: "Покупка" });
+    const bot = (id: string, rest: Partial<ChatMessage> = {}): ChatMessage => ({ id, who: "bot", ...at, ...rest });
+    const fold = (list: ChatMessage[]) => foldSms(list).map((item) => [item.sms?.id ?? "", item.msg.id]);
+    expect(fold([sms("sms-1"), bot("sms-1-asked"), bot("sms-1-recorded"), bot("b1"), sms("sms-12")])).toEqual([
+      ["sms-1", "sms-1-recorded"],
+      ["", "b1"],
+      ["", "sms-12"],
+    ]);
+    const undone = bot("sms-1-asked", { action: { id: "a", kind: "undo", state: "undone" } });
+    expect(fold([sms("sms-1"), undone, bot("sms-1-recorded")])).toEqual([["sms-1", "sms-1-asked"]]);
+    // SMS на странице раньше: ответ виден сам, один
+    expect(fold([bot("sms-1-asked"), bot("sms-1-recorded")])).toEqual([["", "sms-1-recorded"]]);
+  });
+
+  it("«Отмена» закрывает только вопрос помощника", () => {
+    for (const text of ["Отмена", "отмена.", "Не записывать", "не надо", "Cancel", "Don't record"]) expect(isRefusal(text), text).toBe(true);
+    for (const text of ["Отмени последнюю операцию", "отмена подписки 300", "не записывай кафе", "Зарплата"]) expect(isRefusal(text), text).toBe(false);
+    const at = { date: "2026-12-01", time: "12:40" };
+    const ask: ChatMessage = { id: "b1", who: "bot", ...at, card: { status: "ask" } };
+    const me: ChatMessage = { id: "m1", who: "me", ...at, text: "Кофе" };
+    expect(openQuestion([me, ask])).toBe(ask);
+    expect(openQuestion([me, ask, me, { id: "b2", who: "bot", ...at, text: "Записал" }])).toBeUndefined();
   });
 
   it("период поиска для сервера: с начала первого дня до начала следующего за последним", () => {

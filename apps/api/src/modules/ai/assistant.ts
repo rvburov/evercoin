@@ -105,6 +105,8 @@ const SAY = {
     file: (n: number) => `Выгрузка: ${n} ${n % 10 === 1 && n % 100 !== 11 ? "операция" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "операции" : "операций"}`,
     nothing: "Ничего не нашлось.",
     other: "Другое…",
+    skip: "Не записывать",
+    recordAsk: { income: "Записать доход?", transfer: "Записать перевод?", expense: "Записать расход?" },
     total: "Всего",
     over: (what: string, period: string) => `${what} за ${period}`,
     more: (n: number, sum: string, group: string) =>
@@ -157,6 +159,8 @@ const SAY = {
     file: (n: number) => `Export: ${n} ${n === 1 ? "operation" : "operations"}`,
     nothing: "Nothing found.",
     other: "Other…",
+    skip: "Don't record",
+    recordAsk: { income: "Record this income?", transfer: "Record this transfer?", expense: "Record this expense?" },
     total: "Total",
     over: (what: string, period: string) => `${what}, ${period}`,
     more: (n: number, sum: string, group: string) =>
@@ -295,14 +299,25 @@ export async function ask(
   return finish(agent, final ?? "");
 }
 
-// Варианты ответа: названия статей и счетов — с кругом статьи. «Другое…»
-// подставляет пустое поле ввода
+// Имя без регистра и знаков: модель пишет «Кафе, рестораны» как «кафе рестораны»
+const plainName = (text: string) => text.toLowerCase().replaceAll("\u0451", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+// «Другой источник…», «Другое» от модели: свое «Другое…» сервер ставит сам
+const OTHER = /^(друг(ое|ой|ая|ие|ую)|other|another)(\s|…|\.|$)/i;
+
+// Варианты ответа: названия статей и счетов — с кругом статьи. Статью
+// из архива не предлагаем: в нее не записать. «Другое…» подставляет пустое
+// поле ввода
 function optionsOf(agent: Agent, labels: readonly string[] | null | undefined, other: boolean): CardOption[] {
-  const clean = [...new Set((labels ?? []).map((label) => label.trim().slice(0, 40)).filter(Boolean))].slice(0, 6);
-  const options = clean.map((label): CardOption => {
-    const item = agent.items.find((row) => !row.archived && row.name.toLowerCase() === label.toLowerCase());
-    return { label, ...(item ? { item: item.id } : {}) };
-  });
+  const clean = [...new Set((labels ?? []).map((label) => label.trim().slice(0, 40)).filter(Boolean))];
+  const options = clean
+    .flatMap((label): CardOption[] => {
+      const same = agent.items.filter((row) => plainName(row.name) === plainName(label));
+      const item = same.find((row) => !row.archived);
+      if (item) return [{ label: item.name, item: item.id }];
+      return same.length || (other && OTHER.test(label)) ? [] : [{ label }];
+    })
+    .filter((option, index, all) => all.findIndex((same) => same.label === option.label) === index)
+    .slice(0, 6);
   return other && options.length ? [...options, { label: SAY[agent.lang].other }] : options;
 }
 
@@ -337,6 +352,13 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
   if (agent.pending.length) {
     const parts = agent.pending.map((entry) => entry.part);
     const card = cardOf(parts, parts.every((part) => part.kind === "plans") ? "idea" : "wait", lang);
+    // Запись еще ждет: «Записал …» от модели было бы неправдой — вместо
+    // такой фразы вопрос
+    const only = agent.pending.length === 1 ? agent.pending[0]! : undefined;
+    const kind = only?.part.kind === "op.new" && only.plan.tool === "call" ? only.plan.args.kind : undefined;
+    const ask = kind === "income" || kind === "transfer" || kind === "expense" ? say.recordAsk[kind] : "";
+    const said = intent?.action === "reply" || intent?.action === "answer" ? phrase : "";
+    const waiting = ask && !said.endsWith("?") ? ask : said;
     const actionId = await saveAction(ctx, agent, "confirm", "pending", {
       plans: agent.pending.map((entry) => entry.plan),
       parts,
@@ -349,7 +371,7 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
       kind: "confirm",
       title: card.title ?? "",
       facts: agent.pending.flatMap((entry) => entry.facts).slice(0, 16),
-      ...(phrase && (intent?.action === "reply" || intent?.action === "answer") ? { text: phrase } : {}),
+      ...(waiting ? { text: waiting } : {}),
       card,
       actionId,
     };
@@ -380,6 +402,9 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
     const actionId = await saveAction(ctx, agent, "export", "done", { ids: agent.exportIds, name: `evercoin-${agent.today}.csv` });
     return { kind: "file", title: say.file(count), ...(reply.text ? { text: reply.text } : {}), actionId };
   }
+  // Вопрос по SMS: отказаться можно одной кнопкой
+  if (agent.sms && reply.kind === "ask")
+    reply = { ...reply, card: { ...reply.card, status: "ask", options: [...(reply.card?.options ?? []), { label: say.skip }] } };
   if (!agent.steps.length) return reply;
   const actionId = await saveAction(ctx, agent, "change", "done", { steps: agent.steps });
   const extra = { actionId, undo: true, ...(agent.settingsChanged ? { settings: true } : {}) };

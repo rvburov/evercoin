@@ -148,6 +148,42 @@ function messageText(msg: ChatMessage): string {
 // SMS и ответ по ней: «sms-12» и «sms-12-recorded», в демо «sms-demo-1»
 const smsRoot = (id: string) => /^sms-(?:demo-)?\d+/.exec(id)?.[0] ?? "";
 
+// Что показать одной карточкой: сообщение и SMS, на которую оно отвечает
+export interface ChatItem {
+  msg: ChatMessage;
+  sms?: ChatMessage;
+}
+// SMS и ответ по ней — одна карточка на месте SMS. Ответ один: раньше
+// после «Подтвердить» сервер добавлял второй, в старой переписке видно
+// последний, а отмененный — если запись уже отменили
+export function foldSms(list: ChatMessage[]): ChatItem[] {
+  const heads = new Set<string>();
+  const answers = new Map<string, ChatMessage>();
+  for (const msg of list) {
+    const root = smsRoot(msg.id);
+    if (!root) continue;
+    if (msg.who === "sms") heads.add(root);
+    else if (answers.get(root)?.action?.state !== "undone") answers.set(root, msg);
+  }
+  return list.flatMap((msg): ChatItem[] => {
+    const root = smsRoot(msg.id);
+    if (!root) return [{ msg }];
+    const answer = answers.get(root);
+    if (msg.who === "sms") return answer ? [{ msg: answer, sms: msg }] : [{ msg }];
+    // Ответ без своей SMS: она на странице раньше
+    return answer === msg && !heads.has(root) ? [{ msg }] : [];
+  });
+}
+
+// Отказ отвечать на вопрос помощника: «Отмена», «Не записывать», «не надо»
+const REFUSAL = /^(отмена|отменить|отмени|не надо|не нужно|не записыва(ть|й|йте)|cancel|never ?mind|no need|don['’]t record)[.! ]*$/i;
+export const isRefusal = (text: string) => REFUSAL.test(text.trim());
+// Последнее слово помощника — вопрос без ответа
+export function openQuestion(chat: ChatMessage[]): ChatMessage | undefined {
+  const last = [...chat].reverse().find((msg) => msg.who !== "me");
+  return last?.card?.status === "ask" || last?.ask ? last : undefined;
+}
+
 // Поиск в демо: тот же отбор, что на сервере. Нашлась SMS или ответ по ней —
 // показываются оба
 export function searchLocal(chat: ChatMessage[], search: ChatSearch): ChatMessage[] {
