@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import {
   balanceOf,
@@ -22,6 +22,7 @@ import { FolderTab, Icon } from "./ui";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
 import { ghostTransform, useFinanceDrag } from "./useFinanceDrag";
+import { useFoldMotion } from "./useFoldMotion";
 import { useReorder } from "./useReorder";
 import { t } from "./i18n";
 
@@ -72,16 +73,23 @@ export default function Home({
   const incomeRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode, onFold);
+  const { drag, ghost, holding, beginHold, allowClick } = useFinanceDrag(onDraft, notify, onEditMode, (kind) => openFold(kind, true));
   const reorder = useReorder(onOrder);
   const lifted = reorder.lifted;
   // Папку открыли или вернули все в ряд — поля с начала: открытая сверху,
-  // страницы с первой. При смене периода папка и прокрутка остаются
-  useEffect(() => {
+  // страницы с первой. При смене периода папка и прокрутка остаются.
+  // До отрисовки и до начала переезда папок (useFoldMotion ниже)
+  useLayoutEffect(() => {
     for (const ref of [incomeRef, accountRef]) ref.current?.scrollTo({ left: 0, top: 0 });
     setIncomePage(0);
     setAccountPage(0);
   }, [fold]);
+  // Папки плавно переезжают со старых мест на новые
+  const captureFolds = useFoldMotion(rootRef, fold);
+  function openFold(next: ItemKind | null, dragging = false) {
+    captureFolds(dragging);
+    onFold(next);
+  }
   // Поднятая плитка: палец не листает страницы и не прокручивает расходы.
   // Слушатель стоит заранее и не пассивный — иначе браузер начнет прокрутку сам
   useEffect(() => {
@@ -147,7 +155,7 @@ export default function Home({
         plan={kind === "account" ? 0 : planOf(list)}
         currency={main}
         over={state.preferences.colorOverspend}
-        onOpen={() => onFold(kind)}
+        onOpen={() => openFold(kind)}
       />
     );
   };
@@ -157,7 +165,7 @@ export default function Home({
     <FolderTab
       title={t(BAND_TITLE[kind])}
       expanded={fold === kind}
-      onClick={() => onFold(fold === kind ? null : kind)}
+      onClick={() => openFold(fold === kind ? null : kind)}
     />
   );
   const incomePages = Math.max(1, Math.ceil((incomes.length + 1) / 4));

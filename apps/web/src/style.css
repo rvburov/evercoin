@@ -271,6 +271,7 @@ svg {
   height: calc(var(--app-h) - var(--offline-h, 0px));
   /* Ниже — список расходов сжимается, но экран не прокручивается целиком */
   min-height: 420px;
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1005,8 +1006,40 @@ svg {
 .fold-line.fold-hover .fold-hint {
   display: inline;
 }
-/* «Готово» — обычная зеленая кнопка, как «Добавить» в окне операции */
+/* При «уменьшить движение» общее правило внизу файла дает всем элементам
+   переход 0,01 мс по любому свойству: раскладка папок сразу после смены
+   еще старая, и переезд мерил бы не те места. Свои переходы плиток целы */
+:where(.band, .band *) {
+  transition-property: none;
+}
+/* Переезд папок (useFoldMotion.ts): прежнее содержимое папки — копия
+   поверх нее, едет вместе с ней и бледнеет. Вкладка, край и тень у самой
+   папки, у копии их нет; нажатия копия пропускает */
+.fold-ghost {
+  position: absolute;
+  left: 0;
+  right: 0;
+  flex: none;
+  margin: 0;
+  background: none;
+}
+.fold-ghost,
+.fold-ghost * {
+  pointer-events: none !important;
+}
+.fold-ghost::before,
+.fold-ghost::after,
+.fold-ghost :is(.income-page-control, .account-page-control) {
+  display: none;
+}
+.fold-ghost .band-tab {
+  visibility: hidden;
+}
+/* «Готово» — обычная зеленая кнопка, как «Добавить» в окне операции.
+   Выше папок: при переезде они уходят под нее */
 .home-footer {
+  position: relative;
+  z-index: 4;
   flex: none;
   padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   background: var(--surface);

@@ -344,8 +344,10 @@ test("демо: папки главной — вкладка и строка о�
   // Вкладка открывает папку целиком, остальные — строкой с числом и суммой
   await tab("Доходы").click();
   await expect(tab("Доходы")).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".income-band")).toHaveClass(/is-open/);
+  await expect(page.locator("section.income-band")).toHaveClass(/is-open/);
   await expect(line("income")).toHaveCount(0);
+  // Переезд закончился: копии прежних плиток убраны
+  await expect(page.locator(".fold-ghost")).toHaveCount(0);
   await expect(line("account")).toContainText("6 счетов");
   await expect(line("account")).toContainText("баланс");
   await expect(line("expense")).toContainText(/\d+ категори/);
@@ -360,7 +362,7 @@ test("демо: папки главной — вкладка и строка о�
   await page.waitForTimeout(350);
   await touch.move({ x: salary.x, y: salary.y + 20 });
   await touch.move(middle(await line("account").boundingBox()));
-  await expect(page.locator(".account-band")).toHaveClass(/is-open/);
+  await expect(page.locator("section.account-band")).toHaveClass(/is-open/);
   await expect(line("income")).toBeVisible();
   const card = middle(await tab("Дебетовая карта").boundingBox());
   await touch.move({ x: card.x, y: card.y - 10 });
@@ -377,10 +379,53 @@ test("демо: папки главной — вкладка и строка о�
   // Строка свернутой папки открывает ее; открытая папка запоминается
   await tab("Расходы").click();
   await line("income").click();
-  await expect(page.locator(".income-band")).toHaveClass(/is-open/);
+  await expect(page.locator("section.income-band")).toHaveClass(/is-open/);
   await page.reload();
-  await expect(page.locator(".income-band")).toHaveClass(/is-open/);
+  await expect(page.locator("section.income-band")).toHaveClass(/is-open/);
   await expect(line("expense")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("демо: папки главной переезжают плавно и при «уменьшить движение», новое нажатие — с того же места", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await expect(page.locator("section.expense-band")).toBeVisible();
+  // Место папки расходов: до нажатия, сразу после, посреди пути и после
+  // второго нажатия; время анимаций ставим сами
+  const tops = await page.evaluate(async () => {
+    const band = document.querySelector("section.expense-band")!;
+    const top = () => band.getBoundingClientRect().top;
+    const press = (kind: string) => document.querySelector<HTMLElement>(`section.${kind}-band .band-tab-button`)!.click();
+    const at = (ms: number) => {
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSAnimation || animation instanceof CSSTransition) continue;
+        animation.pause();
+        animation.currentTime = ms;
+      }
+    };
+    const tick = () => new Promise((done) => setTimeout(done));
+    const before = top();
+    press("income");
+    await tick();
+    at(0);
+    const start = top();
+    at(100);
+    const middle = top();
+    press("expense");
+    await tick();
+    at(0);
+    const again = top();
+    for (const animation of document.getAnimations()) animation.play();
+    return { before, start, middle, again };
+  });
+  expect(Math.abs(tops.start - tops.before)).toBeLessThan(1);
+  expect(tops.middle).toBeGreaterThan(tops.before + 20);
+  expect(Math.abs(tops.again - tops.middle)).toBeLessThan(1);
+  await expect(page.locator(".fold-ghost")).toHaveCount(0);
+  await expect(page.locator("section.expense-band")).toHaveClass(/is-open/);
+  await expect(page.locator(".band[style*=height]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
