@@ -4,6 +4,7 @@ import type { Ctx } from "../../context.js";
 import { items, operations, repeatRules, tags } from "../../db/schema.js";
 import { publicBook, type BookAccess } from "./books.js";
 import { budgetsFor, currentMonth, publicItem } from "./items.js";
+import { listMemories, publicMemory } from "./memories.js";
 import { operationsOut } from "./operations.js";
 import { publicRepeat } from "./repeats.js";
 import { publicTag } from "./tags.js";
@@ -60,6 +61,7 @@ export async function exportJson(ctx: Ctx, book: BookAccess) {
     repeats: rules.map((rule) =>
       publicRepeat(rule, kinds.get(rule.sourceId) === "income" ? "income" : kinds.get(rule.targetId) === "expense" ? "expense" : "transfer"),
     ),
+    memories: (await listMemories(ctx.db, book.id)).map(publicMemory),
   };
 }
 

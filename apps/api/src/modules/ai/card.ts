@@ -37,15 +37,20 @@ export const CardRow = z.object({
   over: z.boolean().optional(),
   // Счет в архиве — серым
   muted: z.boolean().optional(),
-  // Строка — метка: вместо круга статьи значок #
-  glyph: z.enum(["tag"]).optional(),
+  // Строка — метка: вместо круга статьи значок #; ask — магазин, о котором
+  // спрашивать каждый раз: знак вопроса
+  glyph: z.enum(["tag", "ask"]).optional(),
 });
 export type CardRow = z.infer<typeof CardRow>;
 
 // Вариант ответа: нажатие отправляет label; «…» в конце — подставляет
 // в поле ввода. В выборе «Что мешает» value — UUID выбранной статьи
 // icon — значок приложения в круге счета: тип счета в вопросе «Какой это счет?»
-export const CardOption = z.object({ label: z.string(), item: z.string().optional(), value: z.string().optional(), icon: z.string().optional() });
+export const CardOption = z.object({ label: z.string(), item: z.string().optional(), value: z.string().optional(), icon: z.string().optional(),
+  // «Другая статья…» — весь список с поиском: расходы, доходы, счета или
+  // откуда пришли деньги (счета и доходы)
+  pick: z.enum(["income", "account", "expense", "source"]).optional(),
+});
 export type CardOption = z.infer<typeof CardOption>;
 
 // Что мешает: объект, с которым так нельзя, и выбор, как с ним быть
@@ -118,6 +123,8 @@ export const Card = z.object({
   // Глагол и число на кнопке: «Удалить 23», «Поставить 7», «Выполнить»
   button: z.string().optional(),
   danger: z.boolean().optional(),
+  // Запомнил из ответа: записи памяти (UUID) — строка «Запомнил: …»
+  learned: z.array(z.string()).optional(),
 });
 export type Card = z.infer<typeof Card>;
 

@@ -15,6 +15,7 @@ import {
   type Entry,
   type FinanceItem,
   type FinanceState,
+  type PickKind,
 } from "./data";
 import {
   dateTemplate,
@@ -123,7 +124,6 @@ export function PartySheet({
   onPick: (item: FinanceItem) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState("");
   const live = state.items.filter((item) => !item.archived);
   const income = current.kind === "income" || other.kind === "income";
   let groups: Array<[string, FinanceItem[]]>;
@@ -146,12 +146,75 @@ export function PartySheet({
     const own: [string, FinanceItem[]] = [income ? t("sheets.toAccount") : t("sheets.toOwnAccount"), accounts];
     groups = current.kind === "account" ? [own, expenses] : [expenses, own];
   }
+  return (
+    <PickList state={state} title={title} groups={groups} currentId={current.id} month={month} skipId={skipId} onPick={onPick} onClose={onClose} />
+  );
+}
+
+// Выбор статьи или счета для помощника: ответ на его вопрос и «Куда
+// записывать» в окне магазина. source — откуда пришли деньги
+export function ItemPickSheet({
+  state,
+  pick,
+  title,
+  currentId = "",
+  month,
+  onPick,
+  onClose,
+}: {
+  state: FinanceState;
+  pick: PickKind;
+  title: string;
+  currentId?: string;
+  month: string;
+  onPick: (item: FinanceItem) => void;
+  onClose: () => void;
+}) {
+  const live = (kind: FinanceItem["kind"]) => state.items.filter((item) => item.kind === kind && !item.archived);
+  const groups: Array<[string, FinanceItem[]]> =
+    pick === "expense"
+      ? [[t("sheets.spentOfPlan", { month: capital(monthName(month)) }), live("expense")]]
+      : pick === "income"
+        ? [[t("sheets.incomeSource"), live("income")]]
+        : pick === "account"
+          ? [["", live("account")]]
+          : [
+              [t("sheets.fromAccount"), live("account")],
+              [t("sheets.incomeSource"), live("income")],
+            ];
+  return (
+    <PickList state={state} title={title} groups={groups} currentId={currentId} month={month} skipId={null} onPick={onPick} onClose={onClose} />
+  );
+}
+
+// Список статей и счетов с поиском по названию
+function PickList({
+  state,
+  title,
+  groups: all,
+  currentId,
+  month,
+  skipId,
+  onPick,
+  onClose,
+}: {
+  state: FinanceState;
+  title: string;
+  groups: Array<[string, FinanceItem[]]>;
+  currentId: string;
+  month: string;
+  skipId: string | null;
+  onPick: (item: FinanceItem) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
   const search = query.trim().toLowerCase();
-  if (search)
-    groups = groups.map(([heading, items]) => [
-      heading,
-      items.filter((item) => item.name.toLowerCase().includes(search)),
-    ]);
+  const groups = search
+    ? all.map(([heading, items]): [string, FinanceItem[]] => [
+        heading,
+        items.filter((item) => item.name.toLowerCase().includes(search)),
+      ])
+    : all;
   const searchable = groups.reduce((sum, [, items]) => sum + items.length, 0) > 8 || !!search;
   return (
     <BottomSheet title={title} className="op-sheet op-pick" onClose={onClose}>
@@ -172,7 +235,7 @@ export function PartySheet({
             <section key={heading || "items"}>
               {heading && <h3 className="op-sheet-h">{heading}</h3>}
               {items.map((item) => {
-                const on = item.id === current.id;
+                const on = item.id === currentId;
                 const spent = monthTotal(state, item, month, skipId);
                 const over =
                   item.kind === "expense" && item.budget > 0 && spent > item.budget;

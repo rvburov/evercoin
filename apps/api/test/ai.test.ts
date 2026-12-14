@@ -209,12 +209,16 @@ describe("разбор фраз", () => {
     // Варианты ответа — статьи из книги, чаще используемые первыми
     expect((await say(admin.cookie, "5000 со сбера")).json()).toEqual({
       kind: "ask",
+      // Черновик: выбранный вариант запишет операцию без ИИ
+      actionId: expect.any(String),
       text: "На какой расход записать 5 000 ₽?",
       card: { status: "ask", options: [{ label: "Продукты", item: ids.food }, { label: "Кафе", item: ids.cafe }] },
     });
     replies.push('{"action":"operation","kind":"expense","amount":350.5,"source":"i1","target":"e2"}');
     expect((await say(admin.cookie, "кафе 350,50")).json()).toEqual({
       kind: "ask",
+      // Черновик: выбранный вариант запишет операцию без ИИ
+      actionId: expect.any(String),
       text: "С какого счета списать 350,50 ₽?",
       card: { status: "ask", options: [{ label: "Сбер", item: ids.card }, { label: "Наличные", item: ids.cash }] },
     });

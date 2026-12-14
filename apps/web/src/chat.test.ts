@@ -42,6 +42,16 @@ describe("переписка в аккаунте", () => {
     expect(undone.action?.state).toBe("undone");
   });
 
+  it("вопрос об операции: кнопки отвечают по черновику, запись помнит, что запомнила", () => {
+    const card = { status: "ask", options: [{ label: "Кафе", item: "cafe" }, { label: "Другая статья…", pick: "expense", value: "KEBAB" }] };
+    const question = fromRow(sms(7, "asked", { reply: { kind: "ask", text: "KEBAB вижу впервые.", actionId: "q1", card } }));
+    expect(question).toMatchObject({ action: { id: "q1", kind: "ask" }, card });
+    expect(openQuestion([question])).toBe(question);
+    expect(openQuestion([{ ...question, action: { id: "q1", kind: "ask", state: "done" } }])).toBeUndefined();
+    const reply = { kind: "record", title: "Записал расход из SMS", actionId: "u1", undo: true, card: { status: "recorded", learned: ["m1"] } };
+    expect(fromRow(sms(7, "recorded", { operationId: "op7", reply })).card).toEqual({ status: "recorded", op: "op7", learned: ["m1"] });
+  });
+
   it("сообщение для сервера — без id, даты и времени; старое получает момент из даты и времени", () => {
     const old: ChatMessage = { id: "m1", who: "me", date: "2026-12-01", time: "16:27", text: "Кофе 250", voice: "0:03" };
     expect(bodyOf(old)).toEqual({ text: "Кофе 250", voice: "0:03" });

@@ -11,7 +11,7 @@ interface Case {
 const fixtures = JSON.parse(readFileSync(new URL("../../../shared/fixtures/domain.json", import.meta.url), "utf8")) as {
   ledger: { items: LedgerItem[]; entries: LedgerEntry[]; rates: { date: string; values: Record<string, number> }[] };
   interest: { ledger: { items: LedgerItem[]; entries: LedgerEntry[] } } & Record<"accrualDates" | "interestFor", Case[]>;
-} & Record<"dates" | "repeat" | "period" | "money" | "balance" | "rates", Record<string, Case[]>>;
+} & Record<"dates" | "repeat" | "period" | "money" | "balance" | "rates" | "memory", Record<string, Case[]>>;
 
 const { items, entries } = fixtures.ledger;
 const rates = domain.ratesFrom(fixtures.ledger.rates);
@@ -34,7 +34,7 @@ const rated: Record<string, (...args: never[]) => unknown> = {
     domain.convert(amount, from, to, rates, date ?? undefined) ?? null,
 };
 
-for (const section of ["dates", "repeat", "period", "money", "balance", "rates"] as const)
+for (const section of ["dates", "repeat", "period", "money", "balance", "rates", "memory"] as const)
   describe(section, () => {
     for (const [name, cases] of Object.entries(fixtures[section])) {
       const fn = (section === "balance" ? balance[name] : section === "rates" ? rated[name] : (domain as unknown as Record<string, unknown>)[name]) as (...args: unknown[]) => unknown;

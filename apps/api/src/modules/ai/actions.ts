@@ -56,6 +56,7 @@ const SAY = {
     undone: "Отменил: все как было.",
     undonePart: (n: number) => `Отменил, но ${n} не вернулось: их успели изменить.`,
     noUndo: "Это уже не отменить.",
+    notRecorded: "Не записал: так решили вы.",
     partly: (n: number) => `Не все: остановился на шаге ${n}`,
   },
   en: {
@@ -64,6 +65,7 @@ const SAY = {
     undone: "Undone: everything is back.",
     undonePart: (n: number) => `Undone, but ${n} could not be restored: they changed since.`,
     noUndo: "This can no longer be undone.",
+    notRecorded: "Not recorded, as you asked.",
     partly: (n: number) => `Not everything: stopped at step ${n}`,
   },
 };
@@ -80,7 +82,7 @@ export async function saveAction(
   return id;
 }
 
-async function actionFor(ctx: Ctx, user: User, id: string): Promise<AiAction> {
+export async function actionFor(ctx: Ctx, user: User, id: string): Promise<AiAction> {
   const [action] = await ctx.db
     .select()
     .from(aiActions)
@@ -90,7 +92,7 @@ async function actionFor(ctx: Ctx, user: User, id: string): Promise<AiAction> {
   return action;
 }
 
-async function agentFor(ctx: Ctx, user: User, action: AiAction) {
+export async function agentFor(ctx: Ctx, user: User, action: AiAction) {
   const book = await bookFor(ctx, user, action.bookId);
   await ctx.db.select({ id: books.id }).from(books).where(eq(books.id, book.id)).for("update");
   const lang = (await getSettings(ctx, user.id)).language;
@@ -193,6 +195,15 @@ export async function cancelAction(ctx: Ctx, user: User, id: string): Promise<Ac
     .where(and(eq(aiActions.id, action.id), eq(aiActions.status, "pending")))
     .returning({ status: aiActions.status });
   if (!cancelled) return { kind: "text", text: SAY[lang].gone };
+  // Вопрос по SMS закрыт на всех устройствах: «Не записывать»
+  if (action.kind === "ask") {
+    const [sms] = await ctx.db.update(smsMessages)
+      .set({ status: "skipped", reason: "none", reply: { kind: "text", text: SAY[lang].notRecorded }, updatedAt: new Date() })
+      .where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${id}`))
+      .returning();
+    if (sms) await smsToChat(ctx.db, sms, false);
+    return { kind: "text", text: SAY[lang].notRecorded, card: { status: "cancelled" } };
+  }
   return { kind: "text", text: SAY[lang].cancelled, card: { status: "cancelled" } };
 }
 

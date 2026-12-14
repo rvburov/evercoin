@@ -51,6 +51,8 @@ export const SettingsOut = z.object({
   // Кнопка помощника: true — первое нажатие открывает чат и сразу пишет
   // голос, false — первое только открывает чат, запись — со второго
   voiceOnOpen: z.boolean(),
+  // Раздел «Для помощника» в карточках счетов, доходов и расходов
+  memoryCards: z.boolean(),
   aiProvider: z.string().max(40),
   // Валюта новых счетов, ISO 4217
   currency: z.string().regex(/^[A-Z]{3}$/),
@@ -77,6 +79,7 @@ export const SettingsPatch = SettingsOut.omit({ alerts: true, confirm: true })
 export const DEFAULT_SETTINGS: Settings = {
   center: "assistant",
   voiceOnOpen: true,
+  memoryCards: false,
   aiProvider: "deepseek",
   currency: "RUB",
   language: "ru",

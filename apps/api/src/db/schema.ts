@@ -227,6 +227,8 @@ export const items = pgTable(
     // Статья процентов, которую заводит приложение: одна «Проценты» среди
     // доходов на все вклады и вложения, одна «Проценты по кредиту» среди расходов
     system: text("system", { enum: ["interest", "loan-interest"] }),
+    // Подсказка помощнику своими словами, до 200 знаков
+    hint: text("hint").notNull().default(""),
     rev: rev(),
     createdAt: at("created_at").notNull().defaultNow(),
     updatedAt: at("updated_at").notNull().defaultNow(),
@@ -291,6 +293,33 @@ export const tags = pgTable(
       .on(table.bookId, sql`lower(${table.name})`)
       .where(sql`${table.deletedAt} is null`),
   ],
+);
+
+// Память помощника: магазин → расход, отправитель → доход, карта → счет.
+// Только то, что ответил, исправил или добавил человек. Повтор названия
+// в книге исключает код (ledger/memories.ts): сравнение — в packages/domain
+export const memories = pgTable(
+  "memories",
+  {
+    id: uuid("id").primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["income", "account", "expense"] }).notNull(),
+    name: text("name").notNull(),
+    // Как пишет банк: «KEBAB», «KEBAB HOUSE»
+    names: text("names").array().notNull().default(sql`'{}'::text[]`),
+    // null — «Спрашивать каждый раз»
+    itemId: uuid("item_id").references(() => items.id, { onDelete: "set null" }),
+    ask: boolean("ask").notNull().default(false),
+    // Добавил человек сам, а не помощник из ответа
+    manual: boolean("manual").notNull().default(false),
+    rev: rev(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+    deletedAt: at("deleted_at"),
+  },
+  (table) => [index("memories_book_rev_idx").on(table.bookId, table.rev)],
 );
 
 // Правило повтора: шаблон операции и расписание. Операции по нему создает worker
@@ -359,6 +388,10 @@ export const operations = pgTable(
     note: text("note").notNull().default(""),
     // interest — проценты по счету, начислил worker
     origin: text("origin", { enum: ["manual", "assistant", "repeat", "interest"] }).notNull().default("manual"),
+    // Магазин или отправитель и карта, как в SMS или фразе: по ним помощник
+    // запоминает статью и счет, а экран считает «24 раза»
+    place: text("place"),
+    card: text("card"),
     repeatRuleId: uuid("repeat_rule_id").references(() => repeatRules.id, { onDelete: "set null" }),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     rev: rev(),
@@ -521,8 +554,9 @@ export const aiActions = pgTable(
     bookId: uuid("book_id")
       .notNull()
       .references(() => books.id, { onDelete: "cascade" }),
-    // list — найденные операции ответа: «Показать в ленте»
-    kind: text("kind", { enum: ["confirm", "change", "export", "list"] }).notNull(),
+    // list — найденные операции ответа: «Показать в ленте»;
+    // ask — вопрос о счете или статье: черновик операции ждет ответа
+    kind: text("kind", { enum: ["confirm", "change", "export", "list", "ask"] }).notNull(),
     status: text("status", { enum: ["pending", "done", "cancelled", "undone"] }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: at("created_at").notNull().defaultNow(),
@@ -537,6 +571,7 @@ export type Book = typeof books.$inferSelect;
 export type Item = typeof items.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
+export type Memory = typeof memories.$inferSelect;
 export type RepeatRule = typeof repeatRules.$inferSelect;
 export type Operation = typeof operations.$inferSelect;
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;

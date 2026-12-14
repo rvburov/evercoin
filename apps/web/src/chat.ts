@@ -72,7 +72,9 @@ export function smsReply(sms: SmsState): Pick<ChatMessage, "title" | "text" | "f
       ...(reply.actionId && reply.undo ? { action: { id: reply.actionId, kind: "undo" as const } } : {}),
       // Запись по SMS — строкой, как в ленте: операция могла записаться
       // после «Подтвердить», тогда ее UUID — в operationId
-      ...(sms.operationId ? { card: { status: "recorded" as const, op: sms.operationId } } : {}),
+      ...(sms.operationId
+        ? { card: { status: "recorded" as const, op: sms.operationId, ...(reply.card?.learned ? { learned: reply.card.learned } : {}) } }
+        : {}),
     };
   // Человек просит подтверждать запись: карточка «Что сделаю» с «Подтвердить»
   if (sms.status === "asked" && reply?.kind === "confirm" && reply.actionId)
@@ -83,7 +85,13 @@ export function smsReply(sms: SmsState): Pick<ChatMessage, "title" | "text" | "f
       ...(reply.card ? { card: reply.card } : {}),
       action: { id: reply.actionId, kind: "confirm" as const },
     };
-  if (sms.status === "asked") return { text: reply?.text ?? "", ...(reply?.card ? { card: reply.card } : {}) };
+  // Вопрос с черновиком: ответ кнопкой записывает операцию без ИИ
+  if (sms.status === "asked")
+    return {
+      text: reply?.text ?? "",
+      ...(reply?.card ? { card: reply.card } : {}),
+      ...(reply?.actionId ? { action: { id: reply.actionId, kind: "ask" as const } } : {}),
+    };
   if (sms.status === "skipped") return { text: smsSkipped(sms) };
   return { text: t("sms.chatWaiting", { reason: smsReason(sms) }) };
 }
@@ -181,6 +189,8 @@ export const isRefusal = (text: string) => REFUSAL.test(text.trim());
 // Последнее слово помощника — вопрос без ответа
 export function openQuestion(chat: ChatMessage[]): ChatMessage | undefined {
   const last = [...chat].reverse().find((msg) => msg.who !== "me");
+  // На вопрос уже ответили кнопкой
+  if (last?.action?.state) return undefined;
   return last?.card?.status === "ask" || last?.ask ? last : undefined;
 }
 

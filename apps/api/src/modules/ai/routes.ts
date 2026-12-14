@@ -7,7 +7,7 @@ import { getSettings } from "../me/settings.js";
 import { IdParams, errors } from "../schemas.js";
 import { currentUser, requireAdmin, requireUser } from "../session.js";
 import { actionFile, actionOperations, cancelAction, confirmAction, undoAction } from "./actions.js";
-import { AssistantIn, ask } from "./assistant.js";
+import { AssistantIn, answerAction, ask } from "./assistant.js";
 import { Card } from "./card.js";
 import { PROVIDER_IDS, transcribe, VOICE_MODEL } from "./providers.js";
 import { costMicro, VOICE_MICRO_PER_SECOND } from "./prices.js";
@@ -62,6 +62,8 @@ const AssistantOut = z.object({
     )
     .optional(),
   settings: z.boolean().optional(),
+  // Вопрос из answerTo закрыт
+  answered: z.boolean().optional(),
   card: Card.optional(),
 });
 const ActionParams = z.object({ id: z.uuid() });
@@ -198,6 +200,20 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => confirmAction(ctx, currentUser(req).user, req.params.id, req.body?.choices ?? {}),
+  );
+
+  app.post(
+    "/ai/actions/:id/answer",
+    {
+      schema: {
+        summary: "Ответ на вопрос помощника об операции: счет или статья. Операция записывается без ИИ, ответ запоминается",
+        tags: ["ai"],
+        params: ActionParams,
+        body: z.object({ itemId: z.uuid() }),
+        response: { 200: AssistantOut, ...errors },
+      },
+    },
+    async (req) => answerAction(ctx, currentUser(req).user, req.params.id, req.body.itemId),
   );
 
   app.get(

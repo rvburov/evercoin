@@ -26,6 +26,7 @@ import { bindNewTags, cleanTag, withTagItem } from "./Tags";
 import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
+import { withEdit, withLesson, type Lesson, type MemoryEdit } from "./memory";
 import OperationComposer, { DeleteSheet, type Intent } from "./OperationComposer";
 import { RemainderSheet } from "./OperationSheets";
 import { repeatSummary } from "./RepeatSheet";
@@ -652,18 +653,20 @@ export default function App({
       notify(t("app.operationRestored"));
     });
   }
-  async function saveOperation(draft: OperationDraft, scope?: EditScope) {
+  async function saveOperation(draft: OperationDraft, scope?: EditScope, lessons: Lesson[] = []) {
     if (store?.offline) return warn(t("app.noServer"));
     if (saveLock.current) return;
     saveLock.current = true;
     const { targetAmount, ...rest } = draft;
     // Проценты и после правки — «Автоначисление», как на сервере
-    const interest = state.entries.some(
-      (previous) => previous.id === editingEntryId && previous.origin === "interest",
-    );
+    const before = state.entries.find((previous) => previous.id === editingEntryId);
+    const interest = before?.origin === "interest";
     const entry: Entry = {
       ...rest,
       ...(interest ? { origin: "interest" as const } : {}),
+      // Магазин и карта из SMS остаются у операции и после правки
+      ...(before?.place ? { place: before.place } : {}),
+      ...(before?.card ? { card: before.card } : {}),
       id: editingEntryId ?? (draftId.current ??= newId()),
       ...(scope ? { scope } : {}),
       amount: Math.round(Number(draft.amount.replace(",", ".")) * 100),
@@ -675,7 +678,16 @@ export default function App({
           previous.id === editingEntryId ? entry : previous,
         )
       : [entry, ...state.entries];
-    const ok = await updateState({ ...state, entries, tagItems: bindNewTags(state, entry) });
+    const learned = lessons.reduce<{ list: FinanceState["memories"]; said: string[] }>(
+      (made, lesson) => {
+        const next = withLesson(made.list, lesson);
+        if (!next) return made;
+        const item = state.items.find((row) => row.id === lesson.itemId)?.name ?? "";
+        return { list: next.list, said: [...made.said, t("memory.learnedSay", { name: next.entry.name, item })] };
+      },
+      { list: state.memories, said: [] },
+    );
+    const ok = await updateState({ ...state, entries, tagItems: bindNewTags(state, entry), memories: learned.list });
     saveLock.current = false;
     if (!ok) return;
     // Новый повтор: остаемся в списке повторов, период не листаем.
@@ -689,7 +701,7 @@ export default function App({
       asRepeat
         ? t("app.repeatSaved")
         : editingEntryId
-          ? t("app.operationChanged")
+          ? learned.said.join(". ") || t("app.operationChanged")
           : t("app.operationSaved"),
     );
     setRepeatFirst(false);
@@ -727,7 +739,7 @@ export default function App({
       return items.every((item, index) => item === current.items[index]) ? current : { ...current, items };
     });
   }
-  async function saveItem(item: FinanceItem, desiredBalance?: number) {
+  async function saveItem(item: FinanceItem, desiredBalance?: number, edit?: MemoryEdit) {
     if (store?.offline) return warn(t("app.noServer"));
     if (itemSaveLock.current) return;
     itemSaveLock.current = true;
@@ -744,6 +756,7 @@ export default function App({
           ? state.items.map((previous) => (previous.id === item.id ? saved : previous))
           : [...state.items, saved],
       ),
+      ...(edit ? { memories: withEdit(state.memories, edit) } : {}),
     });
     itemSaveLock.current = false;
     if (!ok) return;
@@ -899,6 +912,7 @@ export default function App({
     },
     ai: aiInfo,
     refreshAi,
+    reloadSettings: () => void store.reloadSettings().catch(() => undefined),
     deleteAccount: async (password) => {
       await auth.deleteAccount(password);
       // Подписки и учет на сервере уже удалены — здесь только следы на устройстве
@@ -933,7 +947,8 @@ export default function App({
     };
   }
   const assistantServer: AssistantServer | undefined = store && {
-    ask: (text, history) => ai.ask(store.bookId, text, history),
+    ask: (text, history, answerTo) => ai.ask(store.bookId, text, history, answerTo),
+    answer: (actionId, itemId) => ai.answer(actionId, itemId),
     page: (search, before) => store.chatPage(search, before),
     poll: () => void store.pollChat(),
     voice: aiInfo?.voice ?? false,
@@ -948,6 +963,7 @@ export default function App({
       await store.sync();
       if (settings) await store.reloadSettings();
     },
+
     onBlocked: (error) => {
       if (!(error instanceof ApiError)) return false;
       if (error.code === "ai.no_key" || error.code === "ai.limit") {
@@ -991,6 +1007,8 @@ export default function App({
       used={state.entries.some(
         (entry) => entry.sourceId === editor.id || entry.targetId === editor.id,
       )}
+      state={state}
+      notify={notify}
       onSave={saveItem}
       onDelete={() => deleteItem(editor)}
       onCancel={() => setEditor(null)}
@@ -1075,6 +1093,7 @@ export default function App({
           onRenameTag={renameTag}
           onBindTag={bindTag}
           onDeleteTag={deleteTag}
+          onMemories={(change) => updateWith((current) => ({ ...current, memories: change(current.memories) }))}
           onExport={exportEntries}
           onReset={store ? undefined : () => setResetConfirm(true)}
           onExitDemo={onExitDemo}

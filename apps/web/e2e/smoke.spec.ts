@@ -619,6 +619,8 @@ test("демо: правка меняет вид операции — расхо
   await page.locator(".op-pick-list section").last().locator("button").first().click();
   await expect(page.getByText("Изменить расход")).toBeVisible();
   await page.locator(".op-add").click();
+  // Магазин помощник знает: статья другая — спрашивает, куда дальше
+  await page.getByRole("button", { name: /^Только эту/ }).click();
   await expect(page.getByText("Изменить расход")).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -862,7 +864,7 @@ test("демо: помощник записывает расход по фраз
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
   await page.getByRole("button", { name: "Открыть помощника" }).click();
   // SMS банка и что записал помощник — одна карточка
-  await expect(page.locator(".as-bot", { hasText: "Записал расход из SMS" }).locator(".as-sms")).toContainText("PEREKRESTOK");
+  await expect(page.locator(".as-bot", { hasText: "Записал расход из SMS" }).locator(".as-sms")).toContainText("PRODUKTY U DOMA");
   const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
   // В демо-переписке уже есть записанные операции: ждем новую карточку
   const edits = page.getByRole("button", { name: "Изменить", exact: true });
@@ -998,7 +1000,7 @@ test("демо: поиск по переписке, отбор SMS и перио
 
   // Поиск: SMS вместе с ответом, поля ввода нет
   const find = page.getByRole("searchbox", { name: "Поиск по переписке" });
-  await find.fill("perekrestok");
+  await find.fill("produkty u doma");
   await expect(page.locator(".as-sms")).toHaveCount(1);
   await expect(page.getByText("Записал расход из SMS")).toBeVisible();
   await expect(page.locator(".as-me")).toHaveCount(0);
@@ -1706,5 +1708,94 @@ test("участник переключает язык: он хранится н
   await expect
     .poll(async () => (await page.request.get("/api/v1/me/settings")).json().then((body) => body.language))
     .toBe("ru");
+  expect(errors).toEqual([]);
+});
+
+// Память помощника: один список в карточке, в настройках и в переписке
+test("демо: раздел «Для помощника» — добавить, перенести, забыть", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  const openCard = async (name: string) => {
+    await nav.getByRole("button", { name: "Настройки" }).click();
+    await page.locator("button.st-row", { hasText: "Изменить главный экран" }).click();
+    await page.locator(`.tile-button[aria-label="${name}"]`).click({ force: true });
+    await expect(page.getByRole("heading", { name: "Изменить расход" })).toBeVisible();
+  };
+  const openMemory = async () => {
+    await nav.getByRole("button", { name: "Настройки" }).click();
+    await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
+  };
+
+  await openCard("Кафе и рестораны");
+  await expect(page.locator(".mm-chips")).toContainText("Кофе и точка");
+  // Магазин другой статьи — предложение перенести, второй записи нет
+  await page.locator(".mm-add").click();
+  await page.locator(".tg-sheet input").fill("рынок");
+  await expect(page.locator(".tg-sheet")).toContainText("Сейчас записывается в «Продукты»");
+  await page.locator(".tg-sheet .op-add").click();
+  await expect(page.locator(".mm-chips")).toContainText("Рынок");
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Изменить расход" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Готово", exact: true }).click();
+
+  // В общем списке — та же запись, уже в новой статье
+  await openMemory();
+  await page.locator(".st-row", { hasText: "Что запомнил" }).click();
+  const find = page.locator(".tg-search input");
+  await find.fill("рынок");
+  await expect(page.locator(".mm-row, .st-row").filter({ hasText: "Рынок" })).toHaveCount(1);
+  await expect(page.locator(".mm-row, .st-row").filter({ hasText: "Рынок" })).toContainText("Кафе и рестораны");
+  await page.locator(".mm-row, .st-row").filter({ hasText: "Рынок" }).click();
+  await page.getByText("Забыть магазин").click();
+  await expect(page.locator(".mm-row, .st-row").filter({ hasText: "Рынок" })).toHaveCount(0);
+
+  // Раздел выключен — в карточке его нет, запомненное на месте
+  await page.locator(".screen-topbar .icon-button").first().click();
+  await page.locator(".st-row", { hasText: "Раздел в карточках" }).click();
+  await expect(page.locator(".st-row", { hasText: "Что запомнил" })).toBeVisible();
+  await page.locator(".screen-topbar .icon-button").first().click();
+  await openCard("Кафе и рестораны");
+  await expect(page.locator(".mm-chips")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("демо: помощник запоминает магазин из ответа и переучивается после правки", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+  const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
+  const last = page.locator(".as-chat .as-bot").last();
+
+  await field.fill("Лукоморье 2300 с карты");
+  await field.press("Enter");
+  await expect(last).toContainText("Лукоморье вижу впервые");
+  // Статьи нет среди кнопок — полный список с поиском
+  await last.getByRole("button", { name: "Другая статья" }).click();
+  await expect(page.getByRole("heading", { name: "Статья для Лукоморье" })).toBeVisible();
+  await page.locator(".op-pick-list button", { hasText: "Обслуживание авто" }).click();
+  await expect(last).toContainText("Запомнил: Лукоморье");
+
+  // Второй раз не спрашивает
+  await field.fill("лукоморье 500 с карты");
+  await field.press("Enter");
+  await expect(last).toContainText("500");
+  await expect(last).toContainText("Обслуживание авто");
+  await last.getByRole("button", { name: "Изменить", exact: true }).click();
+  await page.locator(".op-party").nth(1).click();
+  await page.locator(".op-pick-list button", { hasText: "Продукты" }).click();
+  await page.locator(".op-add").last().click();
+  await expect(page.getByRole("heading", { name: "Куда дальше записывать Лукоморье?" })).toBeVisible();
+  await page.getByRole("button", { name: /Всегда в «Продукты»/ }).click();
+
+  await field.fill("Лукоморье 700 с карты");
+  await field.press("Enter");
+  await expect(last).toContainText("700");
+  await expect(last).toContainText("Продукты");
   expect(errors).toEqual([]);
 });

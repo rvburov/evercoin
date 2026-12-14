@@ -1,7 +1,8 @@
 // Разбор фраз в демо: простые правила в браузере. Приложение с учетом
 // на сервере разбирает фразы ИИ-агентом. Набор фраз-примеров и ожидаемый
 // разбор — shared/fixtures/phrases.json, проверка — phrases.test.ts
-import { isAmount } from "@evercoin/domain";
+import { cleanMemoryName, isAmount, matchMemories, memoryKey } from "@evercoin/domain";
+import { liveMemories } from "./memory";
 import { today, type ChatDraft, type FinanceItem, type FinanceState } from "./data";
 import { shiftDays } from "./period";
 
@@ -92,13 +93,38 @@ export function parse(text: string, state: FinanceState): ChatDraft {
       targetId: accounts[0]?.id || "",
       date,
     };
+  const list = liveMemories(state);
+  // Что запомнил из ответов человека — важнее слов-подсказок
+  const known = matchMemories(text, "expense", list)[0];
+  const card = matchMemories(text, "account", list)[0];
+  const targetId = known ? (known.itemId ?? "") : findItems(live(state, "expense"), lower)[0]?.id || "";
+  const place = known?.name ?? (targetId ? "" : placeIn(text, live(state, "account")));
   return {
     kind: "expense",
     amount,
-    sourceId: accounts[0]?.id || "",
-    targetId: findItems(live(state, "expense"), lower)[0]?.id || "",
+    sourceId: card?.itemId || accounts[0]?.id || "",
+    targetId,
     date,
+    ...(place ? { place } : {}),
   };
+}
+// Магазин в короткой фразе «Хозмаркет 2300 с карты»: что осталось без суммы,
+// дня, счета и служебных слов. Длинная фраза — не название
+const PAID_FROM = /(^|\s)(карт(?:а|ы|е|у|ой|ою)|кредитк\S*|кредитн\S*|дебетов\S*|наличн\S*|нал|my|card|debit|credit|cash)(?=\s|$)/gi;
+const NOISE = /(^|\s)(позавчера|вчера|сегодня|купил[аи]?|потратил[аи]?|заплатил[аи]?|на|в|за|из|с|со|и|руб\S*|р\.?|тыс\S*|today|yesterday|bought|spent|paid|at|in|on|for|from|the)(?=\s|$)/gi;
+function placeIn(text: string, accounts: FinanceItem[]): string {
+  let rest = text;
+  for (const { name } of accounts) {
+    const at = normalize(rest).indexOf(normalize(name));
+    if (at >= 0) rest = `${rest.slice(0, at)} ${rest.slice(at + name.length)}`;
+  }
+  rest = rest.replace(/\d[\d\s]*(?:[.,]\d{1,2})?\s*[₽$€£¥]?/g, " ").replace(/[.,!?;:()]/g, " ");
+  for (let before = ""; before !== rest; ) {
+    before = rest;
+    rest = rest.replace(PAID_FROM, " ").replace(NOISE, " ");
+  }
+  const name = cleanMemoryName(rest);
+  return name.split(" ").length <= 3 && memoryKey(name, "expense").length > 2 ? name : "";
 }
 // Ответ на уточнение дополняет черновик.
 export function complete(draft: ChatDraft, text: string, state: FinanceState): ChatDraft {

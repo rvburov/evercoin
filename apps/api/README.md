@@ -65,6 +65,7 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `POST …/items/:id/close`, `POST …/items/:id/undo-close` | перенос текущего остатка и архивация счета одной транзакцией, отмена переноса и архивации |
 | `PUT …/items/:id/budgets/:month` | план в месяц с месяца `ГГГГ-ММ`, история сохраняется |
 | `GET`, `POST …/tags`, `PATCH`, `DELETE …/tags/:id` | метки с числом операций; удаление снимает метку с операций и повторов |
+| `POST …/memories` | память помощника: `save` — записать магазины и карты, `forget` — забыть; остальные записи — в `…/changes` |
 | `GET …/operations` | лента: `from`, `to`, `itemId`, `tagId`, `kind`, `q`, `limit`, `offset` |
 | `POST …/operations`, `GET`, `PATCH`, `DELETE …/operations/:id` | операция; с `repeat` — и повтор; `repeat: null` при правке останавливает его |
 | `GET …/repeats`, `PATCH`, `DELETE …/repeats/:id` | «Все повторы» с тремя ближайшими датами |

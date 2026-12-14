@@ -16,34 +16,41 @@ import {
   books,
   budgets,
   items,
+  memories,
   operationTags,
   operations,
   repeatRules,
   smsMessages,
   tags,
   type Item,
+  type Memory,
   type Operation,
   type Tag,
   type User,
 } from "../../db/schema.js";
-import { MAX_RATE, addDays, altRound, cleanName, convert, daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf, type Rates } from "@evercoin/domain";
+import {
+  HINT_MAX, MAX_RATE, addDays, altRound, cardIn, cleanMemoryName, cleanName, convert, exactMemory, findMemory, learnMemory, matchMemories, memoryKey,
+  daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf, type MemoryEntry, type Rates,
+} from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
 import { accountRest, closeAccount, createItem, currentMonth, hasInterest, removeItem, setBudget, undoCloseAccount, updateItem, usedItemIds } from "../ledger/items.js";
+import { listMemories, writeMemories } from "../ledger/memories.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
 import { loadRates } from "../rates/service.js";
 import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
+import { Draft, SmsRecord, fits, isCredit, questionOf } from "./draft.js";
 import type { CardChoose, CardDiff, CardOption, CardRow, Part } from "./card.js";
 import { ACCOUNT_TYPES, TYPE_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName } from "./rows.js";
 import type { View } from "./views.js";
 import type { ToolSpec } from "./providers.js";
 
-export { cash };
+export { cash, SmsRecord };
 
 type Tone = "plus" | "minus";
 export type Fact = [string, string] | [string, string, Tone];
@@ -110,9 +117,18 @@ export const Step = z.discriminatedUnion("t", [
       color: z.string().nullable(),
       archived: z.boolean(),
       included: z.boolean(),
+      hint: z.string().optional(),
     }),
     // План этого месяца до правки: null — записи плана на месяц не было
     budget: z.object({ month: z.string(), amount: z.number().nullable() }).optional(),
+  }),
+  // Память помощника: запись до правки, null — ее не было
+  z.object({
+    t: z.literal("memory.before"),
+    id: z.string(),
+    row: z
+      .object({ name: z.string(), names: z.array(z.string()), itemId: z.string().nullable(), ask: z.boolean(), manual: z.boolean() })
+      .nullable(),
   }),
   z.object({ t: z.literal("tag.created"), id: z.string() }),
   z.object({ t: z.literal("tag.deleted"), id: z.string(), deletedRev: z.number() }),
@@ -299,6 +315,12 @@ const T = {
     pUntil: "Действует до",
     pIncluded: "В общем балансе",
     rateDay: (rate: string, day: number) => `${rate} · начисление ${day}-го`,
+    hint: "Подсказка",
+    remembered: (n: number, name: string) => (n === 1 ? `Запомнил: ${name}` : `Запомнил ${n} ${plural(n, ["название", "названия", "названий"])}`),
+    forgot: (n: number, name: string) => (n === 1 ? `Забыл: ${name}` : `Забыл ${n} ${plural(n, ["название", "названия", "названий"])}`),
+    askEvery: "Спрошу статью каждый раз",
+    forgotten: "больше не помню",
+    wasItem: (now: string, before: string) => `${now}, было: ${before}`,
   },
   en: {
     confirmTitle: "What I'll do",
@@ -434,6 +456,12 @@ const T = {
     pUntil: "Until",
     pIncluded: "In total balance",
     rateDay: (rate: string, day: number) => `${rate} · accrued on day ${day}`,
+    hint: "Hint",
+    remembered: (n: number, name: string) => (n === 1 ? `Remembered: ${name}` : `Remembered ${n} names`),
+    forgot: (n: number, name: string) => (n === 1 ? `Forgot: ${name}` : `Forgot ${n} names`),
+    askEvery: "I'll ask for the category every time",
+    forgotten: "no longer remembered",
+    wasItem: (now: string, before: string) => `${now}, was: ${before}`,
   },
 };
 
@@ -489,7 +517,14 @@ export interface Agent {
   // Что нашли инструменты чтения: из этого сервер собирает ответ по шаблону
   views: View[];
   // Вопрос, который задал сам сервер: тип счета, имя с повтором
-  asking?: { text: string; options: CardOption[] };
+  // draft — операция, которой не хватает только этого ответа
+  asking?: { text: string; options: CardOption[]; draft?: Draft };
+  // Память: магазины, отправители и карты, чья статья или счет в деле
+  memory: Memory[];
+  // Фраза человека или текст SMS: в ней ищем запомненные названия
+  text: string;
+  // Что запомнил из ответа: строка «Запомнил: …» под карточкой
+  learned: string[];
   // Основная валюта: итоги и баланс; другие валюты — по курсам rates
   currency: string;
   rates: Rates;
@@ -500,15 +535,6 @@ export interface Agent {
   exportIds?: string[];
   settingsChanged: boolean;
 }
-
-export const SmsRecord = z.object({
-  id: z.number().int().positive(),
-  operationId: z.uuid(),
-  date: z.iso.date(),
-  claimAt: z.iso.datetime().optional(),
-  refundName: z.string().optional(),
-});
-export type SmsRecord = z.infer<typeof SmsRecord>;
 
 export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: Lang, today: string): Promise<Agent> {
   const rows = await ctx.db
@@ -525,6 +551,9 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
   const confirmOn = settings.confirm;
   const agent: Agent = {
     views: [],
+    memory: await listMemories(ctx.db, book.id, true),
+    text: "",
+    learned: [],
     currency: settings.currency,
     rates: await loadRates(ctx.db),
     ctx,
@@ -580,18 +609,25 @@ const opRef = (agent: Agent, id: string) => {
 };
 
 // Списки для системной подсказки: метки вместо UUID
+// У статьи — подсказка человека, у счета — его карты и названия. SMS не
+// записать в архив, поэтому для нее архивных статей в списке нет
 export function bookLines(agent: Agent): string {
+  const cards = new Map<string, string[]>();
+  for (const entry of agent.memory)
+    if (entry.kind === "account" && entry.itemId) cards.set(entry.itemId, [...(cards.get(entry.itemId) ?? []), entry.name].slice(0, 10));
   const list = (values: string[]) => (values.length ? values.join("; ") : agent.lang === "en" ? "none" : "нет");
   const line = (kind: Item["kind"]) =>
     list(
       agent.items
-        .filter((item) => item.kind === kind)
+        .filter((item) => item.kind === kind && !(agent.sms && item.archived))
         .map((item) => {
           const extra = [
+            cards.get(item.id)?.join(", ") ?? "",
+            item.hint ? `подсказка: ${item.hint}` : "",
             item.currency && item.currency !== "RUB" ? item.currency : "",
             item.archived ? "архив" : "",
           ].filter(Boolean);
-          return `${agent.itemAlias.get(item.id)}: ${item.name}${extra.length ? ` (${extra.join(", ")})` : ""}`;
+          return `${agent.itemAlias.get(item.id)}: ${item.name}${extra.length ? ` (${extra.join("; ")})` : ""}`;
         }),
     );
   return [
@@ -600,6 +636,19 @@ export function bookLines(agent: Agent): string {
     `Расходы (категории): ${line("expense")}`,
     `Метки: ${list([...agent.tagAliases].map(([ref, tag]) => `${ref}: ${tag.name}`))}`,
   ].join("\n");
+}
+
+// Что из памяти есть в этой фразе или SMS: в подсказку идет только подходящее,
+// а не все тысячи названий
+export function memoryNote(agent: Agent): string {
+  const lines = (["expense", "income", "account"] as const)
+    .flatMap((kind) => matchMemories(agent.text, kind, agent.memory))
+    .slice(0, 12)
+    .map((entry) => {
+      const item = entry.itemId ? itemById(agent, entry.itemId) : undefined;
+      return item ? `${entry.name} — ${agent.itemAlias.get(item.id)}: ${item.name}` : `${entry.name} — статью спрашивать каждый раз`;
+    });
+  return lines.length ? `Запомнено из ответов человека: ${lines.join("; ")}.` : "";
 }
 
 export const money = (agent: Agent, cents: number, currency = "RUB") => cash(cents, currency, agent.lang);
@@ -990,7 +1039,7 @@ async function snapshotItem(agent: Agent, item: Item, withBudget: boolean, month
   }
   return {
     t: "item.before",
-    row: { id: current.id, name: current.name, icon: current.icon, color: current.color, archived: current.archived, included: current.included },
+    row: { id: current.id, name: current.name, icon: current.icon, color: current.color, archived: current.archived, included: current.included, hint: current.hint },
     previousRev: current.rev,
     ...(budget ? { budget } : {}),
   };
@@ -1009,6 +1058,162 @@ async function tagIdFor(agent: Agent, name: string): Promise<string> {
   const [row] = await agent.ctx.db.select().from(tags).where(eq(tags.id, tag.id)).limit(1);
   if (row) addTag(agent, row);
   return tag.id;
+}
+
+// ---------- черновик операции ----------
+
+// Счет и статью решает память: карта и магазин, про которые человек уже
+// ответил, важнее догадки модели. Незнакомая карта и ненайденная статья —
+// вопрос человеку, сначала про карту. named — человек назвал статью сам
+function resolveDraft(agent: Agent, draft: Draft, named: boolean) {
+  const accounts = agent.items.filter((item) => item.kind === "account" && !item.archived);
+  if (!accounts.length) throw new ToolError("нет ни одного счета: сначала заведите счет");
+  const only = (entries: Memory[]) => (new Set(entries.map((entry) => entry.itemId)).size === 1 ? entries[0] : undefined);
+  const set = (side: "source" | "target", id: string | null) => {
+    if (side === "source") draft.sourceId = id;
+    else draft.targetId = id;
+  };
+  // Карта: у расхода — откуда, у дохода — куда, у перевода — по словам SMS
+  const main = draft.kind === "expense" ? "source" : draft.kind === "income" ? "target" : isCredit(agent.text) ? "target" : "source";
+  const card = draft.card ? findMemory(draft.card, "account", agent.memory) : only(matchMemories(agent.text, "account", agent.memory));
+  const digits = draft.card?.match(/\d{4}$/)?.[0];
+  // Счет назван по цифрам карты: «Сбер *1234» — вопрос не нужен
+  const byName = digits ? accounts.filter((item) => item.name.includes(digits)) : [];
+  const cardItem = card?.itemId ?? (byName.length === 1 ? byName[0]!.id : null);
+  // Счет человек назвал сам — он важнее карты
+  const told = named && Boolean(main === "source" ? draft.sourceId : draft.targetId);
+  if (cardItem && !told) {
+    draft.card ??= card?.name ?? null;
+    if (!(draft.kind === "transfer" && (draft.sourceId === cardItem || draft.targetId === cardItem))) set(main, cardItem);
+  } else if (draft.card && accounts.length > 1 && !named) {
+    set(main, null);
+    draft.asks.push({ side: main, about: "card", learn: true });
+  }
+  if (draft.kind === "transfer" && draft.sourceId && draft.sourceId === draft.targetId) set(main === "source" ? "target" : "source", null);
+  for (const side of ["source", "target"] as const) {
+    const own = side === main || draft.kind === "transfer";
+    if (!own || (side === "source" ? draft.sourceId : draft.targetId) || draft.asks.some((ask) => ask.side === side)) continue;
+    if (accounts.length === 1 && draft.kind !== "transfer") set(side, accounts[0]!.id);
+    else draft.asks.push({ side, about: null, learn: false });
+  }
+  if (draft.kind === "transfer") return;
+  // Магазин или отправитель
+  const side = draft.kind === "expense" ? "target" : "source";
+  const found = matchMemories(agent.text, draft.kind, agent.memory);
+  const place = draft.place ? findMemory(draft.place, draft.kind, agent.memory) : found.length === 1 ? found[0] : undefined;
+  if (place) draft.place ??= place.name;
+  if (place && !named) {
+    set(side, place.itemId);
+    if (!place.itemId) draft.asks.push({ side, about: "place", learn: false });
+  } else if (!(side === "source" ? draft.sourceId : draft.targetId)) {
+    draft.asks.push({ side, about: draft.place ? "place" : null, learn: Boolean(draft.place) });
+  }
+}
+
+function askDraft(agent: Agent, draft: Draft) {
+  const account = [draft.sourceId, draft.targetId].map((id) => (id ? itemById(agent, id) : undefined)).find((item) => item?.kind === "account");
+  agent.asking = { text: questionOf(draft, money(agent, draft.amount, account?.currency ?? "RUB"), agent.lang), options: [], draft };
+}
+
+// Записать черновик: все стороны известны
+async function writeDraft(agent: Agent, draft: Draft) {
+  const { kind, amount, date, note } = draft;
+  const source = draft.sourceId ? itemById(agent, draft.sourceId) : undefined;
+  const target = draft.targetId ? itemById(agent, draft.targetId) : undefined;
+  if (!source || !target) throw new ToolError("нет счета или статьи");
+  if (source.id === target.id) throw new ToolError("счета совпадают");
+  if (kind === "transfer" && source.currency !== target.currency)
+    throw new ToolError("перевод между валютами записывается в окне операции: там поле «Зачислено»");
+  const say = T[agent.lang];
+  const facts: Fact[] = [
+    [say.amount, money(agent, amount, (kind === "income" ? target.currency : source.currency) ?? "RUB")],
+    [say.from, source.name],
+    [say.to, target.name],
+    [say.date, dayText(agent, date)],
+    ...(note ? [[say.note, note] as Fact] : []),
+    ...(draft.tags.length ? [[say.tags, draft.tags.join(", ")] as Fact] : []),
+  ];
+  const stable = {
+    kind, amount: amount / 100, source: `@${source.id}`, target: `@${target.id}`, date, note, tags: draft.tags,
+    ...(draft.place ? { place: draft.place } : {}), ...(draft.card ? { card: draft.card } : {}),
+  };
+  const sign = kind === "income" ? "+" : kind === "expense" ? "−" : "";
+  const row: CardRow = {
+    item: kind === "income" ? source.id : target.id,
+    name: kind === "transfer" ? say.transfer : kind === "income" ? source.name : target.name,
+    sub: [kind === "transfer" ? `${source.name} → ${target.name}` : kind === "income" ? target.name : source.name, dayText(agent, date)].join(" · "),
+    sum: `${sign}${facts[0]![1]}`,
+    ...(kind === "income" ? { tone: "plus" as const } : kind === "expense" ? { tone: "minus" as const } : {}),
+  };
+  const part: Part = {
+    kind: "op.new",
+    title: agent.sms ? say.fromSms[kind] : say.record[kind],
+    doneTitle: say.recorded[kind],
+    status: "recorded",
+    rows: [row],
+    button: say.btnRecord,
+    count: 1,
+    ops: 1,
+  };
+  if (deferred(agent, "record", "create_operation", stable, part, facts)) return { needs_confirmation: true };
+  const tagIds: string[] = [];
+  for (const name of draft.tags) tagIds.push(await tagIdFor(agent, name));
+  const { operation, created } = await createOperation(agent.ctx, agent.book, agent.user.id, {
+    id: agent.sms?.operationId,
+    sourceId: source.id,
+    targetId: target.id,
+    amount,
+    date,
+    note,
+    tagIds,
+    origin: "assistant",
+    place: draft.place,
+    card: draft.card,
+  });
+  if (created) agent.steps.push({ t: "op.created", id: operation.id, after: CreatedOp.parse(operation) });
+  if (agent.sms?.claimAt) {
+    await agent.ctx.db.update(smsMessages).set({ operationId: operation.id }).where(eq(smsMessages.id, agent.sms.id));
+  }
+  agent.recorded.push(operation.id);
+  agent.parts.push({ ...part, rows: [{ ...row, op: operation.id }] });
+  return { done: true, op: opRef(agent, operation.id) };
+}
+
+// Ответ человека на вопрос черновика: запомнить, задать следующий вопрос или
+// записать операцию. Ошибка — исключением: вопрос остается открытым
+export async function answerDraft(agent: Agent, draft: Draft, item: Item): Promise<void> {
+  const ask = draft.asks[0];
+  if (!ask || item.archived || !fits(draft, item)) throw new AppError(400, "common.validation", { field: "itemId" });
+  const other = ask.side === "source" ? draft.targetId : draft.sourceId;
+  if (other === item.id) throw new AppError(400, "ledger.direction");
+  // Вид операции — по ответу: «откуда» — счет вместо дохода, значит перевод
+  const kind =
+    item.kind === "income" ? "income"
+    : item.kind === "expense" ? "expense"
+    : ask.side === "source" ? (draft.kind === "income" ? "transfer" : draft.kind)
+    : draft.kind === "expense" ? "transfer" : draft.kind;
+  const next: Draft = {
+    ...draft, kind, asks: draft.asks.slice(1), question: null,
+    ...(ask.side === "source" ? { sourceId: item.id } : { targetId: item.id }),
+  };
+  const source = next.sourceId ? itemById(agent, next.sourceId) : undefined;
+  const target = next.targetId ? itemById(agent, next.targetId) : undefined;
+  if (source?.kind === "income" && target?.kind === "expense") throw new AppError(400, "ledger.direction");
+  if (kind === "transfer" && source && target && source.currency !== target.currency) throw new AppError(400, "ledger.target_amount");
+  const name = ask.about === "card" ? draft.card : ask.about === "place" ? draft.place : null;
+  // Магазин — к расходу, отправитель — к доходу, карта — к счету
+  if (ask.learn && name && (ask.about === "card") === (item.kind === "account")) {
+    const list: MemoryEntry[] = await listMemories(agent.ctx.db, agent.book.id);
+    const entry = learnMemory(list, { kind: item.kind, name, itemId: item.id }, (row) => ({ ...row, id: randomUUID() }));
+    if (entry) {
+      await agent.ctx.db.transaction(async (tx) => writeMemories(tx, agent.book.id, await bumpRev(tx, agent.book.id), [entry]));
+      agent.learned.push(entry.id);
+    }
+  }
+  if (next.asks.length) return askDraft(agent, next);
+  await tracked(agent, () => writeDraft(agent, next)).catch((error: unknown) => {
+    throw error instanceof ToolError ? new AppError(400, "ledger.direction") : error;
+  });
 }
 
 // ---------- инструменты ----------
@@ -1124,6 +1329,7 @@ function accountDraft(agent: Agent, name: string, account: AccountParams): Item 
     interestLast: null,
     closeUndo: null,
     system: null,
+    hint: "",
     rev: 0,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -1483,7 +1689,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     spec: {
       name: "create_operation",
       description:
-        "Записать одну операцию сразу. expense: source — счет a…, target — расход e…; income: source — доход i…, target — счет a…; transfer: оба счета",
+        "Записать одну операцию сразу. expense: source — счет a…, target — расход e…; income: source — доход i…, target — счет a…; transfer: оба счета. Не уверен в статье или счете — не угадывай: не указывай source или target, сервер сам спросит человека и запомнит ответ",
       parameters: {
         type: "object",
         properties: {
@@ -1494,8 +1700,16 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
           date: { type: "string", description: "ГГГГ-ММ-ДД, по умолчанию сегодня" },
           note: { type: "string" },
           tags: { type: "array", items: { type: "string" }, description: "Имена меток: новые создаются" },
+          place: {
+            type: "string",
+            description: "Магазин, заведение или отправитель, если назван, — как в тексте, без номера точки, города и адреса: «LENTA», «KEBAB», «ООО Ромашка»",
+          },
+          card: { type: "string", description: "Карта или счет, как в тексте: «MIR-0001», «*1234»" },
+          options: { type: "array", items: { type: "string" }, description: "Если source или target не указан: до 5 подходящих меток из списков, самая вероятная первой" },
+          question: { type: "string", description: "Свой вопрос, если обычный не подходит: «Внесли 5 000 ₽ через банкомат. Откуда деньги?»" },
+          named: { type: "boolean", description: "true — человек сам назвал статью и счет в этой фразе" },
         },
-        required: ["kind", "amount", "source", "target"],
+        required: ["kind", "amount"],
       },
     },
     async run(agent, args) {
@@ -1505,62 +1719,111 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       }
       const amount = toCents(args.amount);
       if (!amount) throw new ToolError("нет суммы: спросите ее");
-      const source = itemArg(agent, args.source, [kind === "income" ? "income" : "account"]);
-      const target = itemArg(agent, args.target, [kind === "expense" ? "expense" : "account"]);
-      if (source.id === target.id) throw new ToolError("счета совпадают");
-      if (kind === "transfer" && source.currency !== target.currency)
-        throw new ToolError("перевод между валютами записывается в окне операции: там поле «Зачислено»");
-      const date = agent.sms?.date ?? dateArg(agent, args.date);
-      const note = text(args.note, 200);
-      const tagNames = (!agent.sms && Array.isArray(args.tags) ? args.tags.slice(0, 10) : []).map((name) => String(name));
-      const say = T[agent.lang];
-      const facts: Fact[] = [
-        [say.amount, money(agent, amount, (kind === "income" ? target.currency : source.currency) ?? "RUB")],
-        [say.from, source.name],
-        [say.to, target.name],
-        [say.date, dayText(agent, date)],
-        ...(note ? [[say.note, note] as Fact] : []),
-        ...(tagNames.length ? [[say.tags, tagNames.join(", ")] as Fact] : []),
-      ];
-      const stable = { ...args, source: `@${source.id}`, target: `@${target.id}`, date };
-      const sign = kind === "income" ? "+" : kind === "expense" ? "−" : "";
-      const row: CardRow = {
-        item: kind === "income" ? source.id : target.id,
-        name: kind === "transfer" ? say.transfer : kind === "income" ? source.name : target.name,
-        sub: [kind === "transfer" ? `${source.name} → ${target.name}` : kind === "income" ? target.name : source.name, dayText(agent, date)].join(" · "),
-        sum: `${sign}${facts[0]![1]}`,
-        ...(kind === "income" ? { tone: "plus" as const } : kind === "expense" ? { tone: "minus" as const } : {}),
+      const side = (value: unknown, want: Item["kind"]) =>
+        value === undefined || value === null || value === "" || value === "null" ? null : itemArg(agent, value, [want]).id;
+      const name = (value: unknown, as: Item["kind"]) => {
+        const clean = cleanMemoryName(text(value, 120));
+        return memoryKey(clean, as) ? clean : null;
       };
-      const part: Part = {
-        kind: "op.new",
-        title: agent.sms ? say.fromSms[kind] : say.record[kind],
-        doneTitle: say.recorded[kind],
-        status: "recorded",
-        rows: [row],
-        button: say.btnRecord,
-        count: 1,
-        ops: 1,
-      };
-      if (deferred(agent, "record", "create_operation", stable, part, facts)) return { needs_confirmation: true };
-      const tagIds: string[] = [];
-      for (const name of tagNames) tagIds.push(await tagIdFor(agent, name));
-      const { operation, created } = await createOperation(agent.ctx, agent.book, agent.user.id, {
-        id: agent.sms?.operationId,
-        sourceId: source.id,
-        targetId: target.id,
+      const draft: Draft = {
+        kind,
         amount,
-        date,
-        note,
-        tagIds,
-        origin: "assistant",
-      });
-      if (created) agent.steps.push({ t: "op.created", id: operation.id, after: CreatedOp.parse(operation) });
-      if (agent.sms?.claimAt) {
-        await agent.ctx.db.update(smsMessages).set({ operationId: operation.id }).where(eq(smsMessages.id, agent.sms.id));
+        sourceId: side(args.source, kind === "income" ? "income" : "account"),
+        targetId: side(args.target, kind === "expense" ? "expense" : "account"),
+        date: agent.sms?.date ?? dateArg(agent, args.date),
+        note: text(args.note, 200),
+        tags: (!agent.sms && Array.isArray(args.tags) ? args.tags.slice(0, 10) : []).map((tag) => String(tag)),
+        place: name(args.place, "expense"),
+        // Карту из SMS читаем сами: модель может взять за нее сумму или номер магазина
+        card: (agent.confirmed ? null : cardIn(agent.text)) ?? name(args.card, "account"),
+        asks: [],
+        question: text(args.question, 200) || null,
+        labels: (Array.isArray(args.options) ? args.options : []).slice(0, 10).map((ref) => agent.aliases.get(String(ref).trim())?.name ?? String(ref)),
+        ...(agent.sms ? { sms: agent.sms } : {}),
+      };
+      // После «Подтвердить» все уже решено
+      if (!agent.confirmed) resolveDraft(agent, draft, args.named === true && !agent.sms);
+      if (draft.asks.length) {
+        askDraft(agent, draft);
+        return { asked_user: agent.asking!.text, note: "Сервер сам задал человеку этот вопрос. Больше ничего не вызывай, ответь reply с пустым text" };
       }
-      agent.recorded.push(operation.id);
-      agent.parts.push({ ...part, rows: [{ ...row, op: operation.id }] });
-      return { done: true, op: opRef(agent, operation.id) };
+      return writeDraft(agent, draft);
+    },
+  },
+
+  remember: {
+    spec: {
+      name: "remember",
+      description:
+        "Запомнить, к какой статье относить магазин или отправителя и какой это счет по карте, — когда человек сам так сказал («KEBAB — это кафе», «MIR-0001 — кредитка», «LENTA всегда в продукты»). ask: true — в этом магазине покупают разное, спрашивать статью каждый раз. forget — забыть названия. Прошлые операции не меняются",
+      parameters: {
+        type: "object",
+        properties: {
+          entries: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "Название, как говорит человек или пишет банк" },
+                item: { type: "string", description: "Метка e…, i… или a…" },
+                ask: { type: "boolean" },
+              },
+              required: ["name"],
+            },
+          },
+          forget: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    async run(agent, args) {
+      const say = T[agent.lang];
+      const list: MemoryEntry[] = await listMemories(agent.ctx.db, agent.book.id);
+      const before = new Map(list.map((entry) => [entry.id, entry]));
+      const raw = (Array.isArray(args.entries) ? args.entries : []).slice(0, 50) as Record<string, unknown>[];
+      const save: MemoryEntry[] = [];
+      const rows: CardRow[] = [];
+      for (const entry of raw) {
+        const label = cleanMemoryName(text(entry?.name, 120));
+        const item = entry?.item ? itemArg(agent, entry.item) : null;
+        const ask = entry?.ask === true || !item;
+        if (item?.archived) throw new ToolError(`«${item.name}» в архиве`);
+        if (ask && entry?.ask !== true) throw new ToolError(`нужна статья или счет для «${label}»`);
+        if (ask && item?.kind === "account") throw new ToolError("у карты один счет: спрашивать каждый раз нельзя");
+        const kind = item?.kind ?? "expense";
+        const known = exactMemory(label, kind, list);
+        const next = learnMemory(list, { kind, name: label, itemId: ask ? null : item!.id, ask, manual: true }, (row) => ({ ...row, id: randomUUID() }));
+        if (!next) throw new ToolError("нужно название");
+        save.push(next);
+        const was = known?.itemId && known.itemId !== next.itemId ? itemById(agent, known.itemId)?.name : undefined;
+        const now = ask ? say.askEvery : item!.name;
+        rows.push({ ...(ask ? { glyph: "ask" as const } : { item: item!.id }), name: next.name, sub: was && !ask ? say.wasItem(now, was) : now });
+      }
+      const gone: MemoryEntry[] = [];
+      for (const value of (Array.isArray(args.forget) ? args.forget : []).slice(0, 100)) {
+        const label = text(value, 120);
+        const found = (["expense", "income", "account"] as const).map((kind) => findMemory(label, kind, list)).find(Boolean);
+        if (!found) throw new ToolError(`«${label}» не запомнено`);
+        gone.push(found);
+        rows.push({ ...(found.itemId ? { item: found.itemId } : { glyph: "ask" as const }), name: found.name, sub: say.forgotten, muted: true });
+      }
+      if (!save.length && !gone.length) throw new ToolError("нечего запоминать");
+      const changed = await agent.ctx.db.transaction(async (tx) =>
+        writeMemories(tx, agent.book.id, await bumpRev(tx, agent.book.id), save, gone.map((entry) => entry.id)),
+      );
+      for (const row of changed) {
+        const old = before.get(row.id) as Memory | undefined;
+        agent.steps.push({
+          t: "memory.before",
+          id: row.id,
+          row: old ? { name: old.name, names: old.names, itemId: old.itemId, ask: old.ask, manual: old.manual } : null,
+          ...(old ? { previousRev: old.rev } : {}),
+        });
+      }
+      agent.memory = await listMemories(agent.ctx.db, agent.book.id, true);
+      const title = save.length ? say.remembered(save.length, save[0]!.name) : say.forgot(gone.length, gone[0]!.name);
+      agent.done.push([title, ""]);
+      agent.parts.push({ kind: "other", title, doneTitle: title, status: "done", rows, button: say.btnAdd, count: rows.length });
+      return { done: true };
     },
   },
 
@@ -1835,6 +2098,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
           icon: { type: "string", description: ICON_HINT },
           color: { type: "string", enum: COLORS },
           archived: { type: "boolean" },
+          hint: { type: "string", description: "Подсказка тебе своими словами человека, что сюда записывать, до 200 знаков; пустая строка — убрать" },
         },
         required: ["item"],
       },
@@ -1859,13 +2123,15 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (typeof args.icon === "string" && ICONS.includes(args.icon)) patch.icon = args.icon;
       if (typeof args.color === "string" && COLORS.includes(args.color)) patch.color = args.color;
       if (typeof args.archived === "boolean") patch.archived = args.archived;
+      if (typeof args.hint === "string") patch.hint = text(args.hint, HINT_MAX);
       if (patch.archived && !item.archived) await checkEmpty(agent, item);
       const facts: Fact[] = [[say.itemChanged, patch.name && patch.name !== item.name ? `${item.name} → ${patch.name}` : item.name]];
       if (plan !== null) facts.push([say.plan, plan ? money(agent, plan) : "—"]);
       if (patch.archived !== undefined) facts.push([say.archived, patch.archived ? say.yes : say.no]);
+      if (patch.hint !== undefined) facts.push([say.hint, patch.hint || say.none]);
       // Карточка: переименование — новое имя крупно, прежнее мелко; план — было → стало
       const renamed = patch.name && patch.name !== item.name ? patch.name : undefined;
-      const other = Boolean(patch.icon || patch.color || patch.archived !== undefined);
+      const other = Boolean(patch.icon || patch.color || patch.archived !== undefined || patch.hint !== undefined);
       const planText = (cents: number) => (cents ? money(agent, cents) : say.none);
       const before = plan !== null ? await planOf(agent, item.id, currentMonth(agent.book.timezone)) : 0;
       // Счет — его строкой (тип, ставка, остаток), имя — «было → стало»
@@ -1910,7 +2176,11 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
                 doneTitle: say.editedNamed(item.name),
                 status: "edited",
                 rows: [row],
-                diff: [...nameDiff, ...(patch.archived !== undefined ? [{ label: say.archived, now: patch.archived ? say.yes : say.no }] : [])],
+                diff: [
+                  ...nameDiff,
+                  ...(patch.hint !== undefined ? [{ label: say.hint, ...(item.hint ? { was: item.hint } : {}), now: patch.hint || say.none }] : []),
+                  ...(patch.archived !== undefined ? [{ label: say.archived, now: patch.archived ? say.yes : say.no }] : []),
+                ],
                 button: say.btnChange(1),
                 count: 1,
                 ...accounts,
@@ -2398,14 +2668,15 @@ export const TOOL_SPECS: ToolSpec[] = Object.values(TOOLS).map((tool) => tool.sp
 // Вызов инструмента: ошибка уходит модели текстом — она поправит аргументы или спросит
 const WRITE_TOOLS = new Set([
   "create_operation", "change_operations", "delete_operations", "create_item", "change_item", "delete_item",
-  "create_tag", "rename_tag", "merge_tags", "delete_tag", "set_repeat", "change_settings", "apply_template",
+  "create_tag", "rename_tag", "merge_tags", "delete_tag", "set_repeat", "change_settings", "apply_template", "remember",
 ]);
 
-function stepRow(step: Step): { table: "operations" | "items" | "tags"; id: string } | undefined {
+function stepRow(step: Step): { table: "operations" | "items" | "tags" | "memories"; id: string } | undefined {
   if (step.t === "op.before") return { table: "operations", id: step.row.id };
   if (step.t === "op.created" || step.t === "op.repeat") return { table: "operations", id: step.id };
   if (step.t === "item.before") return { table: "items", id: step.row.id };
   if (step.t === "item.created") return { table: "items", id: step.id };
+  if (step.t === "memory.before") return { table: "memories", id: step.id };
   if (step.t === "tag.before") return { table: "tags", id: step.row.id };
   if (step.t === "tag.created") return { table: "tags", id: step.id };
 }
@@ -2760,6 +3031,11 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
             .values({ itemId: id, bookId: book.id, month: step.budget.month, amount: step.budget.amount })
             .onConflictDoUpdate({ target: [budgets.itemId, budgets.month], set: { amount: step.budget.amount, updatedAt: now } });
       }
+    } else if (step.t === "memory.before") {
+      await tx
+        .update(memories)
+        .set({ ...(step.row ?? {}), deletedAt: step.row ? null : now, rev, updatedAt: now })
+        .where(and(eq(memories.id, step.id), eq(memories.bookId, book.id)));
     } else if (step.t === "tag.created") {
       const [linked] = await tx.select({ id: operations.id }).from(operationTags).innerJoin(operations, eq(operations.id, operationTags.operationId))
         .where(and(eq(operationTags.tagId, step.id), isNull(operations.deletedAt))).limit(1);
@@ -2798,6 +3074,8 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - repeats — какие повторы: list_repeats.
 Как работать:
 - Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз, с вариантами ответа options: названия статей или счетов из списков, до 6.
+- Магазин или отправителя передавай в place, карту — в card, как в тексте. «Запомнено из ответов человека» — его прошлые ответы: бери статью и счет оттуда. Сомневаешься в статье — вызови create_operation без нее, с options: сервер спросит сам. Статью назвал сам человек — named: true.
+- «KEBAB — это кафе», «MIR-0001 — моя кредитка», «спрашивай про Ozon каждый раз», «забудь про KEBAB» — remember. Человек исправил статью магазина и говорит, что так всегда, — change_operations и remember. Подсказка к статье своими словами («сюда — все для дачи») — change_item с hint.
 - Завести счет — create_item с тем, что сказал человек: тип, остаток или долг, ставка, валюта. Чего нет — не выдумывай: сервер спросит сам (asked_user), тогда ответь reply с пустым text. Название — как сказал человек, сервер его проверит.
 - Что можно спланировать, какие поставить планы — suggest_plans: средние считает сервер, человек нажмет «Поставить».
 - Изменения инструменты делают сразу или откладывают до «Подтвердить» — так решают настройки человека. needs_confirmation — действие ждет: не пиши, что записал или сделал, и не вызывай его второй раз; можно продолжать: следующие изменения встанут в ту же карточку по порядку, одна кнопка и одно «Отменить» на все. Когда все вызвано — ответ reply с одной фразой или пустым text.

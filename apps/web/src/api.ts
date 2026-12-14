@@ -43,6 +43,7 @@ export interface ApiItem {
   accountType: AccountType | null;
   interest: ApiInterest | null;
   system: InterestSystem | null;
+  hint?: string;
   rev: number;
   deleted: boolean;
 }
@@ -59,6 +60,19 @@ export interface ApiTag {
   id: string;
   name: string;
   itemId?: string | null;
+  rev: number;
+  deleted: boolean;
+}
+// Память помощника: магазин → расход, отправитель → доход, карта → счет
+export interface ApiMemory {
+  id: string;
+  kind: "income" | "account" | "expense";
+  name: string;
+  names: string[];
+  itemId: string | null;
+  ask: boolean;
+  manual: boolean;
+  createdAt: string;
   rev: number;
   deleted: boolean;
 }
@@ -99,6 +113,8 @@ export interface ApiOperation {
   tagIds: string[];
   origin: "manual" | "assistant" | "repeat" | "interest";
   repeatRuleId: string | null;
+  place?: string | null;
+  card?: string | null;
   createdAt: string;
   rev: number;
   deleted: boolean;
@@ -116,11 +132,13 @@ export interface ApiChanges {
   tags: ApiTag[];
   operations: ApiOperation[];
   repeats: ApiRepeat[];
+  memories?: ApiMemory[];
 }
 export interface ApiSettings {
   center: "assistant" | "add";
   voiceOnOpen: boolean;
   confirm: Record<ConfirmKey, boolean>;
+  memoryCards: boolean;
   aiProvider: string;
   currency: string;
   language: "ru" | "en";
@@ -332,6 +350,8 @@ export interface AssistantAnswer {
   undo?: boolean;
   rows?: { id: string; date: string; title: string; sub: string; amount: string; tone?: "plus" | "minus" }[];
   settings?: boolean;
+  // Вопрос, на который отвечали словами, закрыт
+  answered?: boolean;
   card?: ChatCard;
 }
 
@@ -408,8 +428,12 @@ export const ai = {
   models: (provider: AiProvider) => api.get<{ models: string[]; model: string }>(`/ai/keys/${provider}/models`),
   model: (provider: AiProvider, model: string) => api.patch<AiKey>(`/ai/keys/${provider}`, { model }),
   remove: (provider: AiProvider) => api.delete(`/ai/keys/${provider}`),
-  ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[]) =>
-    api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history }),
+  // answerTo — вопрос помощника с черновиком операции, на который отвечают словами
+  ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[], answerTo?: string) =>
+    api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history, ...(answerTo ? { answerTo } : {}) }),
+  // Кнопка в вопросе об операции: счет или статья
+  answer: (actionId: string, itemId: string) =>
+    api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/answer`, { itemId }),
   // Кнопки под ответом: «Подтвердить», «Отмена», «Отменить»
   // choices — выбор в карточке: куда остаток счета
   act: (actionId: string, what: "confirm" | "cancel" | "undo", choices?: Record<string, string>) =>

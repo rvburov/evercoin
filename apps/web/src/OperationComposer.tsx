@@ -40,6 +40,7 @@ import {
 import { RepeatSheet, repeatLabel, repeatSummary } from "./RepeatSheet";
 import { BottomSheet, Icon } from "./ui";
 import { categoryOf } from "./Tags";
+import { corrections, type Correction, type Lesson } from "./memory";
 import "./operation.css";
 import { language, locale, t } from "./i18n";
 
@@ -58,7 +59,8 @@ interface Props {
   // Новый повтор из настроек: после выбора статьи сразу окно «Повтор»,
   // дата операции — первая дата повтора, не раньше сегодня
   repeatFirst?: boolean;
-  onSave: (draft: OperationDraft, scope?: EditScope) => void;
+  // lessons — чему правка учит помощника: статья магазина, счет карты
+  onSave: (draft: OperationDraft, scope?: EditScope, lessons?: Lesson[]) => void;
   // Операция повтора на сервере: при правке спросить «Только эту / Эту и следующие»
   askScope?: boolean;
   // Корзина при правке: удалить операцию или только ее повтор.
@@ -77,6 +79,7 @@ export type Panel =
   | "tags"
   | "delete"
   | "scope"
+  | "lesson"
   | null;
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "back"];
@@ -307,10 +310,34 @@ export default function OperationComposer({
       setPanel("scope");
       return;
     }
-    onSave(final);
+    saveLearned();
+  }
+  // Исправили статью магазина или счет карты. Помощник угадал сам и ошибся —
+  // запомнит молча; человек раньше отвечал иначе — спросим, навсегда ли
+  const [pending, setPending] = useState<{ scope?: EditScope; ask: Correction[]; learn: Lesson[] } | null>(null);
+  function saveLearned(scope?: EditScope) {
+    const entry = entryId ? state.entries.find((row) => row.id === entryId) : undefined;
+    const found = entry ? corrections(state, entry, draft) : [];
+    const learn = found.filter((row) => !row.known);
+    const ask = found.filter((row) => row.known);
+    if (ask.length) {
+      setPending({ scope, ask, learn });
+      setPanel("lesson");
+    } else finish(scope, learn);
+  }
+  function answerLesson(always: boolean) {
+    if (!pending) return;
+    const [first, ...ask] = pending.ask;
+    const learn = always && first ? [...pending.learn, first] : pending.learn;
+    if (ask.length) return setPending({ ...pending, ask, learn });
+    setPanel(null);
+    finish(pending.scope, learn);
   }
   function saveScoped(scope: EditScope) {
     setPanel(null);
+    saveLearned(scope);
+  }
+  function finish(scope: EditScope | undefined, lessons: Lesson[]) {
     onSave(
       {
         ...draft,
@@ -318,6 +345,7 @@ export default function OperationComposer({
         targetAmount: cross ? (targetKopeks / 100).toString() : undefined,
       },
       scope,
+      lessons,
     );
   }
 
@@ -670,6 +698,14 @@ export default function OperationComposer({
           </div>
         </BottomSheet>
       )}
+      {panel === "lesson" && pending?.ask[0] && (
+        <LessonSheet
+          lesson={pending.ask[0]}
+          state={state}
+          onAnswer={answerLesson}
+          onClose={() => setPanel(null)}
+        />
+      )}
       {panel === "delete" && source && target && (
         <DeleteSheet
           main={source.kind === "income" ? source : target}
@@ -682,6 +718,43 @@ export default function OperationComposer({
         />
       )}
     </div>
+  );
+}
+
+// «Куда дальше записывать KEBAB?»: правка одной операции или навсегда
+function LessonSheet({
+  lesson,
+  state,
+  onAnswer,
+  onClose,
+}: {
+  lesson: Correction;
+  state: FinanceState;
+  onAnswer: (always: boolean) => void;
+  onClose: () => void;
+}) {
+  const nameOf = (id?: string | null) => state.items.find((item) => item.id === id)?.name ?? "";
+  const { name } = lesson;
+  const was = nameOf(lesson.known?.itemId);
+  return (
+    <BottomSheet title={t("memory.fix.title", { name })} className="op-sheet op-scope" onClose={onClose}>
+      <p className="op-del-text">{t("memory.fix.text", { item: was })}</p>
+      <div className="op-scope-list">
+        <button type="button" onClick={() => onAnswer(true)}>
+          <strong>{t("memory.fix.always", { item: nameOf(lesson.itemId) })}</strong>
+          <small>{t("memory.fix.alwaysHint", { name })}</small>
+        </button>
+        <button type="button" onClick={() => onAnswer(false)}>
+          <strong>{t("memory.fix.once")}</strong>
+          <small>{t("memory.fix.onceHint", { item: was })}</small>
+        </button>
+      </div>
+      <div className="op-sheet-actions op-scope-cancel">
+        <button type="button" className="op-cancel" onClick={onClose}>
+          {t("common.cancel")}
+        </button>
+      </div>
+    </BottomSheet>
   );
 }
 

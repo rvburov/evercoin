@@ -114,6 +114,9 @@
           "voiceOnOpen": {
             "type": "boolean"
           },
+          "memoryCards": {
+            "type": "boolean"
+          },
           "aiProvider": {
             "type": "string",
             "maxLength": 40
@@ -256,6 +259,7 @@
         "required": [
           "center",
           "voiceOnOpen",
+          "memoryCards",
           "aiProvider",
           "currency",
           "language",
@@ -436,6 +440,9 @@
               "loan-interest"
             ]
           },
+          "hint": {
+            "type": "string"
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -461,6 +468,7 @@
           "accountType",
           "interest",
           "system",
+          "hint",
           "rev",
           "deleted"
         ]
@@ -495,6 +503,68 @@
           "id",
           "name",
           "itemId",
+          "rev",
+          "deleted"
+        ]
+      },
+      "MemoryInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "income",
+              "account",
+              "expense"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "itemId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "ask": {
+            "type": "boolean"
+          },
+          "manual": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "names",
+          "itemId",
+          "ask",
+          "manual",
+          "createdAt",
           "rev",
           "deleted"
         ]
@@ -691,6 +761,14 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "place": {
+            "nullable": true,
+            "type": "string"
+          },
+          "card": {
+            "nullable": true,
+            "type": "string"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -715,6 +793,8 @@
           "tagIds",
           "origin",
           "repeatRuleId",
+          "place",
+          "card",
           "createdAt",
           "rev",
           "deleted"
@@ -881,6 +961,12 @@
             "items": {
               "$ref": "#/components/schemas/RepeatInput"
             }
+          },
+          "memories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryInput"
+            }
           }
         },
         "required": [
@@ -889,7 +975,8 @@
           "items",
           "tags",
           "operations",
-          "repeats"
+          "repeats",
+          "memories"
         ]
       },
       "TemplateInput": {
@@ -1120,6 +1207,9 @@
           "voiceOnOpen": {
             "type": "boolean"
           },
+          "memoryCards": {
+            "type": "boolean"
+          },
           "aiProvider": {
             "type": "string",
             "maxLength": 40
@@ -1264,6 +1354,7 @@
         "required": [
           "center",
           "voiceOnOpen",
+          "memoryCards",
           "aiProvider",
           "currency",
           "language",
@@ -1448,6 +1539,9 @@
               "loan-interest"
             ]
           },
+          "hint": {
+            "type": "string"
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -1473,6 +1567,7 @@
           "accountType",
           "interest",
           "system",
+          "hint",
           "rev",
           "deleted"
         ],
@@ -1508,6 +1603,69 @@
           "id",
           "name",
           "itemId",
+          "rev",
+          "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "Memory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "income",
+              "account",
+              "expense"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "itemId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "ask": {
+            "type": "boolean"
+          },
+          "manual": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "names",
+          "itemId",
+          "ask",
+          "manual",
+          "createdAt",
           "rev",
           "deleted"
         ],
@@ -1706,6 +1864,14 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "place": {
+            "nullable": true,
+            "type": "string"
+          },
+          "card": {
+            "nullable": true,
+            "type": "string"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -1730,6 +1896,8 @@
           "tagIds",
           "origin",
           "repeatRuleId",
+          "place",
+          "card",
           "createdAt",
           "rev",
           "deleted"
@@ -1901,6 +2069,12 @@
             "items": {
               "$ref": "#/components/schemas/Repeat"
             }
+          },
+          "memories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Memory"
+            }
           }
         },
         "required": [
@@ -1909,7 +2083,8 @@
           "items",
           "tags",
           "operations",
-          "repeats"
+          "repeats",
+          "memories"
         ],
         "additionalProperties": false
       },
@@ -2857,6 +3032,9 @@
                     ]
                   },
                   "voiceOnOpen": {
+                    "type": "boolean"
+                  },
+                  "memoryCards": {
                     "type": "boolean"
                   },
                   "aiProvider": {
@@ -4467,6 +4645,10 @@
                       "interest",
                       "loan-interest"
                     ]
+                  },
+                  "hint": {
+                    "type": "string",
+                    "maxLength": 200
                   }
                 },
                 "required": [
@@ -4606,6 +4788,10 @@
                       "rate",
                       "day"
                     ]
+                  },
+                  "hint": {
+                    "type": "string",
+                    "maxLength": 200
                   },
                   "archived": {
                     "type": "boolean"
@@ -5411,6 +5597,146 @@
         }
       }
     },
+    "/api/v1/books/{bookId}/memories": {
+      "post": {
+        "summary": "Память помощника: сохранить и забыть магазины, отправителей и карты. Название уходит из других записей",
+        "tags": [
+          "ledger"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "save": {
+                    "default": [],
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "income",
+                            "account",
+                            "expense"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        },
+                        "names": {
+                          "default": [],
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          }
+                        },
+                        "itemId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "ask": {
+                          "default": false,
+                          "type": "boolean"
+                        },
+                        "manual": {
+                          "default": false,
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "name",
+                        "itemId"
+                      ]
+                    }
+                  },
+                  "forget": {
+                    "default": [],
+                    "maxItems": 10000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bookId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rev": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "memories": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Memory"
+                      }
+                    }
+                  },
+                  "required": [
+                    "rev",
+                    "memories"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/books/{bookId}/operations": {
       "get": {
         "summary": "Лента: новые сверху. Фильтры: даты, строка, метка, вид, поиск",
@@ -5612,6 +5938,16 @@
                       "assistant"
                     ]
                   },
+                  "place": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "card": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 40
+                  },
                   "repeat": {
                     "nullable": true,
                     "type": "object",
@@ -5752,6 +6088,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "place": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "card": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -5784,6 +6128,8 @@
                     "tagIds",
                     "origin",
                     "repeatRuleId",
+                    "place",
+                    "card",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -5864,6 +6210,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "place": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "card": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -5896,6 +6250,8 @@
                     "tagIds",
                     "origin",
                     "repeatRuleId",
+                    "place",
+                    "card",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -6018,6 +6374,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "place": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "card": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6050,6 +6414,8 @@
                     "tagIds",
                     "origin",
                     "repeatRuleId",
+                    "place",
+                    "card",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -6274,6 +6640,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "place": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "card": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6306,6 +6680,8 @@
                     "tagIds",
                     "origin",
                     "repeatRuleId",
+                    "place",
+                    "card",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -6534,6 +6910,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "place": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "card": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6566,6 +6950,8 @@
                     "tagIds",
                     "origin",
                     "repeatRuleId",
+                    "place",
+                    "card",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -7413,6 +7799,11 @@
                         "text"
                       ]
                     }
+                  },
+                  "answerTo": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -7553,6 +7944,9 @@
                       }
                     },
                     "settings": {
+                      "type": "boolean"
+                    },
+                    "answered": {
                       "type": "boolean"
                     },
                     "card": {
@@ -7712,7 +8106,8 @@
                               "glyph": {
                                 "type": "string",
                                 "enum": [
-                                  "tag"
+                                  "tag",
+                                  "ask"
                                 ]
                               }
                             },
@@ -7825,6 +8220,15 @@
                                           },
                                           "icon": {
                                             "type": "string"
+                                          },
+                                          "pick": {
+                                            "type": "string",
+                                            "enum": [
+                                              "income",
+                                              "account",
+                                              "expense",
+                                              "source"
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -7865,6 +8269,15 @@
                               },
                               "icon": {
                                 "type": "string"
+                              },
+                              "pick": {
+                                "type": "string",
+                                "enum": [
+                                  "income",
+                                  "account",
+                                  "expense",
+                                  "source"
+                                ]
                               }
                             },
                             "required": [
@@ -7969,6 +8382,12 @@
                         },
                         "danger": {
                           "type": "boolean"
+                        },
+                        "learned": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "additionalProperties": false
@@ -8154,6 +8573,9 @@
                     "settings": {
                       "type": "boolean"
                     },
+                    "answered": {
+                      "type": "boolean"
+                    },
                     "card": {
                       "type": "object",
                       "properties": {
@@ -8311,7 +8733,8 @@
                               "glyph": {
                                 "type": "string",
                                 "enum": [
-                                  "tag"
+                                  "tag",
+                                  "ask"
                                 ]
                               }
                             },
@@ -8424,6 +8847,15 @@
                                           },
                                           "icon": {
                                             "type": "string"
+                                          },
+                                          "pick": {
+                                            "type": "string",
+                                            "enum": [
+                                              "income",
+                                              "account",
+                                              "expense",
+                                              "source"
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -8464,6 +8896,15 @@
                               },
                               "icon": {
                                 "type": "string"
+                              },
+                              "pick": {
+                                "type": "string",
+                                "enum": [
+                                  "income",
+                                  "account",
+                                  "expense",
+                                  "source"
+                                ]
                               }
                             },
                             "required": [
@@ -8568,6 +9009,639 @@
                         },
                         "danger": {
                           "type": "boolean"
+                        },
+                        "learned": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/actions/{id}/answer": {
+      "post": {
+        "summary": "Ответ на вопрос помощника об операции: счет или статья. Операция записывается без ИИ, ответ запоминается",
+        "tags": [
+          "ai"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "itemId"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "record",
+                        "ask",
+                        "answer",
+                        "text",
+                        "confirm",
+                        "done",
+                        "list",
+                        "file"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "facts": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "plus",
+                                    "minus"
+                                  ]
+                                }
+                              ]
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          }
+                        ]
+                      }
+                    },
+                    "operationId": {
+                      "type": "string"
+                    },
+                    "actionId": {
+                      "type": "string"
+                    },
+                    "undo": {
+                      "type": "boolean"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "date": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "sub": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "string"
+                          },
+                          "tone": {
+                            "type": "string",
+                            "enum": [
+                              "plus",
+                              "minus"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "date",
+                          "title",
+                          "sub",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "settings": {
+                      "type": "boolean"
+                    },
+                    "answered": {
+                      "type": "boolean"
+                    },
+                    "card": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ask",
+                            "idea",
+                            "wait",
+                            "recorded",
+                            "edited",
+                            "deleted",
+                            "done",
+                            "cancelled",
+                            "undone",
+                            "refused"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "sum": {
+                          "type": "string"
+                        },
+                        "tone": {
+                          "type": "string",
+                          "enum": [
+                            "plus",
+                            "minus"
+                          ]
+                        },
+                        "note": {
+                          "type": "string"
+                        },
+                        "cond": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "basis": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            },
+                            "tone": {
+                              "type": "string",
+                              "enum": [
+                                "plus",
+                                "minus"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "plate": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rest": {
+                          "type": "string"
+                        },
+                        "item": {
+                          "type": "string"
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "op": {
+                                "type": "string"
+                              },
+                              "item": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "sub": {
+                                "type": "string"
+                              },
+                              "was": {
+                                "type": "string"
+                              },
+                              "now": {
+                                "type": "string"
+                              },
+                              "tag": {
+                                "type": "string",
+                                "enum": [
+                                  "delete",
+                                  "archive",
+                                  "choose"
+                                ]
+                              },
+                              "sum": {
+                                "type": "string"
+                              },
+                              "alt": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              },
+                              "bar": {
+                                "type": "number"
+                              },
+                              "over": {
+                                "type": "boolean"
+                              },
+                              "muted": {
+                                "type": "boolean"
+                              },
+                              "glyph": {
+                                "type": "string",
+                                "enum": [
+                                  "tag",
+                                  "ask"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "feed": {
+                          "type": "number"
+                        },
+                        "diff": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "was": {
+                                "type": "string"
+                              },
+                              "now": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "now"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "sum": {
+                                "type": "string"
+                              },
+                              "tone": {
+                                "type": "string",
+                                "enum": [
+                                  "plus",
+                                  "minus"
+                                ]
+                              },
+                              "sub": {
+                                "type": "string"
+                              },
+                              "move": {
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "required": [
+                              "title"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "choose": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "groups": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "options": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "item": {
+                                            "type": "string"
+                                          },
+                                          "value": {
+                                            "type": "string"
+                                          },
+                                          "icon": {
+                                            "type": "string"
+                                          },
+                                          "pick": {
+                                            "type": "string",
+                                            "enum": [
+                                              "income",
+                                              "account",
+                                              "expense",
+                                              "source"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "label"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "options"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "text",
+                              "groups"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "item": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              },
+                              "icon": {
+                                "type": "string"
+                              },
+                              "pick": {
+                                "type": "string",
+                                "enum": [
+                                  "income",
+                                  "account",
+                                  "expense",
+                                  "source"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "label"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rank": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "total": {
+                              "type": "string"
+                            },
+                            "rows": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "sum": {
+                                    "type": "string"
+                                  },
+                                  "share": {
+                                    "type": "number"
+                                  },
+                                  "count": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "sum",
+                                  "share"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "rest": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "total",
+                            "rows"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "op": {
+                          "type": "string"
+                        },
+                        "bar": {
+                          "type": "object",
+                          "properties": {
+                            "item": {
+                              "type": "string"
+                            },
+                            "month": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "item",
+                            "month"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "stats": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "to": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "expense",
+                                "income"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "button": {
+                          "type": "string"
+                        },
+                        "danger": {
+                          "type": "boolean"
+                        },
+                        "learned": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "additionalProperties": false
@@ -8787,6 +9861,9 @@
                     "settings": {
                       "type": "boolean"
                     },
+                    "answered": {
+                      "type": "boolean"
+                    },
                     "card": {
                       "type": "object",
                       "properties": {
@@ -8944,7 +10021,8 @@
                               "glyph": {
                                 "type": "string",
                                 "enum": [
-                                  "tag"
+                                  "tag",
+                                  "ask"
                                 ]
                               }
                             },
@@ -9057,6 +10135,15 @@
                                           },
                                           "icon": {
                                             "type": "string"
+                                          },
+                                          "pick": {
+                                            "type": "string",
+                                            "enum": [
+                                              "income",
+                                              "account",
+                                              "expense",
+                                              "source"
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -9097,6 +10184,15 @@
                               },
                               "icon": {
                                 "type": "string"
+                              },
+                              "pick": {
+                                "type": "string",
+                                "enum": [
+                                  "income",
+                                  "account",
+                                  "expense",
+                                  "source"
+                                ]
                               }
                             },
                             "required": [
@@ -9201,6 +10297,12 @@
                         },
                         "danger": {
                           "type": "boolean"
+                        },
+                        "learned": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "additionalProperties": false
@@ -9366,6 +10468,9 @@
                     "settings": {
                       "type": "boolean"
                     },
+                    "answered": {
+                      "type": "boolean"
+                    },
                     "card": {
                       "type": "object",
                       "properties": {
@@ -9523,7 +10628,8 @@
                               "glyph": {
                                 "type": "string",
                                 "enum": [
-                                  "tag"
+                                  "tag",
+                                  "ask"
                                 ]
                               }
                             },
@@ -9636,6 +10742,15 @@
                                           },
                                           "icon": {
                                             "type": "string"
+                                          },
+                                          "pick": {
+                                            "type": "string",
+                                            "enum": [
+                                              "income",
+                                              "account",
+                                              "expense",
+                                              "source"
+                                            ]
                                           }
                                         },
                                         "required": [
@@ -9676,6 +10791,15 @@
                               },
                               "icon": {
                                 "type": "string"
+                              },
+                              "pick": {
+                                "type": "string",
+                                "enum": [
+                                  "income",
+                                  "account",
+                                  "expense",
+                                  "source"
+                                ]
                               }
                             },
                             "required": [
@@ -9780,6 +10904,12 @@
                         },
                         "danger": {
                           "type": "boolean"
+                        },
+                        "learned": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "additionalProperties": false

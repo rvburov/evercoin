@@ -42,6 +42,7 @@ import {
 import { ItemCircle, dayMonth, monthTotal } from "./OperationSheets";
 import { shiftDays } from "./period";
 import { Icon } from "./ui";
+import { LearnedLine } from "./Memory";
 import "./assistant-card.css";
 import { locale, t } from "./i18n";
 
@@ -77,7 +78,13 @@ const STATUS_TONE: Record<NonNullable<ChatCard["status"]>, string> = {
 const ROWS_SHOWN = 5;
 
 // Круг статьи из книги; статьи уже нет — серый круг, метка — #
-function Orb({ item, tag }: { item?: FinanceItem; tag?: boolean }) {
+function Orb({ item, tag, ask }: { item?: FinanceItem; tag?: boolean; ask?: boolean }) {
+  if (ask && !item)
+    return (
+      <span className="op-circle" aria-hidden="true">
+        <MessageCircleQuestion />
+      </span>
+    );
   if (tag && !item)
     return (
       <span className="op-circle as-hash" aria-hidden="true">
@@ -129,7 +136,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
   ) : null;
   const body = (
     <>
-      <Orb item={item} tag={row.glyph === "tag"} />
+      <Orb item={item} tag={row.glyph === "tag"} ask={row.glyph === "ask"} />
       <span className="as-op-names">
         <b>{row.name}</b>
         {row.sub && <small>{row.sub}</small>}
@@ -190,6 +197,7 @@ export function CardBody({
   onOption,
   onFeed,
   onStats,
+  onMemory,
 }: {
   msg: ChatMessage;
   card: ChatCard;
@@ -202,6 +210,8 @@ export function CardBody({
   onOption: (option: ChatOption) => void;
   onFeed?: (msg: ChatMessage) => void;
   onStats?: (stats: NonNullable<ChatCard["stats"]>) => void;
+  // «Запомнил: …»: открыть запись памяти
+  onMemory?: (id: string) => void;
 }) {
   const [all, setAll] = useState(false);
   const [chosen, setChosen] = useState<Record<string, string>>({});
@@ -444,12 +454,18 @@ export function CardBody({
           ))}
         </p>
       ) : null}
-      {card.options?.length && status !== "cancelled" ? (
+      {card.options?.length && status !== "cancelled" && !msg.action?.state ? (
         <div className="as-chips as-options">
           {card.options.map((option) => {
             const item = option.item ? state.items.find((entry) => entry.id === option.item) : undefined;
             return (
-              <button type="button" key={option.label} className={`as-chip ${item || option.icon ? "" : "is-plain"}`} onClick={() => onOption(option)}>
+              <button
+                type="button"
+                key={option.label}
+                className={`as-chip ${item || option.icon ? "" : "is-plain"}`}
+                disabled={busy}
+                onClick={() => onOption(option)}
+              >
                 {item && <Orb item={item} />}
                 {!item && option.icon && (
                   <span className="op-circle" style={{ "--dc": "var(--account)" } as CSSProperties}>
@@ -460,8 +476,15 @@ export function CardBody({
               </button>
             );
           })}
+          {/* Вопрос по SMS можно закрыть без записи */}
+          {msg.action?.kind === "ask" && msg.id.startsWith("sms-") && (
+            <button type="button" className="as-chip is-plain" disabled={busy} onClick={() => onOption({ label: t("assistant.card.noRecord") })}>
+              {t("assistant.card.noRecord")}
+            </button>
+          )}
         </div>
       ) : null}
+      {card.learned?.length && onMemory && !faded ? <LearnedLine ids={card.learned} state={state} onOpen={onMemory} /> : null}
       {open && onAct && msg.action?.kind === "confirm" && (
         <div className="as-actions">
           <button

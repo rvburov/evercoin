@@ -2,9 +2,10 @@
 // Читается одним снимком базы: номер книги и строки согласованы.
 import { and, asc, eq, gt } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
-import { books, items, operations, repeatRules, tags } from "../../db/schema.js";
+import { books, items, memories, operations, repeatRules, tags } from "../../db/schema.js";
 import { publicBook, type BookAccess } from "./books.js";
 import { budgetsFor, currentMonth, publicItem } from "./items.js";
+import { publicMemory } from "./memories.js";
 import { operationsOut } from "./operations.js";
 import { publicRepeat } from "./repeats.js";
 import { publicTag } from "./tags.js";
@@ -29,6 +30,7 @@ export async function changes(ctx: Ctx, book: BookAccess, since: number) {
         .select()
         .from(repeatRules)
         .where(and(eq(repeatRules.bookId, book.id), gt(repeatRules.rev, since)));
+      const changedMemories = await tx.select().from(memories).where(and(eq(memories.bookId, book.id), gt(memories.rev, since)));
       // Вид повтора — по строкам книги: они в этом же снимке
       const kinds = new Map(
         (await tx.select({ id: items.id, kind: items.kind }).from(items).where(eq(items.bookId, book.id))).map((row) => [
@@ -54,6 +56,7 @@ export async function changes(ctx: Ctx, book: BookAccess, since: number) {
                 : "transfer",
           ),
         ),
+        memories: changedMemories.map(publicMemory),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

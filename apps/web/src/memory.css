@@ -1,0 +1,296 @@
+/* Память помощника: раздел в карточке, полный список, окно магазина
+   и строка «Запомнил» в чате. Строки списка — как в настройках и метках. */
+
+/* Раздел «Для помощника» в цветной карточке */
+.mm-card-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.mm-empty {
+  margin: 2px 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--kfg) 62%, transparent);
+}
+.mm-chips,
+.mm-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mm-chips {
+  margin-top: 6px;
+}
+.mm-chips > *,
+.mm-names > * {
+  max-width: 100%;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 16px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.mm-chips > span {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--fg);
+}
+.mm-chips > span > button:first-child,
+.mm-names i {
+  min-width: 0;
+  overflow: hidden;
+  padding: 7px 0 7px 12px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm-x {
+  flex: none;
+  width: 30px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-2);
+}
+.mm-x svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.mm-chips svg {
+  flex: none;
+}
+.mm-chips .mm-more {
+  gap: 4px;
+  padding: 0 10px 0 12px;
+  background: color-mix(in srgb, var(--surface) 30%, transparent);
+  color: var(--kfg);
+}
+.mm-chips .mm-more svg,
+.mm-chips .mm-add svg {
+  width: 14px;
+  height: 14px;
+}
+.mm-chips .mm-add {
+  gap: 6px;
+  padding: 0 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--kfg) 55%, transparent);
+  color: var(--kfg);
+}
+.mm-hint {
+  justify-content: flex-start;
+}
+/* Поле растет вместе с текстом: невидимая копия текста задает высоту */
+.mm-grow {
+  display: grid;
+}
+.mm-grow::after {
+  content: attr(data-text) " ";
+  visibility: hidden;
+  white-space: pre-wrap;
+}
+.mm-grow::after,
+.mm-grow > textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  overflow: hidden;
+  resize: none;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--kfg);
+}
+.mm-grow > textarea::placeholder {
+  font-weight: 400;
+  color: color-mix(in srgb, var(--kfg) 62%, transparent);
+  opacity: 1;
+}
+.mm-hint:has(textarea:focus) {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--kfg) 60%, transparent);
+}
+
+/* Полный список */
+.mm .op-circle {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+.mm .op-circle svg {
+  width: 18px;
+  height: 18px;
+}
+.mm .st-label {
+  overflow-wrap: anywhere;
+}
+.mm .st-chev {
+  margin-left: -4px;
+}
+.mm-count {
+  font-variant-numeric: tabular-nums;
+}
+.mm-where {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm mark {
+  border-radius: 3px;
+  background: var(--warn-soft);
+  color: inherit;
+}
+.mm-sort {
+  margin-bottom: 10px;
+}
+.mm-new {
+  margin-bottom: 10px;
+}
+.mm-row {
+  min-height: 56px;
+}
+.mm .feed-swipe + .feed-swipe .tg-row::before {
+  left: 60px;
+}
+.mm-next {
+  display: block;
+  min-height: 44px;
+  margin: 4px auto 0;
+  padding: 0 16px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+/* Окно магазина */
+.mm-cap {
+  margin-top: 14px;
+}
+.mm-note {
+  margin: 8px 2px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.mm-names > span {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.mm-names > .mm-add {
+  padding: 0 12px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-2);
+}
+.mm-names > input {
+  flex: 1 1 150px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  outline: 0;
+  background: var(--surface);
+  color: var(--fg);
+}
+.mm-pick,
+.mm-tog {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  font-size: var(--fs-md);
+  color: var(--fg);
+}
+.mm-pick {
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.mm-pick .op-circle {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+.mm-pick .op-circle svg {
+  width: 19px;
+  height: 19px;
+}
+.mm-pick > span:not(.op-circle),
+.mm-tog > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.mm-pick > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--fg-3);
+}
+.mm-tog {
+  min-height: 44px;
+  margin-top: 14px;
+}
+.mm-tog small {
+  display: block;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--fg-3);
+}
+
+/* «Запомнил: …» в карточке ответа */
+.mm-learned {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  text-align: left;
+  color: var(--fg-2);
+}
+.mm-learned + .mm-learned {
+  margin-top: 6px;
+}
+.mm-learned > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mm-learned b {
+  font-weight: 600;
+  color: var(--fg);
+}
+.mm-learned svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--accent-ink);
+}
+.mm-learned > svg:last-child {
+  width: 16px;
+  height: 16px;
+  color: var(--fg-3);
+}
+.mm-chips button:focus-visible,
+.mm-names button:focus-visible,
+.mm-pick:focus-visible,
+.mm-tog:focus-visible,
+.mm-learned:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

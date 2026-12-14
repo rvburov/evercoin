@@ -131,6 +131,13 @@ export interface FinanceItem {
   // Статья процентов, которую завело приложение: одна на все вклады
   // и вложения, одна на все кредиты
   system?: InterestSystem;
+  // Подсказка помощнику своими словами, до 200 знаков
+  hint?: string;
+}
+// Память помощника: магазин → расход, отправитель → доход, карта → счет
+export interface Memory extends domain.MemoryEntry {
+  // Момент сохранения (ISO): порядок «Новые»
+  createdAt?: string;
 }
 
 export function monthlyBudget(item: FinanceItem, month: string): number {
@@ -286,6 +293,9 @@ export interface Entry {
   origin?: "assistant" | "interest";
   // Создана действующим повтором (на сервере): правка может изменить и его
   repeatOf?: string;
+  // Магазин или отправитель и карта из SMS или фразы
+  place?: string;
+  card?: string;
   // Правка операции повтора: только эта или эта и следующие. Уходит на сервер
   // с правкой, после ответа сервера пропадает
   scope?: EditScope;
@@ -321,6 +331,9 @@ export interface Preferences {
   // Что помощник делает только после «Подтвердить»; остальное — сразу,
   // с «Отменить». Действует для ИИ на сервере
   confirm: Record<ConfirmKey, boolean>;
+  // Раздел «Для помощника» в карточках счетов, доходов и расходов.
+  // Выключен — раздела нет, но запомненное работает
+  memoryCards: boolean;
   // Сервис ИИ, на котором сейчас работает помощник.
   aiProvider: string;
   // Основная валюта: в ней итоги главной, ленты и статистики.
@@ -376,8 +389,9 @@ export interface ChatMessage {
 }
 export interface ChatAction {
   id: string;
-  // list — найденные операции ответа: «Показать в ленте»
-  kind: "confirm" | "undo" | "file" | "list";
+  // list — найденные операции ответа: «Показать в ленте», ask — вопрос
+  // об операции: ответ записывает ее без ИИ и запоминается
+  kind: "confirm" | "undo" | "file" | "list" | "ask";
   state?: "done" | "cancelled" | "undone";
 }
 export type ChatCardStatus =
@@ -409,8 +423,9 @@ export interface ChatCardRow {
   over?: boolean;
   // Счет в архиве — серым
   muted?: boolean;
-  // Строка — метка: значок # вместо круга статьи
-  glyph?: "tag";
+  // Строка — метка: значок # вместо круга статьи; ask — магазин, о котором
+  // помощник спрашивает каждый раз
+  glyph?: "tag" | "ask";
 }
 // Вариант ответа: нажатие отправляет label, «…» в конце — в поле ввода.
 // В выборе «Что мешает» value — что выбрано
@@ -420,7 +435,11 @@ export interface ChatOption {
   value?: string;
   // Значок в круге счета: тип счета в вопросе «Какой это счет?»
   icon?: string;
+  // «Другая статья…» — весь список с поиском: расходы, доходы, счета или
+  // откуда пришли деньги (счета и доходы). value — магазин или карта
+  pick?: PickKind;
 }
+export type PickKind = ItemKind | "source";
 // Сумма с подписью: итог крупно и ячейка плашки периода
 export interface ChatValue {
   label: string;
@@ -469,6 +488,8 @@ export interface ChatCard {
   stats?: { from: string; to: string; kind?: "expense" | "income" };
   button?: string;
   danger?: boolean;
+  // Запомнил из ответа: id записей памяти — строка «Запомнил: …»
+  learned?: string[];
 }
 export interface ChatRow {
   id: string;
@@ -485,6 +506,8 @@ export interface ChatDraft {
   sourceId: string;
   targetId: string;
   date: string;
+  // Магазин из фразы: статью для него помощник запомнит
+  place?: string;
 }
 export interface FinanceState {
   version: 3;
@@ -495,6 +518,8 @@ export interface FinanceState {
   // Метка → статья дохода или расхода, к которой она привязана
   // (подгруппа статьи). Метки нет в списке — общая
   tagItems?: Record<string, string>;
+  // Что запомнил помощник (Memory.tsx, memory.ts)
+  memories?: Memory[];
   // Курсы валют по дням: итоги в основной валюте. В демо — DEMO_RATES,
   // в приложении — с сервера; в localStorage не сохраняются
   rates?: domain.Rates;
@@ -1063,6 +1088,45 @@ function demoHistory(explicit: Entry[]): Entry[] {
     push("card", "cash", Math.max(50000, Math.round(spent / 50000) * 50000), `${month}-01`);
   return generated;
 }
+// Выдуманные магазины демо: статья → как их пишет банк
+const demoPlaces: Record<string, string[]> = {
+  food: ["PRODUKTY U DOMA", "RYNOK", "SVEZHIY HLEB", "FERMA", "OVOSHI 24"],
+  cafe: ["KOFE I TOCHKA", "STOLOVAYA 5", "PEKARNYA", "PIZZA NA UGLU", "CHAYHANA", "BLINY"],
+  fuel: ["AZS SEVER", "AZS 12"],
+  health: ["APTEKA 1", "KLINIKA"],
+  transport: ["METRO", "TAXI"],
+  household: ["HOZMAG"],
+  clothes: ["OBUV"],
+  salary: ["OOO PRIMER"],
+};
+// Название для человека — в строках demo.memory.places
+const demoMemory = (itemId: string, place: string, index: number): Memory => ({
+  id: `memory-${itemId}-${index}`,
+  kind: itemId === "salary" ? "income" : "expense",
+  name: textOf(`demo.memory.places.${place.replace(/ /g, "_")}`),
+  names: [place],
+  itemId,
+  ask: false,
+  manual: false,
+  createdAt: new Date(Date.UTC(2026, 8, 1 + index * 3)).toISOString(),
+});
+function demoMemories(): Memory[] {
+  const own = (entry: Partial<Memory> & Pick<Memory, "id" | "kind" | "name">): Memory => ({
+    names: [],
+    itemId: null,
+    ask: false,
+    manual: true,
+    createdAt: "2026-10-01T09:00:00.000Z",
+    ...entry,
+  });
+  return [
+    own({ id: "memory-card", kind: "account", name: "MIR-0001", names: ["MIR-0001"], itemId: "card", manual: false }),
+    own({ id: "memory-card-2", kind: "account", name: "VISA-0002", names: ["VISA-0002"], itemId: "credit-card", manual: false }),
+    ...Object.entries(demoPlaces).flatMap(([itemId, places]) => places.map((place, index) => demoMemory(itemId, place, index))),
+    own({ id: "memory-coffee", kind: "expense", name: t("demo.memory.word"), itemId: "cafe" }),
+    own({ id: "memory-market", kind: "expense", name: t("demo.memory.market"), names: ["MARKET"], ask: true }),
+  ];
+}
 export function createInitialState(): FinanceState {
   const items: FinanceItem[] = [
     ...incomeItems.map(([id, icon, budget]) => ({
@@ -1087,6 +1151,7 @@ export function createInitialState(): FinanceState {
       goal: false,
       color: defaultColor("account", 0),
       ...demoAccounts[id],
+      ...(id === "card" ? { hint: t("demo.memory.hintCard") } : {}),
     })),
     ...expenseItems.map(([id, icon, , budget], index) => ({
       id,
@@ -1098,6 +1163,7 @@ export function createInitialState(): FinanceState {
       included: true,
       goal: false,
       color: demoColors[id] || defaultColor("expense", index),
+      ...(id === "cafe" ? { hint: t("demo.memory.hintCafe") } : {}),
     })),
   ];
   const expenseEntry = (
@@ -1119,7 +1185,7 @@ export function createInitialState(): FinanceState {
   const entries: Entry[] = [
     expenseEntry("e1", "programs", 299, today),
     expenseEntry("e2", "cafe", 370, today),
-    expenseEntry("e3", "food", 1860, today),
+    { ...expenseEntry("e3", "food", 1860, today), place: "PRODUKTY U DOMA" },
     expenseEntry("e4", "transport", 650, "2026-11-24", "cash"),
     expenseEntry("e5", "fuel", 2900, "2026-11-24"),
     expenseEntry("e6", "cafe", 1450, "2026-11-24", "credit-card"),
@@ -1149,6 +1215,14 @@ export function createInitialState(): FinanceState {
     { ...income("loan1", "card", LOAN_PAYMENT, "2026-11-15"), targetId: "loan" },
   );
   entries.push(...demoHistory(entries));
+  // Магазин и карта — как из SMS: по ним видно, что запомнил помощник
+  const shops = seeded(7);
+  for (const entry of entries) {
+    const places = demoPlaces[entry.sourceId === "salary" ? "salary" : entry.targetId];
+    // Частые — чаще: первое место списка выпадает в половине случаев
+    if (places && !entry.place) entry.place = places[Math.floor(shops() ** 1.6 * places.length)];
+    if (entry.sourceId === "card" || entry.sourceId === "credit-card") entry.card = entry.sourceId === "card" ? "MIR-0001" : "VISA-0002";
+  }
   entries.sort((left, right) => left.date.localeCompare(right.date));
   // Остаток счета на сегодня — как в списке выше: начальный подбирается
   for (const account of items) {
@@ -1207,8 +1281,10 @@ export function createInitialState(): FinanceState {
     version: 3,
     items: finalItems,
     entries: finalEntries,
-    preferences: defaultPreferences(),
+    // В демо раздел «Для помощника» виден сразу
+    preferences: { ...defaultPreferences(), memoryCards: true },
     chat: demoChat(finalEntries),
+    memories: demoMemories(),
     rates: DEMO_RATES,
   };
 }
@@ -1295,6 +1371,7 @@ export function defaultPreferences(): Preferences {
     center: "assistant",
     voiceOnOpen: true,
     confirm: { ...DEFAULT_CONFIRM },
+    memoryCards: false,
     aiProvider: "openai",
     currency: "RUB",
     // Новое демо — на языке браузера или последнем выбранном
@@ -1418,6 +1495,7 @@ function demoChat(entries: Entry[]): ChatMessage[] {
       date: today,
       time: "12:40",
       title: t("demo.chat.smsRecorded"),
+      card: { status: "recorded", op: "e3", learned: ["memory-food-0"] },
       facts: [
         [t("fact.amount"), "−" + money(186000), "minus"],
         [t("fact.expense"), item("food")],
@@ -1443,6 +1521,13 @@ function demoChat(entries: Entry[]): ChatMessage[] {
     },
   ];
 }
+const demoTexts = [
+  "demo.memory.hintCard",
+  "demo.memory.hintCafe",
+  "demo.memory.word",
+  "demo.memory.market",
+  ...Object.values(demoPlaces).flat().map((place) => `demo.memory.places.${place.replace(/ /g, "_")}`),
+];
 // Демо на другом языке: названия статей и переписка-пример переводятся,
 // если пользователь их не менял. Язык интерфейса уже переключен
 export function relabelDemo(state: FinanceState, from: Language): FinanceState {
@@ -1452,7 +1537,20 @@ export function relabelDemo(state: FinanceState, from: Language): FinanceState {
   });
   const fresh = new Map(demoChat(state.entries).map((message) => [message.id, message]));
   const chat = state.chat.map((message) => fresh.get(message.id) ?? message);
-  return { ...state, items, chat };
+  // Подсказки и магазины демо — тоже, пока человек их не изменил
+  const before = new Map<string, string>();
+  const collect = (lang: Language) => demoTexts.map((key) => textIn(lang, key));
+  collect(from).forEach((text, index) => before.set(text, textOf(demoTexts[index]!)));
+  const memories = state.memories?.map((entry) => {
+    const name = entry.id.startsWith("memory-") ? before.get(entry.name) : undefined;
+    return name ? { ...entry, name } : entry;
+  });
+  return {
+    ...state,
+    items: items.map((entry) => (entry.hint && before.has(entry.hint) ? { ...entry, hint: before.get(entry.hint)! } : entry)),
+    chat,
+    ...(memories ? { memories } : {}),
+  };
 }
 // v9 — типы счетов и проценты: старое демо в браузере сбрасывается
 const storageKey = "evercoin-screenshot-mockup-v9";
@@ -1519,6 +1617,8 @@ export function loadState(): FinanceState {
       delete state.tagItems;
     // Сохранено до настройки «Запись с первого нажатия»
     if (typeof state.preferences.voiceOnOpen !== "boolean") state.preferences.voiceOnOpen = true;
+    if (typeof state.preferences.memoryCards !== "boolean") state.preferences.memoryCards = true;
+    if (!Array.isArray(state.memories)) state.memories = demoMemories();
     state.preferences.confirm = { ...DEFAULT_CONFIRM, ...state.preferences.confirm };
     if (typeof state.preferences.alerts.sms !== "boolean") state.preferences.alerts.sms = true;
     if (typeof state.preferences.summaryTime !== "string") state.preferences.summaryTime = "21:00";

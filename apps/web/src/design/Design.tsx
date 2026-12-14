@@ -23,6 +23,7 @@ import { PeriodPlate } from "../PeriodPlate";
 // Раньше карточек: их стили уточняют общие стили переписки
 import "../assistant.css";
 import { CardBody, CardFoot } from "../AssistantCard";
+import { LearnedLine, MemorySection } from "../Memory";
 import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
 import "../period.css";
@@ -30,6 +31,8 @@ import "../feed.css";
 import "../operation.css";
 import "../stats.css";
 import "../settings.css";
+import "../item-editor.css";
+import "../memory.css";
 
 setToday(DEMO_TODAY);
 const noop = () => {};
@@ -46,6 +49,7 @@ const SECTIONS = [
   ["controls", "Переключатели"],
   ["toast", "Сообщения"],
   ["answers", "Ответы помощника"],
+  ["memory", "Память помощника"],
   ["plate", "Плашка периода"],
   ["folder", "Папка"],
   ["header", "Шапка и лист"],
@@ -71,7 +75,7 @@ const ANSWERS: [string, ChatMessage, string?][] = [
       },
       action: { id: "1", kind: "confirm" },
     }),
-    "Счет карты MIR-1000 16:14 Покупка 348.98р Перекресток Баланс: 25 846.68р",
+    "Счет карты MIR-0001 16:14 Покупка 348.98р Перекресток Баланс: 25 846.68р",
   ],
   [
     "Доли: сумма и процент под полосой, итог один раз, без копеек",
@@ -526,6 +530,28 @@ export default function Design() {
         <Rules
           yes={["Одна SMS — одна карточка: текст SMS сверху на сером, ответ под ним", "Метка — серый круг с #, а не круг статьи", "«Отмена» на вопрос закрывает его и ничего не удаляет"]}
           no={["Многоточие в названии или сумме", "Второй ответ на ту же SMS", "Один итог дважды: в заголовке и крупно"]}
+        />
+      </Section>
+
+      <Section id="memory" title="Память помощника" lead="Какой магазин к какой статье и какая карта к какому счету (Memory.tsx). Один список: в карточке статьи, в Настройках → «Помощник» → «Что запомнил» и строкой «Запомнил» под ответом.">
+        <div className="ds-grid">
+          {["cafe", "card"].map((id) => {
+            const item = ANSWER_BOOK.items.find((row) => row.id === id)!;
+            return (
+              <Specimen key={id} label={id === "card" ? "Счет: карты и названия" : "Расход: три частых магазина, остальные — «Еще N»"} wide>
+                <div className={`item-editor ds-memory kind-${item.kind}`}>
+                  <MemorySection state={ANSWER_BOOK} item={item} hint={item.hint ?? ""} onHint={noop} onChange={noop} onMore={noop} />
+                </div>
+              </Specimen>
+            );
+          })}
+          <Specimen label="Под ответом: что запомнил, нажатие открывает запись" wide>
+            <LearnedLine ids={["memory-food-0"]} state={ANSWER_BOOK} onOpen={noop} />
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Запоминаем только ответы, правки и то, что добавил человек", "Один магазин — одна статья: повтор предлагает перенести", "Магазинов много — в карточке частые, весь список отдельно с поиском"]}
+          no={["Запоминать догадки ИИ", "Менять прошлые операции вслед за памятью"]}
         />
       </Section>
 

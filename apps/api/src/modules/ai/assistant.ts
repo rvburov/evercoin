@@ -3,21 +3,25 @@
 // функциями, что экраны. Простые фразы — сразу JSON с намерением: запись
 // операции или вопрос о сумме. Суммы в ответах — из базы на сервере,
 // идентификаторы строк ИИ не видит: вместо UUID — метки i1, a1, e1, t1, o1
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import { operations, type Item, type User } from "../../db/schema.js";
-import { addDays, daysIn, isDate, localNow, monthStart } from "@evercoin/domain";
+import { aiActions, operations, smsMessages, type AiAction, type Item, type User } from "../../db/schema.js";
+import { AppError } from "../../lib/errors.js";
+import { smsToChat } from "../me/chat.js";
+import { smsState } from "../import/state.js";
+import { addDays, cardIn, daysIn, isDate, localNow, monthStart } from "@evercoin/domain";
 import { dayLabel, type Lang } from "../push/format.js";
 import { getSettings } from "../me/settings.js";
 import type { BookAccess } from "../ledger/books.js";
 import { summary } from "../ledger/summary.js";
-import { AGENT_RULES, TOOL_SPECS, bookLines, cash, loadAgent, runTool, toCents, type Agent, type Fact, type SmsRecord } from "./agent.js";
-import { saveAction } from "./actions.js";
+import { AGENT_RULES, TOOL_SPECS, answerDraft, bookLines, cash, loadAgent, memoryNote, runTool, toCents, type Agent, type Fact, type SmsRecord } from "./agent.js";
+import { actionFor, agentFor, saveAction } from "./actions.js";
+import { Draft, amountIn, draftSay, fits, isCredit, otherOf, pickOf, questionOf } from "./draft.js";
 import { cardOf, type Card, type CardOption } from "./card.js";
 import { accountRow, signed } from "./rows.js";
 import { basisOf, pickView, totalView, viewCard, type View } from "./views.js";
-import { chat, type ChatMessage } from "./providers.js";
+import { chat, type ChatMessage, type ToolSpec } from "./providers.js";
 import { resolveKey, withUsage } from "./service.js";
 
 export { cash, toCents };
@@ -29,6 +33,8 @@ export const AssistantIn = z.object({
     .array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(600) }))
     .max(8)
     .default([]),
+  // Ответ словами на вопрос помощника с черновиком операции (ai_actions, ask)
+  answerTo: z.uuid().optional(),
 });
 
 export type { Fact };
@@ -57,6 +63,8 @@ export interface AssistantReply {
   rows?: ReplyRow[];
   // Изменились настройки: приложению перечитать их
   settings?: boolean;
+  // Вопрос, на который отвечали словами (answerTo), закрыт
+  answered?: boolean;
   // Карточка с блоками (card.ts); facts и title остаются для поиска
   // и прежних версий приложения
   card?: Card;
@@ -101,6 +109,7 @@ const SAY = {
     expenses: "Расходы",
     net: "Итог",
     done: "Готово",
+    gone: "Этот вопрос уже закрыт.",
     tooLong: "Не успел разобраться: спросите проще или по частям.",
     file: (n: number) => `Выгрузка: ${n} ${n % 10 === 1 && n % 100 !== 11 ? "операция" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "операции" : "операций"}`,
     nothing: "Ничего не нашлось.",
@@ -155,6 +164,7 @@ const SAY = {
     expenses: "Expenses",
     net: "Net",
     done: "Done",
+    gone: "This question is already closed.",
     tooLong: "I couldn't finish: please ask in simpler steps.",
     file: (n: number) => `Export: ${n} ${n === 1 ? "operation" : "operations"}`,
     nothing: "Nothing found.",
@@ -198,7 +208,7 @@ ${bookLines(agent)}
 ${AGENT_RULES}
 
 Простые фразы можно без инструментов, сразу ответом:
-{"action":"operation","kind":"expense"|"income"|"transfer","amount":число в рублях или null,"source":"метка или null","target":"метка или null","date":"ГГГГ-ММ-ДД","note":"короткая заметка или пустая строка"}
+{"action":"operation","kind":"expense"|"income"|"transfer","amount":число в рублях или null,"source":"метка или null","target":"метка или null","date":"ГГГГ-ММ-ДД","note":"короткая заметка или пустая строка","place":"магазин или отправитель, если назван, иначе null","card":"карта, если названа, иначе null"}
    expense: source — счет (a…), target — расход (e…). income: source — источник (i…), target — счет (a…). transfer: оба счета.
    Подбирай метку по смыслу: «продукты в супермаркете» — расход про продукты, «с кредитки» — счет со словом кредитная. Магазин или подробность — в note.
    Чего во фразе нет и по смыслу не угадать — ставь null, не выдумывай. «Вчера», «в пятницу» переводи в дату; без даты — сегодня.
@@ -217,6 +227,8 @@ const Intent = z.discriminatedUnion("action", [
     target: z.string().nullish(),
     date: z.string().nullish(),
     note: z.string().nullish(),
+    place: z.string().nullish(),
+    card: z.string().nullish(),
   }),
   z.object({
     action: z.literal("query"),
@@ -256,23 +268,36 @@ export async function ask(
   user: User,
   book: BookAccess,
   input: z.infer<typeof AssistantIn>,
-  options: { tools?: readonly string[]; sms?: SmsRecord } = {},
+  // source — сам текст SMS, без задания помощнику: в нем ищем карту и магазин
+  options: { tools?: readonly string[]; sms?: SmsRecord; source?: string } = {},
 ): Promise<AssistantReply> {
+  // Ответ на вопрос с черновиком: назван счет или статья из книги — ИИ не нужен
+  const open = input.answerTo ? await openDraft(ctx, user, input.answerTo) : null;
+  if (open) {
+    const named = await namedItem(ctx, user, book, open.draft, input.text);
+    if (named) return { ...(await spoken(ctx, user, open, await answerAction(ctx, user, open.action.id, named.id), named)), answered: true };
+  }
   const allowed = options.tools;
-  const specs = allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS;
+  const specs = [...(allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS), ...(open ? [ANSWER_SPEC] : [])];
   const used = await resolveKey(ctx, user, "chat");
   const lang = (await getSettings(ctx, user.id)).language;
   const agent = await loadAgent(ctx, user, book, lang, localNow(book.timezone).date);
   agent.sms = options.sms;
+  agent.text = options.source ?? input.text;
+  const context = [memoryNote(agent), open ? draftNote(agent, open.draft) : ""].filter(Boolean).join("\n");
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt(agent) },
     ...input.history.map((message) => ({ role: message.role, content: message.text })),
-    { role: "user", content: input.text },
+    { role: "user", content: context ? `${input.text}\n\n(${context})` : input.text },
   ];
   let final: string | null = null;
+  let answered: Item | undefined;
   for (let round = 0; round < MAX_ROUNDS && final === null; round++) {
+    // SMS: на последние шаги — только запись, чтобы поиск не съел все попытки
+    const narrow = options.sms && round >= MAX_ROUNDS - 2;
+    const tools = narrow ? specs.filter((spec) => spec.name.startsWith("create_")) : specs;
     const result = await withUsage(ctx, user, used, async () => {
-      const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, specs);
+      const result = await chat(ctx.fetch, used.provider, used.key, used.model, messages, tools);
       return { result, usage: {
         kind: "chat", input: result.inputTokens, cached: result.cachedTokens, written: result.writtenTokens,
         output: result.outputTokens, model: result.model,
@@ -289,14 +314,143 @@ export async function ask(
       break;
     }
     messages.push({ role: "assistant", content: result.content, toolCalls: result.toolCalls, raw: result.raw });
+    const soon = options.sms && round === MAX_ROUNDS - 3 ? "Поиск закончен: вызови create_operation (не уверен в статье или счете — без них) или ответь reply" : "";
     for (const call of result.toolCalls) {
-      const output = specs.some((spec) => spec.name === call.name)
+      let output: unknown;
+      if (open && call.name === ANSWER_SPEC.name) {
+        answered = answerOf(agent, open.draft, call.arguments);
+        output = answered ? { done: true } : { error: "нужна метка счета или статьи из списка" };
+      } else output = tools.some((spec) => spec.name === call.name)
         ? await runTool(agent, call.name, call.arguments)
         : { error: `нет инструмента ${call.name}` };
-      messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(output).slice(0, 12_000) });
+      const note = soon && output && typeof output === "object" ? { ...output, next: soon } : output;
+      messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(note).slice(0, 12_000) });
+    }
+    // Вопрос с черновиком задан или ответ понят: модель больше не нужна
+    if (answered || agent.asking?.draft) break;
+  }
+  if (open && answered)
+    return { ...(await spoken(ctx, user, open, await answerAction(ctx, user, open.action.id, answered.id), answered)), answered: true };
+  // Помощник искал и не успел: сумма и карта есть в самой SMS — спрашиваем статью
+  if (options.sms && !final?.trim() && !agent.asking && !agent.pending.length && !agent.recorded.length) await askAnyway(agent);
+  const reply = await finish(agent, final ?? "");
+  // Вместо ответа человек сказал, что это за операция: она записана, вопрос
+  // закрыт. Другая сумма — другая операция, вопрос ждет дальше
+  if (open && agent.recorded.length === 1) {
+    const [made] = await ctx.db.select({ amount: operations.amount }).from(operations).where(eq(operations.id, agent.recorded[0]!));
+    if (made?.amount === open.draft.amount) {
+      await closeDraft(ctx, user, open, reply, lang);
+      return { ...reply, answered: true };
     }
   }
-  return finish(agent, final ?? "");
+  return reply;
+}
+
+// ---------- ответ на вопрос с черновиком ----------
+
+// Вопрос ждет ответа месяц: SMS могли прийти, когда человек был в отпуске
+const ASK_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface OpenDraft {
+  action: AiAction;
+  draft: Draft;
+}
+
+async function openDraft(ctx: Ctx, user: User, id: string): Promise<OpenDraft | null> {
+  const action = await actionFor(ctx, user, id).catch(() => null);
+  if (!action || action.kind !== "ask" || action.status !== "pending" || Date.now() - action.createdAt.getTime() > ASK_MS) return null;
+  const draft = Draft.safeParse(action.payload.draft);
+  return draft.success ? { action, draft: draft.data } : null;
+}
+
+const ANSWER_SPEC: ToolSpec = {
+  name: "answer_question",
+  description: "Человек ответил на твой вопрос об операции: какой это счет или статья. Операция запишется, ответ запомнится. Новую статью сначала заведи create_item",
+  parameters: { type: "object", properties: { item: { type: "string", description: "Метка a…, e… или i…" } }, required: ["item"] },
+};
+
+function answerOf(agent: Agent, draft: Draft, raw: string): Item | undefined {
+  try {
+    const ref = (JSON.parse(raw || "{}") as { item?: unknown }).item;
+    const item = typeof ref === "string" ? agent.aliases.get(ref.trim()) : undefined;
+    return item && !item.archived && fits(draft, item) ? item : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function draftNote(agent: Agent, draft: Draft): string {
+  const sum = cash(draft.amount, "RUB", agent.lang);
+  const what = { expense: "расход", income: "доход", transfer: "перевод" }[draft.kind];
+  return `Это ответ на вопрос «${questionOf(draft, sum, agent.lang)}» об операции: ${[what, sum, draft.place, draft.card, draft.date].filter(Boolean).join(", ")}. Назван счет или статья — answer_question. Сказал, что это другая операция, — create_operation. Не хочет записывать — reply`;
+}
+
+async function namedItem(ctx: Ctx, user: User, book: BookAccess, draft: Draft, text: string): Promise<Item | undefined> {
+  const agent = await loadAgent(ctx, user, book, "ru", localNow(book.timezone).date);
+  const same = agent.items.filter((item) => !item.archived && fits(draft, item) && plainName(item.name) === plainName(text));
+  return same.length === 1 ? same[0] : undefined;
+}
+
+// Ответили словами, а вопрос был карточкой SMS: в ней и остается запись,
+// в переписку — одна строка
+async function spoken(ctx: Ctx, user: User, open: OpenDraft, reply: AssistantReply, item: Item): Promise<AssistantReply> {
+  if (!open.draft.sms || reply.kind !== "record") return reply;
+  const lang = (await getSettings(ctx, user.id)).language;
+  return {
+    kind: "text",
+    text: draftSay(lang).answered(item.kind === "account" && open.draft.place ? open.draft.place : item.name, cash(open.draft.amount, item.currency ?? "RUB", lang)),
+    ...(reply.card?.learned ? { card: { learned: reply.card.learned } } : {}),
+  };
+}
+
+async function closeDraft(ctx: Ctx, user: User, open: OpenDraft, reply: AssistantReply, lang: Lang) {
+  await ctx.db.update(aiActions).set({ status: "done", updatedAt: new Date() }).where(eq(aiActions.id, open.action.id));
+  if (open.draft.sms) await saveSms(ctx, user, open.action.id, reply, lang);
+}
+
+async function saveSms(ctx: Ctx, user: User, actionId: string, reply: AssistantReply, lang: Lang) {
+  const [sms] = await ctx.db
+    .update(smsMessages)
+    .set({ ...smsState(reply, lang), updatedAt: new Date() })
+    .where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${actionId}`))
+    .returning();
+  if (sms) await smsToChat(ctx.db, sms, false);
+}
+
+// Кнопка в вопросе: счет или статья выбраны. Без ИИ: запомнить, записать или
+// задать следующий вопрос. Ошибка откатывает все — вопрос остается открытым
+export async function answerAction(ctx: Ctx, user: User, id: string, itemId: string): Promise<AssistantReply> {
+  return ctx.db.transaction(async (tx) => {
+    const inner = { ...ctx, db: tx };
+    const action = await actionFor(inner, user, id);
+    const agent = await agentFor(inner, user, action);
+    const gone: AssistantReply = { kind: "text", text: SAY[agent.lang].gone, card: { status: "cancelled", note: SAY[agent.lang].gone } };
+    // Книга уже занята этой транзакцией: второе нажатие увидит новый статус
+    const open = await openDraft(inner, user, id);
+    if (!open) return gone;
+    const item = agent.items.find((row) => row.id === itemId);
+    if (!item) throw new AppError(404, "common.not_found");
+    if (open.draft.sms) {
+      const [sms] = await tx.select({ id: smsMessages.id }).from(smsMessages).where(and(
+        eq(smsMessages.id, open.draft.sms.id), eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"),
+        sql`${smsMessages.reply}->>'actionId' = ${id}`,
+      )).for("update");
+      if (!sms) return gone;
+      agent.sms = { ...open.draft.sms, claimAt: undefined };
+    }
+    await answerDraft(agent, open.draft, item);
+    await tx.update(aiActions).set({ status: "done", updatedAt: new Date() }).where(eq(aiActions.id, id));
+    const reply = await finish(agent, "");
+    if (open.draft.sms) await saveSms(inner, user, id, reply, agent.lang);
+    return reply;
+  });
+}
+
+// Вопрос по самой SMS, когда модель не дошла до записи
+async function askAnyway(agent: Agent) {
+  const amount = amountIn(agent.text);
+  if (!amount) return;
+  await runTool(agent, "create_operation", JSON.stringify({ kind: isCredit(agent.text) ? "income" : "expense", amount: amount / 100, card: cardIn(agent.text) ?? undefined }));
 }
 
 // Имя без регистра и знаков: модель пишет «Кафе, рестораны» как «кафе рестораны»
@@ -322,8 +476,8 @@ function optionsOf(agent: Agent, labels: readonly string[] | null | undefined, o
 }
 
 // Варианты из книги: статьи или счета, которыми пользуются чаще за 90 дней
-async function bookOptions(agent: Agent, kind: Item["kind"]): Promise<CardOption[]> {
-  const live = agent.items.filter((item) => item.kind === kind && !item.archived);
+async function bookOptions(agent: Agent, kinds: Item["kind"] | Item["kind"][]): Promise<CardOption[]> {
+  const live = agent.items.filter((item) => (Array.isArray(kinds) ? kinds : [kinds]).includes(item.kind) && !item.archived);
   if (!live.length) return [];
   const since = addDays(agent.today, -90);
   const used = await agent.ctx.db.execute<{ id: string; n: number }>(sql`
@@ -339,8 +493,30 @@ async function bookOptions(agent: Agent, kind: Item["kind"]): Promise<CardOption
   return [...top.map((item) => ({ label: item.name, item: item.id })), ...(live.length > top.length ? [{ label: SAY[agent.lang].other }] : [])];
 }
 
-// Ответ из того, что сделали инструменты, и последнего сообщения модели
+// Варианты вопроса с черновиком: сначала предложенные моделью, затем частые
+// и «Другая статья…» — весь список с поиском
+async function draftOptions(agent: Agent, draft: Draft): Promise<CardOption[]> {
+  const pick = pickOf(draft);
+  const kinds: Item["kind"][] = pick === "source" ? ["account", "income"] : [pick];
+  const taken = new Set([draft.sourceId, draft.targetId]);
+  const ok = (option: CardOption) => {
+    const item = agent.items.find((row) => row.id === option.item);
+    return Boolean(item && kinds.includes(item.kind) && !taken.has(item.id));
+  };
+  const all = [...optionsOf(agent, draft.labels, false), ...(await bookOptions(agent, kinds))].filter(ok);
+  const options = all.filter((option, index) => all.findIndex((same) => same.item === option.item) === index).slice(0, 5);
+  const live = agent.items.filter((item) => !item.archived && kinds.includes(item.kind) && !taken.has(item.id)).length;
+  return live > options.length ? [...options, otherOf(draft, agent.lang)] : options;
+}
+
+// Ответ из того, что сделали инструменты, и последнего сообщения модели.
+// Что запомнил из ответа человека — строкой «Запомнил: …» в той же карточке
 async function finish(agent: Agent, content: string): Promise<AssistantReply> {
+  const reply = await finished(agent, content);
+  return agent.learned.length ? { ...reply, card: { ...reply.card, learned: agent.learned } } : reply;
+}
+
+async function finished(agent: Agent, content: string): Promise<AssistantReply> {
   const { ctx, lang } = agent;
   const say = SAY[lang];
   const intent = parseIntent(content);
@@ -377,8 +553,16 @@ async function finish(agent: Agent, content: string): Promise<AssistantReply> {
     };
   }
   let reply: AssistantReply;
-  // Вопрос задал сам сервер: тип счета, остаток, имя с повтором
-  if (agent.asking) reply = { kind: "ask", text: agent.asking.text, card: { status: "ask", ...(agent.asking.options.length ? { options: agent.asking.options } : {}) } };
+  // Вопрос задал сам сервер: тип счета, остаток, имя с повтором, счет
+  // или статья операции. Черновик хранится, пока в запросе не сделано
+  // другое: у ответа одна кнопка «Отменить»
+  if (agent.asking?.draft) {
+    const { text, draft } = agent.asking;
+    const options = await draftOptions(agent, draft);
+    const actionId = agent.steps.length ? undefined : await saveAction(ctx, agent, "ask", "pending", { draft });
+    reply = { kind: "ask", text, card: { status: "ask", ...(options.length ? { options } : {}) }, ...(actionId ? { actionId } : {}) };
+  }
+  else if (agent.asking) reply = { kind: "ask", text: agent.asking.text, card: { status: "ask", ...(agent.asking.options.length ? { options: agent.asking.options } : {}) } };
   else if (legacyRecord) reply = legacyRecord;
   else if (intent?.action === "query") reply = await answer(agent, intent);
   else if (intent?.action === "show" || intent?.action === "list" || intent?.action === "answer") reply = await shown(agent, intent);
@@ -509,7 +693,7 @@ function opFacts(agent: Agent, kind: "income" | "expense" | "transfer", amount: 
 
 // ---------- запись операции ----------
 
-async function record(agent: Agent, intent: Extract<Intent, { action: "operation" }>): Promise<AssistantReply> {
+async function record(agent: Agent, intent: Extract<Intent, { action: "operation" }>): Promise<AssistantReply | null> {
   const { kind, today, lang } = { kind: intent.kind, today: agent.today, lang: agent.lang };
   const say = SAY[lang];
   const pickItem = (alias: string | null | undefined, want: Item["kind"]) => {
@@ -533,12 +717,8 @@ async function record(agent: Agent, intent: Extract<Intent, { action: "operation
 
   if (!amount)
     return question(kind === "income" ? say.howMuchIn : kind === "transfer" ? say.howMuchTransfer : say.howMuchSpent);
-  if (kind === "expense" && !target) return question(say.whichExpense(sum), "expense");
-  if (kind === "income" && !source) return question(say.whichIncome, "income");
-  if (!source) return question(kind === "transfer" ? say.fromTransfer(sum) : say.fromExpense(sum), "account");
-  if (!target) return question(kind === "transfer" ? say.toTransfer(sum) : say.toIncome(sum), "account");
-  if (kind === "transfer" && source.id === target.id) return question(say.otherAccount(sum), "account");
-  if (kind === "transfer" && source.currency !== target.currency) return { kind: "text", text: say.currencies };
+  if (kind === "transfer" && source && target && source.id === target.id) return question(say.otherAccount(sum), "account");
+  if (kind === "transfer" && source && target && source.currency !== target.currency) return { kind: "text", text: say.currencies };
 
   // Дата — не позже чем через год и не раньше десяти лет назад
   const date =
@@ -548,12 +728,16 @@ async function record(agent: Agent, intent: Extract<Intent, { action: "operation
   const note = (intent.note ?? "").trim().slice(0, 200);
   await runTool(agent, "create_operation", JSON.stringify({
     kind,
-    source: `@${source.id}`,
-    target: `@${target.id}`,
+    ...(source ? { source: `@${source.id}` } : {}),
+    ...(target ? { target: `@${target.id}` } : {}),
     amount: amount / 100,
     date,
     note,
+    ...(intent.place ? { place: intent.place } : {}),
+    ...(intent.card ? { card: intent.card } : {}),
   }));
+  // Счета или статьи нет — вопрос задал сам инструмент; «Подтвердить» — тоже
+  if (agent.asking || agent.pending.length) return null;
   const id = agent.recorded[0];
   return (id && await recordCard(agent, id)) || notUnderstood(lang);
 }

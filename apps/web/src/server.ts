@@ -10,6 +10,7 @@ import {
   type ApiBook,
   type ApiChanges,
   type ApiItem,
+  type ApiMemory,
   type ApiOperation,
   type ApiRate,
   type ApiRepeat,
@@ -31,6 +32,7 @@ import {
   type FinanceItem,
   type FinanceState,
   type InterestSettings,
+  type Memory,
   type Preferences,
   type RepeatRule,
   boundItem,
@@ -46,6 +48,8 @@ export interface Snapshot {
   tags: Map<string, ApiTag>;
   operations: Map<string, ApiOperation>;
   repeats: Map<string, ApiRepeat>;
+  // Память помощника; в копии, сохраненной до нее, — нет
+  memories?: Map<string, ApiMemory>;
   settings: ApiSettings;
   // Курсы валют по дням; в копии до курсов их нет
   rates?: ApiRate[];
@@ -67,6 +71,7 @@ const SERVER_KEYS = [
   "center",
   "voiceOnOpen",
   "confirm",
+  "memoryCards",
   "aiProvider",
   "currency",
   "language",
@@ -94,6 +99,7 @@ export function emptySnapshot(book: ApiBook, settings: ApiSettings): Snapshot {
     tags: new Map(),
     operations: new Map(),
     repeats: new Map(),
+    memories: new Map(),
     settings,
   };
 }
@@ -114,6 +120,7 @@ export function mergeChanges(snap: Snapshot, changes: ApiChanges): Snapshot {
     tags: merge(snap.tags, changes.tags),
     operations: merge(snap.operations, changes.operations),
     repeats: merge(snap.repeats, changes.repeats),
+    ...(snap.memories ? { memories: merge(snap.memories, changes.memories ?? []) } : {}),
   };
 }
 
@@ -165,6 +172,7 @@ function itemOf(item: ApiItem): FinanceItem {
         }
       : {}),
     ...(item.system ? { system: item.system } : {}),
+    ...(item.hint ? { hint: item.hint } : {}),
   };
 }
 
@@ -181,6 +189,18 @@ function tagItemsOf(snap: Snapshot) {
     made = {};
     for (const tag of snap.tags.values()) if (!tag.deleted && tag.itemId) made[tag.name] = tag.itemId;
     tagItemsMade.set(snap.tags, made);
+  }
+  return made;
+}
+const memoriesMade = new WeakMap<NonNullable<Snapshot["memories"]>, Memory[]>();
+function memoriesOf(snap: Snapshot): Memory[] {
+  if (!snap.memories) return [];
+  let made = memoriesMade.get(snap.memories);
+  if (!made) {
+    made = [...snap.memories.values()]
+      .filter((row) => !row.deleted)
+      .map(({ id, kind, name, names, itemId, ask, manual, createdAt }) => ({ id, kind, name, names, itemId, ask, manual, createdAt }));
+    memoriesMade.set(snap.memories, made);
   }
   return made;
 }
@@ -226,6 +246,8 @@ function entriesOf(snap: Snapshot): Entry[] {
       ...(op.origin === "repeat" && op.repeatRuleId && snap.repeats.get(op.repeatRuleId)?.deleted === false
         ? { repeatOf: op.repeatRuleId }
         : {}),
+      ...(op.place ? { place: op.place } : {}),
+      ...(op.card ? { card: op.card } : {}),
     };
     entryMade.set(op, { tags: snap.tags, repeats: snap.repeats, entry });
     return entry;
@@ -255,6 +277,7 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
     },
     chat,
     tagItems: tagItemsOf(snap),
+    memories: memoriesOf(snap),
     rates: ratesOfSnap(snap),
   };
 }
@@ -283,6 +306,8 @@ const interestIn = (interest?: InterestSettings) =>
     : null;
 const sameRepeat = (left: RepeatRule | null, right: RepeatRule | null) =>
   same(left && repeatIn(left), right && repeatIn(right));
+// Записей памяти в одном запросе
+const MEMORY_BATCH = 500;
 const tagKey = (name: string) => name.trim().toLowerCase();
 
 // Какие запросы превращают prev в next. Порядок важен: метки и строки до операций,
@@ -367,6 +392,7 @@ export function planChanges(
           ...(item.system ? { system: item.system } : {}),
           position: positions[item.kind],
           budget: item.budget,
+          ...(item.hint ? { hint: item.hint } : {}),
         },
       });
       continue;
@@ -381,6 +407,7 @@ export function planChanges(
       if (item[key] !== old[key] && item[key] !== undefined) patch[key] = item[key];
     if (item.kind === "account" && !same(interestIn(item.interest), interestIn(old.interest)))
       patch.interest = interestIn(item.interest);
+    if ((item.hint ?? "") !== (old.hint ?? "")) patch.hint = item.hint ?? "";
     if (!item.archived && old.archived) patch.archived = false;
     const position = moved.get(item.id);
     if (position !== undefined && snap.items.get(item.id)?.position !== position) patch.position = position;
@@ -391,6 +418,23 @@ export function planChanges(
   for (const item of prev.items)
     if (!newItems.has(item.id))
       removeItems.push({ method: "DELETE", path: `${book}/items/${item.id}` });
+
+  // Память — после новых статей: запись ссылается на статью. Названия,
+  // которые ушли к другой записи, сервер снимает сам, как и экран
+  if (prev.memories !== next.memories) {
+    const old = new Map((prev.memories ?? []).map((row) => [row.id, row]));
+    const kept = new Set((next.memories ?? []).map((row) => row.id));
+    const save = (next.memories ?? [])
+      .filter((row) => old.get(row.id) !== row && !same(old.get(row.id), row))
+      .map(({ id, kind, name, names, itemId, ask, manual }) => ({ id, kind, name, names, itemId, ask, manual }));
+    const forget = [...old.keys()].filter((id) => !kept.has(id));
+    for (let from = 0; from < Math.max(save.length, forget.length ? 1 : 0); from += MEMORY_BATCH)
+      steps.push({
+        method: "POST",
+        path: `${book}/memories`,
+        body: { save: save.slice(from, from + MEMORY_BATCH), forget: from ? [] : forget },
+      });
+  }
 
   const nextIds = new Set(next.entries.map((entry) => entry.id));
   for (const entry of prev.entries)
@@ -413,6 +457,8 @@ export function planChanges(
           note: entry.note,
           tagIds: idsOf(entry.tags),
           origin: entry.origin === "assistant" ? "assistant" : "manual",
+          ...(entry.place ? { place: entry.place } : {}),
+          ...(entry.card ? { card: entry.card } : {}),
           ...(entry.repeat ? { repeat: repeatIn(entry.repeat) } : {}),
         },
       });
@@ -495,7 +541,9 @@ export class ServerStore {
   private saved = false;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
-  private needsBudgetHistory: boolean;
+  // Копия сохранена прежней версией: без планов по месяцам или памяти
+  // помощника — книга берется с сервера целиком
+  private needsFull: boolean;
   // Открыта с копии устройства: настройки и изменения еще не сверены с сервером
   private resumed = false;
   lastSync = new Date();
@@ -509,7 +557,7 @@ export class ServerStore {
     cached = false,
   ) {
     this.snap = snap;
-    this.needsBudgetHistory = cached && [...snap.items.values()].some((item) => item.budgets === undefined);
+    this.needsFull = cached && (!snap.memories || [...snap.items.values()].some((item) => item.budgets === undefined));
     this.chat = readJson<ChatMessage[]>(chatKey(user.id), []);
     if (!Array.isArray(this.chat)) this.chat = [];
     this.chatRev = Number(readJson<number>(chatRevKey(user.id), 0)) || 0;
@@ -745,7 +793,7 @@ export class ServerStore {
   async sync(): Promise<boolean> {
     if (this.closed || this.pending) return false;
     const rev = this.snap.rev;
-    const needsBudgetHistory = this.needsBudgetHistory;
+    const needsFull = this.needsFull;
     try {
       await this.pull();
     } catch (error) {
@@ -755,7 +803,7 @@ export class ServerStore {
     }
     // Переписка: SMS и сообщения с других устройств; ошибка здесь не мешает учету
     const chat = await this.syncChat().catch(() => false);
-    if (!this.pending && (this.snap.rev !== rev || needsBudgetHistory !== this.needsBudgetHistory || chat))
+    if (!this.pending && (this.snap.rev !== rev || needsFull !== this.needsFull || chat))
       this.events?.onState(this.state());
     return true;
   }
@@ -878,7 +926,7 @@ export class ServerStore {
   private async pull() {
     let changes: ApiChanges;
     try {
-      const since = this.needsBudgetHistory ? 0 : this.snap.rev;
+      const since = this.needsFull ? 0 : this.snap.rev;
       changes = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=${since}`);
     } catch (error) {
       if (isOffline(error)) this.setOffline(true);
@@ -887,9 +935,9 @@ export class ServerStore {
     const rev = this.snap.rev;
     // Номер изменений на сервере меньше нашего — базу вернули из копии:
     // наша копия книги могла разойтись с ней, берем книгу целиком
-    if (this.needsBudgetHistory) {
+    if (this.needsFull) {
       this.snap = { ...mergeChanges(emptySnapshot(changes.book, this.snap.settings), changes), rates: this.snap.rates };
-      this.needsBudgetHistory = false;
+      this.needsFull = false;
       this.saved = false;
     } else if (changes.rev < rev) {
       const all = await api.get<ApiChanges>(`/books/${this.snap.book.id}/changes?since=0`);

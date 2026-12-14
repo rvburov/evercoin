@@ -1,5 +1,5 @@
 import { NAME_MAX, addDays, cleanName, isBalance, MAX_RATE, nameIssue } from "@evercoin/domain";
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import {
   ACCOUNT_TYPES,
@@ -19,9 +19,14 @@ import {
   type AccountType,
   type Currency,
   type FinanceItem,
+  type FinanceState,
   type InterestSettings,
   type ItemKind,
+  type Memory,
 } from "./data";
+import { MemoryList, MemorySection } from "./Memory";
+import type { MemoryEdit } from "./memory";
+import { scrollScreen } from "./zoom";
 import { DateSheet, dayMonth } from "./OperationSheets";
 import { BottomSheet, Icon } from "./ui";
 import "./item-editor.css";
@@ -119,7 +124,10 @@ interface ItemEditorProps {
   main?: Currency;
   // У счета есть операции: валюту сменить нельзя, суммы уже в ней.
   used?: boolean;
-  onSave: (item: FinanceItem, desiredBalance?: number) => void;
+  // Книга: раздел «Для помощника» — магазины, карты и подсказка
+  state?: FinanceState;
+  notify?: (message: string, undo?: () => void) => void;
+  onSave: (item: FinanceItem, desiredBalance?: number, memories?: MemoryEdit) => void;
   onDelete: () => void;
   onCancel: () => void;
   // Ошибка ввода — общим сообщением снизу, как на главной
@@ -133,6 +141,8 @@ export default function ItemEditor({
   isNew,
   main = "RUB",
   used = false,
+  state,
+  notify = () => undefined,
   onSave,
   onDelete,
   onCancel,
@@ -174,6 +184,27 @@ export default function ItemEditor({
   // Примерно за месяц, до рубля: остаток × ставка / 12
   const base = Math.max((side === "debt" ? -1 : 1) * (parseAmount(amount) ?? 0), 0);
   const estimate = Math.round((base * rateValue) / 10000 / 12 / 100) * 100;
+  // Раздел «Для помощника»: до «Сохранить» — черновик, как остальные поля
+  const [hint, setHint] = useState(item.hint ?? "");
+  const [known] = useState<Memory[]>(state?.memories ?? []);
+  const [memories, setMemories] = useState(known);
+  const [memoryPage, setMemoryPage] = useState(false);
+  // Список открывается сверху, карточка после него — снова на разделе
+  const wasPage = useRef(false);
+  useLayoutEffect(() => {
+    if (wasPage.current !== memoryPage) scrollScreen(memoryPage ? 0 : "end");
+    wasPage.current = memoryPage;
+  }, [memoryPage]);
+  const draft = useMemo(() => {
+    if (!state) return undefined;
+    const own = { ...item, name: cleanName(name) || item.name, icon, color };
+    const listed = state.items.some((other) => other.id === item.id);
+    return {
+      ...state,
+      memories,
+      items: listed ? state.items.map((other) => (other.id === item.id ? own : other)) : [...state.items, own],
+    };
+  }, [state, memories, item, name, icon, color]);
   const SelectedIcon = iconMap[icon] || iconMap.money;
   const kind = item.kind;
   const vars = {
@@ -232,8 +263,10 @@ export default function ItemEditor({
         included,
         budget: isAccount ? item.budget : parsed,
         ...(isAccount ? { currency, accountType: type, interest } : {}),
+        hint: hint.trim() || undefined,
       },
       isAccount ? parsed : undefined,
+      memories !== known ? { before: known, after: memories } : undefined,
     );
   }
   function pickType(next: AccountType) {
@@ -243,6 +276,16 @@ export default function ItemEditor({
     if (isNew) setIcon(ACCOUNT_TYPES.find((entry) => entry.id === next)!.icon);
   }
 
+  if (draft && memoryPage)
+    return (
+      <MemoryList
+        state={draft}
+        view={{ page: "item", id: item.id }}
+        onBack={() => setMemoryPage(false)}
+        onChange={setMemories}
+        notify={notify}
+      />
+    );
   return (
     <div className={`item-editor kind-${kind}`} style={vars}>
       <form className="item-editor-form" onSubmit={save} noValidate>
@@ -430,6 +473,16 @@ export default function ItemEditor({
                 ))}
               </div>
             </div>
+          )}
+          {draft && draft.preferences.memoryCards && !item.system && (
+            <MemorySection
+              state={draft}
+              item={item}
+              hint={hint}
+              onHint={setHint}
+              onChange={setMemories}
+              onMore={() => setMemoryPage(true)}
+            />
           )}
         </div>
         <footer className="item-editor-actions">

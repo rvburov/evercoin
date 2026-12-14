@@ -10,6 +10,7 @@ import { currentUser, requireUser } from "../session.js";
 import { bookFor, listBooks, publicBook, updateBook } from "./books.js";
 import { exportCsv, exportJson } from "./export.js";
 import { checkName, closeAccount, createItem, itemFor, listItems, removeItem, setBudget, undoCloseAccount, updateItem } from "./items.js";
+import { saveMemories } from "./memories.js";
 import { createOperation, deleteOperation, getOperation, listOperations, restoreOperation, updateOperation } from "./operations.js";
 import { deleteRepeat, listRepeats, updateRepeat } from "./repeats.js";
 import {
@@ -19,6 +20,8 @@ import {
   ItemCreate,
   ItemOut,
   ItemPatch,
+  MemoryOut,
+  MemorySave,
   Month,
   OperationCreate,
   OperationFull,
@@ -351,6 +354,22 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => restoreTag(ctx, await bookOf(req), req.params.tagId, req.body),
+  );
+
+  // ---------- память помощника ----------
+
+  app.post(
+    "/books/:bookId/memories",
+    {
+      schema: {
+        summary: "Память помощника: сохранить и забыть магазины, отправителей и карты. Название уходит из других записей",
+        tags: ["ledger"],
+        params: BookParams,
+        body: MemorySave,
+        response: { 200: z.object({ rev: z.number().int(), memories: z.array(MemoryOut) }), ...errors },
+      },
+    },
+    async (req) => saveMemories(ctx, await bookOf(req), req.body),
   );
 
   // ---------- операции ----------

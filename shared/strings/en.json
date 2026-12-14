@@ -1393,9 +1393,37 @@
       "cafeQuestion": "How much went on cafes in November?",
       "cafeTitle": "{{name}}, November",
       "bonus": "Bonus 15,000 to my card",
-      "smsPurchase": "Purchase 1,860 RUB PEREKRESTOK. Card *4521. Available 46,300 RUB",
+      "smsPurchase": "MIR-0001 Purchase 1,860 RUB PRODUKTY U DOMA Balance: 46,300 RUB",
       "smsCode": "Code •••••• to sign in to the bank app. Do not share it",
       "smsRecorded": "Recorded expense from SMS"
+    },
+    "memory": {
+      "hintCard": "My salary comes here, I pay for lunches from it.",
+      "hintCafe": "Lunches at work, fast food, takeaway coffee.",
+      "word": "takeaway coffee",
+      "market": "Marketplace",
+      "places": {
+        "PRODUKTY_U_DOMA": "Corner shop",
+        "RYNOK": "Market hall",
+        "SVEZHIY_HLEB": "Fresh Bread",
+        "FERMA": "Farm shop",
+        "OVOSHI_24": "Greens 24",
+        "KOFE_I_TOCHKA": "Coffee Corner",
+        "STOLOVAYA_5": "Canteen 5",
+        "PEKARNYA": "Bakery",
+        "PIZZA_NA_UGLU": "Corner Pizza",
+        "CHAYHANA": "Tea House",
+        "BLINY": "Pancakes",
+        "AZS_SEVER": "North Fuel",
+        "AZS_12": "Fuel 12",
+        "APTEKA_1": "Pharmacy",
+        "KLINIKA": "Clinic",
+        "METRO": "Metro",
+        "TAXI": "Taxi",
+        "HOZMAG": "Hardware store",
+        "OBUV": "Shoe shop",
+        "OOO_PRIMER": "Example Ltd"
+      }
     }
   },
   "sms": {
@@ -1528,5 +1556,129 @@
     "expenses": "Expenses",
     "incomes": "Income",
     "itemHint": "A category tag shows in the operation window only for that category. A general tag shows everywhere."
+  },
+  "memory": {
+    "section": "For the assistant",
+    "list": {
+      "expense": "Shops and words",
+      "account": "Cards and names",
+      "income": "Senders and words"
+    },
+    "empty": "Empty for now. The assistant fills it in from your answers",
+    "hint": "Hint",
+    "hintEmpty": "In your own words, what goes here",
+    "more": "{{count}} more",
+    "add": "Add",
+    "addTitle": {
+      "expense": "New shop or word",
+      "account": "New card or name",
+      "income": "New sender or word"
+    },
+    "addHint": {
+      "expense": "As in the SMS or as you say it: TESCO, takeaway coffee",
+      "account": "As in the SMS or as you say it: *1234, salary card",
+      "income": "As in the SMS or as you say it: advance, employer name"
+    },
+    "elsewhere": "Now goes to “{{item}}”",
+    "already": "Already on this list",
+    "askNow": "The assistant now asks every time",
+    "move": "Move",
+    "moveHere": "“{{name}}” — move here",
+    "addNamed": "Add “{{name}}”",
+    "badName": "Type at least one letter or digit",
+    "forgetName": "Forget {{name}}",
+    "openName": "Open {{name}}",
+    "caption": "Assistant memory",
+    "cards": "Section in cards",
+    "cardsHint": "“For the assistant” in accounts, income and expenses: shops, cards, a hint",
+    "all": "What it remembers",
+    "allHint": "Shops, words and cards",
+    "note": "The section helps understand SMS and phrases. Turn it off and it leaves the cards, but what is remembered keeps working.",
+    "find": "Find a shop, word or card",
+    "findIn": "Find or add",
+    "accounts": "Cards and accounts",
+    "shops": "Shops and words",
+    "incomes": "Income",
+    "allItems": "All categories",
+    "other": "More",
+    "askEach": "Ask every time",
+    "askEachHint": "If you buy different things there",
+    "askEachMore": "{{names}} and others",
+    "stale": "Not seen for over a year",
+    "staleHint": "You can forget them all at once",
+    "forgetAll": "Forget all {{count}}",
+    "nothing": "Nothing found",
+    "found": "Found {{count}}",
+    "blank": "Empty for now. The assistant remembers shops and cards from your answers; add your own in a category or account card.",
+    "sort": {
+      "label": "Order",
+      "often": "Frequent",
+      "fresh": "New",
+      "name": "A–Z"
+    },
+    "last": "Last time {{date}}",
+    "byYou": "Added by you",
+    "notYet": "Not seen yet",
+    "listHint": {
+      "expense": "Tap a shop to move it to another category. Swipe left to forget.",
+      "account": "Tap a card to move it to another account. Swipe left to forget.",
+      "income": "Tap a row to move it to another income. Swipe left to forget.",
+      "ask": "The assistant asks about purchases in these shops every time. Swipe left to forget.",
+      "stale": "Past operations stay. Swipe left to forget."
+    },
+    "title": {
+      "expense": "Shop",
+      "account": "Card or name",
+      "income": "Sender"
+    },
+    "name": "Name",
+    "bankNames": "As the bank writes it",
+    "bankName": "How the bank writes it",
+    "where": "Where to record",
+    "whereAccount": "Account",
+    "pickWhere": "Choose a category",
+    "forget": {
+      "expense": "Forget the shop",
+      "account": "Forget the card",
+      "income": "Forget the sender"
+    },
+    "forgetHint": "Past operations stay",
+    "taken": "“{{name}}” will leave “{{item}}”",
+    "forgot": "Forgot: {{name}}",
+    "restored": "Restored: {{name}}",
+    "learned": "Remembered:",
+    "learnedSay": "Remembered: {{name}} — {{item}}",
+    "openLearned": "{{name}} — {{item}}. Open",
+    "pickFor": {
+      "expense": "Category for {{name}}",
+      "income": "Income for {{name}}",
+      "account": "Account for {{name}}",
+      "source": "Where the money came from"
+    },
+    "pickAny": {
+      "expense": "Which category",
+      "income": "Which income",
+      "account": "Which account",
+      "source": "Where the money came from"
+    },
+    "newPlace": "{{name}} is new to me. Which category should {{sum}} go to?",
+    "askPlace": "{{name}}: which category should {{sum}} go to?",
+    "fix": {
+      "title": "Where should {{name}} go from now on?",
+      "text": "You chose “{{item}}” before. Past operations do not change.",
+      "always": "Always to “{{item}}”",
+      "alwaysHint": "Next SMS and phrases about {{name}} go there too",
+      "once": "Only this one",
+      "onceHint": "Next ones go to “{{item}}” again"
+    },
+    "times_one": "{{count}} time",
+    "forgotMany_one": "Forgot {{count}} name",
+    "times_few": "{{count}} times",
+    "forgotMany_few": "Forgot {{count}} names",
+    "times_many": "{{count}} times",
+    "forgotMany_many": "Forgot {{count}} names",
+    "times_other": "{{count}} times",
+    "forgotMany_other": "Forgot {{count}} names",
+    "otherItem": "Other category…"
   }
 }

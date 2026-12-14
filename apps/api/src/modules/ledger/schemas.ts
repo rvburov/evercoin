@@ -1,7 +1,7 @@
 // Схемы запросов и ответов учета. Суммы — целые копейки (центы) в пределах
 // безопасного целого JavaScript, даты — «ГГГГ-ММ-ДД».
 import { z } from "zod";
-import { isDate, MAX_RATE } from "@evercoin/domain";
+import { HINT_MAX, isDate, MAX_RATE, MEMORY_NAME_MAX, MEMORY_NAMES_MAX } from "@evercoin/domain";
 import { TIME_RE } from "../me/settings.js";
 
 const MAX = Number.MAX_SAFE_INTEGER;
@@ -61,6 +61,8 @@ export const ItemOut = z.object({
     .nullable(),
   // Статья процентов, которую завело приложение
   system: System.nullable(),
+  // Подсказка помощнику своими словами
+  hint: z.string(),
   rev: z.number().int(),
   deleted: z.boolean(),
 });
@@ -74,6 +76,41 @@ export const TagOut = z.object({
   deleted: z.boolean(),
 });
 z.globalRegistry.add(TagOut, { id: "Tag" });
+
+// Память помощника: магазин → расход, отправитель → доход, карта → счет.
+// ask — спрашивать каждый раз, itemId тогда null
+const MemoryKind = z.enum(["income", "account", "expense"]);
+export const MemoryOut = z.object({
+  id: Uuid,
+  kind: MemoryKind,
+  name: z.string(),
+  names: z.array(z.string()),
+  itemId: Uuid.nullable(),
+  ask: z.boolean(),
+  manual: z.boolean(),
+  createdAt: z.string(),
+  rev: z.number().int(),
+  deleted: z.boolean(),
+});
+z.globalRegistry.add(MemoryOut, { id: "Memory" });
+
+export const MemorySave = z.object({
+  save: z
+    .array(
+      z.object({
+        id: Uuid,
+        kind: MemoryKind,
+        name: z.string().min(1).max(MEMORY_NAME_MAX),
+        names: z.array(z.string().min(1).max(MEMORY_NAME_MAX)).max(MEMORY_NAMES_MAX).default([]),
+        itemId: Uuid.nullable(),
+        ask: z.boolean().default(false),
+        manual: z.boolean().default(false),
+      }),
+    )
+    .max(500)
+    .default([]),
+  forget: z.array(Uuid).max(10_000).default([]),
+});
 
 export const RepeatOut = z.object({
   id: Uuid,
@@ -110,6 +147,9 @@ export const OperationOut = z.object({
   tagIds: z.array(Uuid),
   origin: z.enum(["manual", "assistant", "repeat", "interest"]),
   repeatRuleId: Uuid.nullable(),
+  // Магазин или отправитель и карта из SMS или фразы
+  place: z.string().nullable(),
+  card: z.string().nullable(),
   createdAt: z.string(),
   rev: z.number().int(),
   deleted: z.boolean(),
@@ -144,6 +184,7 @@ export const ItemCreate = z.object({
     .optional(),
   // Статья процентов: «interest» — доход, «loan-interest» — расход
   system: System.optional(),
+  hint: z.string().max(HINT_MAX).optional(),
 });
 
 export const ItemPatch = ItemCreate.omit({ id: true, kind: true, budget: true, system: true })
@@ -169,10 +210,12 @@ export const OperationCreate = z.object({
   note: Note.optional(),
   tagIds: TagIds.optional(),
   origin: z.enum(["manual", "assistant"]).optional(),
+  place: z.string().max(MEMORY_NAME_MAX).nullable().optional(),
+  card: z.string().max(MEMORY_NAME_MAX).nullable().optional(),
   repeat: RepeatIn.nullable().optional(),
 });
 
-export const OperationPatch = OperationCreate.omit({ id: true, origin: true })
+export const OperationPatch = OperationCreate.omit({ id: true, origin: true, place: true, card: true })
   .partial()
   .extend({
     // Операция повтора: one — только эта, following — эта и следующие (шаблон повтора).
@@ -231,6 +274,7 @@ export const ChangesOut = z.object({
   tags: z.array(TagOut),
   operations: z.array(OperationOut),
   repeats: z.array(RepeatOut),
+  memories: z.array(MemoryOut),
 });
 z.globalRegistry.add(ChangesOut, { id: "Changes" });
 

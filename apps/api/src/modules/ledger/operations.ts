@@ -23,11 +23,14 @@ export interface OperationInput {
   note?: string;
   tagIds?: string[];
   origin?: "manual" | "assistant";
+  // Магазин и карта, как в SMS или фразе
+  place?: string | null;
+  card?: string | null;
   // Повтор с этой операции. При правке null — остановить повтор
   repeat?: RepeatInput | null;
 }
 
-export type OperationPatch = Partial<Omit<OperationInput, "id" | "origin">> & { scope?: "one" | "following" };
+export type OperationPatch = Partial<Omit<OperationInput, "id" | "origin" | "place" | "card">> & { scope?: "one" | "following" };
 
 export function publicOperation(op: Operation, tagIds: string[]) {
   return {
@@ -42,6 +45,8 @@ export function publicOperation(op: Operation, tagIds: string[]) {
     tagIds,
     origin: op.origin,
     repeatRuleId: op.repeatRuleId,
+    place: op.place,
+    card: op.card,
     createdAt: op.createdAt.toISOString(),
     rev: op.rev,
     deleted: op.deletedAt !== null,
@@ -133,6 +138,8 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
         date: input.date,
         note,
         origin: input.origin ?? "manual",
+        place: input.place?.trim() || null,
+        card: input.card?.trim() || null,
         repeatRuleId: rule?.id ?? null,
         createdBy: userId,
         rev,

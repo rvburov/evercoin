@@ -50,8 +50,11 @@ import {
   type Entry,
   type FinanceItem,
   type FinanceState,
+  type Memory,
 } from "./data";
-import { dayMonth } from "./OperationSheets";
+import { ItemPickSheet, dayMonth } from "./OperationSheets";
+import { EntryWindow } from "./Memory";
+import { exactPlace, withLesson } from "./memory";
 import { PeriodSheet, type SheetKind } from "./PeriodPlate";
 import {
   type ChatSearch,
@@ -97,13 +100,13 @@ const MONTH_PATTERNS = [
 ];
 // Варианты ответа на уточнение: статьи или счета, которыми пользуются
 // чаще, до шести, и «Другое…»
-function choices(state: FinanceState, kind: "income" | "account" | "expense"): ChatOption[] {
+function choices(state: FinanceState, kind: "income" | "account" | "expense", place?: string): ChatOption[] {
   const live = state.items.filter((item) => item.kind === kind && !item.archived);
   const used = (id: string) => state.entries.filter((entry) => entry.sourceId === id || entry.targetId === id).length;
   const top = [...live].sort((a, b) => used(b.id) - used(a.id)).slice(0, 6);
   return [
     ...top.map((item) => ({ label: item.name, item: item.id })),
-    ...(live.length > top.length ? [{ label: t("assistant.card.other") }] : []),
+    ...(live.length > top.length ? [{ label: kind === "expense" ? t("memory.otherItem") : t("assistant.card.other"), pick: kind, ...(place ? { value: place } : {}) }] : []),
   ];
 }
 
@@ -114,7 +117,7 @@ function respond(
 ): { reply: Reply; entry?: Entry } {
   const sum = draft.amount ? money(draft.amount) : "";
   const ask = (text: string, kind?: "income" | "account" | "expense") => {
-    const options = kind ? choices(state, kind) : [];
+    const options = kind ? choices(state, kind, kind === "expense" ? draft.place : undefined) : [];
     return { reply: { text, ask: draft, card: { status: "ask" as const, ...(options.length ? { options } : {}) } } };
   };
   if (!draft.amount)
@@ -126,7 +129,13 @@ function respond(
           : t("assistant.askExpense"),
     );
   if (draft.kind === "expense" && !draft.targetId)
-    return ask(t("assistant.askCategory", { sum }), "expense");
+    // Магазин назван, а статьи для него нет: спросим и запомним
+    return ask(
+      draft.place
+        ? t(exactPlace(state, draft.place)?.ask ? "memory.askPlace" : "memory.newPlace", { name: draft.place, sum })
+        : t("assistant.askCategory", { sum }),
+      "expense",
+    );
   if (draft.kind === "income" && !draft.sourceId) return ask(t("assistant.askSource"), "income");
   if (!draft.sourceId)
     return ask(
@@ -154,6 +163,7 @@ function respond(
     tags: [],
     repeat: null,
     origin: "assistant",
+    ...(draft.place ? { place: draft.place } : {}),
   };
   const date: ChatFact = [t("fact.date"), dateLabel(draft.date)];
   const facts: ChatFact[] =
@@ -303,13 +313,24 @@ function answer(text: string, state: FinanceState): Reply {
 }
 
 // Ответ на сообщение: продолжение уточнения, вопрос или новая операция.
-function reply(state: FinanceState, text: string): { reply: Reply; entry?: Entry } {
+function reply(state: FinanceState, text: string): { reply: Reply; entry?: Entry; memories?: Memory[] } {
   const lower = normalize(text);
   const previous = [...state.chat].reverse().find((msg) => msg.who === "bot");
   if (previous?.ask) {
     const next = complete(previous.ask, text, state);
-    if (JSON.stringify(next) !== JSON.stringify(previous.ask))
-      return respond(next, state);
+    if (JSON.stringify(next) !== JSON.stringify(previous.ask)) {
+      const result = respond(next, state);
+      // Человек назвал статью магазина — запоминаем, кроме «спрашивать каждый раз»
+      const place = previous.ask.targetId ? undefined : previous.ask.place;
+      if (!place || !next.targetId || exactPlace(state, place)?.ask) return result;
+      const learned = withLesson(state.memories, { kind: "expense", name: place, itemId: next.targetId });
+      if (!learned) return result;
+      return {
+        ...result,
+        memories: learned.list,
+        reply: { ...result.reply, card: { ...result.reply.card, learned: [learned.entry.id] } },
+      };
+    }
   }
   if (QUESTION.test(lower)) return { reply: answer(text, state) };
   const draft = parse(text, state);
@@ -373,6 +394,7 @@ function Bubble({
   onOption,
   onFeed,
   onStats,
+  onMemory,
   fileUrl,
   sms,
 }: {
@@ -388,6 +410,7 @@ function Bubble({
   onOption: (option: ChatOption) => void;
   onFeed?: (msg: ChatMessage) => void;
   onStats?: (stats: NonNullable<ChatCard["stats"]>) => void;
+  onMemory: (id: string) => void;
   fileUrl?: (actionId: string) => string;
 }) {
   if (msg.who === "me")
@@ -426,6 +449,7 @@ function Bubble({
           onOption={onOption}
           onFeed={onFeed}
           onStats={onStats}
+          onMemory={onMemory}
         />
         {msg.rows && <FoundRows msg={msg} onEdit={onEdit} />}
         <CardFoot msg={msg} card={card} state={state} onEdit={onEdit} onEditItem={onEditItem} onAct={onAct} />
@@ -545,6 +569,8 @@ function fromAnswer(answer: AssistantAnswer): ChatMessage {
       ? { id: answer.actionId, kind: "confirm" }
       : answer.kind === "file"
         ? { id: answer.actionId, kind: "file" }
+        : answer.kind === "ask"
+          ? { id: answer.actionId, kind: "ask" }
         : answer.undo
           ? { id: answer.actionId, kind: "undo" }
           : { id: answer.actionId, kind: "list" };
@@ -619,7 +645,10 @@ function asText(msg: ChatMessage): string {
 }
 
 export interface AssistantServer {
-  ask: (text: string, history: History) => Promise<AssistantAnswer>;
+  // answerTo — вопрос с черновиком, на который отвечают словами
+  ask: (text: string, history: History, answerTo?: string) => Promise<AssistantAnswer>;
+  // Ответ кнопкой: счет или статья. Запись без ИИ
+  answer: (actionId: string, itemId: string) => Promise<AssistantAnswer>;
   // Переписка в аккаунте: страница раньше before или поиск
   page: (search: ChatSearch, before?: ChatMessage) => Promise<{ messages: ChatMessage[]; more: boolean }>;
   // Чат открыт: новые SMS и ответы с сервера
@@ -660,7 +689,7 @@ interface Props {
   // «Показать в ленте» и «Открыть статистику» из карточки
   onShowFeed: (ids: string[]) => void;
   onOpenStats: (stats: NonNullable<ChatCard["stats"]>) => void;
-  notify: (message: string) => void;
+  notify: (message: string, undo?: () => void) => void;
 }
 
 export default function Assistant({
@@ -710,14 +739,26 @@ export default function Assistant({
   const keepFromEnd = useRef<number | null>(null);
 
   // ИИ на сервере: ответ приходит, когда операция уже записана
-  async function sendToServer(api: AssistantServer, message: string) {
+  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage) {
     const history: History = state.chat.slice(-8).map((msg) =>
       msg.who === "me" ? { role: "user", text: (msg.text ?? "").slice(0, 600) } : { role: "assistant", text: asText(msg) },
     );
     try {
-      const answer = await api.ask(message, history);
-      if (answer.undo || answer.operationId) await api.onChanged(Boolean(answer.settings)).catch(() => undefined);
-      onChange((current) => ({ ...current, chat: [...current.chat, fromAnswer(answer)] }));
+      const asked = question?.action?.kind === "ask" ? question.action.id : undefined;
+      const answer = await api.ask(message, history, asked);
+      // Ответ словами на вопрос по SMS меняет и ее карточку — с сервера
+      if (answer.undo || answer.operationId || asked) await api.onChanged(Boolean(answer.settings)).catch(() => undefined);
+      // Вопрос закрыт: операция записана или помощник спросил следующее
+      const closed = asked && !question!.id.startsWith("sms-") && answer.answered;
+      onChange((current) => ({
+        ...current,
+        chat: [
+          ...(closed
+            ? current.chat.map((item) => (item.id === question!.id && item.action ? { ...item, action: { ...item.action, state: "done" as const } } : item))
+            : current.chat),
+          fromAnswer(answer),
+        ],
+      }));
     } catch (error) {
       if (!api.onBlocked(error))
         onChange((current) => ({
@@ -798,9 +839,42 @@ export default function Assistant({
     }
   }
 
+  // Кнопка в вопросе об операции: счет или статья. Сервер записывает ее
+  // без ИИ и запоминает ответ, карточка вопроса становится записью
+  async function answerQuestion(question: ChatMessage, run: (api: AssistantServer, id: string) => Promise<AssistantAnswer>) {
+    if (!server || question.action?.kind !== "ask" || question.action.state || acting.current) return;
+    acting.current = true;
+    setBusy(true);
+    try {
+      const answer = await run(server, question.action.id);
+      await server.onChanged(Boolean(answer.settings)).catch(() => undefined);
+      const { id, who, date, time, at, n } = question;
+      const { title, text, facts, entryId, action, card } = fromAnswer(answer);
+      const next: ChatMessage = { id, who, date, time, at, n, title, text, facts, entryId, action, card };
+      // Карточку SMS мог уже обновить сервер — тогда остается его
+      onChange((list) => ({ ...list, chat: list.chat.map((item) => (item.id === id && item.action?.id === question.action!.id ? next : item)) }));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t("common.tryAgain"));
+    } finally {
+      acting.current = false;
+      setBusy(false);
+    }
+  }
+  // «Другая статья…» — весь список с поиском; запись памяти из «Запомнил»
+  const [picking, setPicking] = useState<{ question: ChatMessage; option: ChatOption } | null>(null);
+  const [memoryId, setMemoryId] = useState("");
+  const memory = memoryId ? state.memories?.find((entry) => entry.id === memoryId) : undefined;
+  function chooseItem(question: ChatMessage, item: FinanceItem) {
+    if (question.action?.kind === "ask") void answerQuestion(question, (api, id) => api.answer(id, item.id));
+    else send(item.name);
+  }
+
   // Вариант ответа: нажатие отправляет, «…» в конце — подставляет в поле
   function pickOption(option: ChatOption, question: ChatMessage) {
     if (isRefusal(option.label)) return refuse(option.label, question);
+    if (option.pick) return setPicking({ question, option });
+    const item = option.item ? state.items.find((row) => row.id === option.item) : undefined;
+    if (item && question.action?.kind === "ask") return chooseItem(question, item);
     if (option.label.endsWith("…")) {
       setText(option.label === t("assistant.card.other") ? "" : option.label.slice(0, -1).trimEnd() + " ");
       field.current?.focus();
@@ -822,6 +896,8 @@ export default function Assistant({
   // «Отмена» на вопрос помощника закрывает его: ничего не пишем и не удаляем,
   // ИИ не нужен
   function refuse(message: string, question: ChatMessage, voice?: string) {
+    // Вопрос с черновиком закрывает сервер: карточка меняется на месте
+    if (server && question.action?.kind === "ask") return void answerQuestion(question, (api, id) => api.act(id, "cancel"));
     onChange((current) => ({
       ...current,
       chat: [
@@ -842,7 +918,11 @@ export default function Assistant({
     const message = raw.trim();
     if (!message) return;
     const question = isRefusal(message) ? openQuestion(state.chat) : undefined;
-    if (question) return refuse(message, question, voice);
+    if (question) {
+      if (server && question.action?.kind === "ask")
+        onChange((current) => ({ ...current, chat: [...current.chat, { id: newId(), who: "me", ...stamp(), text: message, ...(voice ? { voice } : {}) }] }));
+      return refuse(message, question, voice);
+    }
     const mine: ChatMessage = {
       id: newId(),
       who: "me",
@@ -853,7 +933,7 @@ export default function Assistant({
     onChange((current) => ({ ...current, chat: [...current.chat, mine] }));
     setWaiting(true);
     if (server) {
-      void sendToServer(server, message);
+      void sendToServer(server, message, openQuestion(state.chat));
       return;
     }
     // Демо: ответ приходит через секунду, операция уже записана.
@@ -863,6 +943,7 @@ export default function Assistant({
         return {
           ...current,
           entries: result.entry ? [result.entry, ...current.entries] : current.entries,
+          ...(result.memories ? { memories: result.memories } : {}),
           chat: [
             ...current.chat,
             { ...result.reply, id: newId(), who: "bot", ...stamp() },
@@ -1122,6 +1203,7 @@ export default function Assistant({
         onOption={(option) => pickOption(option, msg)}
         onFeed={server ? showFeed : undefined}
         onStats={onOpenStats}
+        onMemory={setMemoryId}
         fileUrl={server?.fileUrl}
       />,
     );
@@ -1313,6 +1395,32 @@ export default function Assistant({
           span={span}
           onSpan={(next) => setSearch({ ...search, range: spanRange(next) })}
           onKind={setPeriodSheet}
+        />
+      )}
+      {picking && (
+        <ItemPickSheet
+          state={state}
+          pick={picking.option.pick!}
+          title={
+            picking.option.value
+              ? t(`memory.pickFor.${picking.option.pick!}`, { name: picking.option.value })
+              : t(`memory.pickAny.${picking.option.pick!}`)
+          }
+          month={picking.question.date.slice(0, 7)}
+          onClose={() => setPicking(null)}
+          onPick={(item) => {
+            setPicking(null);
+            chooseItem(picking.question, item);
+          }}
+        />
+      )}
+      {memory && (
+        <EntryWindow
+          entry={memory}
+          state={state}
+          onChange={(change) => onChange((current) => ({ ...current, memories: change(current.memories) }))}
+          notify={notify}
+          onClose={() => setMemoryId("")}
         />
       )}
       {skills && (

@@ -14,6 +14,7 @@ import {
 } from "react";
 import {
   Bell,
+  Bookmark,
   CalendarDays,
   CalendarRange,
   Check,
@@ -46,6 +47,7 @@ import {
   Send,
   Smartphone,
   Palette,
+  PanelBottom,
   Pencil,
   PencilLine,
   Plug,
@@ -78,6 +80,7 @@ import {
   type AlertKey,
   type Entry,
   type FinanceState,
+  type Memory,
   type Preferences,
 } from "./data";
 import { AppIcon, BottomSheet, Icon, ScreenHeader } from "./ui";
@@ -119,6 +122,8 @@ import "./settings.css";
 import { language, locale, t, textOf } from "./i18n";
 import { Markdown } from "./Markdown";
 import { TagsPage, tagCounts } from "./Tags";
+import { MemoryPage } from "./Memory";
+import { liveMemories } from "./memory";
 
 export type Page =
   | "main"
@@ -140,7 +145,8 @@ export type Page =
   | "sms-ios"
   | "sms-android"
   | "templates"
-  | "tags";
+  | "tags"
+  | "memory";
 type Sheet =
   | ""
   | "currency"
@@ -278,6 +284,8 @@ export interface Account {
   // Помощник: чьим ключом работает, расход; refreshAi — перечитать после изменений
   ai: AiStatus | null;
   refreshAi: () => void;
+  // Настройки изменил сервер — перечитать
+  reloadSettings: () => void;
 }
 
 // Логин: латиница, цифры, точка, дефис и подчеркивание, 3–32 знака.
@@ -1621,7 +1629,16 @@ function copyByHand(text: string): boolean {
   return ok;
 }
 
-function SmsImport({ notify, onPage }: { notify: (message: string) => void; onPage: (page: Page) => void }) {
+function SmsImport({
+  notify,
+  onPage,
+  onCreated,
+}: {
+  notify: (message: string) => void;
+  onPage: (page: Page) => void;
+  // Первый ключ включает на сервере раздел «Для помощника» в карточках
+  onCreated?: () => void;
+}) {
   const [key, setKey] = useState<SmsKey | null | undefined>(undefined);
   // Ключ целиком — только сразу после создания
   const [fresh, setFresh] = useState("");
@@ -1651,6 +1668,7 @@ function SmsImport({ notify, onPage }: { notify: (message: string) => void; onPa
       const made = await smsImport.newKey();
       setFresh(made.key);
       setKey(made);
+      onCreated?.();
     });
   // Что скопировано только что: у строки на миг галочка вместо значка
   const [copied, setCopied] = useState("");
@@ -2122,7 +2140,9 @@ interface Props {
   onRenameTag: (from: string, to: string) => boolean;
   onBindTag: (name: string, itemId: string | null) => void;
   onDeleteTag: (name: string) => void;
-  notify: (message: string) => void;
+  // «Что запомнил» помощник: магазины, слова и карты
+  onMemories: (change: (list: Memory[] | undefined) => Memory[]) => void;
+  notify: (message: string, undo?: () => void) => void;
   account?: Account;
   // Чей код-пароль на этом устройстве: «demo» или «u<id>»
   lockScope?: string;
@@ -2151,6 +2171,7 @@ export default function Settings({
   onRenameTag,
   onBindTag,
   onDeleteTag,
+  onMemories,
   notify,
   account,
   lockScope = "demo",
@@ -3151,6 +3172,30 @@ export default function Settings({
     const rubles = Math.round(((totalCost / 100) * USD_RUB) / 10) * 10;
     const person = members.find((entry) => entry.id === who);
     const personSpend = spend.find((entry) => entry.id === who);
+    const remembered = liveMemories(state).length;
+    const memory = (
+      <>
+        <Caption>{t("memory.caption")}</Caption>
+        <div className="st-group">
+          <Row
+            icon={<PanelBottom />}
+            label={t("memory.cards")}
+            sub={t("memory.cardsHint")}
+            toggle={preferences.memoryCards}
+            onClick={() => set({ memoryCards: !preferences.memoryCards })}
+          />
+          <Row
+            icon={<Bookmark />}
+            label={t("memory.all")}
+            sub={t("memory.allHint")}
+            value={remembered ? remembered.toLocaleString(locale()) : undefined}
+            chevron
+            onClick={() => onPage("memory")}
+          />
+        </div>
+        <p className="st-hint">{t("memory.note")}</p>
+      </>
+    );
     return (
       <section className="settings-screen st">
         <ScreenHeader title={t("nav.assistant")} onBack={() => onPage("main")} />
@@ -3220,6 +3265,7 @@ export default function Settings({
                 onPage={onPage}
                 notify={notify}
               />
+              {memory}
               <Caption>{t("sms.caption")}</Caption>
               <div className="st-group">
                 <Row icon={<MessageSquareText />} label={t("sms.title")} sub={t("sms.rowHint")} chevron onClick={() => onPage("sms")} />
@@ -3227,6 +3273,7 @@ export default function Settings({
             </>
           ) : (
           <>
+          {memory}
           <Caption>{t("ai.forAssistant")}</Caption>
           <div
             className={`st-group ${center === "add" ? "is-off" : ""}`}
@@ -3368,7 +3415,7 @@ export default function Settings({
       <section className="settings-screen st">
         <ScreenHeader title={t("sms.title")} onBack={() => onPage("assistant")} />
         <div className="st-scroll">
-          <SmsImport notify={notify} onPage={onPage} />
+          <SmsImport notify={notify} onPage={onPage} onCreated={account?.reloadSettings} />
         </div>
       </section>
     );
@@ -3522,6 +3569,9 @@ export default function Settings({
         onDelete={onDeleteTag}
       />
     );
+
+  if (page === "memory")
+    return <MemoryPage state={state} onBack={() => onPage("assistant")} onChange={onMemories} notify={notify} />;
 
   if (page === "templates") {
     const list = templates();

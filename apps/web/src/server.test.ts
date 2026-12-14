@@ -384,3 +384,52 @@ describe("изменения экрана — запросы к API", () => {
     expect(planChanges(snapshot(), prev, { ...prev, chat: [] })).toEqual([]);
   });
 });
+
+describe("память помощника на сервере", () => {
+  const memory = (id: string, itemId: string | null, name: string) => ({
+    id, kind: "expense" as const, name, names: [name], itemId, ask: itemId === null, manual: false, createdAt: "2026-11-01T10:00:00Z", rev: 4, deleted: false,
+  });
+  const base = () => mergeChanges(snapshot(), { book: BOOK, rev: 6, items: [], tags: [], operations: [], repeats: [], memories: [memory("m1", "food", "LENTA"), memory("m2", null, "OZON")] });
+
+  it("перенос, новая запись и «забыть» — одним запросом, подсказка — с правкой статьи", () => {
+    const snap = base();
+    const prev = toState(snap, DEVICE, []);
+    const [first] = prev.memories!;
+    const next: FinanceState = {
+      ...prev,
+      items: prev.items.map((one) => (one.id === "food" ? { ...one, hint: "еда домой" } : one)),
+      memories: [{ ...first!, itemId: "cafe" }, { id: "m3", kind: "expense", name: "Рынок", names: [], itemId: "food", ask: false, manual: true }],
+    };
+    expect(planChanges(snap, prev, next)).toEqual([
+      { method: "PATCH", path: "/books/b1/items/food", body: { hint: "еда домой" } },
+      {
+        method: "POST",
+        path: "/books/b1/memories",
+        body: {
+          save: [
+            { id: "m1", kind: "expense", name: "LENTA", names: ["LENTA"], itemId: "cafe", ask: false, manual: false },
+            { id: "m3", kind: "expense", name: "Рынок", names: [], itemId: "food", ask: false, manual: true },
+          ],
+          forget: ["m2"],
+        },
+      },
+    ]);
+    expect(planChanges(snap, prev, { ...prev })).toEqual([]);
+  });
+
+  it("забыли только записи — запрос без сохранений; удаленная с другого устройства пропадает", () => {
+    const snap = base();
+    const prev = toState(snap, DEVICE, []);
+    expect(planChanges(snap, prev, { ...prev, memories: [] })).toEqual([
+      { method: "POST", path: "/books/b1/memories", body: { save: [], forget: ["m1", "m2"] } },
+    ]);
+    const after = mergeChanges(snap, { book: BOOK, rev: 7, items: [], tags: [], operations: [], repeats: [], memories: [{ ...memory("m1", "food", "LENTA"), deleted: true }] });
+    expect(toState(after, DEVICE, []).memories!.map((entry) => entry.id)).toEqual(["m2"]);
+  });
+
+  it("копия, сохраненная до памяти, открывается без нее", () => {
+    const { memories: _none, ...old } = snapshot();
+    expect(toState(old, DEVICE, []).memories).toEqual([]);
+    expect(mergeChanges(old, { book: BOOK, rev: 6, items: [], tags: [], operations: [], repeats: [], memories: [memory("m1", "food", "LENTA")] }).memories).toBeUndefined();
+  });
+});

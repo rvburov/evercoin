@@ -53,6 +53,8 @@ export interface ItemInput {
   accountType?: AccountType;
   interest?: InterestInput | null;
   system?: ItemSystem;
+  // Подсказка помощнику
+  hint?: string;
 }
 
 export type ItemPatch = Partial<Omit<ItemInput, "id" | "kind" | "budget" | "system">> & { archived?: boolean };
@@ -117,6 +119,7 @@ export function publicItem(item: Item, history: Budget[], thisMonth: string) {
             last: item.interestLast,
           },
     system: item.system,
+    hint: item.hint,
     rev: item.rev,
     deleted: item.deletedAt !== null,
   };
@@ -288,6 +291,7 @@ export async function createItem(ctx: Ctx, book: BookAccess, userId: number, inp
         accountType,
         ...interest,
         system: input.system ?? null,
+        hint: input.hint?.trim() ?? "",
         rev,
       })
       .returning();
@@ -341,6 +345,7 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
         ...(patch.archived === false ? { closeUndo: null } : {}),
         ...(patch.position === undefined ? {} : { position: patch.position }),
         ...(patch.accountType === undefined ? {} : { accountType: patch.accountType }),
+        ...(patch.hint === undefined ? {} : { hint: patch.hint.trim() }),
         ...interest,
         rev,
         updatedAt: new Date(),
