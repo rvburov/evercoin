@@ -160,7 +160,9 @@ export function bigBook({ operations = 12_000, since = "2019-10-20", period = "m
   });
   const user = { id: 1, login: "perf", name: "Тест", role: "admin", status: "active", totpEnabled: true, createdAt: since + "T00:00:00Z" };
   const changes = { book, rev, items: [...incomes, ...accounts, ...expenses], tags, operations: ops, repeats: [] };
-  return { user, book, settings, changes, chat };
+  // Новые сообщения: тест кладет сюда, сервер отдает один раз
+  const arrived: typeof chat = [];
+  return { user, book, settings, changes, chat, arrived };
 }
 
 export type BigBook = ReturnType<typeof bigBook>;
@@ -190,7 +192,7 @@ export async function serveBook(page: Page, data: BigBook, { delay = 0 } = {}) {
       const from = Math.max(0, before - Number(url.searchParams.get("limit") ?? 100));
       return json({ messages: data.chat.slice(from, before), more: from > 0, rev: data.chat.length });
     }
-    if (path === "/me/chat/changes") return json({ messages: [], more: false, rev: 1000 });
+    if (path === "/me/chat/changes") return json({ messages: data.arrived.splice(0), more: false, rev: 1000 });
     if (path === "/me/chat") return json({ rev: 1000 });
     if (request.method() !== "GET") return json({});
     return json({ error: "not_found", message: "Нет такого адреса" }, 404);

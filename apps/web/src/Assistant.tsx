@@ -66,6 +66,7 @@ import { QUESTION, complete, findItems, live, normalize, parse } from "./phrases
 import "./assistant.css";
 import { cardAfter, cardFor, type CardAct } from "./AssistantCard";
 import type { BubbleActions } from "./ChatBubble";
+import { ChatDown, scrollToEnd, useChatEnd } from "./ChatDown";
 import ChatLines from "./ChatLines";
 import { language, t } from "./i18n";
 import { BottomSheet } from "./ui";
@@ -509,6 +510,8 @@ interface Props {
   notify: (message: string, undo?: () => void) => void;
 }
 
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 export default function Assistant({
   server,
   state,
@@ -533,6 +536,8 @@ export default function Assistant({
   const [skills, setSkills] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const first = useRef(true);
+  // Держится ли чат конца: useChatEnd ниже, когда собраны сообщения
+  const chatEnd = useRef({ follow: () => {} });
   const capture = useRef<ReturnType<typeof createVoiceCapture> | null>(null);
   const lastVoiceSent = useRef(voiceSent);
   const transcribing = useRef<AbortController | null>(null);
@@ -611,7 +616,11 @@ export default function Assistant({
     });
     // С блоками «Подтвердить» ждет ответа: карточка меняется, когда сделано
     if (!card || what !== "confirm") onChange(mark);
-    setWaiting(what !== "cancel" && !card);
+    // Ответ придет новым сообщением — к нему
+    if (what !== "cancel" && !card) {
+      chatEnd.current.follow();
+      setWaiting(true);
+    }
     try {
       const answer = await server.act(msg.action.id, what, choices);
       if (what !== "cancel") await server.onChanged(Boolean(answer.settings)).catch(() => undefined);
@@ -712,6 +721,7 @@ export default function Assistant({
   function refuse(message: string, question: ChatMessage, voice?: string) {
     // Вопрос с черновиком закрывает сервер: карточка меняется на месте
     if (server && question.action?.kind === "ask") return void answerQuestion(question, (api, id) => api.act(id, "cancel"));
+    chatEnd.current.follow();
     onChange((current) => ({
       ...current,
       chat: [
@@ -731,6 +741,7 @@ export default function Assistant({
   function send(raw: string, voice?: string) {
     const message = raw.trim();
     if (!message) return;
+    chatEnd.current.follow();
     const question = isRefusal(message) ? openQuestion(state.chat) : undefined;
     if (question) {
       if (server && question.action?.kind === "ask")
@@ -860,6 +871,7 @@ export default function Assistant({
     if (!api) return;
     const request = new AbortController();
     transcribing.current = request;
+    chatEnd.current.follow();
     setWaiting(true);
     try {
       const text = await api.transcribe(result.audio, result.seconds, request.signal);
@@ -921,19 +933,6 @@ export default function Assistant({
     transcribing.current = null;
   }, []);
 
-  // Новое сообщение — чат листается вниз, к нему.
-  useEffect(() => {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const toEnd = () => scrollScreen("end", !first.current && !reduced);
-    toEnd();
-    if (first.current) document.fonts?.ready.then(toEnd);
-    first.current = false;
-  }, [state.chat.at(-1)?.id, waiting, recording]);
-  // Новый поиск и его конец — внизу найденного, как в чате
-  useEffect(() => {
-    scrollScreen("end");
-  }, [search, found === null]);
-
   // Переписка: догруженное раньше и то, что помнит устройство. Новому
   // участнику без ключа — подсказка и SMS банка из импорта: они ждут
   // разбора, но видно, что пришло
@@ -946,6 +945,26 @@ export default function Assistant({
     () => foldSms(!finding ? shownChat : hasServer ? (found?.messages ?? []) : searchLocal(state.chat, search)),
     [finding, shownChat, hasServer, found, state.chat, search],
   );
+  // Новое сообщение — чат листается вниз, к нему, если человек внизу.
+  // Читает старое — место не меняется, новые считает кнопка «Вниз»
+  const plain = useMemo(() => (finding ? foldSms(shownChat) : items), [finding, shownChat, items]);
+  const end = useChatEnd(plain);
+  chatEnd.current = end;
+  const { following, follow } = end;
+  useEffect(() => {
+    if (recording) follow();
+  }, [recording, follow]);
+  useEffect(() => {
+    const toEnd = () => following.current && scrollToEnd(!first.current && !reducedMotion());
+    toEnd();
+    if (first.current) document.fonts?.ready.then(toEnd);
+    first.current = false;
+  }, [state.chat.at(-1)?.id, waiting, recording, following]);
+  // Новый поиск и его конец — внизу найденного, как в чате
+  useEffect(() => {
+    follow();
+    scrollScreen("end");
+  }, [search, found === null, follow]);
   // Устройство помнит последние CHAT_KEEP сообщений: вытесненное новым
   // остается на экране, пока чат открыт
   const lastChat = useRef(state.chat);
@@ -1223,6 +1242,15 @@ export default function Assistant({
       {/* В поиске поле ввода не нужно: видно найденное до низа экрана */}
       {!finding && (
       <div className="as-dock">
+        {end.away && (
+          <ChatDown
+            fresh={end.fresh}
+            onClick={() => {
+              follow();
+              scrollToEnd(!reducedMotion());
+            }}
+          />
+        )}
         {recording ? (
           <div className="as-rec" role="status">
             <span className="as-rec-dot" aria-hidden="true" />

@@ -23,6 +23,7 @@ import { PeriodPlate } from "../PeriodPlate";
 // Раньше карточек: их стили уточняют общие стили переписки
 import "../assistant.css";
 import { CardBody, CardFoot } from "../AssistantCard";
+import { ChatDown } from "../ChatDown";
 import { LearnedLine, MemorySection } from "../Memory";
 import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
@@ -50,6 +51,7 @@ const SECTIONS = [
   ["toast", "Сообщения"],
   ["answers", "Ответы помощника"],
   ["memory", "Память помощника"],
+  ["down", "Вниз в чате"],
   ["plate", "Плашка периода"],
   ["folder", "Папка"],
   ["header", "Шапка и лист"],
@@ -552,6 +554,26 @@ export default function Design() {
         <Rules
           yes={["Запоминаем только ответы, правки и то, что добавил человек", "Один магазин — одна статья: повтор предлагает перенести", "Магазинов много — в карточке частые, весь список отдельно с поиском"]}
           no={["Запоминать догадки ИИ", "Менять прошлые операции вслед за памятью"]}
+        />
+      </Section>
+
+      <Section id="down" title="Вниз в чате" lead="Видна, когда человек листает старые сообщения (ChatDown.tsx). Справа над полем ввода, 44 px; новые сообщения чат с места не сдвигают, их число — над стрелкой.">
+        <div className="ds-grid">
+          <Specimen label="Читает старое">
+            <div className="ds-down">
+              <ChatDown fresh={0} onClick={noop} />
+            </div>
+          </Specimen>
+          <Specimen label="Пришли новые: 3 и больше 99">
+            <div className="ds-down">
+              <ChatDown fresh={3} onClick={noop} />
+              <ChatDown fresh={120} onClick={noop} />
+            </div>
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Внизу чата кнопки нет", "Свое сообщение и запись голоса сами листают вниз"]}
+          no={["Листать чат к новому, пока человек читает старое"]}
         />
       </Section>
 

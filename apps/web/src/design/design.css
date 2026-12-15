@@ -367,3 +367,13 @@ body {
 .ds-memory.item-editor .item-editor-group {
   font-size: var(--fs-sm);
 }
+.ds-down {
+  display: flex;
+  gap: 20px;
+  padding: 12px 4px 4px;
+}
+.ds-down .as-down {
+  position: relative;
+  right: auto;
+  bottom: auto;
+}

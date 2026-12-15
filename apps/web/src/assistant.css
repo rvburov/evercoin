@@ -476,6 +476,54 @@
 .as-dock > * {
   pointer-events: auto;
 }
+/* «Вниз»: человек читает старое. Круглая справа над полем, сверху — число
+   новых сообщений */
+.as-down {
+  position: absolute;
+  right: 16px;
+  bottom: 102px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--float-shadow);
+  color: var(--accent);
+}
+.as-down svg {
+  width: 21px;
+  height: 21px;
+}
+.as-down b {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .as-down {
+    animation: as-down-in 0.16s ease-out;
+  }
+  @keyframes as-down-in {
+    from {
+      opacity: 0;
+      transform: scale(0.8);
+    }
+  }
+}
 .as-field,
 .as-rec {
   display: flex;

@@ -356,3 +356,62 @@ test("большая переписка: листание до начала, в�
   expect(report["chat.up.long"]).toBeLessThan(900);
   expect(report["chat.type.long"]).toBeLessThan(300);
 });
+
+test("чат: читаешь старое — новое не сбивает место, «Вниз» возвращает", async ({ page }) => {
+  const total = 120;
+  const data = bigBook({ period: "month", operations: 200, messages: total });
+  await serveBook(page, data);
+  await page.goto("/");
+  await nav(page).getByRole("button", { name: "Помощник" }).click();
+  const cancel = page.locator(".as-rec-cancel");
+  if (await cancel.count()) await cancel.click();
+  await expect(page.getByText(`Покупка ${total - 1}`)).toBeInViewport();
+  const down = page.locator(".as-down");
+  await page.waitForTimeout(500);
+  await expect(down).toHaveCount(0);
+  const distance = () =>
+    page.evaluate(() => {
+      const root = document.getElementById("root")!;
+      return root.scrollHeight - root.scrollTop - root.clientHeight;
+    });
+  const arrive = (n: number) =>
+    data.arrived.push({ ...data.chat[1]!, id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, at: new Date(Date.now() + n).toISOString(), n: total + n, rev: 1000 + n, body: { text: `Новое ${n}` } });
+
+  // Внизу: новое сообщение само на экране, кнопки нет
+  arrive(1);
+  await expect(page.getByText("Новое 1", { exact: true })).toBeInViewport({ timeout: 15_000 });
+  await expect(down).toHaveCount(0);
+
+  // Ушел вверх: кнопка без числа
+  await page.mouse.move(195, 400);
+  await page.mouse.wheel(0, -1500);
+  await expect(down).toHaveAccessibleName("Вниз, к последнему сообщению");
+  await page.waitForTimeout(500);
+  const place = () =>
+    page.evaluate(() => {
+      const node = [...document.querySelectorAll<HTMLElement>(".as-me, .as-bot")].find((node) => node.getBoundingClientRect().top > 300)!;
+      return `${node.textContent} ${Math.round(node.getBoundingClientRect().top)}`;
+    });
+  const before = await place();
+  arrive(2);
+  arrive(3);
+  await expect(down).toHaveAccessibleName("Вниз, новых сообщений: 2", { timeout: 15_000 });
+  await expect(down.locator("b")).toHaveText("2");
+  expect(await place()).toBe(before);
+
+  // «Вниз»: последнее сообщение, кнопки больше нет
+  await down.click();
+  await expect(page.getByText("Новое 3", { exact: true })).toBeInViewport();
+  await expect(down).toHaveCount(0);
+  await expect.poll(distance).toBeLessThanOrEqual(2);
+
+  // Свое сообщение из старого места листает к себе
+  await page.mouse.move(195, 400);
+  await page.mouse.wheel(0, -1500);
+  await expect(down).toBeVisible();
+  await page.getByRole("textbox", { name: "Сообщение помощнику" }).fill("кофе 250");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("кофе 250", { exact: true })).toBeInViewport();
+  await expect(down).toHaveCount(0);
+  await expect.poll(distance).toBeLessThanOrEqual(2);
+});

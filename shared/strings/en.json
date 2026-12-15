@@ -831,6 +831,8 @@
     "sentSample": "The browser didn't recognize speech — sent a sample phrase",
     "recording": "Recording…",
     "messageLabel": "Message to the assistant",
+    "down": "Down, to the latest message",
+    "downNew": "Down, new messages: {{fresh}}",
     "demoPhrase": "Spent 1500 on groceries at the supermarket, from my card",
     "askIncome": "How much came in?",
     "askTransfer": "How much did you transfer?",
