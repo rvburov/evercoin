@@ -467,16 +467,7 @@ function asText(msg: ChatMessage): string {
     .slice(0, 600);
 }
 
-// Перед первым фото и первым PDF говорим, куда они уйдут; ответ помнит устройство
 type FileKind = ChatFile["kind"];
-const filesOkKey = (userId: number, kind: FileKind) => `evercoin-files-ok-${kind === "pdf" ? "pdf-" : ""}${userId}`;
-function filesOk(userId: number, kind: FileKind): boolean {
-  try {
-    return localStorage.getItem(filesOkKey(userId, kind)) === "1";
-  } catch {
-    return false;
-  }
-}
 
 // Связь оборвалась, пока читался файл: сервер дочитывает, а повтор получает
 // тот же ответ
@@ -493,31 +484,11 @@ async function askAboutFile(run: () => Promise<AssistantAnswer>): Promise<Assist
   return run();
 }
 
-function FilesSheet({ kind, service, onOk, onClose }: { kind: FileKind; service: string; onOk: () => void; onClose: () => void }) {
-  return (
-    <BottomSheet title={t(`assistant.file.${kind}.warnTitle`)} className="as-files-ok" onClose={onClose}>
-      <p>{service ? t(`assistant.file.${kind}.warnService`, { service }) : t(`assistant.file.${kind}.warn`)}</p>
-      <p>{t(`assistant.file.${kind}.warnPrivate`)}</p>
-      <div className="as-actions">
-        <button type="button" className="as-act is-main" onClick={onOk}>
-          {t("assistant.file.warnOk")}
-        </button>
-        <button type="button" className="as-act" onClick={onClose}>
-          {t("common.cancel")}
-        </button>
-      </div>
-    </BottomSheet>
-  );
-}
-
 export interface AssistantServer {
   // answerTo — вопрос с черновиком, на который отвечают словами
   // file — id файла, уже сохраненного через upload
   ask: (text: string, history: History, answerTo?: string, file?: string) => Promise<AssistantAnswer>;
   upload: (chosen: Attachment & { thumb?: string }) => Promise<void>;
-  // Чья модель читает фото: «DeepSeek»
-  service: string;
-  userId: number;
   // Ответ кнопкой: счет или статья. Запись без ИИ
   answer: (actionId: string, itemId: string) => Promise<AssistantAnswer>;
   // Переписка в аккаунте: страница раньше before или поиск
@@ -596,7 +567,6 @@ export default function Assistant({
   // Выбранный файл: виден над полем до отправки
   const [attached, setAttached] = useState<Attachment | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [filesWarn, setFilesWarn] = useState(false);
   const [viewing, setViewing] = useState<ChatFile | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -821,7 +791,6 @@ export default function Assistant({
     if (uploading || waiting) return;
     const message = raw.trim();
     const { kind } = chosen.file;
-    if (server && !filesOk(server.userId, kind)) return setFilesWarn(true);
     if (server) {
       setUploading(true);
       try {
@@ -1338,23 +1307,6 @@ export default function Assistant({
         />
       )}
       {viewing && <PhotoView file={viewing} onClose={() => setViewing(null)} />}
-      {filesWarn && server && attached && (
-        <FilesSheet
-          kind={attached.file.kind}
-          service={server.service}
-          onClose={() => setFilesWarn(false)}
-          onOk={() => {
-            try {
-              localStorage.setItem(filesOkKey(server.userId, attached.file.kind), "1");
-            } catch {
-              // Хранилище закрыто: спросим и в следующий раз
-              return setFilesWarn(false);
-            }
-            setFilesWarn(false);
-            void sendFile(attached, text);
-          }}
-        />
-      )}
       {skills && (
         <SkillsSheet
           server={Boolean(server)}

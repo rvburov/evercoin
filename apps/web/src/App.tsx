@@ -1155,8 +1155,6 @@ export default function App({
     upload: async ({ file, data, thumb }) => {
       await files.save({ id: file.id, kind: file.kind, name: file.name, data, ...(thumb ? { w: file.w, h: file.h, thumb } : {}) });
     },
-    service: aiInfo?.active?.name ?? "",
-    userId: store.user.id,
     answer: (actionId, itemId) => ai.answer(actionId, itemId),
     page: (search, before) => store.chatPage(search, before),
     poll: () => void store.pollChat(),

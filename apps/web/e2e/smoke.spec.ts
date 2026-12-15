@@ -1580,7 +1580,7 @@ test("демо: фото к сообщению — видно до отправ�
   expect(errors).toEqual([]);
 });
 
-test("фото чека: предупреждение, сохранение на сервере, «Записать» и «Не записывать», фото видно на другом устройстве", async ({ page }) => {
+test("фото чека: сохранение на сервере, «Записать» и «Не записывать», фото видно на другом устройстве", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
   await page.route(/\/api\/v1\/ai$/, async (route) => {
@@ -1614,14 +1614,11 @@ test("фото чека: предупреждение, сохранение на
   await open();
 
   await page.locator(".as-field input[type=file]").setInputFiles(await receipt(page));
-  await page.getByRole("button", { name: "Отправить" }).click();
-  // Первый раз — куда уйдет фото; без согласия ничего не отправлено
-  const warn = page.getByRole("dialog", { name: "Куда уйдет фото" });
-  await expect(warn.getByText("отправит фото в DeepSeek")).toBeVisible();
-  expect(asked).toEqual([]);
-  // Связь оборвалась: фото остается над полем
+  // Отправка сразу, без окон. Связь оборвалась: фото остается над полем
   await page.route("**/api/v1/me/chat/files", (route) => route.abort(), { times: 1 });
-  await warn.getByRole("button", { name: "Отправить" }).click();
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.getByText("Нет связи").first()).toBeVisible();
+  expect(asked).toEqual([]);
   await expect(page.locator(".as-pick img")).toBeVisible();
   await expect(page.getByRole("button", { name: "Отправить", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
@@ -1681,7 +1678,7 @@ test("демо: PDF к сообщению — имя и размер над по
   expect(errors).toEqual([]);
 });
 
-test("выписка PDF: свое предупреждение, обрыв связи не теряет разбор, счет и расход — выбором в карточке", async ({ page }) => {
+test("выписка PDF: обрыв связи не теряет разбор, счет и расход — выбором в карточке", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
   await page.route(/\/api\/v1\/ai$/, async (route) => {
@@ -1736,10 +1733,6 @@ test("выписка PDF: свое предупреждение, обрыв св
 
   await page.locator(".as-field input[type=file]").setInputFiles(statement());
   await page.getByRole("button", { name: "Отправить" }).click();
-  const warn = page.getByRole("dialog", { name: "Куда уйдет файл" });
-  await expect(warn.getByText("отправит ее текст в DeepSeek")).toBeVisible();
-  expect(asked).toEqual([]);
-  await warn.getByRole("button", { name: "Отправить" }).click();
 
   const card = page.locator(".as-card", { hasText: "9 операций из файла" }).last();
   const record = card.getByRole("button", { name: "Записать 9", exact: true });
