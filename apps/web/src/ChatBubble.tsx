@@ -3,7 +3,8 @@
 import { memo } from "react";
 import { Check, Download, MessageSquareText, Mic, Pencil, Undo2 } from "lucide-react";
 import { CardBody, CardFoot, cardFor, type CardAct } from "./AssistantCard";
-import type { ChatCard, ChatMessage, ChatOption, FinanceState } from "./data";
+import { ChatPhoto } from "./ChatPhoto";
+import type { ChatCard, ChatFile, ChatMessage, ChatOption, FinanceState } from "./data";
 import { t } from "./i18n";
 import { dayMonth } from "./OperationSheets";
 
@@ -18,6 +19,7 @@ export interface BubbleActions {
   onStats: (stats: NonNullable<ChatCard["stats"]>) => void;
   onMemory: (id: string) => void;
   fileUrl?: (actionId: string) => string;
+  onPhoto: (file: ChatFile) => void;
 }
 
 export const Bubble = memo(function Bubble({
@@ -36,8 +38,9 @@ export const Bubble = memo(function Bubble({
 }) {
   if (msg.who === "me")
     return (
-      <div className="as-me">
-        <p>{msg.text}</p>
+      <div className={`as-me ${msg.file ? "has-photo" : ""}`}>
+        {msg.file && <ChatPhoto file={msg.file} onOpen={actions.onPhoto} />}
+        {msg.text && <p>{msg.text}</p>}
         <span className="as-meta">
           {msg.voice && (
             <>

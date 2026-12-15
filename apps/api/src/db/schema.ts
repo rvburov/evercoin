@@ -6,6 +6,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -19,6 +20,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
 export const users = pgTable(
@@ -693,6 +695,27 @@ export const chatMessages = pgTable(
 );
 
 export type ChatRow = typeof chatMessages.$inferSelect;
+
+// Фото и файлы переписки: сообщение ссылается на файл по id, сами байты —
+// здесь, чтобы чат не тяжелел. thumb — миниатюра для чата
+export const chatFiles = pgTable(
+  "chat_files",
+  {
+    id: uuid("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["photo", "pdf"] }).notNull(),
+    name: text("name").notNull().default(""),
+    size: integer("size").notNull(),
+    w: integer("w"),
+    h: integer("h"),
+    data: bytea("data").notNull(),
+    thumb: bytea("thumb"),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (table) => [index("chat_files_user").on(table.userId)],
+);
 
 // ---------- курсы валют ----------
 // Курсы на день из открытого источника (modules/rates): сколько единиц валюты

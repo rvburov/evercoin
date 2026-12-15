@@ -496,7 +496,7 @@ export function CardBody({
             {card.button || t("assistant.confirm")}
           </button>
           <button type="button" className="as-act" disabled={busy} onClick={() => onAct(msg, "cancel")}>
-            {t(msg.id.startsWith("sms-") ? "assistant.card.noRecord" : "common.cancel")}
+            {t(msg.id.startsWith("sms-") || card.skip ? "assistant.card.noRecord" : "common.cancel")}
           </button>
         </div>
       )}

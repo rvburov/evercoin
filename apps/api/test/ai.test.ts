@@ -1,10 +1,12 @@
 // Помощник: ключи ИИ, разбор фраз, ответы по данным, расход, лимиты и голос.
 // Сервисы ИИ подменены: ответ модели задает тест
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { aiKeys, aiUsage, budgets, operations } from "../src/db/schema.js";
 import { localNow, shiftMonth } from "@evercoin/domain";
 import { parseIntent, toCents } from "../src/modules/ai/assistant.js";
+import { toClaude } from "../src/modules/ai/claude.js";
 import { costMicro, deepseekPeak } from "../src/modules/ai/prices.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
@@ -1073,6 +1075,89 @@ describe("Claude и Gemini", () => {
     expect(sent[0]?.body).toMatchObject({ model: "gemini-3.8-flash", max_tokens: 8192, tool_choice: "auto" });
     expect(await lastUsage()).toMatchObject({ provider: "google", inputTokens: 1000, cachedTokens: 200, outputTokens: 150 });
     expect((await settings("deepseek")).statusCode).toBe(200);
+  });
+});
+
+describe("фото в чате", () => {
+  const jpeg = (size: number, fill = 7) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size, fill)]).toString("base64");
+  const upload = (cookie: string, body: Record<string, unknown> = {}) =>
+    as(cookie)({ url: "/api/v1/me/chat/files", body: { id: randomUUID(), kind: "photo", name: "IMG_1.jpg", w: 900, h: 1600, data: jpeg(5000), thumb: jpeg(500), ...body } });
+  const withPhoto = async (cookie: string, file: string, text = "", extra: Record<string, unknown> = {}) => {
+    const res = await as(cookie)({ url: `/api/v1/books/${book}/assistant`, body: { text, file, history: [], ...extra } });
+    return { statusCode: res.statusCode, body: res.body, json: () => plain(res.json()) };
+  };
+  const count = async () => (await env.ctx.db.select().from(operations)).length;
+
+  it("файл хранится отдельно, видит его только хозяин; повтор не заводит второй; не JPEG — 400", async () => {
+    const id = randomUUID();
+    expect((await upload(admin.cookie, { id })).json()).toEqual({ id, size: 5004 });
+    expect((await upload(admin.cookie, { id })).json()).toEqual({ id, size: 5004 });
+    const get = (cookie: string, path: string) => as(cookie)({ method: "GET", url: `/api/v1/me/chat/files/${path}` });
+    const full = await get(admin.cookie, id);
+    expect(full.headers["content-type"]).toBe("image/jpeg");
+    expect(full.headers["cache-control"]).toContain("private");
+    expect(full.rawPayload.length).toBe(5004);
+    expect((await get(admin.cookie, `${id}/thumb`)).rawPayload.length).toBe(504);
+    expect((await get(maria.cookie, id)).statusCode).toBe(404);
+    expect((await upload(maria.cookie, { id })).statusCode).toBe(404);
+    expect((await call(env.app, { method: "GET", url: `/api/v1/me/chat/files/${id}` })).statusCode).toBe(401);
+    const html = Buffer.from("<script>alert(1)</script>".repeat(20)).toString("base64");
+    expect((await upload(admin.cookie, { data: html })).json().error).toBe("files.unreadable");
+    expect((await upload(admin.cookie, { data: jpeg(3_000_000) })).statusCode).toBeGreaterThanOrEqual(400);
+    // Чужое фото помощнику не отдать
+    const theirs = (await upload(maria.cookie)).json().id;
+    expect((await withPhoto(admin.cookie, theirs)).statusCode).toBe(404);
+    expect((await as(admin.cookie)({ url: `/api/v1/books/${book}/assistant`, body: { text: "", history: [] } })).statusCode).toBe(400);
+  });
+
+  it("чек: модель видит картинку, запись — только после «Записать»", async () => {
+    const id = (await upload(admin.cookie)).json().id;
+    const before = await count();
+    replies.push({ tools: [["create_operation", { kind: "expense", amount: 873.4, source: "a1", target: "e2", date: today, place: "КОФЕЙНЯ" }]] }, '{"action":"reply","text":"Записал чек"}');
+    sent.length = 0;
+    const reply = (await withPhoto(admin.cookie, id)).json();
+    expect(reply).toMatchObject({ kind: "confirm", title: "Расход с чека", text: "Записать расход?", card: { status: "wait", skip: true, button: "Записать" } });
+    expect(await count()).toBe(before);
+    const body = sent[0]!.body as { messages: { role: string; content: { type: string; image_url?: { url: string } }[] }[]; tools: { function: { name: string } }[] };
+    const mine = body.messages.at(-1)!;
+    expect(mine.content.map((part) => part.type)).toEqual(["text", "image_url"]);
+    expect(mine.content[1]!.image_url!.url.startsWith("data:image/jpeg;base64,/9j/")).toBe(true);
+    // Надпись на картинке не может удалить или изменить: таких инструментов нет
+    expect(body.tools.map((tool) => tool.function.name).sort()).toEqual(["balances", "create_operation", "find_operations", "plans", "totals"]);
+    const done = plain((await as(admin.cookie)({ url: `/api/v1/ai/actions/${reply.actionId}/confirm` })).json());
+    expect(done).toMatchObject({ kind: "done", card: { status: "recorded" }, undo: true });
+    expect(await count()).toBe(before + 1);
+    // Тот же чек еще раз: помощник говорит о похожей
+    replies.push({ tools: [["create_operation", { kind: "expense", amount: 873.4, source: "a1", target: "e2", date: today }]] }, '{"action":"reply","text":""}');
+    expect((await withPhoto(admin.cookie, id, "обед")).json().text).toMatch(/^Похожая операция уже есть: Кафе, \d+ [а-я]+\. Записать еще раз\?$/);
+    expect(await count()).toBe(before + 1);
+  });
+
+  it("незнакомая карта на чеке: вопрос, после ответа — все равно «Записать?»", async () => {
+    const id = (await upload(admin.cookie)).json().id;
+    const before = await count();
+    replies.push({ tools: [["create_operation", { kind: "expense", amount: 411, target: "e2", card: "MIR-0002", date: today }]] });
+    const asked = (await withPhoto(admin.cookie, id)).json();
+    expect(asked).toMatchObject({ kind: "ask", text: "Карту MIR-0002 вижу впервые. Какой это счет?" });
+    expect(asked.card.options.at(-1).label).toBe("Не записывать");
+    const next = plain((await as(admin.cookie)({ url: `/api/v1/ai/actions/${asked.actionId}/answer`, body: { itemId: ids.cash } })).json());
+    expect(next).toMatchObject({ kind: "confirm", title: "Расход с чека", card: { skip: true } });
+    expect(await count()).toBe(before);
+    expect(plain((await as(admin.cookie)({ url: `/api/v1/ai/actions/${next.actionId}/cancel` })).json()).card.status).toBe("cancelled");
+    expect(await count()).toBe(before);
+  });
+
+  it("модель без зрения — понятная ошибка; Claude получает картинку в своем формате", async () => {
+    const id = (await upload(admin.cookie)).json().id;
+    await as(admin.cookie)({ method: "PATCH", url: "/api/v1/ai/keys/deepseek", body: { model: "deepseek-v4-pro" } });
+    sent.length = 0;
+    expect((await withPhoto(admin.cookie, id)).json().error).toBe("ai.no_photo");
+    expect(sent.length).toBe(0);
+    await as(admin.cookie)({ method: "PATCH", url: "/api/v1/ai/keys/deepseek", body: { model: "deepseek-flash" } });
+    const wire = toClaude([{ role: "user", content: "чек", images: ["QUJD"] }]);
+    expect(wire.messages).toEqual([
+      { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } }, { type: "text", text: "чек" }] },
+    ]);
   });
 });
 

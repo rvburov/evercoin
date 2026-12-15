@@ -406,6 +406,17 @@ export interface Preferences {
 // Переписка с помощником хранится вместе с данными. Разделители дней
 // строятся по дате сообщения.
 export type ChatFact = [string, string, ("plus" | "minus")?];
+// Фото сообщения: сами байты — на сервере, здесь id и размеры.
+// src — картинка прямо в сообщении, только в демо
+export interface ChatFile {
+  id: string;
+  kind: "photo";
+  name: string;
+  size: number;
+  w?: number;
+  h?: number;
+  src?: string;
+}
 export interface ChatMessage {
   id: string;
   // sms — SMS банка из импорта: по ней помощник записал операцию
@@ -419,6 +430,7 @@ export interface ChatMessage {
   text?: string;
   // Отправитель SMS банка
   sender?: string;
+  file?: ChatFile;
   // Длительность записи, если сообщение надиктовано: «0:04».
   voice?: string;
   title?: string;
@@ -537,6 +549,8 @@ export interface ChatCard {
   stats?: { from: string; to: string; kind?: "expense" | "income" };
   button?: string;
   danger?: boolean;
+  // Запись с фото: вторая кнопка — «Не записывать»
+  skip?: boolean;
   // Запомнил из ответа: id записей памяти — строка «Запомнил: …»
   learned?: string[];
 }

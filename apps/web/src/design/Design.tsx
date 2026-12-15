@@ -4,14 +4,17 @@
 // Правила работы — docs/DESIGN.md.
 import { useState, type CSSProperties, type ReactNode } from "react";
 import {
+  ArrowUp,
   Briefcase,
   Check,
   Delete,
   MessageCircle,
+  Paperclip,
   Plus,
   Repeat2,
   ShoppingCart,
   Wallet,
+  X,
 } from "lucide-react";
 import tokens from "../../../../shared/design-tokens/tokens.json";
 import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet, Toast } from "../ui";
@@ -24,6 +27,7 @@ import { PeriodPlate } from "../PeriodPlate";
 // Раньше карточек: их стили уточняют общие стили переписки
 import "../assistant.css";
 import { CardBody, CardFoot } from "../AssistantCard";
+import { Bubble, type BubbleActions } from "../ChatBubble";
 import { ChatDown } from "../ChatDown";
 import { LearnedLine, MemorySection } from "../Memory";
 import { ReminderCards } from "../PlanSheets";
@@ -39,6 +43,15 @@ import "../memory.css";
 
 setToday(DEMO_TODAY);
 const noop = () => {};
+// Фото-образец: рисунок, а не чей-то чек
+const PHOTO_SAMPLE = `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="560"><rect width="420" height="560" fill="#8a6a4c"/><g transform="rotate(-3 210 280)" font-family="monospace" font-size="22" fill="#26302a"><rect x="60" y="40" width="300" height="470" fill="#fbfaf4"/><text x="210" y="100" font-size="30" font-weight="700" text-anchor="middle">КОФЕЙНЯ</text><text x="85" y="180">Капучино</text><text x="335" y="180" text-anchor="end">290</text><text x="85" y="220">Сырники</text><text x="335" y="220" text-anchor="end">580</text><text x="85" y="300" font-weight="700">ИТОГО</text><text x="335" y="300" font-weight="700" text-anchor="end">870,00</text></g></svg>`,
+)}`;
+const PHOTO_MESSAGE: ChatMessage = {
+  id: "photo", who: "me", date: DEMO_TODAY, time: "13:44", text: "обед",
+  file: { id: "photo", kind: "photo", name: "", size: 300_000, w: 420, h: 560, src: PHOTO_SAMPLE },
+};
+const PHOTO_ACTIONS: BubbleActions = { onEdit: noop, onOption: noop, onStats: noop, onMemory: noop, onPhoto: noop };
 // Напоминание из демо, день которого наступил
 const remindState = () => {
   const state = createInitialState();
@@ -58,6 +71,7 @@ const SECTIONS = [
   ["controls", "Переключатели"],
   ["toast", "Сообщения"],
   ["answers", "Ответы помощника"],
+  ["photo", "Фото в чате"],
   ["memory", "Память помощника"],
   ["plan", "План статьи"],
   ["down", "Вниз в чате"],
@@ -546,6 +560,31 @@ export default function Design() {
         <Rules
           yes={["Одна SMS — одна карточка: текст SMS сверху на сером, ответ под ним", "Метка — серый круг с #, а не круг статьи", "«Отмена» на вопрос закрывает его и ничего не удаляет"]}
           no={["Многоточие в названии или сумме", "Второй ответ на ту же SMS", "Один итог дважды: в заголовке и крупно"]}
+        />
+      </Section>
+
+      <Section id="photo" title="Фото в чате" lead="Скрепка слева в поле открывает меню телефона: медиатека, камера, файлы. Фото видно до отправки, в чате — миниатюра 200 px, целиком — по нажатию (ChatPhoto.tsx, photo.ts).">
+        <div className="ds-grid">
+          <Specimen label="Выбрано: крестик убирает, подпись не обязательна" wide>
+            <div className="as-field has-photo">
+              <div className="as-pick">
+                <span>
+                  <img src={PHOTO_SAMPLE} alt="Фото" />
+                  <button type="button" aria-label="Убрать фото"><X /></button>
+                </span>
+              </div>
+              <button type="button" className="as-clip" aria-label="Прикрепить фото"><Paperclip /></button>
+              <textarea rows={1} readOnly placeholder="Подпись — не обязательно" aria-label="Подпись" />
+              <button type="button" className="as-send is-on" aria-label="Отправить"><ArrowUp /></button>
+            </div>
+          </Specimen>
+          <Specimen label="В чате">
+            <Bubble msg={PHOTO_MESSAGE} state={ANSWER_BOOK} busy={false} actions={PHOTO_ACTIONS} />
+          </Specimen>
+        </div>
+        <Rules
+          yes={["Запись с фото — только после «Записать», рядом «Не записывать»", "Телефон сжимает фото до 300 КБ, место съемки не отправляется", "Высота миниатюры известна заранее: чат не прыгает"]}
+          no={["Вторая кнопка для камеры", "Полное фото в ленте сообщений"]}
         />
       </Section>
 

@@ -1,0 +1,93 @@
+// Фото для помощника: телефон сам уменьшает снимок перед отправкой. Из
+// 4–12 МБ остается примерно 300 КБ — текст чека читается, а место съемки
+// и прочее из файла не уходит: в новую картинку попадают только точки
+import { ApiError } from "./api";
+import { newId, type ChatFile } from "./data";
+import { t } from "./i18n";
+
+export interface Photo {
+  file: ChatFile;
+  // JPEG в base64
+  data: string;
+  thumb: string;
+  // Миниатюра картинкой: видна до отправки и сразу в чате, без загрузки
+  preview: string;
+}
+
+// Точек в полном фото и предел стороны: длинный снимок экрана остается
+// читаемым, обычный — около 1200 × 1600
+const AREA = 2_000_000;
+const SIDE = 3200;
+const FULL_BYTES = 380_000;
+const THUMB_BYTES = 60_000;
+
+const unreadable = () => new ApiError(400, "files.unreadable", t("assistant.file.unreadable"));
+
+async function decode(source: Blob): Promise<HTMLImageElement> {
+  const url = URL.createObjectURL(source);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (!image.naturalWidth || !image.naturalHeight) throw unreadable();
+    return image;
+  } catch {
+    // Не картинка или формат, который браузер не открывает
+    throw unreadable();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// JPEG нужного размера: качество снижается, пока файл не станет легким
+function draw(image: HTMLImageElement, scale: number, limit: number): { w: number; h: number; url: string } {
+  const w = Math.max(1, Math.round(image.naturalWidth * scale));
+  const h = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const brush = canvas.getContext("2d");
+  if (!brush) throw unreadable();
+  // Прозрачное — белым: в JPEG оно стало бы черным
+  brush.fillStyle = "#fff";
+  brush.fillRect(0, 0, w, h);
+  brush.drawImage(image, 0, 0, w, h);
+  let url = "";
+  for (const quality of [0.82, 0.7, 0.58, 0.45]) {
+    url = canvas.toDataURL("image/jpeg", quality);
+    if (url.length * 0.75 <= limit) break;
+  }
+  // Память большого холста Safari освобождает только так
+  canvas.width = canvas.height = 0;
+  if (!url.startsWith("data:image/jpeg")) throw unreadable();
+  return { w, h, url };
+}
+
+export function photoScale(w: number, h: number): { full: number; thumb: number } {
+  return {
+    full: Math.min(1, Math.sqrt(AREA / (w * h)), SIDE / Math.max(w, h)),
+    thumb: Math.min(1, 420 / Math.min(w, h), 800 / Math.max(w, h)),
+  };
+}
+
+const base64 = (url: string) => url.slice(url.indexOf(",") + 1);
+
+export async function readPhoto(source: File): Promise<Photo> {
+  const image = await decode(source);
+  const scale = photoScale(image.naturalWidth, image.naturalHeight);
+  const full = draw(image, scale.full, FULL_BYTES);
+  const thumb = draw(image, scale.thumb, THUMB_BYTES);
+  const data = base64(full.url);
+  return {
+    file: { id: newId(), kind: "photo", name: source.name.slice(0, 200), size: Math.round(data.length * 0.75), w: full.w, h: full.h },
+    data,
+    thumb: base64(thumb.url),
+    preview: thumb.url,
+  };
+}
+
+// Миниатюры отправленного в этом запуске: в чате — сразу, без запроса
+const fresh = new Map<string, string>();
+export const keepPreview = (photo: Photo) => void fresh.set(photo.file.id, photo.preview);
+export const thumbUrl = (file: ChatFile) => fresh.get(file.id) ?? file.src ?? `/api/v1/me/chat/files/${file.id}/thumb`;
+export const fullUrl = (file: ChatFile) => file.src ?? `/api/v1/me/chat/files/${file.id}`;

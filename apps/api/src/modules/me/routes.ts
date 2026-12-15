@@ -5,6 +5,7 @@ import { Password, UserOut, errors } from "../schemas.js";
 import { clearSessionCookie, clientOf, currentUser, requireUser } from "../session.js";
 import { publicUser } from "../users.js";
 import { ChatIn, ChatOut, ChatQuery, chatChanges, listChat, saveChat } from "./chat.js";
+import { FILE_BODY, FileIn, FileOut, fileData, saveFile } from "./files.js";
 import { SettingsOut, SettingsPatch, getSettings, updateSettings } from "./settings.js";
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -137,4 +138,41 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => saveChat(app.ctx, currentUser(req).user, req.body.messages),
   );
+
+  app.post(
+    "/chat/files",
+    {
+      // Большое тело читаем только у вошедшего
+      onRequest: requireUser,
+      bodyLimit: FILE_BODY,
+      schema: {
+        summary: "Сохранить фото для переписки: JPEG и миниатюра в base64. id дает устройство, повтор безопасен",
+        tags: ["me"],
+        body: FileIn,
+        response: { 200: FileOut, ...errors },
+      },
+    },
+    async (req) => saveFile(app.ctx, currentUser(req).user, req.body),
+  );
+
+  for (const part of ["data", "thumb"] as const)
+    app.get(
+      part === "data" ? "/chat/files/:id" : "/chat/files/:id/thumb",
+      {
+        schema: {
+          summary: part === "data" ? "Файл переписки целиком" : "Миниатюра фото для чата",
+          tags: ["me"],
+          params: z.object({ id: z.uuid() }),
+        },
+      },
+      async (req, reply) => {
+        const file = await fileData(app.ctx, currentUser(req).user, req.params.id, part);
+        return reply
+          .type("image/jpeg")
+          .header("x-content-type-options", "nosniff")
+          // Файл не меняется: второй раз телефон его не скачивает
+          .header("cache-control", "private, max-age=604800, immutable")
+          .send(file.bytes);
+      },
+    );
 };

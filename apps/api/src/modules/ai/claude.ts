@@ -82,7 +82,15 @@ export function toClaude(messages: ChatMessage[]): { system: string; messages: P
       if (blocks.length) out.push({ role: "assistant", content: blocks });
       continue;
     }
-    if (message.content.trim()) out.push({ role: "user", content: message.content });
+    if (message.images?.length)
+      out.push({
+        role: "user",
+        content: [
+          ...message.images.map((data): Block => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } })),
+          { type: "text", text: message.content },
+        ],
+      });
+    else if (message.content.trim()) out.push({ role: "user", content: message.content });
   }
   return { system: system.join("\n\n"), messages: out };
 }

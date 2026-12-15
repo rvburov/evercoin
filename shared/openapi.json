@@ -3557,6 +3557,155 @@
         }
       }
     },
+    "/api/v1/me/chat/files": {
+      "post": {
+        "summary": "Сохранить фото для переписки: JPEG и миниатюра в base64. id дает устройство, повтор безопасен",
+        "tags": [
+          "me"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "photo"
+                    ]
+                  },
+                  "name": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "w": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "h": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "data": {
+                    "type": "string",
+                    "maxLength": 2100000,
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  },
+                  "thumb": {
+                    "type": "string",
+                    "maxLength": 112000,
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "w",
+                  "h",
+                  "data",
+                  "thumb"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "size"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/chat/files/{id}": {
+      "get": {
+        "summary": "Файл переписки целиком",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/me/chat/files/{id}/thumb": {
+      "get": {
+        "summary": "Миниатюра фото для чата",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/v1/me/push/key": {
       "get": {
         "summary": "Открытый ключ сервера (VAPID) для подписки браузера",
@@ -8285,7 +8434,6 @@
                 "properties": {
                   "text": {
                     "type": "string",
-                    "minLength": 1,
                     "maxLength": 2000
                   },
                   "history": {
@@ -8314,6 +8462,11 @@
                     }
                   },
                   "answerTo": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "file": {
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -8894,6 +9047,9 @@
                           "type": "string"
                         },
                         "danger": {
+                          "type": "boolean"
+                        },
+                        "skip": {
                           "type": "boolean"
                         },
                         "learned": {
@@ -9523,6 +9679,9 @@
                         "danger": {
                           "type": "boolean"
                         },
+                        "skip": {
+                          "type": "boolean"
+                        },
                         "learned": {
                           "type": "array",
                           "items": {
@@ -10148,6 +10307,9 @@
                           "type": "string"
                         },
                         "danger": {
+                          "type": "boolean"
+                        },
+                        "skip": {
                           "type": "boolean"
                         },
                         "learned": {
@@ -10811,6 +10973,9 @@
                         "danger": {
                           "type": "boolean"
                         },
+                        "skip": {
+                          "type": "boolean"
+                        },
                         "learned": {
                           "type": "array",
                           "items": {
@@ -11416,6 +11581,9 @@
                           "type": "string"
                         },
                         "danger": {
+                          "type": "boolean"
+                        },
+                        "skip": {
                           "type": "boolean"
                         },
                         "learned": {

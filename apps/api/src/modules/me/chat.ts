@@ -74,6 +74,7 @@ export function searchable(text: string): string {
 const HIDDEN = new Set([
   "id", "entryId", "operationId", "actionId", "action", "ask", "kind", "state", "status", "reason", "tone", "undo", "date", "settings",
   "op", "item", "bar", "move", "value", "share", "count", "feed", "key", "stats", "danger", "tag", "icon", "glyph", "pick", "learned",
+  "w", "h", "size",
 ]);
 export function searchText(body: unknown): string {
   const parts: string[] = [];

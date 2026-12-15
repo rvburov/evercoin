@@ -86,6 +86,8 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `PUT`, `PATCH`, `DELETE /api/v1/ai/keys/:provider` | подключить DeepSeek, ChatGPT, Claude или Gemini, сменить модель, отключить |
 | `GET /api/v1/ai/keys/:provider/models` | модели подключенного сервиса по сохраненному ключу — смена модели без вставки ключа |
 | `POST …/assistant` | фраза помощнику: записать операцию, уточнить, ответить по данным книги |
+| `POST /api/v1/me/chat/files` | фото к сообщению: JPEG и миниатюра в base64, id дает устройство |
+| `GET /api/v1/me/chat/files/:id`, `…/thumb` | фото целиком и миниатюра, только хозяину |
 | `POST /api/v1/ai/transcribe` | голос в текст (тело — запись `audio/*`), нужен ключ ChatGPT |
 | `GET /api/v1/admin/ai`, `PUT /api/v1/admin/ai/users/:id` | администратор: расход на его ключах по людям, доступ и лимит в месяц |
 | `POST /api/v1/import/sms` | SMS банка о покупке от «Команд» или MacroDroid: без входа, ключ импорта `evk_…` в `Authorization: Bearer` или `X-Evercoin-Key`; ответ `skipped`, `duplicate`, `pending`, `recorded`, `asked` или `unparsed` |

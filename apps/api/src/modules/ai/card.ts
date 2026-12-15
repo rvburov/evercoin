@@ -123,6 +123,8 @@ export const Card = z.object({
   // Глагол и число на кнопке: «Удалить 23», «Поставить 7», «Выполнить»
   button: z.string().optional(),
   danger: z.boolean().optional(),
+  // Запись с фото или из файла: вторая кнопка — «Не записывать»
+  skip: z.boolean().optional(),
   // Запомнил из ответа: записи памяти (UUID) — строка «Запомнил: …»
   learned: z.array(z.string()).optional(),
 });

@@ -76,7 +76,8 @@
       "unavailable": "The AI service is not responding, try again later",
       "no_voice": "Voice recognition needs a ChatGPT key",
       "audio": "Could not read the recording",
-      "choose": "Choose in the card where the balance goes"
+      "choose": "Choose in the card where the balance goes",
+      "no_photo": "This model can't see photos. Choose another one: Settings → Assistant"
     },
     "ledger": {
       "direction": "Money doesn't move this way: income goes to an account, expenses come from an account, transfers go between your own accounts",
@@ -113,7 +114,11 @@
       "internal": "Server error"
     },
     "offline": "No connection to the server. Check your internet and try again",
-    "http": "Error {{status}}"
+    "http": "Error {{status}}",
+    "files": {
+      "unreadable": "Couldn't read the file",
+      "quota": "No space left for files"
+    }
   },
   "nav": {
     "label": "Main menu",
@@ -915,7 +920,8 @@
       "export2": "Export operations tagged vacation",
       "export3": "Export this year's income",
       "never": "Every change can be undone. The assistant doesn't change your password, sign-in, members' access, invite codes, AI keys or account deletion — that's in Settings.",
-      "demo": "In the demo the assistant uses simple rules: it records operations and answers about amounts. Search, edits, deletes and exports are in the app with AI."
+      "demo": "In the demo the assistant uses simple rules: it records operations and answers about amounts. Search, edits, deletes and exports are in the app with AI.",
+      "photo": "You can send a receipt or a payment screen as a photo: the paperclip on the left of the field. It is recorded after you press Record."
     },
     "find": {
       "label": "Search the chat",
@@ -985,6 +991,21 @@
         "investment": "Investments",
         "loan": "Loan"
       }
+    },
+    "file": {
+      "attach": "Attach a photo",
+      "photo": "Photo",
+      "open": "Open photo",
+      "remove": "Remove photo",
+      "caption": "Caption — optional",
+      "unreadable": "Couldn't open this photo. Choose another one",
+      "failed": "Couldn't load the photo",
+      "warnTitle": "Where the photo goes",
+      "warnService": "To read a receipt, the assistant sends the photo to {{service}}. It may show your name and card number.",
+      "warn": "To read a receipt, the assistant sends the photo to an AI service. It may show your name and card number.",
+      "warnPrivate": "In Evercoin the photo stays in your chat; other members can't see it.",
+      "warnOk": "Send",
+      "demo": "In the demo I don't read photos: yours stayed in this browser. With an account I'll find the amount, date and shop on a receipt and offer to record it."
     }
   },
   "fact": {

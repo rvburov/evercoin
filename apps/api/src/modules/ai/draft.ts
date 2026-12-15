@@ -42,6 +42,8 @@ export const Draft = z.object({
   // Варианты, которые предложила модель: пригодятся и второму вопросу
   labels: z.array(z.string()),
   sms: SmsRecord.optional(),
+  // Операция с фото: после ответа — еще «Записать?»
+  file: z.enum(["photo"]).optional(),
 });
 export type Draft = z.infer<typeof Draft>;
 

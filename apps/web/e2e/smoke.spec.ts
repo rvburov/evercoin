@@ -1510,17 +1510,144 @@ test("импорт из SMS: ключ, памятка, код скрыт, пок
   expect(errors).toEqual([]);
 });
 
+// Картинка 1500 × 2000 с «чеком»: рисует сама страница, файлов в репозитории нет
+async function receipt(page: Page): Promise<{ name: string; mimeType: string; buffer: Buffer }> {
+  const url = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1500;
+    canvas.height = 2000;
+    const brush = canvas.getContext("2d")!;
+    brush.fillStyle = "#fbfaf4";
+    brush.fillRect(0, 0, 1500, 2000);
+    brush.fillStyle = "#222";
+    brush.font = "120px monospace";
+    brush.fillText("ИТОГО 870,00", 200, 900);
+    return canvas.toDataURL("image/png");
+  });
+  return { name: "чек.png", mimeType: "image/png", buffer: Buffer.from(url.split(",")[1]!, "base64") };
+}
+
+test("демо: фото к сообщению — видно до отправки, крестик убирает, в чате открывается крупно", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await page.locator(".bottom-nav-assistant").click();
+  const cancel = page.locator(".as-rec-cancel");
+  if (await cancel.isVisible()) await cancel.click();
+  const picker = page.locator(".as-field input[type=file]");
+  const send = page.getByRole("button", { name: "Отправить" });
+  await expect(send).toBeDisabled();
+
+  await picker.setInputFiles({ name: "x.jpg", mimeType: "image/jpeg", buffer: Buffer.from("не картинка") });
+  await expect(page.getByText("Не получилось открыть фото")).toBeVisible();
+  await picker.setInputFiles(await receipt(page));
+  await expect(page.locator(".as-pick img")).toBeVisible();
+  await expect(page.getByPlaceholder("Подпись — не обязательно")).toBeVisible();
+  await page.getByRole("button", { name: "Убрать фото" }).click();
+  await expect(page.locator(".as-pick")).toHaveCount(0);
+  await expect(send).toBeDisabled();
+
+  await picker.setInputFiles(await receipt(page));
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.getByText("В демо я не читаю фото")).toBeInViewport();
+  await expect(page.locator(".as-pick")).toHaveCount(0);
+  await page.getByRole("button", { name: "Открыть фото" }).click();
+  const view = page.getByRole("dialog", { name: "Фото" });
+  await expect(view.getByRole("img")).toBeVisible();
+  const width = async () => (await view.getByRole("img").boundingBox())!.width;
+  const before = await width();
+  await view.getByRole("img").click();
+  await expect.poll(width).toBeGreaterThan(before * 1.7);
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  expect(errors).toEqual([]);
+});
+
+test("фото чека: предупреждение, сохранение на сервере, «Записать» и «Не записывать», фото видно на другом устройстве", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await page.route(/\/api\/v1\/ai$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), source: "admin", active: { provider: "deepseek", name: "DeepSeek", model: "deepseek-flash" } },
+    });
+  });
+  const asked: { text: string; file?: string }[] = [];
+  await page.route("**/api/v1/books/*/assistant", (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: {
+        kind: "confirm",
+        title: "Расход с чека",
+        text: "Записать расход?",
+        actionId: "00000000-0000-4000-8000-000000000009",
+        card: { status: "wait", title: "Расход с чека", rows: [{ name: "Кафе", sub: "Карта · 25 ноября", sum: "−870 ₽", tone: "minus" }], button: "Записать", skip: true },
+      },
+    });
+  });
+  await page.route("**/api/v1/ai/actions/*/cancel", (route) => route.fulfill({ json: { kind: "text", text: "Хорошо, ничего не меняю.", card: { status: "cancelled" } } }));
+  await signIn(page);
+  // К помощнику — из «Помощи», чтобы не начать запись голоса
+  const open = async () => {
+    await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+    await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+    await page.getByRole("button", { name: "Открыть помощника" }).click();
+  };
+  await open();
+
+  await page.locator(".as-field input[type=file]").setInputFiles(await receipt(page));
+  await page.getByRole("button", { name: "Отправить" }).click();
+  // Первый раз — куда уйдет фото; без согласия ничего не отправлено
+  const warn = page.getByRole("dialog", { name: "Куда уйдет фото" });
+  await expect(warn.getByText("отправит фото в DeepSeek")).toBeVisible();
+  expect(asked).toEqual([]);
+  // Связь оборвалась: фото остается над полем
+  await page.route("**/api/v1/me/chat/files", (route) => route.abort(), { times: 1 });
+  await warn.getByRole("button", { name: "Отправить" }).click();
+  await expect(page.locator(".as-pick img")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Отправить", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+
+  // Карточка помощника из параллельного теста — не эта
+  const card = page.locator(".as-card", { hasText: "Расход с чека" }).last();
+  await expect(card.getByRole("button", { name: "Записать", exact: true })).toBeVisible();
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.text).toBe("");
+  const id = asked[0]!.file!;
+  const full = await page.request.get(`/api/v1/me/chat/files/${id}`);
+  expect(full.headers()["content-type"]).toBe("image/jpeg");
+  await card.getByRole("button", { name: "Не записывать" }).click();
+  await expect(card.getByRole("button", { name: "Записать", exact: true })).toHaveCount(0);
+
+  // «Другое устройство»: миниатюра и полное фото — с сервера
+  await expect.poll(async () => JSON.stringify(await (await page.request.get("/api/v1/me/chat")).json())).toContain(id);
+  await page.evaluate(() => {
+    for (const name of Object.keys(localStorage)) if (name.startsWith("evercoin-chat-")) localStorage.removeItem(name);
+  });
+  await page.reload();
+  await open();
+  const photo = page.locator(`.as-photo img[src*="${id}"]`);
+  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(420);
+  await photo.click();
+  const big = page.getByRole("dialog", { name: "Фото" }).getByRole("img");
+  await expect.poll(() => big.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(1200);
+  expect(errors.filter((text) => !/Failed to load resource|ERR_FAILED/.test(text))).toEqual([]);
+});
+
 test("помощник-агент: «Подтвердить», «Отменить», файл, список и «Что умеет помощник»", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
-  // Тест импорта работает параллельно в том же аккаунте. Его SMS и ответы
+  // Тесты импорта и фото работают параллельно в том же аккаунте. Их сообщения
   // не входят в сценарий карточки, а обычная переписка сохраняется на сервере.
   await page.route(/\/api\/v1\/me\/chat(?:\/changes)?(?:\?|$)/, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
-    const history = (await response.json()) as { messages: { smsId: number | null }[] };
-    await route.fulfill({ response, json: { ...history, messages: history.messages.filter((row) => row.smsId === null) } });
+    const history = (await response.json()) as { messages: { smsId: number | null; body: { file?: unknown; card?: { skip?: boolean } } }[] };
+    await route.fulfill({ response, json: { ...history, messages: history.messages.filter((row) => row.smsId === null && !row.body.file && !row.body.card?.skip) } });
   });
   // Ключа ИИ на стенде нет: статус и ответы агента подменяем, остальное — настоящий сервер
   await page.route(/\/api\/v1\/ai$/, async (route) => {

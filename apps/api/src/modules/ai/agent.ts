@@ -299,6 +299,7 @@ const T = {
     settingsDone: "Изменил настройки",
     settingNames: { currency: "Валюта", language: "Язык", period: "Период", repeatTime: "Время повторов", center: "Кнопка в центре" } as Record<string, string>,
     record: { income: "Записать доход", transfer: "Записать перевод", expense: "Записать расход" },
+    fromPhoto: { income: "Доход с фото", transfer: "Перевод с фото", expense: "Расход с чека" },
     fromSms: { income: "Доход из SMS", transfer: "Перевод из SMS", expense: "Расход из SMS" },
     // Новый счет: вопросы по одному и параметры
     askType: "Какой это счет?",
@@ -441,6 +442,7 @@ const T = {
     settingsDone: "Changed settings",
     settingNames: { currency: "Currency", language: "Language", period: "Period", repeatTime: "Repeat time", center: "Center button" } as Record<string, string>,
     record: { income: "Record income", transfer: "Record transfer", expense: "Record expense" },
+    fromPhoto: { income: "Income from photo", transfer: "Transfer from photo", expense: "Expense from receipt" },
     fromSms: { income: "Income from SMS", transfer: "Transfer from SMS", expense: "Expense from SMS" },
     askType: "What kind of account is it?",
     askBalance: "How much is in the account now?",
@@ -513,6 +515,10 @@ export interface Agent {
   parts: Part[];
   recorded: string[];
   sms?: SmsRecord;
+  // Операция с фото: записывается только после «Записать»
+  file?: Draft["file"];
+  // Такая операция уже есть: чек мог прийти и по SMS
+  similar?: Operation;
   // Предложено, ждет «Подтвердить»: действия по порядку, одна карточка
   pending: { plan: Plan; part: Part; facts: Fact[] }[];
   // Последний подсчет по группам — список с долями в ответе
@@ -999,7 +1005,7 @@ function hold(agent: Agent, plan: Plan, part: Part, facts: Fact[]) {
 // Ждать ли «Подтвердить»: так просит человек, или в этом запросе уже
 // что-то ждет — тогда и следующие действия встают в ту же карточку
 // по порядку. После «Подтвердить» (confirmed) — выполнить
-const wants = (agent: Agent, key: ConfirmKey) => !agent.confirmed && (agent.pending.length > 0 || agent.confirmOn[key]);
+const wants = (agent: Agent, key: ConfirmKey) => !agent.confirmed && (agent.pending.length > 0 || Boolean(agent.file) || agent.confirmOn[key]);
 
 // ---------- снимки ----------
 
@@ -1114,6 +1120,26 @@ function askDraft(agent: Agent, draft: Draft) {
   agent.asking = { text: questionOf(draft, money(agent, draft.amount, account?.currency ?? "RUB"), agent.lang), options: [], draft };
 }
 
+// Такая же операция рядом по дате: банк проводит покупку днем позже чека
+async function similarOp(agent: Agent, kind: Draft["kind"], amount: number, date: string): Promise<Operation | undefined> {
+  const rows = await agent.ctx.db
+    .select()
+    .from(operations)
+    .where(
+      and(
+        eq(operations.bookId, agent.book.id),
+        isNull(operations.deletedAt),
+        eq(operations.kind, kind),
+        eq(operations.amount, amount),
+        gte(operations.date, addDays(date, -2)),
+        lte(operations.date, addDays(date, 2)),
+      ),
+    )
+    .limit(10);
+  const far = (op: Operation) => Math.abs(Date.parse(op.date) - Date.parse(date));
+  return rows.sort((a, b) => far(a) - far(b))[0];
+}
+
 // Записать черновик: все стороны известны
 async function writeDraft(agent: Agent, draft: Draft) {
   const { kind, amount, date, note } = draft;
@@ -1146,7 +1172,7 @@ async function writeDraft(agent: Agent, draft: Draft) {
   };
   const part: Part = {
     kind: "op.new",
-    title: agent.sms ? say.fromSms[kind] : say.record[kind],
+    title: agent.sms ? say.fromSms[kind] : agent.file ? say.fromPhoto[kind] : say.record[kind],
     doneTitle: say.recorded[kind],
     status: "recorded",
     rows: [row],
@@ -1154,6 +1180,7 @@ async function writeDraft(agent: Agent, draft: Draft) {
     count: 1,
     ops: 1,
   };
+  if (agent.file && !agent.confirmed) agent.similar = await similarOp(agent, kind, amount, date);
   if (deferred(agent, "record", "create_operation", stable, part, facts)) return { needs_confirmation: true };
   const tagIds: string[] = [];
   for (const name of draft.tags) tagIds.push(await tagIdFor(agent, name));
@@ -1744,9 +1771,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         question: text(args.question, 200) || null,
         labels: (Array.isArray(args.options) ? args.options : []).slice(0, 10).map((ref) => agent.aliases.get(String(ref).trim())?.name ?? String(ref)),
         ...(agent.sms ? { sms: agent.sms } : {}),
+        ...(agent.file ? { file: agent.file } : {}),
       };
       // После «Подтвердить» все уже решено
-      if (!agent.confirmed) resolveDraft(agent, draft, args.named === true && !agent.sms);
+      if (!agent.confirmed) resolveDraft(agent, draft, args.named === true && !agent.sms && !(agent.file && !agent.text));
       if (draft.asks.length) {
         askDraft(agent, draft);
         return { asked_user: agent.asking!.text, note: "Сервер сам задал человеку этот вопрос. Больше ничего не вызывай, ответь reply с пустым text" };

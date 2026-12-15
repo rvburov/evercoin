@@ -14,6 +14,7 @@ import {
   CircleAlert,
   CircleHelp,
   KeyRound,
+  Paperclip,
   Search,
   X,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import {
   type ChatCard,
   type ChatDraft,
   type ChatFact,
+  type ChatFile,
   type ChatMessage,
   type ChatOption,
   type Entry,
@@ -68,7 +70,9 @@ import { cardAfter, cardFor, type CardAct } from "./AssistantCard";
 import type { BubbleActions } from "./ChatBubble";
 import { ChatDown, scrollToEnd, useChatEnd } from "./ChatDown";
 import ChatLines from "./ChatLines";
+import { PhotoView } from "./ChatPhoto";
 import { language, t } from "./i18n";
+import { keepPreview, readPhoto, type Photo } from "./photo";
 import { BottomSheet } from "./ui";
 import { createVoiceCapture, type VoiceResult } from "./voice";
 import { scrollScreen } from "./zoom";
@@ -423,6 +427,7 @@ function SkillsSheet({
   return (
     <BottomSheet title={t("assistant.skills.title")} className="as-skills" onClose={onClose}>
       <div className="as-skills-list" data-scroll>
+        {server && <p className="as-skills-note">{t("assistant.skills.photo")}</p>}
         {groups.map((group) => (
           <section key={group}>
             <h3>{t(`assistant.skills.${group}`)}</h3>
@@ -462,9 +467,41 @@ function asText(msg: ChatMessage): string {
     .slice(0, 600);
 }
 
+// Перед первым фото говорим, куда оно уйдет; ответ помнит устройство
+const filesOkKey = (userId: number) => `evercoin-files-ok-${userId}`;
+function filesOk(userId: number): boolean {
+  try {
+    return localStorage.getItem(filesOkKey(userId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function FilesSheet({ service, onOk, onClose }: { service: string; onOk: () => void; onClose: () => void }) {
+  return (
+    <BottomSheet title={t("assistant.file.warnTitle")} className="as-files-ok" onClose={onClose}>
+      <p>{service ? t("assistant.file.warnService", { service }) : t("assistant.file.warn")}</p>
+      <p>{t("assistant.file.warnPrivate")}</p>
+      <div className="as-actions">
+        <button type="button" className="as-act is-main" onClick={onOk}>
+          {t("assistant.file.warnOk")}
+        </button>
+        <button type="button" className="as-act" onClick={onClose}>
+          {t("common.cancel")}
+        </button>
+      </div>
+    </BottomSheet>
+  );
+}
+
 export interface AssistantServer {
   // answerTo — вопрос с черновиком, на который отвечают словами
-  ask: (text: string, history: History, answerTo?: string) => Promise<AssistantAnswer>;
+  // file — id фото, уже сохраненного через upload
+  ask: (text: string, history: History, answerTo?: string, file?: string) => Promise<AssistantAnswer>;
+  upload: (photo: Photo) => Promise<void>;
+  // Чья модель читает фото: «DeepSeek»
+  service: string;
+  userId: number;
   // Ответ кнопкой: счет или статья. Запись без ИИ
   answer: (actionId: string, itemId: string) => Promise<AssistantAnswer>;
   // Переписка в аккаунте: страница раньше before или поиск
@@ -538,6 +575,12 @@ export default function Assistant({
   const [waiting, setWaiting] = useState(false);
   const [openedAt] = useState(clock);
   const [skills, setSkills] = useState(false);
+  // Выбранное фото: видно над полем до отправки
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [filesWarn, setFilesWarn] = useState(false);
+  const [viewing, setViewing] = useState<ChatFile | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const first = useRef(true);
@@ -563,13 +606,13 @@ export default function Assistant({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
 
   // ИИ на сервере: ответ приходит, когда операция уже записана
-  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage) {
+  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage, file?: string) {
     const history: History = state.chat.slice(-8).map((msg) =>
-      msg.who === "me" ? { role: "user", text: (msg.text ?? "").slice(0, 600) } : { role: "assistant", text: asText(msg) },
+      msg.who === "me" ? { role: "user", text: [msg.file ? `[${t("assistant.file.photo")}]` : "", msg.text].filter(Boolean).join(" ").slice(0, 600) } : { role: "assistant", text: asText(msg) },
     );
     try {
       const asked = question?.action?.kind === "ask" ? question.action.id : undefined;
-      const answer = await api.ask(message, history, asked);
+      const answer = await api.ask(message, history, asked, file);
       // Ответ словами на вопрос по SMS меняет и ее карточку — с сервера
       if (answer.undo || answer.operationId || asked) await api.onChanged(Boolean(answer.settings)).catch(() => undefined);
       // Вопрос закрыт: операция записана или помощник спросил следующее
@@ -741,6 +784,47 @@ export default function Assistant({
         },
       ],
     }));
+  }
+
+  async function pickPhoto(source: File | undefined) {
+    if (!source) return;
+    try {
+      setPhoto(await readPhoto(source));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t("assistant.file.unreadable"));
+    }
+  }
+
+  // Фото сначала сохраняется, потом появляется в чате: оборвалась связь —
+  // оно остается над полем, и его можно отправить еще раз
+  async function sendPhoto(chosen: Photo, raw: string) {
+    if (uploading || waiting) return;
+    const message = raw.trim();
+    if (server && !filesOk(server.userId)) return setFilesWarn(true);
+    if (server) {
+      setUploading(true);
+      try {
+        await server.upload(chosen);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : t("common.tryAgain"));
+        return;
+      } finally {
+        setUploading(false);
+      }
+    }
+    keepPreview(chosen);
+    setPhoto(null);
+    setText("");
+    chatEnd.current.follow();
+    const file: ChatFile = server ? chosen.file : { ...chosen.file, src: chosen.preview };
+    onChange((current) => ({ ...current, chat: [...current.chat, { id: newId(), who: "me", ...stamp(), ...(message ? { text: message } : {}), file }] }));
+    setWaiting(true);
+    if (server) return void sendToServer(server, message, undefined, file.id);
+    // В демо ИИ нет: честно говорим, что будет в приложении
+    window.setTimeout(() => {
+      onChange((current) => ({ ...current, chat: [...current.chat, { id: newId(), who: "bot", ...stamp(), text: t("assistant.file.demo") }] }));
+      setWaiting(false);
+    }, 900);
   }
 
   function send(raw: string, voice?: string) {
@@ -974,7 +1058,7 @@ export default function Assistant({
     const extra = Math.max(0, (dock.current?.querySelector(".as-field")?.clientHeight ?? 0) - FIELD_HEIGHT);
     dock.current?.parentElement?.style.setProperty("--field-extra", `${extra}px`);
     if (following.current) scrollToEnd(false);
-  }, [text, recording, finding, following]);
+  }, [text, photo, recording, finding, following]);
   // Новый поиск и его конец — внизу найденного, как в чате
   useEffect(() => {
     follow();
@@ -1002,6 +1086,7 @@ export default function Assistant({
       onOption: (option, msg) => handlers.current.pickOption(option, msg),
       onStats: (stats) => handlers.current.onOpenStats(stats),
       onMemory: setMemoryId,
+      onPhoto: setViewing,
       ...(hasServer
         ? {
             onAct: (msg, what, choices) => void handlers.current.act(msg, what, choices),
@@ -1229,6 +1314,23 @@ export default function Assistant({
           onClose={() => setMemoryId("")}
         />
       )}
+      {viewing && <PhotoView file={viewing} onClose={() => setViewing(null)} />}
+      {filesWarn && server && (
+        <FilesSheet
+          service={server.service}
+          onClose={() => setFilesWarn(false)}
+          onOk={() => {
+            try {
+              localStorage.setItem(filesOkKey(server.userId), "1");
+            } catch {
+              // Хранилище закрыто: спросим и в следующий раз
+              return setFilesWarn(false);
+            }
+            setFilesWarn(false);
+            if (photo) void sendPhoto(photo, text);
+          }}
+        />
+      )}
       {skills && (
         <SkillsSheet
           server={Boolean(server)}
@@ -1289,14 +1391,47 @@ export default function Assistant({
           </div>
         ) : (
           <form
-            className={`as-field ${blocked ? "is-off" : ""}`}
+            className={`as-field ${blocked ? "is-off" : ""} ${photo ? "has-photo" : ""}`}
             onSubmit={(event) => {
               event.preventDefault();
+              if (photo) return void sendPhoto(photo, text);
               if (!text.trim()) return;
               send(text);
               setText("");
             }}
           >
+            {photo && (
+              <div className="as-pick">
+                <span className={uploading ? "is-busy" : ""}>
+                  <img src={photo.preview} alt={t("assistant.file.photo")} />
+                  <button type="button" aria-label={t("assistant.file.remove")} disabled={uploading} onClick={() => setPhoto(null)}>
+                    <X aria-hidden="true" />
+                  </button>
+                </span>
+              </div>
+            )}
+            {/* Телефон сам спросит: медиатека, камера или файлы */}
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              hidden
+              aria-label={t("assistant.file.attach")}
+              onChange={(event) => {
+                void pickPhoto(event.target.files?.[0]);
+                // То же фото можно выбрать еще раз
+                event.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              className="as-clip"
+              aria-label={t("assistant.file.attach")}
+              disabled={Boolean(blocked) || uploading}
+              onClick={() => picker.current?.click()}
+            >
+              <Paperclip aria-hidden="true" />
+            </button>
             {/* Поле растет вверх вместе с текстом, дальше — прокрутка внутри.
                 Enter отправляет, Shift+Enter — новая строка */}
             <textarea
@@ -1311,7 +1446,7 @@ export default function Assistant({
                     ? server
                       ? t("assistant.limitThisMonth")
                       : t("assistant.waitsDemo")
-                    : t("assistant.writeMessage")
+                    : t(photo ? "assistant.file.caption" : "assistant.writeMessage")
               }
               disabled={Boolean(blocked)}
               enterKeyHint="send"
@@ -1325,9 +1460,9 @@ export default function Assistant({
             />
             <button
               type="submit"
-              className={`as-send ${text.trim() ? "is-on" : ""}`}
+              className={`as-send ${text.trim() || photo ? "is-on" : ""}`}
               aria-label={t("nav.send")}
-              disabled={!text.trim()}
+              disabled={photo ? uploading || waiting : !text.trim()}
             >
               <ArrowUp aria-hidden="true" />
             </button>

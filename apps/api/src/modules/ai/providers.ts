@@ -38,8 +38,10 @@ export interface ToolCall {
 }
 
 // raw — ответ модели в формате ее сервиса: Claude ждет его обратно без изменений
+// images — фото к сообщению человека: JPEG в base64
 export type ChatMessage =
-  | { role: "system" | "user"; content: string }
+  | { role: "system"; content: string }
+  | { role: "user"; content: string; images?: string[] }
   | { role: "assistant"; content: string; toolCalls?: ToolCall[]; raw?: unknown }
   | { role: "tool"; toolCallId: string; content: string };
 
@@ -76,14 +78,26 @@ function wire(message: ChatMessage) {
         function: { name: call.name, arguments: call.arguments },
       })),
     };
+  if (message.role === "user" && message.images?.length)
+    return {
+      role: "user",
+      content: [
+        { type: "text", text: message.content },
+        ...message.images.map((data) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${data}` } })),
+      ],
+    };
   return { role: message.role, content: message.content };
 }
+
+// Видит ли модель фото. У DeepSeek картинки понимает flash, pro — нет
+// (api-docs.deepseek.com, 15.12.2026); остальные сервисы — все модели чата
+export const seesPhotos = (provider: ProviderId, model: string) => !(provider === "deepseek" && /pro/i.test(model));
 
 async function call(
   fetchImpl: Fetch,
   url: string,
   key: string,
-  init: { method: string; body?: FormData; json?: unknown; timeout: number; headers?: Record<string, string>; badKey400?: boolean },
+  init: { method: string; body?: FormData; json?: unknown; timeout: number; headers?: Record<string, string>; badKey400?: boolean; photo?: boolean },
 ) {
   let res: Response;
   try {
@@ -105,6 +119,8 @@ async function call(
   if (res.status === 401 || res.status === 403 || res.status === 402) throw new AppError(400, "ai.key_rejected");
   // Google на неверный ключ отвечает 400
   if (res.status === 400 && init.badKey400) throw new AppError(400, "ai.key_rejected");
+  // Запрос с фото модель не приняла
+  if (res.status === 400 && init.photo) throw new AppError(400, "ai.no_photo");
   if (!res.ok) throw new AppError(502, "ai.unavailable");
   return res;
 }
@@ -137,6 +153,7 @@ export async function chat(
   const res = await call(fetchImpl, `${PROVIDERS[provider].base}/chat/completions`, key, {
     method: "POST",
     timeout: 45_000,
+    photo: messages.some((message) => message.role === "user" && message.images?.length),
     json: {
       model,
       messages: messages.map(wire),

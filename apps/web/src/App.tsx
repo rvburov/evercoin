@@ -64,7 +64,7 @@ import {
 } from "./data";
 import { ActionSheet, BottomSheet, ScreenHeader, useToast } from "./ui";
 import { fromRange, reveal, spanFor, type Span } from "./period";
-import { ApiError, ai, auth, type AiStatus } from "./api";
+import { ApiError, ai, auth, files, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
 import { language, locale, setLanguage, t, textOf } from "./i18n";
 import LockScreen from "./LockScreen";
@@ -1151,7 +1151,12 @@ export default function App({
     };
   }
   const assistantServer: AssistantServer | undefined = store && {
-    ask: (text, history, answerTo) => ai.ask(store.bookId, text, history, answerTo),
+    ask: (text, history, answerTo, file) => ai.ask(store.bookId, text, history, answerTo, file),
+    upload: async ({ file, data, thumb }) => {
+      await files.save({ id: file.id, kind: file.kind, name: file.name, w: file.w, h: file.h, data, thumb });
+    },
+    service: aiInfo?.active?.name ?? "",
+    userId: store.user.id,
     answer: (actionId, itemId) => ai.answer(actionId, itemId),
     page: (search, before) => store.chatPage(search, before),
     poll: () => void store.pollChat(),
