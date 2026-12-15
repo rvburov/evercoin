@@ -621,8 +621,6 @@ const FeedDay = memo(function FeedDay({
           ]
             .filter(Boolean)
             .join(" · ");
-          // Проценты вперед известны примерно
-          const approx = planned && entry.origin === "interest";
           const body = (
             <>
               <span
@@ -653,7 +651,6 @@ const FeedDay = memo(function FeedDay({
                         : ""
                   }
                 >
-                  {approx ? "≈ " : ""}
                   {positive ? "+" : negative ? "−" : ""}
                   {shown}
                 </strong>

@@ -3332,7 +3332,7 @@ export default function Settings({
                 <div className="st-total">
                   <small>{t("ai.allMembers", { month: demoMonths().now })}</small>
                   <b>
-                    {usd(totalCost)} <span>≈ {money(rubles * 100)}</span>
+                    {usd(totalCost)} <span>{money(rubles * 100)}</span>
                   </b>
                   <span>
                     {tokensText(tokens)} · {callsText(calls)}
@@ -3709,7 +3709,7 @@ export default function Settings({
       item: row.side === "debt" ? row.account : (row.item ?? row.account),
       name: interestName(row),
       sub: t("plans.fromAccount", { name: row.account.name }),
-      sum: `≈ ${row.mode === "reminder" ? "" : income ? "+" : "−"}${sum}`,
+      sum: `${row.mode === "reminder" ? "" : income ? "+" : "−"}${sum}`,
       tone: income ? "is-plus" : "is-minus",
       alt: undefined,
       open: () => onEditAccount(row.account),

@@ -747,6 +747,15 @@ test("демо: правка запланированного меняет бу�
   const day = page.locator(".feed-day-slot", { hasText: "Запланировано · 30 ноября" });
   await expect(day).toBeVisible();
   await expect(day.getByText("—", { exact: true })).toHaveCount(4);
+  // Дата верхнего блока целиком под шапкой, шаг между блоками один
+  const gaps = await page.evaluate(() => {
+    const boxes = [...document.querySelectorAll(".feed-day")].slice(0, 3).map((node) => node.getBoundingClientRect());
+    const header = document.querySelector(".feed-header")!.getBoundingClientRect();
+    const pill = document.querySelector(".feed-day h2")!.getBoundingClientRect();
+    return { pill: pill.top - header.bottom, steps: boxes.slice(1).map((box, index) => Math.round(box.top - boxes[index]!.bottom)) };
+  });
+  expect(gaps.pill).toBeGreaterThanOrEqual(0);
+  expect(new Set(gaps.steps).size).toBe(1);
   await nav.getByRole("button", { name: "Главная" }).click();
   await expect(plate).toHaveText(before);
   expect(errors).toEqual([]);
@@ -918,6 +927,31 @@ test("демо: при первом входе показ на главной и
   await nav.getByRole("button", { name: "Лента" }).click();
   await page.waitForTimeout(800);
   await expect(page.locator(".tour")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("демо: поле помощника растет вверх с текстом, последнее сообщение остается над ним, Enter отправляет", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await page.locator(".bottom-nav-assistant").click();
+  const cancel = page.locator(".as-rec-cancel");
+  if (await cancel.isVisible()) await cancel.click();
+  const box = page.locator(".as-field");
+  const area = box.locator("textarea");
+  const low = (await box.boundingBox())!;
+  await area.fill("Купил продукты, заправил машину и заехал в аптеку. ".repeat(5));
+  const high = (await box.boundingBox())!;
+  expect(high.height).toBeGreaterThan(low.height + 60);
+  expect(Math.round(high.y + high.height)).toBe(Math.round(low.y + low.height));
+  await expect.poll(async () => {
+    const last = (await page.locator(".as-bot").last().boundingBox())!;
+    return last.y + last.height <= (await box.boundingBox())!.y;
+  }).toBe(true);
+  await area.fill("кофе 320");
+  await area.press("Enter");
+  await expect(page.locator(".as-me").last()).toContainText("кофе 320");
+  expect(Math.round((await box.boundingBox())!.height)).toBe(Math.round(low.height));
   expect(errors).toEqual([]);
 });
 

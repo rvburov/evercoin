@@ -510,6 +510,10 @@ interface Props {
   notify: (message: string, undo?: () => void) => void;
 }
 
+// Столько знаков принимает сервер (assistant.ts)
+const TEXT_MAX = 2000;
+// Поле в одну строку, без рамки
+const FIELD_HEIGHT = 51;
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export default function Assistant({
@@ -534,7 +538,8 @@ export default function Assistant({
   const [waiting, setWaiting] = useState(false);
   const [openedAt] = useState(clock);
   const [skills, setSkills] = useState(false);
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   // Держится ли чат конца: useChatEnd ниже, когда собраны сообщения
   const chatEnd = useRef({ follow: () => {} });
@@ -960,6 +965,16 @@ export default function Assistant({
     if (first.current) document.fonts?.ready.then(toEnd);
     first.current = false;
   }, [state.chat.at(-1)?.id, waiting, recording, following]);
+  // Поле ввода выросло — переписка кончается над ним, а не под ним
+  useLayoutEffect(() => {
+    const area = field.current;
+    if (!area) return;
+    area.style.height = "auto";
+    area.style.height = `${area.scrollHeight}px`;
+    const extra = Math.max(0, (dock.current?.querySelector(".as-field")?.clientHeight ?? 0) - FIELD_HEIGHT);
+    dock.current?.parentElement?.style.setProperty("--field-extra", `${extra}px`);
+    if (following.current) scrollToEnd(false);
+  }, [text, recording, finding, following]);
   // Новый поиск и его конец — внизу найденного, как в чате
   useEffect(() => {
     follow();
@@ -1241,7 +1256,7 @@ export default function Assistant({
       </ChatLines>
       {/* В поиске поле ввода не нужно: видно найденное до низа экрана */}
       {!finding && (
-      <div className="as-dock">
+      <div className="as-dock" ref={dock}>
         {end.away && (
           <ChatDown
             fresh={end.fresh}
@@ -1282,8 +1297,12 @@ export default function Assistant({
               setText("");
             }}
           >
-            <input
+            {/* Поле растет вверх вместе с текстом, дальше — прокрутка внутри.
+                Enter отправляет, Shift+Enter — новая строка */}
+            <textarea
               ref={field}
+              rows={1}
+              maxLength={TEXT_MAX}
               aria-label={t("assistant.messageLabel")}
               placeholder={
                 blocked === "nokey"
@@ -1298,6 +1317,11 @@ export default function Assistant({
               enterKeyHint="send"
               value={text}
               onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
             />
             <button
               type="submit"

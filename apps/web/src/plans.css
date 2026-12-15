@@ -55,9 +55,6 @@
   border-radius: 20px;
   background: var(--surface);
 }
-.feed-remind.is-first {
-  margin-top: 13px;
-}
 .feed-remind-row {
   display: flex;
   align-items: center;

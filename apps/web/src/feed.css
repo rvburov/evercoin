@@ -182,10 +182,13 @@
   border-radius: 20px;
   background: var(--surface);
 }
-.feed-header + .feed-day,
-.feed-search-dim + .feed-day,
-.feed-day.is-first {
-  margin-top: 13px;
+/* Первый блок под шапкой: день, напоминание или запланированный день. Дата
+   поднята над ним на 14 px — отступ больше, иначе ее край уйдет под шапку.
+   Между всеми остальными блоками шаг одинаковый */
+:is(.feed-header, .feed-search-dim) + .feed-remind,
+:is(.feed-header, .feed-search-dim) + .feed-day-slot > .feed-day,
+:is(.feed-header, .feed-search-dim) + .feed-days .feed-day.is-first {
+  margin-top: 20px;
 }
 /* Обертка дня в ленте (virtual.ts): flow-root держит отступ дня внутри,
    поэтому ее высота — весь шаг от дня до дня */

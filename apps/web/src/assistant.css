@@ -246,7 +246,7 @@
   overflow-anchor: none;
   max-width: 480px;
   margin: 0 auto;
-  padding: 12px 12px calc(var(--nav-space) + 84px);
+  padding: 12px 12px calc(var(--nav-space) + 84px + var(--field-extra, 0px));
 }
 .as-day {
   align-self: center;
@@ -476,13 +476,19 @@
 .as-dock > * {
   pointer-events: auto;
 }
+/* Высоту поля и отступ под него меряем сразу. При «уменьшить движение»
+   у всего есть переход в доли миллисекунды (style.css) — мерялось бы старое */
+.as-chat,
+.as-field textarea {
+  transition: none !important;
+}
 /* «Вниз»: человек читает старое. Круглая справа над полем, сверху — число
    новых сообщений. Зеленое свечение видно всегда, под мышью и пальцем —
    сильнее */
 .as-down {
   position: absolute;
   right: 16px;
-  bottom: 102px;
+  bottom: calc(102px + var(--field-extra, 0px));
   width: 44px;
   height: 44px;
   display: grid;
@@ -558,16 +564,24 @@
   background: var(--surface);
   box-shadow: var(--float-shadow);
 }
+/* Текст в несколько строк: кнопка остается внизу */
 .as-field {
+  align-items: flex-end;
   padding: 5px 5px 5px 18px;
 }
 .as-field:focus-within {
   border-color: var(--accent);
 }
-.as-field input {
+.as-field textarea {
   flex: 1;
   min-width: 0;
   height: 40px;
+  max-height: min(40vh, 220px);
+  box-sizing: border-box;
+  padding: 9px 0;
+  overflow-y: auto;
+  resize: none;
+  line-height: 22px;
   border: 0;
   outline: none;
   background: none;
@@ -575,7 +589,7 @@
   font-size: var(--fs-md);
   color: var(--fg);
 }
-.as-field input::placeholder {
+.as-field textarea::placeholder {
   color: var(--fg-3);
 }
 .as-send {
@@ -692,7 +706,7 @@
   background: var(--surface-2);
   box-shadow: none;
 }
-.as-field.is-off input::placeholder {
+.as-field.is-off textarea::placeholder {
   color: var(--fg-3);
 }
 

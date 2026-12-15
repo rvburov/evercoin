@@ -27,7 +27,7 @@ import { resolveKey, withUsage } from "./service.js";
 export { cash, toCents };
 
 export const AssistantIn = z.object({
-  text: z.string().trim().min(1).max(500),
+  text: z.string().trim().min(1).max(2000),
   // Последние сообщения переписки — чтобы понять ответ на уточнение
   history: z
     .array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(600) }))
