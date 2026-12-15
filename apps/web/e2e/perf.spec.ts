@@ -278,3 +278,81 @@ test("большая книга: Face ID открывает сразу, отка
   await expect(page.locator(".lock-screen")).toBeHidden({ timeout: 10_000 });
   await expect(nav(page)).toBeVisible();
 });
+
+// Переписка за годы: рисуются только сообщения у экрана, при листании
+// вверх и обратно видимое сообщение стоит на месте
+test("большая переписка: листание до начала, ввод текста, возврат вниз", async ({ page }) => {
+  const total = 3000;
+  await serveBook(page, bigBook({ period: "month", operations: 2000, messages: total }));
+  await prepare(page);
+  await page.goto("/");
+  await expect(page.locator(".home-screen")).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(2500);
+  await longest(page);
+  note("chat.open", await tap(nav(page).getByRole("button", { name: "Помощник" }), ".as-chat"));
+  const cancel = page.locator(".as-rec-cancel");
+  if (await cancel.count()) await cancel.click();
+  await expect(page.getByText(`Покупка ${total - 1}`)).toBeVisible();
+  await expect(page.getByText(`Покупка ${total - 1}`)).toBeInViewport();
+  await page.waitForTimeout(1000);
+  note("chat.open.long", await longest(page));
+
+  // До самого начала: вверх по экрану. Сообщение, которое было видно,
+  // после догрузки сдвигается ровно на прокрутку
+  const result = await page.evaluate(async () => {
+    const root = document.getElementById("root")!;
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const bubbles = () => [...document.querySelectorAll<HTMLElement>(".as-me, .as-bot")];
+    let jump = 0;
+    let most = 0;
+    let blank = 0;
+    for (let step = 0; step < 900; step++) {
+      if (document.body.textContent!.includes("Вопрос 0") && bubbles()[0]?.textContent!.startsWith("Вопрос 0") && root.scrollTop === 0) break;
+      const seen = bubbles().find((node) => node.getBoundingClientRect().top > 300);
+      const top = seen?.getBoundingClientRect().top ?? 0;
+      const by = Math.min(400, root.scrollTop);
+      root.scrollTop -= by;
+      await frame();
+      await frame();
+      if (seen?.isConnected) jump = Math.max(jump, Math.abs(seen.getBoundingClientRect().top - top - by));
+      most = Math.max(most, bubbles().length);
+      if (!bubbles().some((node) => node.getBoundingClientRect().bottom > 200 && node.getBoundingClientRect().top < 700)) blank++;
+      if (!by) await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    return { jump, most, blank, first: bubbles()[0]?.textContent ?? "" };
+  });
+  expect(result.first).toContain("Вопрос 0");
+  note("chat.jump", result.jump);
+  note("chat.bubbles", result.most);
+  note("chat.blank", result.blank);
+  note("chat.up.long", await longest(page));
+  expect(result.jump).toBeLessThanOrEqual(2);
+  expect(result.most).toBeLessThan(160);
+  expect(result.blank).toBe(0);
+
+  // Вся переписка листалась: ввод текста ее не перерисовывает
+  const field = page.getByRole("textbox", { name: "Сообщение помощнику" });
+  await field.focus();
+  await page.waitForTimeout(500);
+  await longest(page);
+  await page.keyboard.type("кофе 250", { delay: 60 });
+  await page.waitForTimeout(300);
+  note("chat.type.long", await longest(page));
+
+  // Сразу вниз: последнее сообщение на экране
+  await page.evaluate(() => {
+    const root = document.getElementById("root")!;
+    root.scrollTop = root.scrollHeight;
+  });
+  await expect(page.getByText(`Покупка ${total - 1}`)).toBeInViewport();
+  await page.waitForTimeout(500);
+  const gap = await page.evaluate(() => {
+    const root = document.getElementById("root")!;
+    return root.scrollHeight - root.scrollTop - root.clientHeight;
+  });
+  expect(gap).toBeLessThanOrEqual(2);
+  note("chat.down.long", await longest(page));
+  // Было при 4 000 сообщений: 3 с на букву и на догрузку, 56 000 узлов
+  expect(report["chat.up.long"]).toBeLessThan(900);
+  expect(report["chat.type.long"]).toBeLessThan(300);
+});

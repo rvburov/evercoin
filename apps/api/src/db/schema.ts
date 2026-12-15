@@ -663,6 +663,8 @@ export const chatMessages = pgTable(
     index("chat_messages_user_at").on(table.userId, table.at, table.n),
     index("chat_messages_user_rev").on(table.userId, table.rev),
     index("chat_messages_sms").on(table.smsId),
+    // Поиск по части слова (pg_trgm): без него база читает всю переписку
+    index("chat_messages_search").using("gin", table.search.op("gin_trgm_ops")),
   ],
 );
 

@@ -3,7 +3,7 @@
 // историю страницами (GET /me/chat) — с поиском, видом и периодом.
 // SMS банка и ответы по ним пишет сервер сам: они видны, даже если
 // в момент SMS ни одно устройство не было открыто.
-import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
@@ -137,8 +137,13 @@ export async function chatChanges(ctx: Ctx, user: User, since: number) {
   return { messages: page.map(publicRow), rev: more ? (page.at(-1)?.rev ?? since) : rev, more };
 }
 
+// Часть слова для LIKE: знаки шаблона — обычные буквы
+const likePart = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+
 // Страница истории: последние limit сообщений раньше before, по порядку.
-// Поиск находит и SMS, и ответ по ней, если нашлось одно из двух
+// Поиск находит и SMS, и ответ по ней, если нашлось одно из двух. Переписка
+// может быть в миллионы строк: ищет индекс chat_messages_search, а вторая
+// половина пары SMS — ответ добирается отдельно, только для этой страницы
 export async function listChat(ctx: Ctx, user: User, query: z.infer<typeof ChatQuery>) {
   const rev = await lastRev(ctx.db, user.id);
   const filters: (SQL | undefined)[] = [eq(chatMessages.userId, user.id)];
@@ -148,32 +153,32 @@ export async function listChat(ctx: Ctx, user: User, query: z.infer<typeof ChatQ
   if (query.from) filters.push(gte(chatMessages.at, new Date(query.from)));
   if (query.to) filters.push(lt(chatMessages.at, new Date(query.to)));
   const q = query.q ? searchable(query.q) : "";
-  if (q) {
-    const found = sql`strpos(${chatMessages.search}, ${q}) > 0`;
-    filters.push(
-      or(
-        found,
-        sql`${chatMessages.smsId} in (select ${chatMessages.smsId} from ${chatMessages} where ${chatMessages.userId} = ${user.id} and ${chatMessages.smsId} is not null and ${found})`,
-      ),
-    );
-  }
-  if (query.beforeAt) {
-    const beforeAt = new Date(query.beforeAt);
-    filters.push(
-      or(
-        lt(chatMessages.at, beforeAt),
-        and(eq(chatMessages.at, beforeAt), lt(chatMessages.n, query.beforeN ?? Number.MAX_SAFE_INTEGER)),
-      ),
-    );
-  }
-  const rows = await ctx.db
+  if (q) filters.push(like(chatMessages.search, likePart(q)));
+  // Сравнение парой, а не через «или»: база сразу встает на нужное место индекса
+  const before = (at: Date, n: number) => sql`(${chatMessages.at}, ${chatMessages.n}) < (${at.toISOString()}::timestamptz, ${n}::bigint)`;
+  const found = await ctx.db
     .select()
     .from(chatMessages)
-    .where(and(...filters))
+    .where(and(...filters, query.beforeAt ? before(new Date(query.beforeAt), query.beforeN ?? Number.MAX_SAFE_INTEGER) : undefined))
     .orderBy(desc(chatMessages.at), desc(chatMessages.n))
     .limit(query.limit + 1);
-  const more = rows.length > query.limit;
-  return { messages: rows.slice(0, query.limit).reverse().map(publicRow), more, rev };
+  const more = found.length > query.limit;
+  const rows = found.slice(0, query.limit);
+  const last = rows.at(-1);
+  if (q && last) {
+    // Найденное в тот же миг, что последняя строка, — на этой же странице:
+    // ее пара станет первой, и следующая страница начнется раньше нее
+    if (more)
+      rows.push(...(await ctx.db.select().from(chatMessages).where(and(...filters, eq(chatMessages.at, last.at), lt(chatMessages.n, last.n)))));
+    const have = new Set(rows.map((row) => row.id));
+    const smsIds = [...new Set(rows.flatMap((row) => (row.smsId === null ? [] : [row.smsId])))];
+    if (smsIds.length) {
+      const pairs = await ctx.db.select().from(chatMessages).where(and(eq(chatMessages.userId, user.id), inArray(chatMessages.smsId, smsIds)));
+      rows.push(...pairs.filter((row) => !have.has(row.id)));
+    }
+    rows.sort((a, b) => b.at.getTime() - a.at.getTime() || b.n - a.n);
+  }
+  return { messages: rows.reverse().map(publicRow), more, rev };
 }
 
 // SMS в переписке: сама SMS сразу, ответ — когда помощник ее разобрал.

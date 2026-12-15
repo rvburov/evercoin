@@ -10,6 +10,8 @@ export interface BigBookOptions {
   // Первый день учета; последний — сегодня
   since?: string;
   period?: "week" | "month" | "year";
+  // Сообщений в переписке с помощником
+  messages?: number;
 }
 
 const BOOK = "00000000-0000-4000-8000-000000000001";
@@ -26,7 +28,7 @@ function seeded(seed: number) {
   };
 }
 
-export function bigBook({ operations = 12_000, since = "2019-10-20", period = "month" }: BigBookOptions = {}) {
+export function bigBook({ operations = 12_000, since = "2019-10-20", period = "month", messages = 120 }: BigBookOptions = {}) {
   const random = seeded(42);
   const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
   let id = 100;
@@ -138,9 +140,9 @@ export function bigBook({ operations = 12_000, since = "2019-10-20", period = "m
     sounds: false,
     alerts: { all: true, repeat: true, over: true, day: false, week: true, month: true, remind: false, sms: true },
   };
-  // Переписка: 120 сообщений за последние дни
-  const chat = Array.from({ length: 120 }, (_, n) => {
-    const at = new Date(Date.now() - (120 - n) * 3_600_000);
+  // Переписка: вопросы и карточки с записью, по сообщению в час
+  const chat = Array.from({ length: messages }, (_, n) => {
+    const at = new Date(Date.now() - (messages - n) * 3_600_000);
     return {
       id: uuid(900_000 + n),
       who: n % 2 ? "bot" : "me",
@@ -148,7 +150,12 @@ export function bigBook({ operations = 12_000, since = "2019-10-20", period = "m
       n,
       rev: n + 1,
       smsId: null,
-      body: n % 2 ? { title: "Готово", text: `Ответ помощника ${n}` } : { text: `Вопрос ${n}` },
+      body:
+        n % 2 === 0
+          ? { text: `Вопрос ${n}` }
+          : n % 4 === 1
+            ? { title: "Готово", text: `Ответ помощника ${n}${n % 8 === 1 ? " — подробный, на несколько строк, чтобы высоты сообщений были разными" : ""}` }
+            : { card: { status: "done", title: "Записал расход", rows: [{ glyph: "tag", name: `Покупка ${n}`, sub: "Карта", sum: "−348,98 ₽", tone: "minus" }] } },
     };
   });
   const user = { id: 1, login: "perf", name: "Тест", role: "admin", status: "active", totpEnabled: true, createdAt: since + "T00:00:00Z" };
@@ -177,7 +184,12 @@ export async function serveBook(page: Page, data: BigBook, { delay = 0 } = {}) {
       return json(url.searchParams.get("since") === "0" ? data.changes : empty);
     if (path === `/books/${data.book.id}` && request.method() === "PATCH") return json(data.book);
     if (path === "/me/settings") return json(data.settings);
-    if (path === "/me/chat" && request.method() === "GET") return json({ messages: data.chat, more: false, rev: 1000 });
+    // Страницы назад, как на сервере
+    if (path === "/me/chat" && request.method() === "GET") {
+      const before = Math.min(data.chat.length, Number(url.searchParams.get("beforeN") ?? Infinity));
+      const from = Math.max(0, before - Number(url.searchParams.get("limit") ?? 100));
+      return json({ messages: data.chat.slice(from, before), more: from > 0, rev: data.chat.length });
+    }
     if (path === "/me/chat/changes") return json({ messages: [], more: false, rev: 1000 });
     if (path === "/me/chat") return json({ rev: 1000 });
     if (request.method() !== "GET") return json({});

@@ -240,7 +240,10 @@
 .as-chat {
   display: flex;
   flex-direction: column;
+  /* То же число — GAP в ChatLines.tsx */
   gap: 8px;
+  /* Строку на месте держит ChatLines: вдвоем с браузером сдвиг двойной */
+  overflow-anchor: none;
   max-width: 480px;
   margin: 0 auto;
   padding: 12px 12px calc(var(--nav-space) + 84px);

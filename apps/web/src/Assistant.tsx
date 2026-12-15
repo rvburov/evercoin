@@ -7,20 +7,14 @@
 // С учетом на сервере фразу разбирает ИИ-агент на сервере (props.server):
 // ищет и считает, меняет учет с «Отменить», удаление и правку пачкой —
 // после «Подтвердить». В демо и макете — простые правила разбора.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   CalendarDays,
-  Check,
   CircleAlert,
   CircleHelp,
-  Download,
   KeyRound,
-  MessageSquareText,
-  Mic,
-  Pencil,
   Search,
-  Undo2,
   X,
 } from "lucide-react";
 import { ApiError, type AssistantAnswer } from "./api";
@@ -52,11 +46,12 @@ import {
   type FinanceState,
   type Memory,
 } from "./data";
-import { ItemPickSheet, dayMonth } from "./OperationSheets";
+import { ItemPickSheet } from "./OperationSheets";
 import { EntryWindow } from "./Memory";
 import { exactPlace, withLesson } from "./memory";
 import { PeriodSheet, type SheetKind } from "./PeriodPlate";
 import {
+  CHAT_KEEP,
   type ChatSearch,
   clockOf,
   foldSms,
@@ -66,10 +61,12 @@ import {
   searching,
   searchLocal,
 } from "./chat";
-import { capital, monthRange, rangeLabel, shiftDays, spanFor, spanRange, type Span } from "./period";
+import { capital, monthRange, rangeLabel, spanFor, spanRange, type Span } from "./period";
 import { QUESTION, complete, findItems, live, normalize, parse } from "./phrases";
 import "./assistant.css";
-import { CardBody, CardFoot, cardAfter, cardFor, type CardAct } from "./AssistantCard";
+import { cardAfter, cardFor, type CardAct } from "./AssistantCard";
+import type { BubbleActions } from "./ChatBubble";
+import ChatLines from "./ChatLines";
 import { language, t } from "./i18n";
 import { BottomSheet } from "./ui";
 import { createVoiceCapture, type VoiceResult } from "./voice";
@@ -352,9 +349,6 @@ function stamp(): Pick<ChatMessage, "date" | "time" | "at"> {
 }
 const duration = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-const dayName = (date: string) =>
-  date === today ? t("composer.today") : date === shiftDays(today, -1) ? t("composer.yesterday") : dayMonth(date);
-
 // Высоты столбиков волны записи.
 const WAVE = [
   6, 10, 16, 22, 14, 8, 18, 26, 20, 12, 7, 14, 24, 28, 18, 10, 6, 12, 20, 16, 9,
@@ -383,183 +377,6 @@ const alerts = (): Record<"nokey" | "limit", Alert> => ({
     actions: ["manual", "connect"],
   },
 });
-
-function Bubble({
-  msg,
-  state,
-  busy,
-  onEdit,
-  onEditItem,
-  onAct,
-  onOption,
-  onFeed,
-  onStats,
-  onMemory,
-  fileUrl,
-  sms,
-}: {
-  msg: ChatMessage;
-  // SMS, на которую отвечает карточка: ее текст — сверху той же карточки
-  sms?: ChatMessage;
-  state: FinanceState;
-  busy: boolean;
-  onEdit: (entryId: string) => void;
-  onEditItem?: (itemId: string) => void;
-  // Кнопки агента: «Подтвердить», «Отмена», «Отменить»
-  onAct?: (msg: ChatMessage, what: CardAct, choices?: Record<string, string>) => void;
-  onOption: (option: ChatOption) => void;
-  onFeed?: (msg: ChatMessage) => void;
-  onStats?: (stats: NonNullable<ChatCard["stats"]>) => void;
-  onMemory: (id: string) => void;
-  fileUrl?: (actionId: string) => string;
-}) {
-  if (msg.who === "me")
-    return (
-      <div className="as-me">
-        <p>{msg.text}</p>
-        <span className="as-meta">
-          {msg.voice && (
-            <>
-              <Mic aria-label={t("assistant.byVoice")} />
-              {msg.voice} ·
-            </>
-          )}{" "}
-          {msg.time}
-        </span>
-      </div>
-    );
-  // SMS банка из импорта, пока помощник ее разбирает; с ответом — одна карточка
-  if (msg.who === "sms") return <SmsText sms={msg} alone />;
-  const head = sms && <SmsText sms={sms} />;
-  const action = msg.action;
-  const open = action && !action.state;
-  const card = cardFor(msg, state);
-  if (card)
-    return (
-      <div className={`as-bot as-card ${open && action.kind === "confirm" ? "is-wait" : ""} ${sms ? "has-sms" : ""}`}>
-        {head}
-        <CardBody
-          msg={msg}
-          card={card}
-          state={state}
-          open={Boolean(open && action.kind === "confirm")}
-          busy={busy}
-          onEdit={onEdit}
-          onAct={onAct}
-          onOption={onOption}
-          onFeed={onFeed}
-          onStats={onStats}
-          onMemory={onMemory}
-        />
-        {msg.rows && <FoundRows msg={msg} onEdit={onEdit} />}
-        <CardFoot msg={msg} card={card} state={state} onEdit={onEdit} onEditItem={onEditItem} onAct={onAct} />
-      </div>
-    );
-  return (
-    <div className={`as-bot ${msg.facts || msg.rows ? "has-facts" : ""} ${action?.kind === "confirm" ? "is-confirm" : ""} ${sms ? "has-sms" : ""}`}>
-      {head}
-      {msg.title && (
-        <p className="as-bot-title">
-          {(msg.entryId || action?.kind === "undo") && (
-            <span className="as-ok" aria-hidden="true">
-              <Check />
-            </span>
-          )}
-          {msg.title}
-        </p>
-      )}
-      {msg.text && <p className="as-bot-text">{msg.text}</p>}
-      {msg.facts && (
-        <dl className="as-facts">
-          {msg.facts.map(([key, value, tone]) => (
-            <div key={key}>
-              <dt>{key}:</dt>
-              <dd className={tone ? "is-" + tone : ""}>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {msg.rows && <FoundRows msg={msg} onEdit={onEdit} />}
-      {open && action.kind === "confirm" && onAct && (
-        <div className="as-actions">
-          <button type="button" className="as-act is-main" onClick={() => onAct(msg, "confirm")}>
-            {t("assistant.confirm")}
-          </button>
-          <button type="button" className="as-act" onClick={() => onAct(msg, "cancel")}>
-            {t("common.cancel")}
-          </button>
-        </div>
-      )}
-      {action?.kind === "file" && fileUrl && (
-        <div className="as-actions">
-          <a className="as-act is-main" href={fileUrl(action.id)} download>
-            <Download aria-hidden="true" />
-            {t("assistant.download")}
-          </a>
-        </div>
-      )}
-      {action?.kind === "confirm" && action.state && (
-        <p className="as-act-state">{t(action.state === "cancelled" ? "assistant.stateCancelled" : "assistant.stateConfirmed")}</p>
-      )}
-      <div className={`as-bot-foot ${msg.entryId || (open && action.kind === "undo") ? "has-edit" : ""}`}>
-        {msg.entryId && action?.state !== "undone" && (
-          <button
-            type="button"
-            className="as-edit"
-            onClick={() => onEdit(msg.entryId!)}
-          >
-            <Pencil aria-hidden="true" />
-            {t("assistant.edit")}
-          </button>
-        )}
-        {open && action.kind === "undo" && onAct && (
-          <button type="button" className="as-edit as-undo" onClick={() => onAct(msg, "undo")}>
-            <Undo2 aria-hidden="true" />
-            {t("assistant.undo")}
-          </button>
-        )}
-        {action?.state === "undone" && <span className="as-act-state">{t("assistant.stateUndone")}</span>}
-        <span className="as-time">{msg.time}</span>
-      </div>
-    </div>
-  );
-}
-
-// Текст SMS банка: отдельно или сверху карточки ответа
-function SmsText({ sms, alone }: { sms: ChatMessage; alone?: boolean }) {
-  return (
-    <div className="as-sms">
-      <p className="as-sms-from">
-        <MessageSquareText aria-hidden="true" />
-        {sms.sender ? t("sms.from", { sender: sms.sender }) : "SMS"}
-      </p>
-      <p className="as-sms-text">{sms.text}</p>
-      {alone && <span className="as-meta">{sms.time}</span>}
-    </div>
-  );
-}
-
-// Найденные операции списком: нажатие открывает операцию
-function FoundRows({ msg, onEdit }: { msg: ChatMessage; onEdit: (entryId: string) => void }) {
-  return (
-    <ul className="as-rows">
-      {(msg.rows ?? []).map((row) => (
-        <li key={row.id}>
-          <button type="button" onClick={() => onEdit(row.id)}>
-            <span className="as-row-main">
-              <b>{row.title}</b>
-              <small>
-                {dayMonth(row.date)}
-                {row.sub ? ` · ${row.sub}` : ""}
-              </small>
-            </span>
-            <span className={`as-row-sum ${row.tone ? "is-" + row.tone : ""}`}>{row.amount}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 // Ответ агента — сообщение в переписке с кнопками
 function fromAnswer(answer: AssistantAnswer): ChatMessage {
@@ -734,9 +551,6 @@ export default function Assistant({
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [olderMore, setOlderMore] = useState(hasServer);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const earlierRef = useRef<HTMLButtonElement>(null);
-  // Расстояние от низа до прокрутки до догрузки: после нее экран стоит на месте
-  const keepFromEnd = useRef<number | null>(null);
 
   // ИИ на сервере: ответ приходит, когда операция уже записана
   async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage) {
@@ -1010,12 +824,10 @@ export default function Assistant({
     const api = serverRef.current;
     if (!api || loadingRef.current) return;
     const list = finding ? (found?.messages ?? []) : shownChat;
-    const root = document.getElementById("root");
     loadingRef.current = true;
     setLoadingEarlier(true);
     try {
       const page = await api.page(finding ? search : NO_SEARCH, list[0]);
-      keepFromEnd.current = root ? root.scrollHeight - root.scrollTop : null;
       if (finding) {
         const have = new Set(list.map((msg) => msg.id));
         setFound({ messages: [...page.messages.filter((msg) => !have.has(msg.id)), ...list], more: page.more });
@@ -1031,37 +843,7 @@ export default function Assistant({
       setLoadingEarlier(false);
     }
   }
-  const loadEarlierRef = useRef(loadEarlier);
-  loadEarlierRef.current = loadEarlier;
-
-  // Догрузили раньше — экран остается на том же сообщении
-  useLayoutEffect(() => {
-    const root = document.getElementById("root");
-    if (keepFromEnd.current === null || !root) return;
-    root.scrollTop = root.scrollHeight - keepFromEnd.current;
-    keepFromEnd.current = null;
-  }, [older, found]);
-
-  // Долистали до верха — следующая страница сама. Сразу после открытия
-  // не срабатывает: экран еще не прокручен к последнему сообщению
   const canEarlier = hasServer && (finding ? Boolean(found?.more) : olderMore);
-  useEffect(() => {
-    const node = earlierRef.current;
-    if (!canEarlier || !node || typeof IntersectionObserver === "undefined") return;
-    let armed = false;
-    const arm = window.setTimeout(() => (armed = true), 800);
-    const observer = new IntersectionObserver(
-      (items) => {
-        if (armed && items.some((item) => item.isIntersecting)) void loadEarlierRef.current();
-      },
-      { root: document.getElementById("root"), rootMargin: "300px 0px 0px 0px" },
-    );
-    observer.observe(node);
-    return () => {
-      window.clearTimeout(arm);
-      observer.disconnect();
-    };
-  }, [canEarlier, finding]);
 
   const voiceActions = useRef({ send, notify, onCancel });
   voiceActions.current = { send, notify, onCancel };
@@ -1146,71 +928,61 @@ export default function Assistant({
     toEnd();
     if (first.current) document.fonts?.ready.then(toEnd);
     first.current = false;
-  }, [state.chat.length, waiting, recording]);
+  }, [state.chat.at(-1)?.id, waiting, recording]);
   // Новый поиск и его конец — внизу найденного, как в чате
   useEffect(() => {
-    if (keepFromEnd.current === null) scrollScreen("end");
+    scrollScreen("end");
   }, [search, found === null]);
 
   // Переписка: догруженное раньше и то, что помнит устройство. Новому
   // участнику без ключа — подсказка и SMS банка из импорта: они ждут
   // разбора, но видно, что пришло
-  const known = new Set(state.chat.map((msg) => msg.id));
-  const fullChat = [...older.filter((msg) => !known.has(msg.id)), ...state.chat];
-  const shownChat = blocked === "nokey" ? fullChat.filter((item) => item.id.startsWith("sms-")) : fullChat;
-  const results = finding ? (hasServer ? (found?.messages ?? []) : searchLocal(state.chat, search)) : null;
+  const shownChat = useMemo(() => {
+    const known = new Set(state.chat.map((msg) => msg.id));
+    const full = older.length ? [...older.filter((msg) => !known.has(msg.id)), ...state.chat] : state.chat;
+    return blocked === "nokey" ? full.filter((item) => item.id.startsWith("sms-")) : full;
+  }, [older, state.chat, blocked]);
+  const items = useMemo(
+    () => foldSms(!finding ? shownChat : hasServer ? (found?.messages ?? []) : searchLocal(state.chat, search)),
+    [finding, shownChat, hasServer, found, state.chat, search],
+  );
+  // Устройство помнит последние CHAT_KEEP сообщений: вытесненное новым
+  // остается на экране, пока чат открыт
+  const lastChat = useRef(state.chat);
+  useLayoutEffect(() => {
+    const before = lastChat.current;
+    lastChat.current = state.chat;
+    const head = state.chat[0];
+    const cut = head && state.chat.length >= CHAT_KEEP ? before.findIndex((msg) => msg.id === head.id) : 0;
+    if (hasServer && cut > 0) setOlder((list) => [...list, ...before.slice(0, cut)]);
+  }, [state.chat, hasServer]);
+
+  // Кнопки сообщений — через ссылку: ввод текста не перерисовывает переписку
+  const handlers = useRef({ act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, fileUrl: server?.fileUrl });
+  handlers.current = { act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, fileUrl: server?.fileUrl };
+  const canEditItem = Boolean(onEditItem);
+  const actions = useMemo<BubbleActions>(
+    () => ({
+      onEdit: (id) => handlers.current.onEdit(id),
+      ...(canEditItem ? { onEditItem: (id: string) => handlers.current.onEditItem?.(id) } : {}),
+      onOption: (option, msg) => handlers.current.pickOption(option, msg),
+      onStats: (stats) => handlers.current.onOpenStats(stats),
+      onMemory: setMemoryId,
+      ...(hasServer
+        ? {
+            onAct: (msg, what, choices) => void handlers.current.act(msg, what, choices),
+            onFeed: (msg) => void handlers.current.showFeed(msg),
+            fileUrl: (id) => handlers.current.fileUrl?.(id) ?? "",
+          }
+        : {}),
+    }),
+    [hasServer, canEditItem],
+  );
 
   const lines: ReactNode[] = [];
-  let day = "";
-  if (canEarlier)
-    lines.push(
-      <button
-        key="earlier"
-        ref={earlierRef}
-        type="button"
-        className="as-earlier"
-        disabled={loadingEarlier}
-        onClick={() => void loadEarlier()}
-      >
-        {loadingEarlier ? t("assistant.find.loading") : t("assistant.find.earlier")}
-      </button>,
-    );
-  if (results && !results.length)
-    lines.push(
-      <p key="none" className="as-none" role="status">
-        {found === null && hasServer ? t("assistant.find.loading") : t("assistant.find.none")}
-      </p>,
-    );
-  for (const { msg, sms } of foldSms(results ?? shownChat)) {
-    if (msg.date !== day) {
-      day = msg.date;
-      lines.push(
-        <p key={"day-" + day} className="as-day">
-          {dayName(day)}
-        </p>,
-      );
-    }
-    lines.push(
-      <Bubble
-        key={(sms ?? msg).id}
-        msg={msg}
-        sms={sms}
-        state={state}
-        busy={busy}
-        onEdit={onEdit}
-        onEditItem={onEditItem}
-        onAct={server ? act : undefined}
-        onOption={(option) => pickOption(option, msg)}
-        onFeed={server ? showFeed : undefined}
-        onStats={onOpenStats}
-        onMemory={setMemoryId}
-        fileUrl={server?.fileUrl}
-      />,
-    );
-  }
   if (blocked && !finding) {
     const alert = server?.alert ?? alerts()[blocked];
-    if (day !== today)
+    if (items.at(-1)?.msg.date !== today)
       lines.push(
         <p key="day-alert" className="as-day">
           {t("composer.today")}
@@ -1435,9 +1207,19 @@ export default function Assistant({
           }}
         />
       )}
-      <div className="as-chat" aria-live="polite">
+      <ChatLines
+        key={finding ? `find ${search.kind} ${search.range?.join(" ") ?? ""} ${search.q}` : "chat"}
+        items={items}
+        state={state}
+        busy={busy}
+        actions={actions}
+        canEarlier={canEarlier}
+        loading={loadingEarlier}
+        onEarlier={() => void loadEarlier()}
+        empty={finding && !items.length ? t(found === null && hasServer ? "assistant.find.loading" : "assistant.find.none") : undefined}
+      >
         {lines}
-      </div>
+      </ChatLines>
       {/* В поиске поле ввода не нужно: видно найденное до низа экрана */}
       {!finding && (
       <div className="as-dock">

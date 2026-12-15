@@ -1,0 +1,241 @@
+// Строки переписки: рисуются только сообщения у экрана, вместо остальных —
+// пустое место их высоты. Переписка растет годами, а телефон рисует
+// несколько десятков карточек. Догруженное раньше показываем порциями:
+// каждое сообщение хоть раз нарисовано, поэтому высоты точные и список
+// не прыгает. Safari не держит строку на месте сам — это делает экран:
+// сообщение под шапкой до и после перерисовки стоит в одной точке.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Bubble, type BubbleActions } from "./ChatBubble";
+import type { ChatItem } from "./chat";
+import { today, type FinanceState } from "./data";
+import { t } from "./i18n";
+import { dayMonth } from "./OperationSheets";
+import { shiftDays } from "./period";
+
+// Сколько сообщений добавляется за раз сверху
+const STEP = 40;
+// Нарисованный запас сверху и снизу, в экранах; новый набор — когда меньше KEEP
+const SPARE = 3;
+const KEEP = 1;
+// До верха меньше стольких экранов — показываем раньше
+const NEAR = 1.5;
+// Промежуток между строками — gap у .as-chat
+const GAP = 8;
+
+const dayName = (date: string) =>
+  date === today ? t("composer.today") : date === shiftDays(today, -1) ? t("composer.yesterday") : dayMonth(date);
+const keyOf = (item: ChatItem) => (item.sms ?? item.msg).id;
+
+type Line = { key: string; item?: ChatItem; day?: string };
+
+interface Props {
+  items: ChatItem[];
+  state: FinanceState;
+  busy: boolean;
+  actions: BubbleActions;
+  // На сервере есть сообщения раньше
+  canEarlier: boolean;
+  loading: boolean;
+  onEarlier: () => void;
+  // Вместо пустого списка: «Ищу…», «Ничего не нашлось»
+  empty?: string;
+  // После сообщений: карточка «нет ключа», «Записываю…»
+  children?: ReactNode;
+}
+
+export default function ChatLines({ items, state, busy, actions, canEarlier, loading, onEarlier, empty, children }: Props) {
+  const listRef = useRef<HTMLDivElement>(null);
+  // Первое показанное сообщение. Сообщение пропало или сменило вид —
+  // показываем столько же, считая с конца
+  const [first, setFirst] = useState("");
+  const shown = useRef(STEP);
+  const at = first ? items.findIndex((item) => keyOf(item) === first) : -1;
+  const from = at >= 0 ? at : Math.max(0, items.length - shown.current);
+
+  const lines = useMemo(() => {
+    const lines: Line[] = [];
+    let day = "";
+    for (const item of items.slice(from)) {
+      if (item.msg.date !== day) {
+        day = item.msg.date;
+        lines.push({ key: `day-${day}`, day });
+      }
+      lines.push({ key: keyOf(item), item });
+    }
+    return lines;
+  }, [items, from]);
+
+  // Высоты нарисованных строк с отступами; без высоты — строка еще не рисовалась
+  const heights = useRef(new Map<string, number>());
+  // Где стояли строки в списке после прошлой отрисовки
+  const places = useRef(new Map<string, { top: number; bottom: number }>());
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
+  const [live, setLive] = useState(true);
+
+  // Что рисуем: строки у экрана и все, чью высоту еще не знаем
+  const start = range ? Math.max(0, lines.findIndex((line) => line.key === range.from)) : 0;
+  const end = range ? lines.findIndex((line) => line.key === range.to) : -1;
+  const stop = end >= 0 ? end : lines.length - 1;
+  const nodes: ReactNode[] = [];
+  // Ключи строк по порядку узлов списка; null — не строка
+  const order: (string | null)[] = [];
+  if (from > 0 || canEarlier) {
+    order.push(null);
+    nodes.push(
+      <button key="earlier" type="button" className="as-earlier" disabled={loading} onClick={() => earlier()}>
+        {loading ? t("assistant.find.loading") : t("assistant.find.earlier")}
+      </button>,
+    );
+  }
+  let space = 0;
+  let spaceKey = "";
+  const closeSpace = () => {
+    if (!spaceKey) return;
+    order.push(null);
+    nodes.push(<div key={`space-${spaceKey}`} aria-hidden="true" style={{ flex: "none", height: space - GAP }} />);
+    space = 0;
+    spaceKey = "";
+  };
+  lines.forEach((line, index) => {
+    const height = heights.current.get(line.key);
+    if (height !== undefined && (index < start || index > stop)) {
+      spaceKey ||= line.key;
+      space += height + GAP;
+      return;
+    }
+    closeSpace();
+    order.push(line.key);
+    nodes.push(
+      line.item ? (
+        <Bubble key={line.key} msg={line.item.msg} sms={line.item.sms} state={state} busy={busy} actions={actions} />
+      ) : (
+        <p key={line.key} className="as-day">
+          {dayName(line.day!)}
+        </p>
+      ),
+    );
+  });
+  closeSpace();
+
+  // Раньше: сначала то, что уже загружено, потом страница с сервера
+  const wanted = useRef(false);
+  const reveal = useCallback(() => {
+    const next = items[Math.max(0, from - STEP)];
+    if (next) setFirst(keyOf(next));
+  }, [items, from]);
+  const earlier = () => {
+    if (from > 0) return reveal();
+    if (!canEarlier || loading) return;
+    wanted.current = true;
+    onEarlier();
+  };
+  const earlierRef = useRef(earlier);
+  earlierRef.current = earlier;
+
+  const update = useCallback(() => {
+    const list = listRef.current;
+    const root = document.getElementById("root");
+    if (!list || !root || !lines.length) return;
+    const screen = root.clientHeight;
+    // Верх первой строки: над ней может быть кнопка «Раньше»
+    const before = list.querySelector<HTMLElement>(":scope > .as-earlier");
+    const head = before ? before.offsetHeight + GAP : 0;
+    const offset = root.getBoundingClientRect().top - list.getBoundingClientRect().top - parseFloat(getComputedStyle(list).paddingTop) - head;
+    const tops = [0];
+    for (const line of lines) tops.push(tops[tops.length - 1]! + (heights.current.get(line.key) ?? 0) + GAP);
+    const total = tops[lines.length]!;
+    const now = rangeRef.current;
+    const a = now ? lines.findIndex((line) => line.key === now.from) : -1;
+    const b = now ? lines.findIndex((line) => line.key === now.to) : -1;
+    // Запаса хватает с обеих сторон — набор тот же
+    if (
+      a >= 0 &&
+      b >= a &&
+      tops[a]! <= Math.max(0, offset - screen * KEEP) &&
+      tops[b + 1]! >= Math.min(total, offset + screen * (1 + KEEP))
+    )
+      return;
+    let low = 0;
+    while (low < lines.length - 1 && tops[low + 1]! <= offset - screen * SPARE) low++;
+    let high = low;
+    while (high < lines.length - 1 && tops[high + 1]! < offset + screen * (1 + SPARE)) high++;
+    setRange({ from: lines[low]!.key, to: lines[high]!.key });
+  }, [lines]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const root = document.getElementById("root");
+    if (!list || !root) return;
+    const listTop = list.getBoundingClientRect().top;
+    const view = root.getBoundingClientRect().top - listTop;
+    const next = new Map<string, { top: number; bottom: number }>();
+    order.forEach((key, index) => {
+      const node = list.children[index];
+      if (!key || !node) return;
+      const box = node.getBoundingClientRect();
+      next.set(key, { top: box.top - listTop, bottom: box.bottom - listTop });
+      let height = box.height;
+      // Отступы есть только у даты
+      if (key.startsWith("day-")) {
+        const style = getComputedStyle(node);
+        height += parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+      }
+      heights.current.set(key, height);
+    });
+    // Сообщение, которое человек видит под шапкой, остается на месте
+    const top = view + (document.querySelector(".as-top")?.getBoundingClientRect().height ?? 0);
+    for (const [key, place] of places.current) {
+      if (place.bottom <= top || key.startsWith("day-")) continue;
+      const moved = next.get(key);
+      if (!moved) continue;
+      if (Math.abs(moved.top - place.top) > 0.5) root.scrollTop += moved.top - place.top;
+      break;
+    }
+    places.current = next;
+    shown.current = Math.max(STEP, items.length - from);
+    if (!first && items.length) setFirst(keyOf(items[from]!));
+    // Страница с сервера пришла — показываем ее первую порцию
+    if (wanted.current && !loading) {
+      wanted.current = false;
+      if (from > 0) reveal();
+    }
+    update();
+  });
+
+  useEffect(() => {
+    const root = document.getElementById("root");
+    if (!root) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          update();
+          // Новые ответы читаются вслух только внизу: при листании — нет
+          setLive(root.scrollHeight - root.scrollTop - root.clientHeight < 200);
+          if (root.scrollTop < root.clientHeight * NEAR) earlierRef.current();
+        });
+    };
+    root.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      root.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [update]);
+
+  return (
+    <div ref={listRef} className="as-chat" aria-live={live ? "polite" : "off"}>
+      {nodes}
+      {empty && (
+        <p className="as-none" role="status">
+          {empty}
+        </p>
+      )}
+      {children}
+    </div>
+  );
+}

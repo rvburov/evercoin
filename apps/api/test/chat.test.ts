@@ -134,6 +134,33 @@ describe("переписка в аккаунте", () => {
     expect(older.more).toBe(true);
   });
 
+  it("поиск страницами: ничего не теряется и не повторяется, знаки шаблона — обычные буквы", async () => {
+    const [book] = (await get(admin.cookie, "/api/v1/books")).json();
+    // Три SMS в один миг: нашлись только ответы, SMS добираются к ним
+    const rows = await env.ctx.db
+      .insert(smsMessages)
+      .values([1, 2, 3].map((n) => ({ userId: admin.user.id, bookId: book.id, hash: `h-page-${n}`, sender: "900", text: `Оплата ${n}р`, receivedAt: new Date(at(20)), status: "recorded" as const, reply: { kind: "done", title: "Хозмаркет 100% скидка_2" } })))
+      .returning();
+    for (const row of rows) await smsToChat(env.ctx.db, row, false);
+    const wanted = rows.flatMap((row) => [`sms-${row.id}`, `sms-${row.id}-recorded`]);
+    const seen: string[] = [];
+    let url = `/api/v1/me/chat?limit=1&q=${encodeURIComponent("хозмаркет")}`;
+    for (let page = 0; page < 5; page++) {
+      const { messages, more } = (await get(admin.cookie, url)).json() as { messages: Out[]; more: boolean };
+      seen.unshift(...messages.map((message) => message.id));
+      if (!more) break;
+      const first = messages[0]!;
+      url = `/api/v1/me/chat?limit=1&q=${encodeURIComponent("хозмаркет")}&beforeAt=${encodeURIComponent(first.at)}&beforeN=${first.n}`;
+    }
+    expect(new Set(seen)).toEqual(new Set(wanted));
+    expect(seen).toHaveLength(wanted.length);
+    const count = async (q: string) => (await get(admin.cookie, `/api/v1/me/chat?q=${encodeURIComponent(q)}`)).json().messages.length;
+    expect(await count("100% скидка_2")).toBe(6);
+    expect(await count("100_ скидка")).toBe(0);
+    expect(await count("хоз%скидка")).toBe(0);
+    for (const row of rows) await env.ctx.db.delete(smsMessages).where(eq(smsMessages.id, row.id));
+  });
+
   it("кнопка помощника: по умолчанию запись с первого нажатия, можно выключить", async () => {
     expect((await get(admin.cookie, "/api/v1/me/settings")).json().voiceOnOpen).toBe(true);
     const res = await call(env.app, { method: "PATCH", url: "/api/v1/me/settings", body: { voiceOnOpen: false }, cookie: admin.cookie });
