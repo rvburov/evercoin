@@ -1,10 +1,11 @@
-// Фото в переписке: миниатюра в сообщении и просмотр на весь экран.
+// Фото в переписке: миниатюра в сообщении и просмотр на весь экран. PDF —
+// строка с именем, нажатие скачивает.
 // Полное фото загружается, только когда его открыли
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { FileText, X } from "lucide-react";
 import type { ChatFile } from "./data";
 import { t } from "./i18n";
-import { fullUrl, thumbUrl } from "./photo";
+import { fileSize, fullUrl, thumbUrl } from "./photo";
 
 // Высота известна до загрузки: чат не прыгает. Очень длинный снимок
 // в чате обрезан снизу, целиком — по нажатию
@@ -13,8 +14,37 @@ const ratio = (file: ChatFile) => Math.min(1.6, Math.max(0.75, (file.w ?? 3) / (
 export function ChatPhoto({ file, onOpen }: { file: ChatFile; onOpen: (file: ChatFile) => void }) {
   return (
     <button type="button" className="as-photo" style={{ aspectRatio: ratio(file) }} aria-label={t("assistant.file.open")} onClick={() => onOpen(file)}>
-      <img src={thumbUrl(file)} alt={t("assistant.file.photo")} decoding="async" />
+      <img src={thumbUrl(file)} alt={t("assistant.file.word")} decoding="async" />
     </button>
+  );
+}
+
+export function FileLine({ file }: { file: ChatFile }) {
+  return (
+    <>
+      <span className="as-file-icon" aria-hidden="true">
+        <FileText />
+      </span>
+      <span className="as-file-name">
+        <b>{file.name || t("assistant.file.noName")}</b>
+        <small>PDF · {fileSize(file.size)}</small>
+      </span>
+    </>
+  );
+}
+
+// В демо файла на сервере нет: строка без ссылки
+export function ChatPdf({ file }: { file: ChatFile }) {
+  if (file.src !== undefined)
+    return (
+      <div className="as-file">
+        <FileLine file={file} />
+      </div>
+    );
+  return (
+    <a className="as-file" href={fullUrl(file)} download={file.name || true}>
+      <FileLine file={file} />
+    </a>
   );
 }
 
@@ -39,7 +69,7 @@ export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => vo
     };
   }, []);
   return (
-    <div className="as-view" role="dialog" aria-modal="true" aria-label={t("assistant.file.photo")}>
+    <div className="as-view" role="dialog" aria-modal="true" aria-label={t("assistant.file.word")}>
       <div className={`as-view-body ${big ? "is-big" : ""}`} onClick={(event) => event.target === event.currentTarget && onClose()}>
         {failed ? (
           <p>{t("assistant.file.failed")}</p>
@@ -47,7 +77,7 @@ export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => vo
           // Нажатие приближает: мелкие цифры чека видно без щипка
           <img
             src={fullUrl(file)}
-            alt={t("assistant.file.photo")}
+            alt={t("assistant.file.word")}
             style={{ backgroundImage: `url("${thumbUrl(file)}")`, aspectRatio: `${file.w ?? 3} / ${file.h ?? 4}` }}
             width={file.w}
             height={file.h}

@@ -146,7 +146,7 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
       onRequest: requireUser,
       bodyLimit: FILE_BODY,
       schema: {
-        summary: "Сохранить фото для переписки: JPEG и миниатюра в base64. id дает устройство, повтор безопасен",
+        summary: "Сохранить файл переписки: фото (JPEG и миниатюра) или PDF, в base64. id дает устройство, повтор безопасен",
         tags: ["me"],
         body: FileIn,
         response: { 200: FileOut, ...errors },
@@ -167,8 +167,10 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
       },
       async (req, reply) => {
         const file = await fileData(app.ctx, currentUser(req).user, req.params.id, part);
+        // PDF браузер скачивает, а не открывает на адресе сайта
+        if (file.kind === "pdf") reply.header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(file.name || "file.pdf").replace(/'/g, "%27")}`);
         return reply
-          .type("image/jpeg")
+          .type(file.kind === "pdf" ? "application/pdf" : "image/jpeg")
           .header("x-content-type-options", "nosniff")
           // Файл не меняется: второй раз телефон его не скачивает
           .header("cache-control", "private, max-age=604800, immutable")

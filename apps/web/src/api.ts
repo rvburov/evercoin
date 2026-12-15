@@ -431,20 +431,21 @@ export const chat = {
     api.put<{ rev: number }>("/me/chat", { messages }),
 };
 
-// Фото для переписки: JPEG и миниатюра в base64. Повтор с тем же id
+// Файл для переписки в base64: JPEG с миниатюрой или PDF. Повтор с тем же id
 // второй файл не заводит
 export interface ChatFileUpload {
   id: string;
-  kind: "photo";
+  kind: "photo" | "pdf";
   name: string;
   w?: number;
   h?: number;
   data: string;
-  thumb: string;
+  thumb?: string;
 }
-const UPLOAD_WAIT = 60_000;
+// PDF тяжелее сжатого фото: до 10 МБ
+const UPLOAD_WAIT = { photo: 60_000, pdf: 180_000 };
 export const files = {
-  save: (file: ChatFileUpload) => request<{ id: string; size: number }>("POST", "/me/chat/files", file, UPLOAD_WAIT),
+  save: (file: ChatFileUpload) => request<{ id: string; size: number }>("POST", "/me/chat/files", file, UPLOAD_WAIT[file.kind]),
 };
 
 export const ai = {
@@ -456,7 +457,7 @@ export const ai = {
   models: (provider: AiProvider) => api.get<{ models: string[]; model: string }>(`/ai/keys/${provider}/models`),
   model: (provider: AiProvider, model: string) => api.patch<AiKey>(`/ai/keys/${provider}`, { model }),
   remove: (provider: AiProvider) => api.delete(`/ai/keys/${provider}`),
-  // file — id сохраненного фото. answerTo — вопрос помощника с черновиком операции, на который отвечают словами
+  // file — id сохраненного файла. answerTo — вопрос помощника с черновиком операции, на который отвечают словами
   ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[], answerTo?: string, file?: string) =>
     api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history, ...(answerTo ? { answerTo } : {}), ...(file ? { file } : {}) }),
   // Кнопка в вопросе об операции: счет или статья

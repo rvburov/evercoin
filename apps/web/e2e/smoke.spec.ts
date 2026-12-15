@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const widths = [360, 375, 390, 430];
@@ -1539,7 +1540,7 @@ test("демо: фото к сообщению — видно до отправ�
   await expect(send).toBeDisabled();
 
   await picker.setInputFiles({ name: "x.jpg", mimeType: "image/jpeg", buffer: Buffer.from("не картинка") });
-  await expect(page.getByText("Не получилось открыть фото")).toBeVisible();
+  await expect(page.getByText("Не получилось открыть файл")).toBeVisible();
   await picker.setInputFiles(await receipt(page));
   await expect(page.locator(".as-pick img")).toBeVisible();
   await expect(page.getByPlaceholder("Подпись — не обязательно")).toBeVisible();
@@ -1634,6 +1635,116 @@ test("фото чека: предупреждение, сохранение на
   await photo.click();
   const big = page.getByRole("dialog", { name: "Фото" }).getByRole("img");
   await expect.poll(() => big.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(1200);
+  expect(errors.filter((text) => !/Failed to load resource|ERR_FAILED/.test(text))).toEqual([]);
+});
+
+const statement = () => ({
+  name: "Выписка за ноябрь.pdf",
+  mimeType: "application/pdf",
+  buffer: readFileSync(new URL("../../api/test/fixtures/statement.pdf", import.meta.url)),
+});
+
+test("демо: PDF к сообщению — имя и размер над полем и в чате, слишком большой не берется", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await page.locator(".bottom-nav-assistant").click();
+  const cancel = page.locator(".as-rec-cancel");
+  if (await cancel.isVisible()) await cancel.click();
+  const picker = page.locator(".as-field input[type=file]");
+  await picker.setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(10 * 1024 * 1024 + 1) });
+  await expect(page.getByText("Файл больше 10 МБ")).toBeVisible();
+  await picker.setInputFiles({ ...statement(), name: `${"Очень длинное имя выписки ".repeat(6)}.pdf` });
+  await expect(page.locator(".as-pick").getByText(/^PDF · \d+ КБ$/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: "Убрать файл" }).click();
+  await expect(page.locator(".as-pick")).toHaveCount(0);
+  await picker.setInputFiles(statement());
+  await page.getByRole("button", { name: "Отправить" }).click();
+  await expect(page.getByText("Читаю файл…")).toBeVisible();
+  await expect(page.getByText("В демо я не читаю файлы")).toBeInViewport();
+  await expect(page.locator(".as-me .as-file")).toContainText("Выписка за ноябрь.pdf");
+  expect(errors).toEqual([]);
+});
+
+test("выписка PDF: свое предупреждение, обрыв связи не теряет разбор, счет и расход — выбором в карточке", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await page.route(/\/api\/v1\/ai$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), source: "admin", active: { provider: "deepseek", name: "DeepSeek", model: "deepseek-flash" } },
+    });
+  });
+  const asked: { text: string; file?: string }[] = [];
+  const options = (...names: string[]) => [{ options: names.map((label) => ({ label, value: label })) }];
+  await page.route("**/api/v1/books/*/assistant", (route) => {
+    asked.push(route.request().postDataJSON());
+    // Первый раз телефон потерял связь, пока файл читался
+    if (asked.length === 1) return route.abort();
+    return route.fulfill({
+      json: {
+        kind: "confirm",
+        title: "9 операций из файла",
+        text: "В файле 12 операций. 9 новых, 3 уже записаны — их пропущу.",
+        actionId: "00000000-0000-4000-8000-000000000010",
+        card: {
+          status: "wait",
+          title: "9 операций из файла",
+          cond: ["3–28 ноября"],
+          rows: [
+            { name: "Зарплата", sub: "1 операция", sum: "+85 000 ₽", tone: "plus" },
+            { name: "Продукты", sub: "4 операции", sum: "−6 140,50 ₽", tone: "minus" },
+            { name: "Без статьи", sub: "4 операции", sum: "−1 130 ₽", tone: "minus" },
+          ],
+          choose: [
+            { key: "account", text: "Из какого счета этот файл?", groups: options("Карта", "Наличные") },
+            { key: "expense", text: "На какой расход записать: METRO, APTEKA?", groups: options("Транспорт", "Здоровье", "Кафе и рестораны", "Не записывать") },
+          ],
+          button: "Записать 9",
+          skip: true,
+        },
+      },
+    });
+  });
+  let choices: unknown;
+  await page.route("**/api/v1/ai/actions/*/confirm", (route) => {
+    choices = route.request().postDataJSON();
+    return route.fulfill({
+      json: { kind: "done", text: "", title: "Готово", undo: true, card: { status: "recorded", title: "Записал 9 операций", rows: [{ name: "Продукты", sub: "4 операции", sum: "−6 140,50 ₽", tone: "minus" }], feed: 9 } },
+    });
+  });
+  await signIn(page);
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
+  await page.getByRole("button", { name: "Открыть помощника" }).click();
+
+  await page.locator(".as-field input[type=file]").setInputFiles(statement());
+  await page.getByRole("button", { name: "Отправить" }).click();
+  const warn = page.getByRole("dialog", { name: "Куда уйдет файл" });
+  await expect(warn.getByText("отправит ее текст в DeepSeek")).toBeVisible();
+  expect(asked).toEqual([]);
+  await warn.getByRole("button", { name: "Отправить" }).click();
+
+  const card = page.locator(".as-card", { hasText: "9 операций из файла" }).last();
+  const record = card.getByRole("button", { name: "Записать 9", exact: true });
+  await expect(record).toBeVisible();
+  // Повтор — о том же файле
+  expect(asked.map((ask) => ask.file)).toEqual([asked[0]!.file, asked[0]!.file]);
+  await expect(record).toBeDisabled();
+  await card.getByText("Карта", { exact: true }).click();
+  await expect(record).toBeDisabled();
+  await card.getByText("Транспорт", { exact: true }).click();
+  if (process.env.EVERCOIN_E2E_SHOT) await page.screenshot({ path: process.env.EVERCOIN_E2E_SHOT });
+  await record.click();
+  await expect(page.locator(".as-card", { hasText: "Записал 9 операций" }).last()).toBeVisible();
+  expect(choices).toEqual({ choices: { account: "Карта", expense: "Транспорт" } });
+
+  const line = page.locator(`a.as-file[href$="${asked[0]!.file}"]`);
+  await expect(line).toContainText(/PDF · \d+ КБ/);
+  const [download] = await Promise.all([page.waitForEvent("download"), line.click()]);
+  expect(download.suggestedFilename()).toBe("Выписка за ноябрь.pdf");
   expect(errors.filter((text) => !/Failed to load resource|ERR_FAILED/.test(text))).toEqual([]);
 });
 

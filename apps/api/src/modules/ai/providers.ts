@@ -148,11 +148,13 @@ export async function chat(
   model: string,
   messages: ChatMessage[],
   tools: ToolSpec[] = [],
+  // Длинный ответ — список операций из файла
+  limits: { output: number; timeout: number } = { output: 900, timeout: 45_000 },
 ): Promise<ChatResult> {
   if (provider === "anthropic") return claudeChat(fetchImpl, key, model, messages, tools);
   const res = await call(fetchImpl, `${PROVIDERS[provider].base}/chat/completions`, key, {
     method: "POST",
-    timeout: 45_000,
+    timeout: limits.timeout,
     photo: messages.some((message) => message.role === "user" && message.images?.length),
     json: {
       model,
@@ -166,7 +168,7 @@ export async function chat(
           ? { response_format: { type: "json_object" } }
           : {}),
       // Gemini 3 рассуждает всегда, и рассуждения могут входить в предел — даем запас
-      ...(provider === "google" ? { max_tokens: 8192 } : { max_completion_tokens: 900 }),
+      ...(provider === "google" ? { max_tokens: Math.max(8192, limits.output * 3) } : { max_completion_tokens: limits.output }),
     },
   });
   const body = (await res.json().catch(() => null)) as {

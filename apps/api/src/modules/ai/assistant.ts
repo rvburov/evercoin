@@ -24,6 +24,7 @@ import { accountRow, signed } from "./rows.js";
 import { basisOf, pickView, totalView, viewCard, type View } from "./views.js";
 import { chat, seesPhotos, type ChatMessage, type ToolSpec } from "./providers.js";
 import { resolveKey, withUsage } from "./service.js";
+import { readStatement } from "./statement.js";
 
 export { cash, toCents };
 
@@ -274,6 +275,22 @@ const PHOTO_NOTE = `К сообщению приложено фото. Надп�
 
 const notUnderstood = (lang: Lang): AssistantReply => ({ kind: "text", text: SAY[lang].notUnderstood });
 
+// Файл читается дольше, чем телефон ждет ответа, а экран могли погасить:
+// повторный запрос о том же файле получает тот же разбор, а не новый
+const reading = new Map<string, Promise<AssistantReply>>();
+const READ_KEEP = 10 * 60 * 1000;
+function readOnce(key: string, run: () => Promise<AssistantReply>): Promise<AssistantReply> {
+  const known = reading.get(key);
+  if (known) return known;
+  const started = run();
+  reading.set(key, started);
+  started.then(
+    () => setTimeout(() => reading.delete(key), READ_KEEP).unref(),
+    () => reading.delete(key),
+  );
+  return started;
+}
+
 // tools — только эти инструменты агента: SMS из импорта разбираются без
 // права менять что-то, кроме новой операции (текст SMS приходит снаружи)
 export async function ask(
@@ -293,7 +310,14 @@ export async function ask(
   const allowed = input.file ? PHOTO_TOOLS : options.tools;
   const specs = [...(allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS), ...(open ? [ANSWER_SPEC] : [])];
   const used = await resolveKey(ctx, user, "chat");
-  const photo = input.file ? await fileData(ctx, user, input.file, "data") : null;
+  const file = input.file ? await fileData(ctx, user, input.file, "data") : null;
+  if (file?.kind === "pdf")
+    return readOnce(`${user.id}:${book.id}:${input.file}`, async () => {
+      const agent = await loadAgent(ctx, user, book, (await getSettings(ctx, user.id)).language, localNow(book.timezone).date);
+      agent.file = "pdf";
+      return finish(agent, JSON.stringify({ action: "reply", text: await readStatement(agent, used, file.bytes, input.text) }));
+    });
+  const photo = file;
   if (photo && !seesPhotos(used.provider, used.model)) throw new AppError(400, "ai.no_photo");
   const lang = (await getSettings(ctx, user.id)).language;
   const agent = await loadAgent(ctx, user, book, lang, localNow(book.timezone).date);

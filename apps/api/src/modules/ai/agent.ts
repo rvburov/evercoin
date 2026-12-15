@@ -36,6 +36,7 @@ import { AppError } from "../../lib/errors.js";
 import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../me/settings.js";
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
+import { knownAround, splitKnown } from "./known.js";
 import { accountRest, closeAccount, createItem, currentMonth, hasInterest, removeItem, setBudget, undoCloseAccount, updateItem, usedItemIds } from "../ledger/items.js";
 import { plansAt } from "../ledger/plans.js";
 import { listMemories, writeMemories } from "../ledger/memories.js";
@@ -141,6 +142,16 @@ export const Step = z.discriminatedUnion("t", [
 export type Step = z.infer<typeof Step>;
 
 // План действия, которое ждет «Подтвердить»: что именно сделать, уже с UUID
+// Строка файла: out — деньги ушли со счета; itemId — статья или другой свой счет
+export const FileRow = z.object({
+  date: z.string(),
+  out: z.boolean(),
+  amount: z.number().int().positive(),
+  itemId: z.string().nullable(),
+  place: z.string().nullable(),
+});
+export type FileRow = z.infer<typeof FileRow>;
+
 export const Plan = z.discriminatedUnion("tool", [
   z.object({
     tool: z.literal("change_operations"),
@@ -163,6 +174,18 @@ export const Plan = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("set_plans"), month: z.string(), plans: z.array(z.object({ id: z.string(), amount: z.number() })) }),
   z.object({ tool: z.literal("merge_tags"), ids: z.array(z.string()), into: z.string() }),
   z.object({ tool: z.literal("delete_tag"), id: z.string() }),
+  // Операции из файла. Чего не хватает, человек выбирает в карточке:
+  // «account» — чей файл, «expense» и «income» — статья незнакомых
+  // магазинов или «skip». card — карта файла: ответ о счете запомнится
+  z.object({
+    tool: z.literal("create_operations"),
+    accountId: z.string().nullable(),
+    card: z.string().nullable(),
+    rows: z.array(FileRow).max(1000),
+    // Записи, которые уже закрыли другие строки файла
+    closed: z.array(z.string()),
+    choices: z.object({ expense: z.string().optional(), income: z.string().optional() }).optional(),
+  }),
   z.object({ tool: z.literal("apply_template"), id: z.string() }),
   // Действие, которое человек просит подтверждать (настройка «Спрашивать
   // подтверждение»): тот же инструмент с теми же аргументами, ссылки — «@UUID»
@@ -516,7 +539,7 @@ export interface Agent {
   recorded: string[];
   sms?: SmsRecord;
   // Операция с фото: записывается только после «Записать»
-  file?: Draft["file"];
+  file?: "photo" | "pdf";
   // Такая операция уже есть: чек мог прийти и по SMS
   similar?: Operation;
   // Предложено, ждет «Подтвердить»: действия по порядку, одна карточка
@@ -628,7 +651,7 @@ export function bookLines(agent: Agent): string {
   const line = (kind: Item["kind"]) =>
     list(
       agent.items
-        .filter((item) => item.kind === kind && !(agent.sms && item.archived))
+        .filter((item) => item.kind === kind && !((agent.sms || agent.file) && item.archived))
         .map((item) => {
           const extra = [
             cards.get(item.id)?.join(", ") ?? "",
@@ -1205,6 +1228,15 @@ async function writeDraft(agent: Agent, draft: Draft) {
   return { done: true, op: opRef(agent, operation.id) };
 }
 
+// Магазин — к расходу, отправитель — к доходу, карта — к счету
+async function learnName(agent: Agent, item: Item, name: string) {
+  const list: MemoryEntry[] = await listMemories(agent.ctx.db, agent.book.id);
+  const entry = learnMemory(list, { kind: item.kind, name, itemId: item.id }, (row) => ({ ...row, id: randomUUID() }));
+  if (!entry) return;
+  await agent.ctx.db.transaction(async (tx) => writeMemories(tx, agent.book.id, await bumpRev(tx, agent.book.id), [entry]));
+  agent.learned.push(entry.id);
+}
+
 // Ответ человека на вопрос черновика: запомнить, задать следующий вопрос или
 // записать операцию. Ошибка — исключением: вопрос остается открытым
 export async function answerDraft(agent: Agent, draft: Draft, item: Item): Promise<void> {
@@ -1227,15 +1259,7 @@ export async function answerDraft(agent: Agent, draft: Draft, item: Item): Promi
   if (source?.kind === "income" && target?.kind === "expense") throw new AppError(400, "ledger.direction");
   if (kind === "transfer" && source && target && source.currency !== target.currency) throw new AppError(400, "ledger.target_amount");
   const name = ask.about === "card" ? draft.card : ask.about === "place" ? draft.place : null;
-  // Магазин — к расходу, отправитель — к доходу, карта — к счету
-  if (ask.learn && name && (ask.about === "card") === (item.kind === "account")) {
-    const list: MemoryEntry[] = await listMemories(agent.ctx.db, agent.book.id);
-    const entry = learnMemory(list, { kind: item.kind, name, itemId: item.id }, (row) => ({ ...row, id: randomUUID() }));
-    if (entry) {
-      await agent.ctx.db.transaction(async (tx) => writeMemories(tx, agent.book.id, await bumpRev(tx, agent.book.id), [entry]));
-      agent.learned.push(entry.id);
-    }
-  }
+  if (ask.learn && name && (ask.about === "card") === (item.kind === "account")) await learnName(agent, item, name);
   if (next.asks.length) return askDraft(agent, next);
   await tracked(agent, () => writeDraft(agent, next)).catch((error: unknown) => {
     throw error instanceof ToolError ? new AppError(400, "ledger.direction") : error;
@@ -1771,7 +1795,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         question: text(args.question, 200) || null,
         labels: (Array.isArray(args.options) ? args.options : []).slice(0, 10).map((ref) => agent.aliases.get(String(ref).trim())?.name ?? String(ref)),
         ...(agent.sms ? { sms: agent.sms } : {}),
-        ...(agent.file ? { file: agent.file } : {}),
+        ...(agent.file === "photo" ? { file: agent.file } : {}),
       };
       // После «Подтвердить» все уже решено
       if (!agent.confirmed) resolveDraft(agent, draft, args.named === true && !agent.sms && !(agent.file && !agent.text));
@@ -2932,6 +2956,47 @@ async function executePlan(agent: Agent, plan: Plan): Promise<{ count: number; f
       count += 1;
     }
     agent.done.push([say.done, say.plansFor(monthYear(agent, plan.month, plan.month.slice(0, 4) !== agent.today.slice(0, 4)), count)]);
+  } else if (plan.tool === "create_operations") {
+    const account = plan.accountId ? itemById(agent, plan.accountId) : undefined;
+    if (!account || account.kind !== "account" || account.archived) throw new ToolError("нет счета");
+    // Пока карточка ждала, операция могла прийти по SMS или из того же файла
+    const known = (await knownAround(agent, plan.rows)).filter((op) => !plan.closed.includes(op.id));
+    const { fresh, old } = splitKnown(plan.rows, known);
+    failed += old.length;
+    for (const row of fresh) {
+      const picked = row.out ? plan.choices?.expense : plan.choices?.income;
+      const otherId = row.itemId ?? picked;
+      if (!otherId || otherId === "skip") continue;
+      const other = itemById(agent, otherId);
+      if (!other || other.archived || other.id === account.id || (other.kind === "account" && (other.currency ?? "RUB") !== (account.currency ?? "RUB"))) {
+        failed += 1;
+        continue;
+      }
+      const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
+        sourceId: row.out ? account.id : other.id,
+        targetId: row.out ? other.id : account.id,
+        amount: row.amount,
+        date: row.date,
+        note: row.place ?? "",
+        tagIds: [],
+        origin: "assistant",
+        place: row.place,
+        card: plan.card,
+      });
+      agent.steps.push({ t: "op.created", id: operation.id, after: CreatedOp.parse(operation) });
+      agent.recorded.push(operation.id);
+      count += 1;
+    }
+    // Ответ — на следующий раз: счет карты и статья, если магазин был один
+    for (const out of [true, false]) {
+      const picked = out ? plan.choices?.expense : plan.choices?.income;
+      const item = picked ? itemById(agent, picked) : undefined;
+      const places = new Set(plan.rows.filter((row) => row.out === out && !row.itemId).map((row) => row.place));
+      const [place] = places;
+      if (item && places.size === 1 && place) await learnName(agent, item, place);
+    }
+    if (plan.card && !findMemory(plan.card, "account", agent.memory)) await learnName(agent, account, plan.card);
+    agent.done.push([say.done, say.opsCount(count)]);
   } else if (plan.tool === "call") {
     // Отложенное действие: тот же инструмент, теперь без карточки
     const tool = TOOLS[plan.name];

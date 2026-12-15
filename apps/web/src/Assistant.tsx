@@ -70,9 +70,9 @@ import { cardAfter, cardFor, type CardAct } from "./AssistantCard";
 import type { BubbleActions } from "./ChatBubble";
 import { ChatDown, scrollToEnd, useChatEnd } from "./ChatDown";
 import ChatLines from "./ChatLines";
-import { PhotoView } from "./ChatPhoto";
+import { FileLine, PhotoView } from "./ChatPhoto";
 import { language, t } from "./i18n";
-import { keepPreview, readPhoto, type Photo } from "./photo";
+import { isPhoto, keepPreview, readAttachment, type Attachment } from "./photo";
 import { BottomSheet } from "./ui";
 import { createVoiceCapture, type VoiceResult } from "./voice";
 import { scrollScreen } from "./zoom";
@@ -467,21 +467,37 @@ function asText(msg: ChatMessage): string {
     .slice(0, 600);
 }
 
-// Перед первым фото говорим, куда оно уйдет; ответ помнит устройство
-const filesOkKey = (userId: number) => `evercoin-files-ok-${userId}`;
-function filesOk(userId: number): boolean {
+// Перед первым фото и первым PDF говорим, куда они уйдут; ответ помнит устройство
+type FileKind = ChatFile["kind"];
+const filesOkKey = (userId: number, kind: FileKind) => `evercoin-files-ok-${kind === "pdf" ? "pdf-" : ""}${userId}`;
+function filesOk(userId: number, kind: FileKind): boolean {
   try {
-    return localStorage.getItem(filesOkKey(userId)) === "1";
+    return localStorage.getItem(filesOkKey(userId, kind)) === "1";
   } catch {
     return false;
   }
 }
 
-function FilesSheet({ service, onOk, onClose }: { service: string; onOk: () => void; onClose: () => void }) {
+// Связь оборвалась, пока читался файл: сервер дочитывает, а повтор получает
+// тот же ответ
+const ASK_AGAIN = [1500, 4000, 8000, 15_000];
+async function askAboutFile(run: () => Promise<AssistantAnswer>): Promise<AssistantAnswer> {
+  for (const pause of ASK_AGAIN) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "network") throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+  return run();
+}
+
+function FilesSheet({ kind, service, onOk, onClose }: { kind: FileKind; service: string; onOk: () => void; onClose: () => void }) {
   return (
-    <BottomSheet title={t("assistant.file.warnTitle")} className="as-files-ok" onClose={onClose}>
-      <p>{service ? t("assistant.file.warnService", { service }) : t("assistant.file.warn")}</p>
-      <p>{t("assistant.file.warnPrivate")}</p>
+    <BottomSheet title={t(`assistant.file.${kind}.warnTitle`)} className="as-files-ok" onClose={onClose}>
+      <p>{service ? t(`assistant.file.${kind}.warnService`, { service }) : t(`assistant.file.${kind}.warn`)}</p>
+      <p>{t(`assistant.file.${kind}.warnPrivate`)}</p>
       <div className="as-actions">
         <button type="button" className="as-act is-main" onClick={onOk}>
           {t("assistant.file.warnOk")}
@@ -496,9 +512,9 @@ function FilesSheet({ service, onOk, onClose }: { service: string; onOk: () => v
 
 export interface AssistantServer {
   // answerTo — вопрос с черновиком, на который отвечают словами
-  // file — id фото, уже сохраненного через upload
+  // file — id файла, уже сохраненного через upload
   ask: (text: string, history: History, answerTo?: string, file?: string) => Promise<AssistantAnswer>;
-  upload: (photo: Photo) => Promise<void>;
+  upload: (chosen: Attachment & { thumb?: string }) => Promise<void>;
   // Чья модель читает фото: «DeepSeek»
   service: string;
   userId: number;
@@ -573,10 +589,12 @@ export default function Assistant({
   const [text, setText] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [waiting, setWaiting] = useState(false);
+  // Что читает помощник: файл — дольше, чем запись
+  const [reading, setReading] = useState<FileKind | null>(null);
   const [openedAt] = useState(clock);
   const [skills, setSkills] = useState(false);
-  // Выбранное фото: видно над полем до отправки
-  const [photo, setPhoto] = useState<Photo | null>(null);
+  // Выбранный файл: виден над полем до отправки
+  const [attached, setAttached] = useState<Attachment | null>(null);
   const [uploading, setUploading] = useState(false);
   const [filesWarn, setFilesWarn] = useState(false);
   const [viewing, setViewing] = useState<ChatFile | null>(null);
@@ -606,13 +624,14 @@ export default function Assistant({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
 
   // ИИ на сервере: ответ приходит, когда операция уже записана
-  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage, file?: string) {
+  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage, file?: ChatFile) {
     const history: History = state.chat.slice(-8).map((msg) =>
-      msg.who === "me" ? { role: "user", text: [msg.file ? `[${t("assistant.file.photo")}]` : "", msg.text].filter(Boolean).join(" ").slice(0, 600) } : { role: "assistant", text: asText(msg) },
+      msg.who === "me" ? { role: "user", text: [msg.file ? `[${msg.file.kind === "pdf" ? "PDF" : t("assistant.file.word")}]` : "", msg.text].filter(Boolean).join(" ").slice(0, 600) } : { role: "assistant", text: asText(msg) },
     );
     try {
       const asked = question?.action?.kind === "ask" ? question.action.id : undefined;
-      const answer = await api.ask(message, history, asked, file);
+      const run = () => api.ask(message, history, asked, file?.id);
+      const answer = await (file?.kind === "pdf" ? askAboutFile(run) : run());
       // Ответ словами на вопрос по SMS меняет и ее карточку — с сервера
       if (answer.undo || answer.operationId || asked) await api.onChanged(Boolean(answer.settings)).catch(() => undefined);
       // Вопрос закрыт: операция записана или помощник спросил следующее
@@ -642,6 +661,7 @@ export default function Assistant({
         }));
     } finally {
       setWaiting(false);
+      setReading(null);
     }
   }
 
@@ -786,21 +806,22 @@ export default function Assistant({
     }));
   }
 
-  async function pickPhoto(source: File | undefined) {
+  async function pickFile(source: File | undefined) {
     if (!source) return;
     try {
-      setPhoto(await readPhoto(source));
+      setAttached(await readAttachment(source));
     } catch (error) {
       notify(error instanceof Error ? error.message : t("assistant.file.unreadable"));
     }
   }
 
-  // Фото сначала сохраняется, потом появляется в чате: оборвалась связь —
-  // оно остается над полем, и его можно отправить еще раз
-  async function sendPhoto(chosen: Photo, raw: string) {
+  // Файл сначала сохраняется, потом появляется в чате: оборвалась связь —
+  // он остается над полем, и его можно отправить еще раз
+  async function sendFile(chosen: Attachment, raw: string) {
     if (uploading || waiting) return;
     const message = raw.trim();
-    if (server && !filesOk(server.userId)) return setFilesWarn(true);
+    const { kind } = chosen.file;
+    if (server && !filesOk(server.userId, kind)) return setFilesWarn(true);
     if (server) {
       setUploading(true);
       try {
@@ -812,18 +833,20 @@ export default function Assistant({
         setUploading(false);
       }
     }
-    keepPreview(chosen);
-    setPhoto(null);
+    if (isPhoto(chosen)) keepPreview(chosen);
+    setAttached(null);
     setText("");
     chatEnd.current.follow();
-    const file: ChatFile = server ? chosen.file : { ...chosen.file, src: chosen.preview };
+    const file: ChatFile = server ? chosen.file : { ...chosen.file, src: isPhoto(chosen) ? chosen.preview : "" };
     onChange((current) => ({ ...current, chat: [...current.chat, { id: newId(), who: "me", ...stamp(), ...(message ? { text: message } : {}), file }] }));
     setWaiting(true);
-    if (server) return void sendToServer(server, message, undefined, file.id);
+    setReading(kind);
+    if (server) return void sendToServer(server, message, undefined, file);
     // В демо ИИ нет: честно говорим, что будет в приложении
     window.setTimeout(() => {
-      onChange((current) => ({ ...current, chat: [...current.chat, { id: newId(), who: "bot", ...stamp(), text: t("assistant.file.demo") }] }));
+      onChange((current) => ({ ...current, chat: [...current.chat, { id: newId(), who: "bot", ...stamp(), text: t(`assistant.file.${kind}.demo`) }] }));
       setWaiting(false);
+      setReading(null);
     }, 900);
   }
 
@@ -1058,7 +1081,7 @@ export default function Assistant({
     const extra = Math.max(0, (dock.current?.querySelector(".as-field")?.clientHeight ?? 0) - FIELD_HEIGHT);
     dock.current?.parentElement?.style.setProperty("--field-extra", `${extra}px`);
     if (following.current) scrollToEnd(false);
-  }, [text, photo, recording, finding, following]);
+  }, [text, attached, recording, finding, following]);
   // Новый поиск и его конец — внизу найденного, как в чате
   useEffect(() => {
     follow();
@@ -1148,7 +1171,7 @@ export default function Assistant({
           <i />
           <i />
         </span>
-        {t("assistant.recording")}
+        {t(reading ? `assistant.file.${reading}.reading` : "assistant.recording")}
       </div>,
     );
 
@@ -1315,19 +1338,20 @@ export default function Assistant({
         />
       )}
       {viewing && <PhotoView file={viewing} onClose={() => setViewing(null)} />}
-      {filesWarn && server && (
+      {filesWarn && server && attached && (
         <FilesSheet
+          kind={attached.file.kind}
           service={server.service}
           onClose={() => setFilesWarn(false)}
           onOk={() => {
             try {
-              localStorage.setItem(filesOkKey(server.userId), "1");
+              localStorage.setItem(filesOkKey(server.userId, attached.file.kind), "1");
             } catch {
               // Хранилище закрыто: спросим и в следующий раз
               return setFilesWarn(false);
             }
             setFilesWarn(false);
-            if (photo) void sendPhoto(photo, text);
+            void sendFile(attached, text);
           }}
         />
       )}
@@ -1391,20 +1415,20 @@ export default function Assistant({
           </div>
         ) : (
           <form
-            className={`as-field ${blocked ? "is-off" : ""} ${photo ? "has-photo" : ""}`}
+            className={`as-field ${blocked ? "is-off" : ""} ${attached ? "has-photo" : ""}`}
             onSubmit={(event) => {
               event.preventDefault();
-              if (photo) return void sendPhoto(photo, text);
+              if (attached) return void sendFile(attached, text);
               if (!text.trim()) return;
               send(text);
               setText("");
             }}
           >
-            {photo && (
+            {attached && (
               <div className="as-pick">
-                <span className={uploading ? "is-busy" : ""}>
-                  <img src={photo.preview} alt={t("assistant.file.photo")} />
-                  <button type="button" aria-label={t("assistant.file.remove")} disabled={uploading} onClick={() => setPhoto(null)}>
+                <span className={`${uploading ? "is-busy" : ""} ${isPhoto(attached) ? "" : "is-file as-file"}`}>
+                  {isPhoto(attached) ? <img src={attached.preview} alt={t("assistant.file.word")} /> : <FileLine file={attached.file} />}
+                  <button type="button" aria-label={t(`assistant.file.${attached.file.kind}.remove`)} disabled={uploading} onClick={() => setAttached(null)}>
                     <X aria-hidden="true" />
                   </button>
                 </span>
@@ -1414,12 +1438,12 @@ export default function Assistant({
             <input
               ref={picker}
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf"
               hidden
               aria-label={t("assistant.file.attach")}
               onChange={(event) => {
-                void pickPhoto(event.target.files?.[0]);
-                // То же фото можно выбрать еще раз
+                void pickFile(event.target.files?.[0]);
+                // Тот же файл можно выбрать еще раз
                 event.target.value = "";
               }}
             />
@@ -1446,7 +1470,7 @@ export default function Assistant({
                     ? server
                       ? t("assistant.limitThisMonth")
                       : t("assistant.waitsDemo")
-                    : t(photo ? "assistant.file.caption" : "assistant.writeMessage")
+                    : t(attached ? "assistant.file.caption" : "assistant.writeMessage")
               }
               disabled={Boolean(blocked)}
               enterKeyHint="send"
@@ -1460,9 +1484,9 @@ export default function Assistant({
             />
             <button
               type="submit"
-              className={`as-send ${text.trim() || photo ? "is-on" : ""}`}
+              className={`as-send ${text.trim() || attached ? "is-on" : ""}`}
               aria-label={t("nav.send")}
-              disabled={photo ? uploading || waiting : !text.trim()}
+              disabled={attached ? uploading || waiting : !text.trim()}
             >
               <ArrowUp aria-hidden="true" />
             </button>

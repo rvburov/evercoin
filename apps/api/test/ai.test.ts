@@ -1,11 +1,15 @@
 // Помощник: ключи ИИ, разбор фраз, ответы по данным, расход, лимиты и голос.
 // Сервисы ИИ подменены: ответ модели задает тест
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { readFileSync } from "node:fs";
+import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { aiKeys, aiUsage, budgets, operations } from "../src/db/schema.js";
 import { localNow, shiftMonth } from "@evercoin/domain";
 import { parseIntent, toCents } from "../src/modules/ai/assistant.js";
+import { splitKnown } from "../src/modules/ai/known.js";
+import { hideNumbers, pdfLines } from "../src/modules/ai/pdf.js";
+import { amountSeen, chunks } from "../src/modules/ai/statement.js";
 import { toClaude } from "../src/modules/ai/claude.js";
 import { costMicro, deepseekPeak } from "../src/modules/ai/prices.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
@@ -1158,6 +1162,145 @@ describe("фото в чате", () => {
     expect(wire.messages).toEqual([
       { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } }, { type: "text", text: "чек" }] },
     ]);
+  });
+});
+
+describe("выписка PDF", () => {
+  const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}.pdf`, import.meta.url));
+  const upload = async (data: Buffer, name = "Выписка за ноябрь.pdf") => {
+    const res = await as(admin.cookie)({ url: "/api/v1/me/chat/files", body: { id: randomUUID(), kind: "pdf", name, data: data.toString("base64") } });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json().id as string;
+  };
+  const read = async (file: string, text = "") => {
+    const res = await as(admin.cookie)({ url: `/api/v1/books/${book}/assistant`, body: { text, file, history: [] } });
+    return { statusCode: res.statusCode, json: () => plain(res.json()) };
+  };
+  const press = async (id: string, what: string, body?: Record<string, unknown>) =>
+    plain((await as(admin.cookie)({ url: `/api/v1/ai/actions/${id}/${what}`, ...(body ? { body } : {}) })).json());
+  const live = async () => env.ctx.db.select().from(operations).where(and(eq(operations.bookId, book), isNull(operations.deletedAt)));
+  const rows = [
+    ["2026-11-03", "out", 1840.5, "e1", "LENTA"], ["2026-11-04", "out", 65, null, "METRO"], ["2026-11-05", "in", 85000, "i1", "ООО Ромашка"],
+    ["2026-11-07", "out", 290, "e2", "KOFEYNYA"], ["2026-11-07", "out", 290, "e2", "KOFEYNYA"], ["2026-11-11", "out", 612.3, null, "APTEKA"],
+    ["2026-11-14", "out", 2310, "e1", "LENTA"], ["2026-11-18", "out", 10000, "a2", "Накопительный счет"], ["2026-11-21", "out", 65, null, "METRO"],
+    ["2026-11-25", "out", 870, "e2", "KOFEYNYA"], ["2026-11-27", "out", 1111, "e1", "STRANNOE"], ["2026-11-28", "out", 990, "e1", "LENTA"],
+    // Такой суммы в файле нет: модель выдумала
+    ["2026-11-29", "out", 777, "e1", "PRIDUMANO"],
+  ];
+
+  it("текст — построчно, номера счетов и карт скрыты; снимок, мусор и чужой тип — понятные ошибки", async () => {
+    const lines = await pdfLines(fixture("statement"));
+    expect(lines).toContain("Счет *4321, карта *0001");
+    expect(plain(lines.find((line) => line.includes("APTEKA")))).toBe("11.11.2026 | APTEKA 36 | −612,30");
+    expect(hideNumbers("2200 00** **** 1234; +7 900 123-45-67; 1 234 567,00; 25.11.2026 12 000,00")).toBe("*1234; *4567; 1 234 567,00; 25.11.2026 12 000,00");
+    expect((await read(await upload(fixture("scan")))).json().error).toBe("files.scan");
+    expect((await read(await upload(Buffer.from("%PDF-1.7 мусор")))).json().error).toBe("files.unreadable");
+    const fake = await as(admin.cookie)({ url: "/api/v1/me/chat/files", body: { id: randomUUID(), kind: "pdf", name: "x.pdf", data: Buffer.from("<html>").toString("base64") } });
+    expect(fake.json().error).toBe("files.unreadable");
+    const id = await upload(fixture("statement"), "Выписка \"ноябрь\".pdf");
+    const got = await as(admin.cookie)({ method: "GET", url: `/api/v1/me/chat/files/${id}` });
+    expect(got.headers["content-type"]).toBe("application/pdf");
+    expect(got.headers["content-disposition"]).toMatch(/^attachment; filename\*=UTF-8''%D0%92[\w%.-]+$/);
+    expect((await as(admin.cookie)({ method: "GET", url: `/api/v1/me/chat/files/${id}/thumb` })).statusCode).toBe(404);
+  });
+
+  it("сумма из ответа модели должна быть в тексте; куски — по целым операциям", () => {
+    expect(amountSeen(124050, "25.11.2026 | −1 240,50")).toBe(true);
+    expect(amountSeen(124050, "1,240.50")).toBe(true);
+    expect(amountSeen(124000, "Итого 1240 руб")).toBe(true);
+    expect(amountSeen(124000, "1 240,50")).toBe(false);
+    expect(amountSeen(24050, "1.240,50 | 11240,50")).toBe(false);
+    const long = Array.from({ length: 100 }, (_, n) => (n % 2 ? `LENTA номер ${n}` : `0${(n % 9) + 1}.11.2026 | ${n},00`));
+    const parts = chunks(long);
+    expect(parts.at(-1)!.to).toBe(100);
+    for (const part of parts) expect(long[part.from]).toMatch(/^0\d\.11/);
+  });
+
+  it("одна запись закрывает одну строку: вторая такая же покупка — новая", () => {
+    const row = (date: string, amount: number, out = true) => ({ date, amount, out });
+    const op = (date: string, amount: number, kind: "income" | "expense" | "transfer" = "expense") => ({ id: date, date, amount, kind, targetAmount: null });
+    const file = [row("2026-11-07", 290), row("2026-11-07", 290), row("2026-11-10", 500), row("2026-11-12", 700, false)];
+    const { fresh, old, closed } = splitKnown(file, [op("2026-11-07", 290), op("2026-11-08", 500, "transfer"), op("2026-11-12", 700)]);
+    expect(old).toEqual([file[0], file[2]]);
+    expect(fresh).toEqual([file[1], file[3]]);
+    expect(closed).toEqual(["2026-11-07", "2026-11-08"]);
+  });
+
+  it("выписка: одна карточка, записанное пропущено, счет и незнакомые магазины — выбором, одно «Отменить»", async () => {
+    // Две операции уже записаны: кофе в тот же день и аптека днем позже
+    const made = async (amount: number, date: string) =>
+      expect((await as(admin.cookie)({ url: `/api/v1/books/${book}/operations`, body: { sourceId: ids.card, targetId: ids.cafe, amount, date } })).statusCode).toBe(201);
+    await made(29_000, "2026-11-07");
+    await made(61_230, "2026-11-12");
+    const before = (await live()).length;
+    const file = await upload(fixture("statement"));
+    replies.push(JSON.stringify({ operations: rows }));
+    sent.length = 0;
+    // Связь оборвалась и телефон спросил еще раз: разбор один
+    const [first, second] = await Promise.all([read(file), read(file)]);
+    const reply = first.json();
+    expect(second.json()).toEqual(reply);
+    expect(sent).toHaveLength(1);
+    const asked = JSON.stringify(sent[0]!.body);
+    expect(asked).not.toContain("40817810000000004321");
+    expect((sent[0]!.body as { tools?: unknown }).tools).toBeUndefined();
+
+    expect(reply).toMatchObject({
+      kind: "confirm",
+      title: "10 операций из файла",
+      text: "В файле 12 операций. 10 новых, 2 уже записаны — их пропущу. Еще 1 строку не разобрал — проверьте в файле.",
+      card: { status: "wait", skip: true, button: "Записать 10" },
+    });
+    expect(reply.card.rows[0]).toMatchObject({ name: "Зарплата", sub: "1 операция", sum: "+85 000 ₽", tone: "plus" });
+    expect(reply.card.choose.map((ask: { key: string; text: string }) => [ask.key, ask.text])).toEqual([
+      ["account", "Из какого счета этот файл?"],
+      ["expense", "На какой расход записать: METRO?"],
+    ]);
+    expect((await live()).length).toBe(before);
+
+    // Без выбора и с чужим выбором — нельзя
+    expect((await press(reply.actionId, "confirm")).error).toBe("ai.choose");
+    expect((await press(reply.actionId, "confirm", { choices: { account: ids.food, expense: ids.food } })).error).toBe("ai.choose");
+    const done = await press(reply.actionId, "confirm", { choices: { account: ids.card, expense: ids.food } });
+    expect(done).toMatchObject({ kind: "done", undo: true, card: { status: "recorded", title: "Записал 10 операций", feed: 10 } });
+    const after = await live();
+    expect(after.length).toBe(before + 10);
+    expect(after.find((op) => op.amount === 1_000_000 && op.date === "2026-11-18")).toMatchObject({ kind: "transfer", sourceId: ids.card, targetId: ids.cash });
+    expect(after.find((op) => op.amount === 8_500_000 && op.date === "2026-11-05")).toMatchObject({ kind: "income", targetId: ids.card, origin: "assistant" });
+    expect(after.filter((op) => op.amount === 6_500 && op.targetId === ids.food)).toHaveLength(2);
+    expect((await as(admin.cookie)({ method: "GET", url: `/api/v1/ai/actions/${reply.actionId}/operations` })).json().ids).toHaveLength(10);
+
+    // Тот же файл еще раз: все уже записано
+    replies.push(JSON.stringify({ operations: rows.slice(0, 12) }));
+    expect((await read(await upload(fixture("statement")))).json()).toMatchObject({ kind: "text", text: "В файле 12 операций, все уже записаны." });
+
+    expect((await press(reply.actionId, "undo")).card.status).toBe("undone");
+    expect((await live()).length).toBe(before);
+    // METRO запомнен, счет файла неясен по двум номерам — его спросит снова
+    replies.push(JSON.stringify({ operations: [rows[1]] }));
+    const next = (await read(await upload(fixture("statement")))).json();
+    expect(next.card.choose.map((ask: { key: string }) => ask.key)).toEqual(["account"]);
+    expect(next.card.rows[0]).toMatchObject({ name: "Продукты", sum: "−65 ₽" });
+  });
+
+  it("оборванный ответ — тот же кусок двумя частями; операций нет — так и говорит", async () => {
+    const file = await upload(fixture("statement"));
+    replies.push('{"operations":[["2026-11-03","out",18', JSON.stringify({ operations: [rows[2]] }), JSON.stringify({ operations: [rows[9]] }));
+    expect((await read(file)).json()).toMatchObject({ kind: "confirm", title: "2 операции из файла" });
+    replies.push('{"operations":[]}');
+    expect((await read(await upload(fixture("statement")))).json()).toMatchObject({ kind: "text", text: "Не нашел в файле операций. Я читаю выписки и чеки: дата, магазин и сумма." });
+  });
+
+  it("несколько операций на одном фото — одна карточка «Записать N»", async () => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 1)]).toString("base64");
+    const id = randomUUID();
+    await as(admin.cookie)({ url: "/api/v1/me/chat/files", body: { id, kind: "photo", w: 100, h: 100, data: jpeg, thumb: jpeg } });
+    const op = (amount: number) => ["create_operation", { kind: "expense", amount, source: "a1", target: "e1", date: today }] as [string, Record<string, unknown>];
+    replies.push({ tools: [op(333.1), op(444.2)] }, '{"action":"reply","text":""}');
+    const reply = (await read(id)).json();
+    expect(reply).toMatchObject({ kind: "confirm", card: { title: "Записать 2 операции", button: "Записать 2", skip: true } });
+    expect(reply.card.rows).toHaveLength(2);
+    expect((await press(reply.actionId, "confirm")).card).toMatchObject({ status: "recorded", title: "Записал 2 операции", feed: 2 });
   });
 });
 

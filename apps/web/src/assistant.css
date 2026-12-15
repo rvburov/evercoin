@@ -283,6 +283,54 @@
 .as-me.has-photo .as-meta {
   padding-right: 8px;
 }
+/* PDF в сообщении и над полем: значок, имя, размер */
+.as-me.has-file {
+  padding: 6px 8px;
+}
+.as-me.has-file p {
+  padding: 7px 4px 0;
+}
+.as-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.as-file-icon {
+  flex: none;
+  width: 40px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.as-file-icon svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.8;
+}
+.as-file-name {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.as-file-name b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.as-file-name small {
+  font-size: var(--fs-sm);
+  opacity: 0.8;
+}
 .as-photo {
   display: block;
   width: 100%;
@@ -654,6 +702,19 @@
   display: block;
   width: 72px;
   height: 72px;
+}
+.as-pick > .is-file {
+  display: flex;
+  width: fit-content;
+  max-width: calc(100% - 14px);
+  height: auto;
+  padding: 6px 22px 6px 6px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.as-pick .is-busy .as-file-icon {
+  opacity: 0.45;
 }
 .as-pick img {
   width: 100%;

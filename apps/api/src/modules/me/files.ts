@@ -8,26 +8,35 @@ import type { Ctx } from "../../context.js";
 import { chatFiles, type User } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 
-// Телефон сжимает фото примерно до 300 КБ; предел — с запасом
+// PDF — до 10 МБ. Телефон сжимает фото примерно до 300 КБ; предел — с запасом
+const PDF_MAX = 10 * 1024 * 1024;
 const PHOTO_MAX = 1_500_000;
 const THUMB_MAX = 80_000;
 // Место под файлы одного человека
 const QUOTA = 1024 ** 3;
 // Тело запроса: base64 на треть длиннее файла
-export const FILE_BODY = Math.ceil((PHOTO_MAX + THUMB_MAX) * 1.4);
+export const FILE_BODY = Math.ceil(PDF_MAX * 1.4);
 
-const Base64 = z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/);
+const Base64 = z.base64();
 
-export const FileIn = z.object({
+export const FileIn = z.discriminatedUnion("kind", [
+  z.object({
   // id дает устройство: повтор после обрыва связи не заведет второй файл
   id: z.uuid(),
-  kind: z.enum(["photo"]),
+  kind: z.literal("photo"),
   name: z.string().trim().max(200).default(""),
   w: z.number().int().min(1).max(10_000),
   h: z.number().int().min(1).max(10_000),
   data: Base64.max(Math.ceil(PHOTO_MAX * 1.4)),
   thumb: Base64.max(Math.ceil(THUMB_MAX * 1.4)),
-});
+  }),
+  z.object({
+    id: z.uuid(),
+    kind: z.literal("pdf"),
+    name: z.string().trim().max(200).default(""),
+    data: z.base64().max(Math.ceil(PDF_MAX * 1.4)),
+  }),
+]);
 
 export const FileOut = z.object({ id: z.string(), size: z.number() });
 
@@ -37,8 +46,12 @@ const isJpeg = (data: Buffer) => data.length > 100 && data[0] === 0xff && data[1
 
 export async function saveFile(ctx: Ctx, user: User, input: z.infer<typeof FileIn>): Promise<z.infer<typeof FileOut>> {
   const data = Buffer.from(input.data, "base64");
-  const thumb = Buffer.from(input.thumb, "base64");
-  if (!isJpeg(data) || !isJpeg(thumb) || data.length > PHOTO_MAX || thumb.length > THUMB_MAX) throw new AppError(400, "files.unreadable");
+  const thumb = input.kind === "photo" ? Buffer.from(input.thumb, "base64") : null;
+  const good = thumb
+    ? isJpeg(data) && isJpeg(thumb) && data.length <= PHOTO_MAX && thumb.length <= THUMB_MAX
+    : data.length <= PDF_MAX && data.subarray(0, 1024).includes("%PDF-");
+  if (!good) throw new AppError(400, "files.unreadable");
+  const size = input.kind === "photo" ? { w: input.w, h: input.h } : {};
   const [used] = await ctx.db
     .select({ bytes: sql<string>`coalesce(sum(${chatFiles.size}), 0)` })
     .from(chatFiles)
@@ -46,7 +59,7 @@ export async function saveFile(ctx: Ctx, user: User, input: z.infer<typeof FileI
   if (Number(used?.bytes ?? 0) + data.length > QUOTA) throw new AppError(409, "files.quota");
   const [row] = await ctx.db
     .insert(chatFiles)
-    .values({ id: input.id, userId: user.id, kind: input.kind, name: input.name, w: input.w, h: input.h, size: data.length, data, thumb })
+    .values({ id: input.id, userId: user.id, kind: input.kind, name: input.name, ...size, size: data.length, data, thumb })
     .onConflictDoNothing()
     .returning({ id: chatFiles.id, size: chatFiles.size });
   if (row) return row;

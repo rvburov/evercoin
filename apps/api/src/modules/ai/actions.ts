@@ -12,8 +12,8 @@ import { smsToChat } from "../me/chat.js";
 import { getSettings } from "../me/settings.js";
 import { bookFor } from "../ledger/books.js";
 import { exportCsv } from "../ledger/export.js";
-import { execute, isToolError, loadAgent, Plan, SmsRecord, Step, undoSteps, type Agent, type Fact } from "./agent.js";
-import { Part, cardOf, type Card } from "./card.js";
+import { execute, isToolError, itemById, loadAgent, Plan, SmsRecord, Step, undoSteps, type Agent, type Fact } from "./agent.js";
+import { Part, cardOf, choicesOf, type Card } from "./card.js";
 
 // «Подтвердить» действует час, «Отменить» — неделю
 export const CONFIRM_MS = 60 * 60 * 1000;
@@ -57,6 +57,7 @@ const SAY = {
     undonePart: (n: number) => `Отменил, но ${n} не вернулось: их успели изменить.`,
     noUndo: "Это уже не отменить.",
     notRecorded: "Не записал: так решили вы.",
+    recorded: (n: number) => `Записал ${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "операции" : n % 10 === 1 && n % 100 !== 11 ? "операцию" : "операций"}`,
     partly: (n: number) => `Не все: остановился на шаге ${n}`,
   },
   en: {
@@ -66,6 +67,7 @@ const SAY = {
     undonePart: (n: number) => `Undone, but ${n} could not be restored: they changed since.`,
     noUndo: "This can no longer be undone.",
     notRecorded: "Not recorded, as you asked.",
+    recorded: (n: number) => `Recorded ${n} operations`,
     partly: (n: number) => `Not everything: stopped at step ${n}`,
   },
 };
@@ -125,8 +127,20 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
     agent.sms = { ...parsed.data.sms, claimAt: undefined };
   }
   // Куда остаток счета — выбрано в карточке
-  const ready = plans.map((plan) => (plan.tool === "delete_item" && !plan.rest && choices[`rest:${plan.id}`] ? { ...plan, rest: choices[`rest:${plan.id}`] } : plan));
-  const asks = new Set((parsed.data.parts ?? []).flatMap((part) => (part.choose ? [part.choose.key] : [])));
+  const ready = plans.map((plan) => {
+    if (plan.tool === "delete_item" && !plan.rest && choices[`rest:${plan.id}`]) return { ...plan, rest: choices[`rest:${plan.id}`] };
+    // Чей файл и куда отнести незнакомые магазины
+    if (plan.tool === "create_operations") return { ...plan, accountId: plan.accountId ?? choices.account ?? null, choices: { expense: choices.expense, income: choices.income } };
+    return plan;
+  });
+  const asked = choicesOf(parsed.data.parts ?? []);
+  const asks = new Set(asked.map((ask) => ask.key));
+  // Для файла — только то, что было в карточке
+  for (const ask of asked) {
+    if (ask.key.startsWith("rest:")) continue;
+    if (!ask.groups.some((group) => group.options.some((option) => option.value === choices[ask.key]))) throw new AppError(400, "ai.choose");
+    if (choices[ask.key] !== "skip" && itemById(agent, choices[ask.key]!)?.archived !== false) throw new AppError(400, "ai.choose");
+  }
   if ([...asks].some((key) => !choices[key])) throw new AppError(400, "ai.choose");
   // Сначала занять: второе нажатие не выполнит план дважды
   const [taken] = await ctx.db
@@ -163,7 +177,12 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
         ...cardOf(stopped >= 0 ? parts.slice(0, stopped) : parts, "after", agent.lang),
         ...(stopped >= 0 ? { note: say.partly(stopped + 1) } : failed ? { note: agent.done.find((fact) => !fact[1])?.[0] ?? "" } : {}),
         // Записанная операция — строкой, как в ленте
-        ...(agent.recorded.length === 1 && parts.every((part) => part.kind === "op.new") ? { status: "recorded" as const, op: agent.recorded[0] } : {}),
+        ...(agent.recorded.length === 1 && parts.every((part) => part.kind === "op.new" || part.kind === "ops.new") ? { status: "recorded" as const, op: agent.recorded[0] } : {}),
+        // Из файла или с фото несколько: число — сколько записано на деле
+        ...(agent.recorded.length > 1 && parts.every((part) => part.kind === "op.new" || part.kind === "ops.new")
+          ? { title: say.recorded(agent.recorded.length), feed: agent.recorded.length }
+          : {}),
+        ...(agent.learned.length ? { learned: agent.learned } : {}),
       }
     : undefined;
   const result: ActionReply = {
@@ -243,6 +262,7 @@ export async function actionOperations(ctx: Ctx, user: User, id: string): Promis
   const ids = new Set<string>();
   if (action.kind === "confirm") {
     const payload = ConfirmPayload.safeParse(action.payload).data;
+    for (const step of payload?.steps ?? []) if (step.t === "op.created") ids.add(step.id);
     for (const plan of payload?.plans ?? (payload?.plan ? [payload.plan] : []))
       if (plan.tool === "change_operations" || plan.tool === "delete_operations") for (const op of plan.ids) ids.add(op);
   } else if (action.kind === "list") {

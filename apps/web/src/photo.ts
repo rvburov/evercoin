@@ -1,14 +1,16 @@
-// Фото для помощника: телефон сам уменьшает снимок перед отправкой. Из
+// Файл для помощника: фото или PDF. PDF уходит как есть, фото телефон сам уменьшает снимок перед отправкой. Из
 // 4–12 МБ остается примерно 300 КБ — текст чека читается, а место съемки
 // и прочее из файла не уходит: в новую картинку попадают только точки
 import { ApiError } from "./api";
 import { newId, type ChatFile } from "./data";
-import { t } from "./i18n";
+import { language, t } from "./i18n";
 
-export interface Photo {
+export interface Attachment {
   file: ChatFile;
-  // JPEG в base64
+  // JPEG или PDF в base64
   data: string;
+}
+export interface Photo extends Attachment {
   thumb: string;
   // Миниатюра картинкой: видна до отправки и сразу в чате, без загрузки
   preview: string;
@@ -20,6 +22,7 @@ const AREA = 2_000_000;
 const SIDE = 3200;
 const FULL_BYTES = 380_000;
 const THUMB_BYTES = 60_000;
+const PDF_BYTES = 10 * 1024 * 1024;
 
 const unreadable = () => new ApiError(400, "files.unreadable", t("assistant.file.unreadable"));
 
@@ -69,6 +72,30 @@ export function photoScale(w: number, h: number): { full: number; thumb: number 
     thumb: Math.min(1, 420 / Math.min(w, h), 800 / Math.max(w, h)),
   };
 }
+
+// PDF телефон присылает с типом, а «Файлы» — иногда только с именем
+export const isPdf = (file: { type: string; name: string }) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+
+export function fileSize(bytes: number): string {
+  const megabytes = bytes / 1024 / 1024;
+  return megabytes >= 1
+    ? t("assistant.file.megabytes", { size: megabytes.toLocaleString(language() === "en" ? "en-US" : "ru-RU", { maximumFractionDigits: 1 }) })
+    : t("assistant.file.kilobytes", { size: Math.max(1, Math.round(bytes / 1024)) });
+}
+
+async function readPdf(source: File): Promise<Attachment> {
+  if (source.size > PDF_BYTES) throw new ApiError(400, "files.big", t("assistant.file.big"));
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(unreadable());
+    reader.readAsDataURL(source);
+  });
+  return { file: { id: newId(), kind: "pdf", name: source.name.slice(0, 200), size: source.size }, data: base64(url) };
+}
+
+export const readAttachment = (source: File): Promise<Attachment | Photo> => (isPdf(source) ? readPdf(source) : readPhoto(source));
+export const isPhoto = (chosen: Attachment): chosen is Photo => chosen.file.kind === "photo";
 
 const base64 = (url: string) => url.slice(url.indexOf(",") + 1);
 

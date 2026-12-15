@@ -435,7 +435,7 @@ export function CardBody({
                         aria-pressed={on}
                         onClick={() => setChosen((current) => ({ ...current, [ask.key]: option.value ?? option.label }))}
                       >
-                        {on ? <Check aria-hidden="true" /> : <Orb item={item} />}
+                        {on ? <Check aria-hidden="true" /> : option.item && <Orb item={item} />}
                         {option.label}
                       </button>
                     );

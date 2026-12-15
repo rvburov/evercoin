@@ -1153,7 +1153,7 @@ export default function App({
   const assistantServer: AssistantServer | undefined = store && {
     ask: (text, history, answerTo, file) => ai.ask(store.bookId, text, history, answerTo, file),
     upload: async ({ file, data, thumb }) => {
-      await files.save({ id: file.id, kind: file.kind, name: file.name, w: file.w, h: file.h, data, thumb });
+      await files.save({ id: file.id, kind: file.kind, name: file.name, data, ...(thumb ? { w: file.w, h: file.h, thumb } : {}) });
     },
     service: aiInfo?.active?.name ?? "",
     userId: store.user.id,

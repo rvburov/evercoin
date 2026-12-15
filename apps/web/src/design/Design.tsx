@@ -28,6 +28,7 @@ import { PeriodPlate } from "../PeriodPlate";
 import "../assistant.css";
 import { CardBody, CardFoot } from "../AssistantCard";
 import { Bubble, type BubbleActions } from "../ChatBubble";
+import { FileLine } from "../ChatPhoto";
 import { ChatDown } from "../ChatDown";
 import { LearnedLine, MemorySection } from "../Memory";
 import { ReminderCards } from "../PlanSheets";
@@ -51,7 +52,30 @@ const PHOTO_MESSAGE: ChatMessage = {
   id: "photo", who: "me", date: DEMO_TODAY, time: "13:44", text: "обед",
   file: { id: "photo", kind: "photo", name: "", size: 300_000, w: 420, h: 560, src: PHOTO_SAMPLE },
 };
+const PDF_MESSAGE: ChatMessage = {
+  id: "pdf", who: "me", date: DEMO_TODAY, time: "13:46",
+  file: { id: "pdf", kind: "pdf", name: "Выписка за ноябрь.pdf", size: 245_760, src: "" },
+};
+const PDF_ANSWER: ChatMessage = {
+  id: "pdf-answer", who: "bot", date: DEMO_TODAY, time: "13:46",
+  title: "9 операций из файла",
+  text: "В файле 12 операций. 9 новых, 3 уже записаны — их пропущу.",
+  action: { id: "pdf-answer", kind: "confirm" },
+  card: {
+    status: "wait",
+    title: "9 операций из файла",
+    cond: ["Карта", "1–30 ноября"],
+    rows: [
+      { item: "food", name: "Продукты", sub: "4 операции", sum: "−6 140,50 ₽", tone: "minus" },
+      { item: "cafe", name: "Кафе", sub: "3 операции", sum: "−1 450 ₽", tone: "minus" },
+      { item: "transport", name: "Транспорт", sub: "2 операции", sum: "−130 ₽", tone: "minus" },
+    ],
+    button: "Записать 9",
+    skip: true,
+  },
+};
 const PHOTO_ACTIONS: BubbleActions = { onEdit: noop, onOption: noop, onStats: noop, onMemory: noop, onPhoto: noop };
+const PDF_ACTIONS: BubbleActions = { ...PHOTO_ACTIONS, onAct: noop };
 // Напоминание из демо, день которого наступил
 const remindState = () => {
   const state = createInitialState();
@@ -71,7 +95,7 @@ const SECTIONS = [
   ["controls", "Переключатели"],
   ["toast", "Сообщения"],
   ["answers", "Ответы помощника"],
-  ["photo", "Фото в чате"],
+  ["photo", "Фото и файлы"],
   ["memory", "Память помощника"],
   ["plan", "План статьи"],
   ["down", "Вниз в чате"],
@@ -563,7 +587,7 @@ export default function Design() {
         />
       </Section>
 
-      <Section id="photo" title="Фото в чате" lead="Скрепка слева в поле открывает меню телефона: медиатека, камера, файлы. Фото видно до отправки, в чате — миниатюра 200 px, целиком — по нажатию (ChatPhoto.tsx, photo.ts).">
+      <Section id="photo" title="Фото и файлы" lead="Скрепка слева в поле открывает меню телефона: медиатека, камера, файлы. Фото видно до отправки, в чате — миниатюра 200 px, целиком — по нажатию. PDF — строка с именем и размером, нажатие скачивает (ChatPhoto.tsx, photo.ts).">
         <div className="ds-grid">
           <Specimen label="Выбрано: крестик убирает, подпись не обязательна" wide>
             <div className="as-field has-photo">
@@ -581,9 +605,28 @@ export default function Design() {
           <Specimen label="В чате">
             <Bubble msg={PHOTO_MESSAGE} state={ANSWER_BOOK} busy={false} actions={PHOTO_ACTIONS} />
           </Specimen>
+          <Specimen label="PDF над полем" wide>
+            <div className="as-field has-photo">
+              <div className="as-pick">
+                <span className="is-file as-file">
+                  <FileLine file={PDF_MESSAGE.file!} />
+                  <button type="button" aria-label="Убрать файл"><X /></button>
+                </span>
+              </div>
+              <button type="button" className="as-clip" aria-label="Прикрепить фото или PDF"><Paperclip /></button>
+              <textarea rows={1} readOnly placeholder="Подпись — не обязательно" aria-label="Подпись" />
+              <button type="button" className="as-send is-on" aria-label="Отправить"><ArrowUp /></button>
+            </div>
+          </Specimen>
+          <Specimen label="PDF в чате и одна карточка на весь файл" wide>
+            <div style={{ display: "grid", gap: 8 }}>
+              <Bubble msg={PDF_MESSAGE} state={ANSWER_BOOK} busy={false} actions={PHOTO_ACTIONS} />
+              <Bubble msg={PDF_ANSWER} state={ANSWER_BOOK} busy={false} actions={PDF_ACTIONS} />
+            </div>
+          </Specimen>
         </div>
         <Rules
-          yes={["Запись с фото — только после «Записать», рядом «Не записывать»", "Телефон сжимает фото до 300 КБ, место съемки не отправляется", "Высота миниатюры известна заранее: чат не прыгает"]}
+          yes={["Запись с фото — только после «Записать», рядом «Не записывать»", "Телефон сжимает фото до 300 КБ, место съемки не отправляется", "Высота миниатюры известна заранее: чат не прыгает", "Выписка — одна карточка на весь файл; записанное раньше пропускается"]}
           no={["Вторая кнопка для камеры", "Полное фото в ленте сообщений"]}
         />
       </Section>

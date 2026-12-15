@@ -406,11 +406,11 @@ export interface Preferences {
 // Переписка с помощником хранится вместе с данными. Разделители дней
 // строятся по дате сообщения.
 export type ChatFact = [string, string, ("plus" | "minus")?];
-// Фото сообщения: сами байты — на сервере, здесь id и размеры.
-// src — картинка прямо в сообщении, только в демо
+// Фото или PDF сообщения: сами байты — на сервере, здесь id и размеры.
+// src — только в демо: картинка прямо в сообщении, у PDF — пусто
 export interface ChatFile {
   id: string;
-  kind: "photo";
+  kind: "photo" | "pdf";
   name: string;
   size: number;
   w?: number;

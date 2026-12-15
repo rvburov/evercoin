@@ -3559,7 +3559,7 @@
     },
     "/api/v1/me/chat/files": {
       "post": {
-        "summary": "Сохранить фото для переписки: JPEG и миниатюра в base64. id дает устройство, повтор безопасен",
+        "summary": "Сохранить файл переписки: фото (JPEG и миниатюра) или PDF, в base64. id дает устройство, повтор безопасен",
         "tags": [
           "me"
         ],
@@ -3568,52 +3568,90 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "photo"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "photo"
+                        ]
+                      },
+                      "name": {
+                        "default": "",
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "w": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "h": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "data": {
+                        "type": "string",
+                        "maxLength": 2100000,
+                        "format": "base64",
+                        "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                      },
+                      "thumb": {
+                        "type": "string",
+                        "maxLength": 112000,
+                        "format": "base64",
+                        "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "w",
+                      "h",
+                      "data",
+                      "thumb"
                     ]
                   },
-                  "name": {
-                    "default": "",
-                    "type": "string",
-                    "maxLength": 200
-                  },
-                  "w": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10000
-                  },
-                  "h": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 10000
-                  },
-                  "data": {
-                    "type": "string",
-                    "maxLength": 2100000,
-                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
-                  },
-                  "thumb": {
-                    "type": "string",
-                    "maxLength": 112000,
-                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "pdf"
+                        ]
+                      },
+                      "name": {
+                        "default": "",
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "data": {
+                        "type": "string",
+                        "maxLength": 14680064,
+                        "format": "base64",
+                        "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "data"
+                    ]
                   }
-                },
-                "required": [
-                  "id",
-                  "kind",
-                  "w",
-                  "h",
-                  "data",
-                  "thumb"
                 ]
               }
             }

@@ -76,7 +76,7 @@
       "unavailable": "The AI service is not responding, try again later",
       "no_voice": "Voice recognition needs a ChatGPT key",
       "audio": "Could not read the recording",
-      "choose": "Choose in the card where the balance goes",
+      "choose": "Make a choice in the card",
       "no_photo": "This model can't see photos. Choose another one: Settings → Assistant"
     },
     "ledger": {
@@ -117,7 +117,11 @@
     "http": "Error {{status}}",
     "files": {
       "unreadable": "Couldn't read the file",
-      "quota": "No space left for files"
+      "quota": "No space left for files",
+      "password": "The file is password-protected. Download the statement without a password",
+      "scan": "The file has only pictures, no text. Send the page as a photo",
+      "long": "The file is too long. Use a statement for a shorter period",
+      "no_account": "Add an account first: there is nowhere to record these operations"
     }
   },
   "nav": {
@@ -921,7 +925,7 @@
       "export3": "Export this year's income",
       "never": "Every change can be undone. The assistant doesn't change your password, sign-in, members' access, invite codes, AI keys or account deletion — that's in Settings.",
       "demo": "In the demo the assistant uses simple rules: it records operations and answers about amounts. Search, edits, deletes and exports are in the app with AI.",
-      "photo": "You can send a receipt or a payment screen as a photo: the paperclip on the left of the field. It is recorded after you press Record."
+      "photo": "Send a receipt as a photo or a bank statement as a PDF: the paperclip on the left of the field. It is recorded after you press Record."
     },
     "find": {
       "label": "Search the chat",
@@ -993,19 +997,35 @@
       }
     },
     "file": {
-      "attach": "Attach a photo",
-      "photo": "Photo",
+      "attach": "Attach a photo or PDF",
       "open": "Open photo",
-      "remove": "Remove photo",
       "caption": "Caption — optional",
-      "unreadable": "Couldn't open this photo. Choose another one",
+      "unreadable": "Couldn't open this file. Use a photo or a PDF",
       "failed": "Couldn't load the photo",
-      "warnTitle": "Where the photo goes",
-      "warnService": "To read a receipt, the assistant sends the photo to {{service}}. It may show your name and card number.",
-      "warn": "To read a receipt, the assistant sends the photo to an AI service. It may show your name and card number.",
-      "warnPrivate": "In Evercoin the photo stays in your chat; other members can't see it.",
+      "big": "The file is larger than 10 MB. Use a statement for a shorter period",
+      "noName": "Untitled file",
+      "kilobytes": "{{size}} KB",
+      "megabytes": "{{size}} MB",
       "warnOk": "Send",
-      "demo": "In the demo I don't read photos: yours stayed in this browser. With an account I'll find the amount, date and shop on a receipt and offer to record it."
+      "word": "Photo",
+      "photo": {
+        "remove": "Remove photo",
+        "reading": "Reading the photo…",
+        "warnTitle": "Where the photo goes",
+        "warnService": "To read a receipt, the assistant sends the photo to {{service}}. It may show your name and card number.",
+        "warn": "To read a receipt, the assistant sends the photo to an AI service. It may show your name and card number.",
+        "warnPrivate": "In Evercoin the photo stays in your chat; other members can't see it.",
+        "demo": "In the demo I don't read photos: yours stayed in this browser. With an account I'll find the amount, date and shop on a receipt and offer to record it."
+      },
+      "pdf": {
+        "remove": "Remove file",
+        "reading": "Reading the file…",
+        "warnTitle": "Where the file goes",
+        "warnService": "To read a statement, the assistant sends its text to {{service}}. Account, card and phone numbers are hidden except the last 4 digits. Your name and purchases stay in the text.",
+        "warn": "To read a statement, the assistant sends its text to an AI service. Account, card and phone numbers are hidden except the last 4 digits. Your name and purchases stay in the text.",
+        "warnPrivate": "In Evercoin the file stays in your chat; other members can't see it.",
+        "demo": "In the demo I don't read files: yours stayed in this browser. With an account I'll find the operations in a statement, skip the ones already recorded and offer to record the rest."
+      }
     }
   },
   "fact": {

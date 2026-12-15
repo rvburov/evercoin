@@ -133,7 +133,7 @@ export type Card = z.infer<typeof Card>;
 // Часть карточки — одно действие: что сделаю (title) и что сделано
 // (doneTitle). Несколько действий одного вида склеиваются строками,
 // разные — шагами
-export const PartKind = z.enum(["ops.change", "ops.delete", "op.new", "item.new", "item.rename", "item.plan", "item.edit", "item.delete", "plans", "other"]);
+export const PartKind = z.enum(["ops.change", "ops.delete", "op.new", "ops.new", "item.new", "item.rename", "item.plan", "item.edit", "item.delete", "plans", "other"]);
 export const Part = z.object({
   kind: PartKind,
   title: z.string(),
@@ -148,6 +148,8 @@ export const Part = z.object({
   sub: z.string().optional(),
   move: z.tuple([z.string(), z.string()]).optional(),
   choose: CardChoose.optional(),
+  // Несколько вопросов одной части: счет файла, статья незнакомых магазинов
+  chooses: z.array(CardChoose).optional(),
   button: z.string(),
   danger: z.boolean().optional(),
   // Сколько объектов и операций трогает
@@ -190,6 +192,9 @@ const SAY = {
     btnPlan: (n: number) => `Поставить ${n}`,
     btnAdd: (n: number) => `Добавить ${n}`,
     btnChange: (n: number) => `Изменить ${n}`,
+    recordOps: (n: number) => `Записать ${n} ${plural(n, ["операцию", "операции", "операций"])}`,
+    recordedOps: (n: number) => `Записал ${n} ${plural(n, ["операцию", "операции", "операций"])}`,
+    btnRecord: (n: number) => `Записать ${n}`,
     run: "Выполнить",
   },
   en: {
@@ -212,6 +217,9 @@ const SAY = {
     btnPlan: (n: number) => `Set ${n}`,
     btnAdd: (n: number) => `Add ${n}`,
     btnChange: (n: number) => `Change ${n}`,
+    recordOps: (n: number) => `Record ${n} operations`,
+    recordedOps: (n: number) => `Recorded ${n} operations`,
+    btnRecord: (n: number) => `Record ${n}`,
     run: "Run",
   },
 };
@@ -224,6 +232,20 @@ const ROWS_MAX = 30;
 function merged(parts: Part[], lang: Lang): Part | null {
   if (parts.length < 2) return parts[0] ?? null;
   const kind = parts[0]!.kind;
+  // Несколько операций с одного фото: «Записать 3 операции»
+  if (parts.every((part) => part.kind === "op.new")) {
+    const say = SAY[lang];
+    const { doneTitle: _done, title: _title, button: _button, rows: _rows, ...base } = parts[0]!;
+    return {
+      ...base,
+      title: say.recordOps(parts.length),
+      doneTitle: say.recordedOps(parts.length),
+      rows: parts.flatMap((part) => part.rows ?? []).slice(0, ROWS_MAX),
+      button: say.btnRecord(parts.length),
+      count: parts.length,
+      ops: parts.length,
+    };
+  }
   if (!parts.every((part) => part.kind === kind) || !["item.new", "item.rename", "item.plan", "item.edit", "item.delete"].includes(kind))
     return null;
   const say = SAY[lang];
@@ -262,13 +284,16 @@ function merged(parts: Part[], lang: Lang): Part | null {
   };
 }
 
+// Что выбрать в карточке до «Подтвердить»
+export const choicesOf = (parts: Part[]): CardChoose[] => parts.flatMap((part) => [...(part.choose ? [part.choose] : []), ...(part.chooses ?? [])]);
+
 // Карточка из частей. wait и idea — до «Подтвердить»: глагол и кнопка;
 // done — сделано сразу: строки остаются; after — сделано после
 // «Подтвердить»: та же карточка сжимается до статуса и итога
 export function cardOf(parts: Part[], mode: "wait" | "idea" | "done" | "after", lang: Lang): Card {
   const before = mode === "wait" || mode === "idea";
   const one = merged(parts, lang);
-  const choose = parts.flatMap((part) => (part.choose ? [part.choose] : []));
+  const choose = choicesOf(parts);
   if (one) {
     const status = before ? mode : one.status;
     return {
