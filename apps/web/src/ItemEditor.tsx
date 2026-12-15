@@ -294,6 +294,8 @@ export default function ItemEditor({
       return typed === parseAmount(amountText(planNow, false)) && !evenYear(plans, planYear)
         ? t("item.plan.uneven")
         : t("item.plan.inMonth", { sum: rub(typed / 12) });
+    // Первый план статьи действует и на прошлые месяцы
+    if (!plans.some((plan) => plan.amount > 0)) return t("item.plan.first");
     const from = monthFrom(planMonth, planMonth.slice(0, 4));
     const next = plans.find((plan) => plan.month > planMonth && plan.amount !== typed);
     if (!next) return t("item.plan.onward", { from });

@@ -466,6 +466,7 @@
       "year": "Yearly plan · {{year}}",
       "inMonth": "Per month — {{sum}}",
       "uneven": "Months have different plans. Change the amount to split it evenly across 12 months",
+      "first": "For every month until you change it",
       "onward": "From {{from}} on, until you change it. Earlier months stay the same",
       "until": "From {{from}}. From {{next}} there is a separate plan — {{sum}}"
     },

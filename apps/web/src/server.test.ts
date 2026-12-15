@@ -82,7 +82,7 @@ describe("состояние из ответа сервера", () => {
     const budgets = [{ month: "2026-10", amount: 10_000 }, { month: "2026-11", amount: 20_000 }];
     snap.items.set("food", item("food", "expense", 0, { budget: 20_000, budgets }));
     const food = toState(snap, DEVICE, []).items.find((entry) => entry.id === "food")!;
-    expect(monthlyBudget(food, "2026-09")).toBe(0);
+    expect(monthlyBudget(food, "2026-09")).toBe(10_000);
     expect(monthlyBudget(food, "2026-10")).toBe(10_000);
     expect(prorate((month) => monthlyBudget(food, month), ["2026-10-01", "2026-11-30"])).toBe(30_000);
   });
@@ -298,6 +298,10 @@ describe("изменения экрана — запросы к API", () => {
     expect(planChanges(snap, prev, withFood(withMonthPlan(budgets, "2026-11", 200)))).toEqual([{ method: "PUT", path: `${path}/2026-11`, body: { amount: 200 } }]);
     expect(planChanges(snap, prev, withFood(withYearPlan(budgets, "2026", 1200)))).toEqual([
       { method: "PUT", path: `${path}/2026-01`, body: { amount: 100, through: "2026-12" } },
+    ]);
+    expect(planChanges(snap, prev, withFood(withYearPlan(budgets, "2026", 2400)))).toEqual([
+      { method: "PUT", path: `${path}/2025-12`, body: { amount: 100 } },
+      { method: "PUT", path: `${path}/2026-01`, body: { amount: 200, through: "2026-12" } },
     ]);
     const gym: FinanceItem = { id: "gym", kind: "expense", name: "Спорт", icon: "dumbbell", budget: 0, budgets: [{ month: "2027-01", amount: 50 }], opening: 0, included: true, goal: false };
     const steps = planChanges(snap, prev, { ...prev, items: [...prev.items, gym] });

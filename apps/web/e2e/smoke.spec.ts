@@ -1858,5 +1858,22 @@ test("демо: срок плана — период на главной, год
   await expect(card).toContainText("У месяцев разные планы");
   await save();
   await expect(plan("Продукты")).toHaveText("315 000 ₽");
+
+  // Новая статья: первый план — и на прошлые месяцы, год — двенадцать таких
+  await show(/^Месяц/);
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: "Изменить главный экран" }).click();
+  await page.getByRole("button", { name: "Добавить расход" }).click();
+  await card.getByRole("textbox", { name: "Название" }).fill("Кошка");
+  await expect(card).toContainText("Для всех месяцев, пока не измените");
+  await field.fill("2000");
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: "Готово", exact: true }).click();
+  await expect(plan("Кошка")).toHaveText("2 000 ₽");
+  await page.getByRole("button", { name: "Предыдущий месяц" }).click();
+  await expect(plan("Кошка")).toHaveText("2 000 ₽");
+  await show(/2026 год/);
+  await expect(plan("Кошка")).toHaveText("24 000 ₽");
   expect(errors).toEqual([]);
 });

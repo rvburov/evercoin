@@ -1,12 +1,13 @@
 // Постановка уведомлений в очередь из записи в учет: повтор записал операцию,
 // расход превысил план. Вызывается внутри той же транзакции, что и запись.
 // Отправляет worker (service.ts → deliver): так ответ API не ждет push-сервисы.
-import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import type { Exec } from "../../db/client.js";
-import { budgets, items, notifications, type Notification } from "../../db/schema.js";
+import { items, notifications, type Notification } from "../../db/schema.js";
 import { daysIn, localNow, monthStart } from "@evercoin/domain";
 import { countOf, money, monthName, PUSH } from "./format.js";
 import { languageOf, settingsOf } from "../me/settings.js";
+import { plansAt } from "../ledger/plans.js";
 
 export type NotificationInput = Pick<Notification, "kind" | "key" | "title" | "body" | "tag"> & {
   // Уже обработано без отправки: например, итогов дня нет — операций не было
@@ -35,13 +36,8 @@ export const monthEnd = (start: string) =>
 export async function noteOverspend(db: Exec, book: BookRef, categoryId: string, date: string) {
   const month = monthStart(localNow(book.timezone).date);
   if (monthStart(date) !== month) return;
-  const [plan] = await db
-    .select({ amount: budgets.amount })
-    .from(budgets)
-    .where(and(eq(budgets.bookId, book.id), eq(budgets.itemId, categoryId), lte(budgets.month, month)))
-    .orderBy(desc(budgets.month))
-    .limit(1);
-  if (!plan || plan.amount <= 0) return;
+  const plan = (await plansAt(db, [categoryId], month)).get(categoryId) ?? 0;
+  if (plan <= 0) return;
   const { currency, language } = await settingsOf(db, book.ownerId);
   const result = await db.execute<{ name: string; spent: string }>(sql`
     select c.name, sum(o.amount) as spent
@@ -53,13 +49,13 @@ export async function noteOverspend(db: Exec, book: BookRef, categoryId: string,
     group by c.id, c.name`);
   const row = result.rows[0];
   const spent = Number(row?.spent ?? 0);
-  if (!row || spent <= plan.amount) return;
+  if (!row || spent <= plan) return;
   await queueNotification(db, book.ownerId, {
     kind: "over",
     key: `over:${categoryId}:${month.slice(0, 7)}`,
     title: PUSH[language].overTitle(row.name),
     body: PUSH[language].overBody(
-      money(spent, currency, false, language), money(plan.amount, currency, false, language), monthName(month, language),
+      money(spent, currency, false, language), money(plan, currency, false, language), monthName(month, language),
     ),
     tag: `over-${categoryId}`,
   });

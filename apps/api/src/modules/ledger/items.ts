@@ -5,12 +5,13 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "driz
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { books, budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
-import { cleanName as tidyName, localNow, monthStart, nameIssue } from "@evercoin/domain";
+import { cleanName as tidyName, localNow, monthStart, nameIssue, pastPlan, planAt } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { noteOverspend } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
 import { publicOperation } from "./operations.js";
+import { plansOf } from "./plans.js";
 import { resolveFlow } from "./validate.js";
 
 export type ItemKind = Item["kind"];
@@ -90,8 +91,10 @@ export async function checkName(db: Exec, bookId: string, kind: ItemKind, raw: s
 }
 
 export function publicItem(item: Item, history: Budget[], thisMonth: string) {
-  const own = history.filter((row) => row.itemId === item.id).sort((a, b) => a.month.localeCompare(b.month));
-  const current = own.filter((row) => row.month <= thisMonth).pop();
+  const own = history
+    .filter((row) => row.itemId === item.id)
+    .map((row) => ({ month: row.month.slice(0, 7), amount: row.amount }))
+    .sort((a, b) => a.month.localeCompare(b.month));
   return {
     id: item.id,
     kind: item.kind,
@@ -104,8 +107,8 @@ export function publicItem(item: Item, history: Budget[], thisMonth: string) {
     archived: item.archived,
     position: item.position,
     // План текущего месяца и вся история: «2026-11» — с какого месяца
-    budget: current?.amount ?? 0,
-    budgets: own.map((row) => ({ month: row.month.slice(0, 7), amount: row.amount })),
+    budget: planAt(own, thisMonth.slice(0, 7)),
+    budgets: own,
     accountType: item.accountType,
     interest:
       item.interestRate === null
@@ -363,6 +366,9 @@ export async function setBudget(ctx: Ctx, book: BookAccess, itemId: string, mont
     const rev = await bumpRev(tx, book.id);
     const item = await itemFor(tx, book.id, itemId);
     if (item.kind === "account") throw new AppError(400, "common.validation", { field: "kind" });
+    // Прошлые месяцы держатся за первый план: правка его не меняет их
+    const past = pastPlan((await plansOf(tx, [item.id])).get(item.id) ?? [], month.slice(0, 7), amount);
+    if (past) await setBudgetRow(tx, item, `${past.month}-01`, past.amount);
     await setBudgetRow(tx, item, month, amount);
     if (through) await tx.delete(budgets).where(and(eq(budgets.itemId, item.id), gt(budgets.month, month), lte(budgets.month, through)));
     const [updated] = await tx.update(items).set({ rev, updatedAt: new Date() }).where(eq(items.id, item.id)).returning();

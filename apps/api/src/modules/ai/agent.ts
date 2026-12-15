@@ -37,6 +37,7 @@ import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
 import { accountRest, closeAccount, createItem, currentMonth, hasInterest, removeItem, setBudget, undoCloseAccount, updateItem, usedItemIds } from "../ledger/items.js";
+import { plansAt } from "../ledger/plans.js";
 import { listMemories, writeMemories } from "../ledger/memories.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
@@ -978,15 +979,9 @@ function changeDiff(agent: Agent, set: Extract<Plan, { tool: "change_operations"
   return diff;
 }
 
-// План статьи на месяц: последний заданный не позже месяца
+// План статьи на месяц
 export async function planOf(agent: Agent, itemId: string, month: string): Promise<number> {
-  const [row] = await agent.ctx.db
-    .select({ amount: budgets.amount })
-    .from(budgets)
-    .where(and(eq(budgets.itemId, itemId), lte(budgets.month, month)))
-    .orderBy(desc(budgets.month))
-    .limit(1);
-  return row?.amount ?? 0;
+  return (await plansAt(agent.ctx.db, [itemId], month)).get(itemId) ?? 0;
 }
 
 // Действие ждет «Подтвердить»: что сделать, часть карточки и строки
@@ -1610,11 +1605,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const end = monthEndOf(month);
       const data = await summary(agent.ctx, agent.book, month, end, agent.currency);
       agent.views.push({ t: "plans", month });
-      const plans = await agent.ctx.db.execute<{ item_id: string; amount: string }>(sql`
-        select distinct on (b.item_id) b.item_id, b.amount from budgets b
-        where b.book_id = ${agent.book.id} and b.month <= ${month}
-        order by b.item_id, b.month desc`);
-      const planOf = new Map(plans.rows.map((row) => [row.item_id, Number(row.amount)]));
+      const planOf = await plansAt(agent.ctx.db, agent.items.map((item) => item.id), month);
       const current = month === monthStart(agent.today);
       const elapsed = current ? Number(agent.today.slice(8, 10)) : 0;
       const days = Number(end.slice(8, 10));

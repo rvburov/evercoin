@@ -3,7 +3,7 @@
 // собирает сервер: заголовок, «Как понял», строки, итог. Модель только
 // выбирает шаблон и пишет одну фразу. Названия — ровно как в учете,
 // числа — из базы
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { operations, repeatRules, type Item, type Operation } from "../../db/schema.js";
 import { addDays, monthStart } from "@evercoin/domain";
 import type { Lang } from "../push/format.js";
@@ -30,6 +30,7 @@ import {
 } from "./agent.js";
 import type { Card, CardRow } from "./card.js";
 import { accountRow, cash, plural, planRow, repeatSub, signed } from "./rows.js";
+import { plansAt } from "../ledger/plans.js";
 
 // Что нашли инструменты: list — операции, total — итог по условию (без
 // статей и меток — итог за период четырьмя суммами), top — по группам,
@@ -535,11 +536,7 @@ async function plansCard(agent: Agent, view: Extract<View, { t: "plans" }>): Pro
   const say = SAY[agent.lang];
   const month = view.month;
   const data = await summary(agent.ctx, agent.book, month, monthEndOf(month), agent.currency);
-  const plans = await agent.ctx.db.execute<{ item_id: string; amount: string }>(sql`
-    select distinct on (b.item_id) b.item_id, b.amount from budgets b
-    where b.book_id = ${agent.book.id} and b.month <= ${month}
-    order by b.item_id, b.month desc`);
-  const planOfItem = new Map(plans.rows.map((row) => [row.item_id, Number(row.amount)]));
+  const planOfItem = await plansAt(agent.ctx.db, agent.items.map((item) => item.id), month);
   const rows = agent.items
     .filter((item) => item.kind === "expense" && !item.archived && (planOfItem.get(item.id) ?? 0) > 0)
     .map((item) => ({

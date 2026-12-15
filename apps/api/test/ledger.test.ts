@@ -94,14 +94,17 @@ describe("доходы, счета, расходы и планы", () => {
     ids.home = id;
   });
 
-  it("план в месяц с месяца, история сохраняется", async () => {
+  it("первый план — и на прошлые месяцы; правка раньше него прежние месяцы не меняет", async () => {
     const res = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-01`), body: { amount: 1_000_000 } });
     expect(res.statusCode).toBe(200);
     expect(res.json().budget).toBe(3_000_000);
-    expect(res.json().budgets.map((row: { month: string }) => row.month)[0]).toBe("2020-01");
+    expect(res.json().budgets.slice(0, 2)).toEqual([
+      { month: "2019-12", amount: 3_000_000 },
+      { month: "2020-01", amount: 1_000_000 },
+    ]);
     const future = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2099-12`), body: { amount: 1 } });
     expect(future.json().budget).toBe(3_000_000);
-    expect(future.json().budgets).toHaveLength(3);
+    expect(future.json().budgets).toHaveLength(4);
     const bad = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-13`), body: { amount: 1 } });
     expect(bad.statusCode).toBe(400);
   });
@@ -113,6 +116,7 @@ describe("доходы, счета, расходы и планы", () => {
     expect(res.statusCode).toBe(200);
     const rows = (res.json().budgets as { month: string; amount: number }[]).filter((row) => row.month < "2023");
     expect(rows).toEqual([
+      { month: "2019-11", amount: 3_000_000 },
       { month: "2019-12", amount: 5 },
       { month: "2020-01", amount: 1_000_000 },
       { month: "2021-01", amount: 700 },
