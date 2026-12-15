@@ -117,11 +117,11 @@
     "http": "Error {{status}}",
     "files": {
       "unreadable": "Couldn't read the file",
-      "quota": "No space left for files",
       "password": "The file is password-protected. Download the statement without a password",
       "scan": "The file has only pictures, no text. Send the page as a photo",
       "long": "The file is too long. Use a statement for a shorter period",
-      "no_account": "Add an account first: there is nowhere to record these operations"
+      "no_account": "Add an account first: there is nowhere to record these operations",
+      "expired": "The file is already deleted: files are kept for 30 days"
     }
   },
   "nav": {
@@ -1014,8 +1014,9 @@
         "warnTitle": "Where the photo goes",
         "warnService": "To read a receipt, the assistant sends the photo to {{service}}. It may show your name and card number.",
         "warn": "To read a receipt, the assistant sends the photo to an AI service. It may show your name and card number.",
-        "warnPrivate": "In Evercoin the photo stays in your chat; other members can't see it.",
-        "demo": "In the demo I don't read photos: yours stayed in this browser. With an account I'll find the amount, date and shop on a receipt and offer to record it."
+        "warnPrivate": "Only you can see it. The full photo is kept for 30 days, then a small one stays in the chat.",
+        "demo": "In the demo I don't read photos: yours stayed in this browser. With an account I'll find the amount, date and shop on a receipt and offer to record it.",
+        "gone": "The full photo is already deleted"
       },
       "pdf": {
         "remove": "Remove file",
@@ -1023,8 +1024,9 @@
         "warnTitle": "Where the file goes",
         "warnService": "To read a statement, the assistant sends its text to {{service}}. Account, card and phone numbers are hidden except the last 4 digits. Your name and purchases stay in the text.",
         "warn": "To read a statement, the assistant sends its text to an AI service. Account, card and phone numbers are hidden except the last 4 digits. Your name and purchases stay in the text.",
-        "warnPrivate": "In Evercoin the file stays in your chat; other members can't see it.",
-        "demo": "In the demo I don't read files: yours stayed in this browser. With an account I'll find the operations in a statement, skip the ones already recorded and offer to record the rest."
+        "warnPrivate": "Only you can see it. The file is kept for 30 days, then its name stays in the chat.",
+        "demo": "In the demo I don't read files: yours stayed in this browser. With an account I'll find the operations in a statement, skip the ones already recorded and offer to record the rest.",
+        "gone": "file deleted"
       }
     }
   },

@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { aiKeys, aiUsage, budgets, operations } from "../src/db/schema.js";
+import { aiKeys, aiUsage, budgets, chatFiles, operations } from "../src/db/schema.js";
 import { localNow, shiftMonth } from "@evercoin/domain";
 import { parseIntent, toCents } from "../src/modules/ai/assistant.js";
+import { cleanupFiles, freeSpace } from "../src/modules/me/files.js";
 import { splitKnown } from "../src/modules/ai/known.js";
 import { hideNumbers, pdfLines } from "../src/modules/ai/pdf.js";
 import { amountSeen, chunks } from "../src/modules/ai/statement.js";
@@ -1112,6 +1113,38 @@ describe("фото в чате", () => {
     const theirs = (await upload(maria.cookie)).json().id;
     expect((await withPhoto(admin.cookie, theirs)).statusCode).toBe(404);
     expect((await as(admin.cookie)({ url: `/api/v1/books/${book}/assistant`, body: { text: "", history: [] } })).statusCode).toBe(400);
+  });
+
+  it("файл живет 30 дней или пока хватает места: миниатюра остается, сообщение узнает об удалении", async () => {
+    const person = maria;
+    const userId = (await env.ctx.db.select().from(chatFiles).where(eq(chatFiles.id, (await upload(person.cookie)).json().id)))[0]!.userId;
+    await env.ctx.db.delete(chatFiles).where(eq(chatFiles.userId, userId));
+    const ids: string[] = [];
+    for (const days of [31, 29, 2]) {
+      const id = (await upload(person.cookie)).json().id as string;
+      ids.push(id);
+      await env.ctx.db.update(chatFiles).set({ createdAt: new Date(Date.now() - days * 86_400_000) }).where(eq(chatFiles.id, id));
+    }
+    const messages = ids.map((id, n) => ({ id: `file-${n}`, who: "me", at: new Date().toISOString(), body: { text: "обед", file: { id, kind: "photo", name: "", size: 5004 } } }));
+    const { rev } = (await as(person.cookie)({ method: "PUT", url: "/api/v1/me/chat", body: { messages } })).json();
+    const get = async (path: string) => (await as(person.cookie)({ method: "GET", url: `/api/v1/me/chat/files/${path}` })).statusCode;
+    const changed = async (since: number) => (await as(person.cookie)({ method: "GET", url: `/api/v1/me/chat/changes?since=${since}` })).json();
+
+    expect(await cleanupFiles(env.ctx)).toBe(1);
+    expect(await cleanupFiles(env.ctx)).toBe(0);
+    expect(await Promise.all(ids.map((id) => get(id)))).toEqual([410, 200, 200]);
+    expect(await get(`${ids[0]}/thumb`)).toBe(200);
+    const after = await changed(rev);
+    expect(after.messages).toHaveLength(1);
+    expect(after.messages[0]).toMatchObject({ id: "file-0", body: { text: "обед", file: { id: ids[0], gone: true } } });
+    expect((await withPhoto(person.cookie, ids[0]!)).statusCode).not.toBe(200);
+
+    // Место: два файла по 5004 и новый на 5004 при пределе 12 000 — уходит один, самый старый
+    await freeSpace(env.ctx, userId, 1000, 12_000);
+    expect(await get(ids[1]!)).toBe(200);
+    await freeSpace(env.ctx, userId, 5004, 12_000);
+    expect(await Promise.all(ids.map((id) => get(id)))).toEqual([410, 410, 200]);
+    expect((await changed(after.rev)).messages.map((row: { id: string }) => row.id)).toEqual(["file-1"]);
   });
 
   it("чек: модель видит картинку, запись — только после «Записать»", async () => {

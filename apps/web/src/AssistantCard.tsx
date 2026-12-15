@@ -431,7 +431,7 @@ export function CardBody({
                       <button
                         type="button"
                         key={option.value ?? option.label}
-                        className={`as-chip ${on ? "is-on" : ""}`}
+                        className={`as-chip ${on ? "is-on" : option.item ? "" : "is-plain"}`}
                         aria-pressed={on}
                         onClick={() => setChosen((current) => ({ ...current, [ask.key]: option.value ?? option.label }))}
                       >

@@ -710,7 +710,8 @@ export const chatFiles = pgTable(
     size: integer("size").notNull(),
     w: integer("w"),
     h: integer("h"),
-    data: bytea("data").notNull(),
+    // Через 30 дней файл удаляется (cleanupFiles), строка и миниатюра остаются
+    data: bytea("data"),
     thumb: bytea("thumb"),
     createdAt: at("created_at").notNull().defaultNow(),
   },

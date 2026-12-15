@@ -27,15 +27,15 @@ export function FileLine({ file }: { file: ChatFile }) {
       </span>
       <span className="as-file-name">
         <b>{file.name || t("assistant.file.noName")}</b>
-        <small>PDF · {fileSize(file.size)}</small>
+        <small>PDF · {file.gone ? t("assistant.file.pdf.gone") : fileSize(file.size)}</small>
       </span>
     </>
   );
 }
 
-// В демо файла на сервере нет: строка без ссылки
+// В демо файла на сервере нет, старый сервер удалил: строка без ссылки
 export function ChatPdf({ file }: { file: ChatFile }) {
-  if (file.src !== undefined)
+  if (file.gone || file.src !== undefined)
     return (
       <div className="as-file">
         <FileLine file={file} />
@@ -76,7 +76,7 @@ export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => vo
         ) : (
           // Нажатие приближает: мелкие цифры чека видно без щипка
           <img
-            src={fullUrl(file)}
+            src={file.gone ? thumbUrl(file) : fullUrl(file)}
             alt={t("assistant.file.word")}
             style={{ backgroundImage: `url("${thumbUrl(file)}")`, aspectRatio: `${file.w ?? 3} / ${file.h ?? 4}` }}
             width={file.w}
@@ -86,6 +86,7 @@ export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => vo
           />
         )}
       </div>
+      {file.gone && <p className="as-view-note">{t("assistant.file.photo.gone")}</p>}
       <button ref={close} type="button" className="as-view-close" aria-label={t("common.close")} onClick={onClose}>
         <X aria-hidden="true" />
       </button>

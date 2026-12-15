@@ -618,6 +618,9 @@ export default function Design() {
               <button type="button" className="as-send is-on" aria-label="Отправить"><ArrowUp /></button>
             </div>
           </Specimen>
+          <Specimen label="Через 30 дней сервер удаляет файл: имя остается">
+            <Bubble msg={{ ...PDF_MESSAGE, id: "pdf-gone", file: { ...PDF_MESSAGE.file!, gone: true } }} state={ANSWER_BOOK} busy={false} actions={PHOTO_ACTIONS} />
+          </Specimen>
           <Specimen label="PDF в чате и одна карточка на весь файл" wide>
             <div style={{ display: "grid", gap: 8 }}>
               <Bubble msg={PDF_MESSAGE} state={ANSWER_BOOK} busy={false} actions={PHOTO_ACTIONS} />

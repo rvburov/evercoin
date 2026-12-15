@@ -1563,6 +1563,20 @@ test("демо: фото к сообщению — видно до отправ�
   await page.keyboard.press("Escape");
   await expect(view).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+  // Через 30 дней полного фото нет: видно маленькое и подпись
+  await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    for (const message of state.chat) if (message.file) message.file.gone = true;
+    localStorage.setItem(key, JSON.stringify(state));
+  }, "evercoin-screenshot-mockup-v9");
+  await page.reload();
+  await page.locator(".bottom-nav-assistant").click();
+  if (await cancel.isVisible()) await cancel.click();
+  await page.getByRole("button", { name: "Открыть фото" }).click();
+  await expect(view.getByText("Полное фото уже удалено")).toBeVisible();
+  await expect(view.getByRole("img")).toBeVisible();
+  if (process.env.EVERCOIN_E2E_SHOT) await page.screenshot({ path: process.env.EVERCOIN_E2E_SHOT });
   expect(errors).toEqual([]);
 });
 

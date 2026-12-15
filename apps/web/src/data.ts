@@ -416,6 +416,8 @@ export interface ChatFile {
   w?: number;
   h?: number;
   src?: string;
+  // Сервер удалил файл: осталась миниатюра или имя
+  gone?: boolean;
 }
 export interface ChatMessage {
   id: string;

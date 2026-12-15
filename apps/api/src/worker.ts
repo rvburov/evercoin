@@ -8,6 +8,7 @@ import { createDb } from "./db/client.js";
 import { resumeSms } from "./modules/import/sms.js";
 import { runDueInterest } from "./modules/ledger/interest.js";
 import { runDueReminders, runDueRepeats } from "./modules/ledger/repeats.js";
+import { cleanupFiles } from "./modules/me/files.js";
 import { syncRates } from "./modules/rates/service.js";
 import { cleanupPush, deliver, planDigests } from "./modules/push/service.js";
 import { cleanup } from "./modules/users.js";
@@ -67,6 +68,8 @@ await boss.schedule("cleanup", "17 * * * *");
 await boss.work("cleanup", async () => {
   await cleanup(db);
   await cleanupPush(ctx);
+  const files = await cleanupFiles(ctx);
+  if (files > 0) log("info", "старые файлы переписки", { files });
 });
 
 await boss.createQueue("sms-recovery", { policy: "exclusive", expireInSeconds: 900, retryLimit: 0 });
