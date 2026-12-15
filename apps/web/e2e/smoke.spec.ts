@@ -1799,3 +1799,64 @@ test("демо: помощник запоминает магазин из отв
   await expect(last).toContainText("Продукты");
   expect(errors).toEqual([]);
 });
+
+test("демо: срок плана — период на главной, год делится на месяцы", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  const plan = (name: string) => page.locator(`.tile-button[aria-label="${name}"] .tile-budget`);
+  const show = async (step: RegExp) => {
+    await page.locator(".period-plate-title").click();
+    await page.locator(".period-steps button", { hasText: step }).click();
+    await expect(page.locator(".period-sheet")).toHaveCount(0);
+  };
+  const open = async (name: string) => {
+    await nav.getByRole("button", { name: "Настройки" }).click();
+    await page.locator("button.st-row", { hasText: "Изменить главный экран" }).click();
+    await page.locator(`.tile-button[aria-label="${name}"]`).click({ force: true });
+  };
+  const save = async () => {
+    await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(page.locator(".item-editor")).toHaveCount(0);
+    await page.getByRole("button", { name: "Готово", exact: true }).click();
+  };
+  const field = page.locator(".item-editor-amount");
+  const card = page.locator(".item-editor");
+
+  // Год: сумма на год, в месяце — двенадцатая часть
+  await show(/2026 год/);
+  await expect(plan("Путешествия")).toHaveText("72 000 ₽");
+  await open("Путешествия");
+  await expect(card).toContainText("План на год · 2026");
+  await expect(field).toHaveValue("72 000");
+  await field.fill("100000");
+  await expect(card).toContainText("В месяц — 8 333 ₽");
+  await save();
+  await expect(plan("Путешествия")).toHaveText("100 000 ₽");
+  await show(/Ноябрь 2026/);
+  await expect(plan("Путешествия")).toHaveText("8 333 ₽");
+  await page.getByRole("button", { name: "Предыдущий месяц" }).click();
+  await expect(plan("Путешествия")).toHaveText("8 333 ₽");
+
+  // Октябрь открыт на главной: его план и дальше, сентябрь прежний, год — сумма
+  await open("Продукты");
+  await expect(card).toContainText("План на месяц · октябрь 2026");
+  await expect(card).toContainText("С октября и дальше");
+  await field.fill("30000");
+  await save();
+  await expect(plan("Продукты")).toHaveText("30 000 ₽");
+  await page.getByRole("button", { name: "Предыдущий месяц" }).click();
+  await expect(plan("Продукты")).toHaveText("25 000 ₽");
+  await open("Продукты");
+  await expect(card).toContainText("С сентября. С октября свой план — 30 000 ₽");
+  // План не трогали — месяцы остаются при своих
+  await save();
+  await show(/2026 год/);
+  await expect(plan("Продукты")).toHaveText("315 000 ₽");
+  await open("Продукты");
+  await expect(card).toContainText("У месяцев разные планы");
+  await save();
+  await expect(plan("Продукты")).toHaveText("315 000 ₽");
+  expect(errors).toEqual([]);
+});

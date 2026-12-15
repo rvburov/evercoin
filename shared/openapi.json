@@ -4916,7 +4916,7 @@
     },
     "/api/v1/books/{bookId}/items/{itemId}/budgets/{month}": {
       "put": {
-        "summary": "План в месяц с этого месяца (ГГГГ-ММ). 0 — без плана",
+        "summary": "План в месяц с этого месяца (ГГГГ-ММ). 0 — без плана. through — убрать свои планы месяцев до него включительно: план на год",
         "tags": [
           "ledger"
         ],
@@ -4931,6 +4931,10 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "through": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
                   }
                 },
                 "required": [

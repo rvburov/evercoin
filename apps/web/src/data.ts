@@ -140,14 +140,16 @@ export interface Memory extends domain.MemoryEntry {
   createdAt?: string;
 }
 
-export function monthlyBudget(item: FinanceItem, month: string): number {
-  if (!item.budgets) return item.budget;
-  for (let index = item.budgets.length - 1; index >= 0; index--) {
-    const entry = item.budgets[index]!;
-    if (entry.month <= month) return entry.amount;
-  }
-  return 0;
-}
+// Планы по месяцам; в демо до первой правки — один на все время
+export const plansOf = (item: Pick<FinanceItem, "budget" | "budgets">): domain.MonthPlan[] =>
+  item.budgets ?? (item.budget ? [{ month: "1970-01", amount: item.budget }] : []);
+export const monthlyBudget = (item: FinanceItem, month: string): number => domain.planAt(plansOf(item), month);
+// Новые планы статьи: budget — план текущего месяца, как у сервера
+export const withPlans = (item: FinanceItem, budgets: domain.MonthPlan[]): FinanceItem => ({
+  ...item,
+  budgets,
+  budget: domain.planAt(budgets, today.slice(0, 7)),
+});
 // Тип счета; нет — текущий: так открываются счета, заведенные до типов
 export type AccountType = "cash" | "current" | "deposit" | "investment" | "loan";
 // Порядок окна «Тип счета» и иконка нового счета этого типа

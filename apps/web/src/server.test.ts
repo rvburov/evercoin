@@ -1,7 +1,8 @@
 // Перевод изменений экрана в запросы к API и сборка состояния из ответа сервера.
 import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
-import { defaultPreferences, monthlyBudget, type FinanceState } from "./data";
+import { withMonthPlan, withYearPlan } from "@evercoin/domain";
+import { defaultPreferences, monthlyBudget, type FinanceItem, type FinanceState } from "./data";
 import { prorate } from "./period";
 import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
 
@@ -285,6 +286,24 @@ describe("изменения экрана — запросы к API", () => {
     ]);
     expect(steps[0].body).toEqual({ name: "Продукты" });
     expect(steps[2].body).toMatchObject({ id: "gym", position: 2, budget: 0, color: "s2" });
+  });
+
+  it("план месяца и года — на свой месяц; у новой статьи план после создания", () => {
+    const snap = snapshot();
+    const budgets = [{ month: "2026-10", amount: 100 }, { month: "2026-12", amount: 300 }];
+    snap.items.set("food", item("food", "expense", 0, { budget: 100, budgets }));
+    const prev = toState(snap, DEVICE, []);
+    const withFood = (next: typeof budgets): FinanceState => ({ ...prev, items: prev.items.map((entry) => (entry.id === "food" ? { ...entry, budgets: next } : entry)) });
+    const path = "/books/b1/items/food/budgets";
+    expect(planChanges(snap, prev, withFood(withMonthPlan(budgets, "2026-11", 200)))).toEqual([{ method: "PUT", path: `${path}/2026-11`, body: { amount: 200 } }]);
+    expect(planChanges(snap, prev, withFood(withYearPlan(budgets, "2026", 1200)))).toEqual([
+      { method: "PUT", path: `${path}/2026-01`, body: { amount: 100, through: "2026-12" } },
+    ]);
+    const gym: FinanceItem = { id: "gym", kind: "expense", name: "Спорт", icon: "dumbbell", budget: 0, budgets: [{ month: "2027-01", amount: 50 }], opening: 0, included: true, goal: false };
+    const steps = planChanges(snap, prev, { ...prev, items: [...prev.items, gym] });
+    expect(steps.map((step) => step.method)).toEqual(["POST", "PUT"]);
+    expect(steps[0]!.body).not.toHaveProperty("budget");
+    expect(steps[1]).toMatchObject({ path: "/books/b1/items/gym/budgets/2027-01", body: { amount: 50 } });
   });
 
   it("проценты: тип и ставка счета, статья процентов; начало и последнее начисление ведет сервер", () => {

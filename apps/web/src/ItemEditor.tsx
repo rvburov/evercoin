@@ -1,4 +1,4 @@
-import { NAME_MAX, addDays, cleanName, isBalance, MAX_RATE, nameIssue } from "@evercoin/domain";
+import { NAME_MAX, addDays, cleanName, evenYear, isBalance, MAX_RATE, nameIssue, planAt, withMonthPlan, withYearPlan, yearPlan } from "@evercoin/domain";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import {
@@ -14,8 +14,11 @@ import {
   interestItemOf,
   interestSide,
   money,
+  monthLabel,
+  plansOf,
   signOf,
   today,
+  withPlans,
   type AccountType,
   type Currency,
   type FinanceItem,
@@ -26,6 +29,7 @@ import {
 } from "./data";
 import { MemoryList, MemorySection } from "./Memory";
 import type { MemoryEdit } from "./memory";
+import { monthFrom, spanMonth, type Span } from "./period";
 import { scrollScreen } from "./zoom";
 import { DateSheet, dayMonth } from "./OperationSheets";
 import { BottomSheet, Icon } from "./ui";
@@ -122,6 +126,8 @@ interface ItemEditorProps {
   isNew: boolean;
   // Основная валюта: в ней план дохода и расхода
   main?: Currency;
+  // Период на главной: год — план на год, остальное — план на месяц
+  span?: Span;
   // У счета есть операции: валюту сменить нельзя, суммы уже в ней.
   used?: boolean;
   // Книга: раздел «Для помощника» — магазины, карты и подсказка
@@ -140,6 +146,7 @@ export default function ItemEditor({
   balance,
   isNew,
   main = "RUB",
+  span = { step: "month", anchor: today, custom: null },
   used = false,
   state,
   notify = () => undefined,
@@ -152,8 +159,14 @@ export default function ItemEditor({
   const [name, setName] = useState(item.name);
   const [icon, setIcon] = useState(item.icon);
   const [color, setColor] = useState(item.color || "s1");
+  // Срок плана — период на главной: год целиком или месяц. Год — сумма
+  // месяцев, месяц после плана на год — его двенадцатая часть
+  const plans = plansOf(item);
+  const planMonth = spanMonth(span);
+  const planYear = !span.custom && span.step === "year" ? planMonth.slice(0, 4) : "";
+  const planNow = planYear ? yearPlan(plans, planYear) : planAt(plans, planMonth);
   const [amount, setAmount] = useState(
-    amountText(isAccount ? balance : item.budget, isAccount),
+    amountText(isAccount ? balance : planNow, isAccount),
   );
   const [included, setIncluded] = useState(item.included);
   const [currency, setCurrency] = useState<Currency>(currencyOf(item));
@@ -254,20 +267,37 @@ export default function ItemEditor({
             ...(before?.last ? { last: before.last } : {}),
           }
         : undefined;
+    // План не трогали — месяцы остаются при своих, даже если они разные
+    const planned =
+      isAccount || parsed === parseAmount(amountText(planNow, false))
+        ? item
+        : withPlans(item, planYear ? withYearPlan(plans, planYear, parsed) : withMonthPlan(plans, planMonth, parsed));
     onSave(
       {
-        ...item,
+        ...planned,
         name: cleanName(name),
         icon,
         color: isAccount ? item.color : color,
         included,
-        budget: isAccount ? item.budget : parsed,
         ...(isAccount ? { currency, accountType: type, interest } : {}),
         hint: hint.trim() || undefined,
       },
       isAccount ? parsed : undefined,
       memories !== known ? { before: known, after: memories } : undefined,
     );
+  }
+  // Под суммой: сколько в месяц или до какого месяца действует план
+  function planNote(): string {
+    const typed = parseAmount(amount) ?? 0;
+    const rub = (kopeks: number) => money(Math.round(kopeks / 100) * 100, main);
+    if (planYear)
+      return typed === parseAmount(amountText(planNow, false)) && !evenYear(plans, planYear)
+        ? t("item.plan.uneven")
+        : t("item.plan.inMonth", { sum: rub(typed / 12) });
+    const from = monthFrom(planMonth, planMonth.slice(0, 4));
+    const next = plans.find((plan) => plan.month > planMonth && plan.amount !== typed);
+    if (!next) return t("item.plan.onward", { from });
+    return t("item.plan.until", { from, next: monthFrom(next.month, planMonth.slice(0, 4)), sum: rub(next.amount) });
   }
   function pickType(next: AccountType) {
     setType(next);
@@ -333,7 +363,13 @@ export default function ItemEditor({
           )}
           <label className="item-editor-card item-editor-row">
             <span>
-              <small>{isAccount ? t("plate.balance") : t("item.monthlyPlan")}</small>
+              <small>
+                {isAccount
+                  ? t("plate.balance")
+                  : planYear
+                    ? t("item.plan.year", { year: planYear })
+                    : t("item.plan.month", { month: monthLabel(planMonth) })}
+              </small>
               <input
                 className="item-editor-amount"
                 inputMode={isAccount ? "text" : "decimal"}
@@ -345,6 +381,7 @@ export default function ItemEditor({
             </span>
             <em className="item-editor-sign">{signOf(isAccount ? currency : main)}</em>
           </label>
+          {!isAccount && <p className="item-editor-note item-editor-plan">{planNote()}</p>}
           {isAccount && (
             <button
               type="button"

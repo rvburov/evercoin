@@ -477,7 +477,8 @@
   pointer-events: auto;
 }
 /* «Вниз»: человек читает старое. Круглая справа над полем, сверху — число
-   новых сообщений */
+   новых сообщений. Зеленое свечение видно всегда, под мышью и пальцем —
+   сильнее */
 .as-down {
   position: absolute;
   right: 16px;
@@ -486,15 +487,37 @@
   height: 44px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
   border-radius: 50%;
   background: var(--surface);
-  box-shadow: var(--float-shadow);
+  box-shadow:
+    0 0 5px 1px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 0 16px 2px color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
+  transition:
+    border-color 0.18s,
+    box-shadow 0.18s;
 }
+.as-down:active {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  box-shadow:
+    0 0 8px 1px color-mix(in srgb, var(--accent) 50%, transparent),
+    0 0 24px 6px color-mix(in srgb, var(--accent) 46%, transparent);
+}
+/* На телефоне :hover остается после нажатия — только для мыши */
+@media (hover: hover) {
+  .as-down:hover {
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    box-shadow:
+      0 0 8px 1px color-mix(in srgb, var(--accent) 50%, transparent),
+      0 0 24px 6px color-mix(in srgb, var(--accent) 46%, transparent);
+  }
+}
+/* Линия той же толщины, что у «Отправить» */
 .as-down svg {
   width: 21px;
   height: 21px;
+  stroke-width: 2.2;
 }
 .as-down b {
   position: absolute;

@@ -18,6 +18,7 @@ import { AppIcon, BottomSheet, Icon, ScreenHeader, ActionSheet, Toast } from "..
 import { TourBubble } from "../Tour";
 import Home, { FoldLine, WaveFill } from "../Home";
 import Feed from "../Feed";
+import ItemEditor from "../ItemEditor";
 import Stats from "../Stats";
 import { PeriodPlate } from "../PeriodPlate";
 // Раньше карточек: их стили уточняют общие стили переписки
@@ -51,6 +52,7 @@ const SECTIONS = [
   ["toast", "Сообщения"],
   ["answers", "Ответы помощника"],
   ["memory", "Память помощника"],
+  ["plan", "План статьи"],
   ["down", "Вниз в чате"],
   ["plate", "Плашка периода"],
   ["folder", "Папка"],
@@ -557,7 +559,33 @@ export default function Design() {
         />
       </Section>
 
-      <Section id="down" title="Вниз в чате" lead="Видна, когда человек листает старые сообщения (ChatDown.tsx). Справа над полем ввода, 44 px; новые сообщения чат с места не сдвигают, их число — над стрелкой.">
+      <Section id="plan" title="План статьи" lead="Срок плана — период на главной (ItemEditor.tsx): открыт месяц — план на месяц, открыт год — план на год. Под суммой — что это значит для месяцев.">
+        <div className="ds-grid">
+          {(["month", "year"] as const).map((step) => (
+            <Specimen key={step} label={step === "year" ? "На главной год: поровну на 12 месяцев" : "На главной месяц: с него и дальше"} wide>
+              <div className="ds-plan">
+                <ItemEditor
+                  item={ANSWER_BOOK.items.find((row) => row.id === "travel")!}
+                  items={ANSWER_BOOK.items}
+                  balance={0}
+                  isNew={false}
+                  span={{ step, anchor: DEMO_TODAY, custom: null }}
+                  onSave={noop}
+                  onDelete={noop}
+                  onCancel={noop}
+                  onError={noop}
+                />
+              </div>
+            </Specimen>
+          ))}
+        </div>
+        <Rules
+          yes={["Год — сумма планов своих месяцев", "Месяц в подписи назван: в карточке плашки периода нет"]}
+          no={["Переключатель срока в карточке", "Менять прошлые месяцы вместе с текущим"]}
+        />
+      </Section>
+
+      <Section id="down" title="Вниз в чате" lead="Видна, когда человек листает старые сообщения (ChatDown.tsx). Зеленое свечение, под мышью и пальцем сильнее. Справа над полем ввода, 44 px; новые сообщения чат с места не сдвигают, их число — над стрелкой.">
         <div className="ds-grid">
           <Specimen label="Читает старое">
             <div className="ds-down">

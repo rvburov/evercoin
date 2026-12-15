@@ -9,3 +9,4 @@ export * from "./balance.js";
 export * from "./interest.js";
 export * from "./names.js";
 export * from "./memory.js";
+export * from "./plan.js";

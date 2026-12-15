@@ -105,6 +105,21 @@ describe("доходы, счета, расходы и планы", () => {
     const bad = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-13`), body: { amount: 1 } });
     expect(bad.statusCode).toBe(400);
   });
+
+  it("план на год: одна сумма в месяц с января, свои планы месяцев года убраны, другие годы — нет", async () => {
+    const put = (month: string, body: object) => m({ method: "PUT", url: url(`/items/${ids.food}/budgets/${month}`), body });
+    for (const month of ["2019-12", "2021-03", "2021-12", "2022-01"]) await put(month, { amount: 5 });
+    const res = await put("2021-01", { amount: 700, through: "2021-12" });
+    expect(res.statusCode).toBe(200);
+    const rows = (res.json().budgets as { month: string; amount: number }[]).filter((row) => row.month < "2023");
+    expect(rows).toEqual([
+      { month: "2019-12", amount: 5 },
+      { month: "2020-01", amount: 1_000_000 },
+      { month: "2021-01", amount: 700 },
+      { month: "2022-01", amount: 5 },
+    ]);
+    expect((await put("2021-01", { amount: 1, through: "2021" })).statusCode).toBe(400);
+  });
 });
 
 describe("операции", () => {

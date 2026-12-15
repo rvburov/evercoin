@@ -1,7 +1,7 @@
 // Доходы, счета и расходы. Планы по месяцам хранятся историей.
 // Удаление: с операциями или повтором — в архив (операции остаются), пустой — удаляется.
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { books, budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
@@ -357,12 +357,14 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
 }
 
 // План с месяца month («2026-11-01») и дальше, пока не задан следующий
-export async function setBudget(ctx: Ctx, book: BookAccess, itemId: string, month: string, amount: number) {
+// through — месяц, по который включительно свои планы убираются: план на год
+export async function setBudget(ctx: Ctx, book: BookAccess, itemId: string, month: string, amount: number, through?: string) {
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const item = await itemFor(tx, book.id, itemId);
     if (item.kind === "account") throw new AppError(400, "common.validation", { field: "kind" });
     await setBudgetRow(tx, item, month, amount);
+    if (through) await tx.delete(budgets).where(and(eq(budgets.itemId, item.id), gt(budgets.month, month), lte(budgets.month, through)));
     const [updated] = await tx.update(items).set({ rev, updatedAt: new Date() }).where(eq(items.id, item.id)).returning();
     return itemOut(tx, updated ?? item, currentMonth(book.timezone));
   });

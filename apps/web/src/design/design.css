@@ -377,3 +377,14 @@ body {
   right: auto;
   bottom: auto;
 }
+.ds-plan {
+  overflow: hidden;
+  border-radius: 16px;
+}
+.ds-plan .item-editor,
+.ds-plan .item-editor-form {
+  min-height: 0;
+}
+.ds-plan .item-editor-actions {
+  position: static;
+}

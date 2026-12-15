@@ -1004,6 +1004,8 @@ export default function App({
       balance={balanceOf(state, editor, today)}
       isNew={!state.items.some((item) => item.id === editor.id)}
       main={state.preferences.currency}
+      // Срок плана — как на главной; из переписки с помощником — этот месяц
+      span={screen === "home" ? span : { step: "month", anchor: today, custom: null }}
       used={state.entries.some(
         (entry) => entry.sourceId === editor.id || entry.targetId === editor.id,
       )}

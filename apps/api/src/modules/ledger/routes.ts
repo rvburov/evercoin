@@ -236,14 +236,14 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/items/:itemId/budgets/:month",
     {
       schema: {
-        summary: "План в месяц с этого месяца (ГГГГ-ММ). 0 — без плана",
+        summary: "План в месяц с этого месяца (ГГГГ-ММ). 0 — без плана. through — убрать свои планы месяцев до него включительно: план на год",
         tags: ["ledger"],
         params: ItemParams.extend({ month: Month }),
-        body: z.object({ amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }),
+        body: z.object({ amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), through: Month.optional() }),
         response: { 200: ItemOut, ...errors },
       },
     },
-    async (req) => setBudget(ctx, await bookOf(req), req.params.itemId, req.params.month, req.body.amount),
+    async (req) => setBudget(ctx, await bookOf(req), req.params.itemId, req.params.month, req.body.amount, req.body.through),
   );
 
   app.post(

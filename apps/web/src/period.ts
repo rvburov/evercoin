@@ -133,6 +133,13 @@ export function periodParts(
 // Месяц для графиков статистики и ответов помощника.
 export const spanMonth = (span: Span) =>
   (span.custom ? span.custom[0] : span.anchor).slice(0, 7);
+// Месяц для «С ноября», «From November»; год — если он не year
+export function monthFrom(month: string, year: string): string {
+  const name = new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long" })
+    .formatToParts(new Date(`${month}-15T12:00:00`))
+    .find((part) => part.type === "month")!.value;
+  return month.slice(0, 4) === year ? name : `${name} ${month.slice(0, 4)}`;
+}
 export function spanTitle(span: Span): string {
   if (span.custom) return rangeLabel(span.custom);
   if (span.step === "day") return dateLabel(span.anchor);

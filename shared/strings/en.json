@@ -461,7 +461,14 @@
       "account": "Delete account",
       "expense": "Delete expense"
     },
-    "monthlyPlan": "Monthly plan",
+    "plan": {
+      "month": "Monthly plan · {{month}}",
+      "year": "Yearly plan · {{year}}",
+      "inMonth": "Per month — {{sum}}",
+      "uneven": "Months have different plans. Change the amount to split it evenly across 12 months",
+      "onward": "From {{from}} on, until you change it. Earlier months stay the same",
+      "until": "From {{from}}. From {{next}} there is a separate plan — {{sum}}"
+    },
     "icon": "Icon {{name}}",
     "accountType": {
       "label": "Account type",

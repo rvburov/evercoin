@@ -26,6 +26,7 @@ import {
   defaultPreferences,
   isCurrency,
   newId,
+  plansOf,
   today,
   type ChatMessage,
   type Entry,
@@ -38,7 +39,7 @@ import {
   boundItem,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
-import { ratesFrom, type Rates } from "@evercoin/domain";
+import { planSteps, ratesFrom, type MonthPlan, type Rates } from "@evercoin/domain";
 import { t } from "./i18n";
 
 export interface Snapshot {
@@ -367,6 +368,9 @@ export function planChanges(
   const orderOf = (list: FinanceItem[], kind: string) =>
     list.filter((item) => item.kind === kind && oldItems.has(item.id)).map((item) => item.id).join();
   const moved = new Map<string, number>();
+  const pushPlans = (path: string, before: MonthPlan[], after: MonthPlan[]) => {
+    for (const { month, ...body } of planSteps(before, after)) steps.push({ method: "PUT", path: `${path}/budgets/${month}`, body });
+  };
   for (const kind of ["income", "account", "expense"])
     if (orderOf(prev.items, kind) !== orderOf(next.items, kind))
       next.items.filter((item) => item.kind === kind).forEach((item, index) => moved.set(item.id, index));
@@ -391,10 +395,11 @@ export function planChanges(
           ...(item.kind === "account" && item.interest ? { interest: interestIn(item.interest) } : {}),
           ...(item.system ? { system: item.system } : {}),
           position: positions[item.kind],
-          budget: item.budget,
+          ...(item.budgets ? {} : { budget: item.budget }),
           ...(item.hint ? { hint: item.hint } : {}),
         },
       });
+      if (item.budgets) pushPlans(path, [], item.budgets);
       continue;
     }
     // Удаление с главной: сервер сам решит — в архив или совсем
@@ -412,7 +417,8 @@ export function planChanges(
     const position = moved.get(item.id);
     if (position !== undefined && snap.items.get(item.id)?.position !== position) patch.position = position;
     if (Object.keys(patch).length) steps.push({ method: "PATCH", path, body: patch });
-    if (item.budget !== old.budget)
+    if (item.budgets && item.budgets !== old.budgets) pushPlans(path, plansOf(old), item.budgets);
+    else if (item.budget !== old.budget)
       steps.push({ method: "PUT", path: `${path}/budgets/${month}`, body: { amount: item.budget } });
   }
   for (const item of prev.items)
