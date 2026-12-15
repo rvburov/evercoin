@@ -445,7 +445,7 @@ describe("агент", () => {
     });
 
     const repeats = await ask([["list_repeats", {}]], '{"action":"show","view":"repeats","text":""}');
-    expect(repeats.card.title).toMatch(/^Повтор/);
+    expect(repeats.card.title).toBe("Ничего не запланировано");
 
     // Два итога — сравнение: строки с полосой и разница
     const compare = await ask(

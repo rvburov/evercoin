@@ -69,8 +69,11 @@ const SAY = {
     next: (date: string) => `след. ${date}`,
     ended: "закончился",
     weekdays: ["пн", "вт", "ср", "чт", "пт", "сб", "вс"],
+    remind: "напоминание",
     every: (unit: RepeatRule["unit"], n: number) =>
-      n === 1
+      unit === "once"
+        ? "один раз"
+        : n === 1
         ? { day: "каждый день", week: "каждую неделю", month: "каждый месяц", year: "каждый год" }[unit]
         : `${plural(n, ["каждый", "каждые", "каждые"])} ${n} ${
             {
@@ -98,7 +101,8 @@ const SAY = {
     next: (date: string) => `next ${date}`,
     ended: "ended",
     weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-    every: (unit: RepeatRule["unit"], n: number) => (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`),
+    remind: "reminder",
+    every: (unit: RepeatRule["unit"], n: number) => unit === "once" ? "once" : (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`),
   },
 };
 
@@ -167,4 +171,4 @@ export function everyText(fmt: Fmt, rule: Pick<RepeatRule, "unit" | "every" | "d
 
 // Повтор мелко: как часто и когда следующий
 export const repeatSub = (fmt: Fmt, rule: RepeatRule) =>
-  `${everyText(fmt, rule)} · ${rule.nextDate ? SAY[fmt.lang].next(dayText(fmt, rule.nextDate)) : SAY[fmt.lang].ended}`;
+  `${rule.mode === "reminder" ? `${SAY[fmt.lang].remind} · ` : ""}${everyText(fmt, rule)} · ${rule.nextDate ? SAY[fmt.lang].next(dayText(fmt, rule.nextDate)) : SAY[fmt.lang].ended}`;

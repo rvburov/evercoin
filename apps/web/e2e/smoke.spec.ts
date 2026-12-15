@@ -625,7 +625,7 @@ test("демо: правка меняет вид операции — расхо
   expect(errors).toEqual([]);
 });
 
-test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Все повторы»", async ({ page }) => {
+test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Запланировано»", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
   await page.goto("/");
@@ -663,68 +663,135 @@ test("демо: доход на счет — «Отмена» ничего не 
   await nav.getByRole("button", { name: "Лента" }).click();
   await expect(page.locator(".feed-operation", { hasText: "Зарплата" }).filter({ hasText: /1\s?234/ }).first()).toBeVisible();
   await nav.getByRole("button", { name: "Настройки" }).click();
-  await page.locator("button.st-row", { hasText: /^Все повторы/ }).first().click();
+  await page.locator("button.st-row", { hasText: /^Операции и напоминания/ }).first().click();
   await expect(page.locator(".settings-screen").getByText(/1\s?234/).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("демо: «Добавить повтор» в «Повторных операциях» — первая операция в день повтора, сегодня ничего не списано", async ({ page }) => {
+// Настройки → «Операции и напоминания»
+const openPlans = async (page: Page) => {
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Настройки" }).click();
+  await page.locator("button.st-row", { hasText: /^Операции и напоминания/ }).first().click();
+  return page.locator(".settings-screen");
+};
+
+test("демо: «Добавить операцию» в «Запланировано» — первая запись в день повтора, сегодня ничего не списано", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const plate = page.locator(".period-plate-sums");
+  const before = (await plate.textContent()) ?? "";
+  const screen = await openPlans(page);
+  await expect(screen.getByText(/−3\s?799/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Добавить операцию" }).click();
+  await page.locator(".as-add-list button", { hasText: "Расход" }).click();
+  await page.locator(".period-sheet button", { hasText: "Связь" }).first().click();
+  await expect(page.locator(".op-bar h1")).toHaveText("Новый повтор");
+  await expect(page.getByRole("radio", { name: "Записать операцию" })).toHaveAttribute("aria-checked", "true");
+  // Каждый месяц 1-го: первая операция — 1 декабря, не сегодня
+  await page.getByRole("button", { name: /^Повтор: / }).click();
+  await expect(page.getByRole("radiogroup", { name: "Повтор" }).getByRole("radio", { name: "Месяц" })).toHaveAttribute("aria-checked", "true");
+  await page.locator(".rp-line").first().click();
+  await page.getByRole("group", { name: "Число" }).getByRole("button", { name: "1", exact: true }).click();
+  await page.locator(".rp-win .period-sheet-primary").click();
+  await page.locator(".op-repeat .period-sheet-primary").click();
+  await expect(page.locator(".op-plan-line")).toContainText("Запишется 1 декабря в 09:00");
+  for (const key of ["1", "2", "0", "0"]) await page.locator(".op-keys").getByRole("button", { name: key, exact: true }).click();
+  await page.locator(".op-add").click();
+
+  await expect(page.getByText("Запланировано. Запишется 1 декабря в 09:00")).toBeVisible();
+  const row = screen.locator(".st-rec", { hasText: "Связь" });
+  await expect(row).toContainText("1 декабря");
+  await expect(screen.getByText(/−4\s?999/)).toBeVisible();
+  // Кнопка не закрывает последнюю строку списка
+  await page.evaluate(() => document.getElementById("root")!.scrollTo(0, 99999));
+  const hint = await screen.locator(".st-hint").last().boundingBox();
+  const button = await page.locator(".st-float").boundingBox();
+  expect(hint!.y + hint!.height).toBeLessThanOrEqual(button!.y);
+  // Итоги месяца прежние: запланированное не считается
+  await page.getByRole("button", { name: "Назад" }).first().click();
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Главная" }).click();
+  await expect(plate).toHaveText(before);
+  expect(errors).toEqual([]);
+});
+
+test("демо: правка запланированного меняет будущее и не создает операцию; тумблер показывает дни в ленте с прочерками", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const plate = page.locator(".period-plate-sums");
+  const before = (await plate.textContent()) ?? "";
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  // Тумблер выключен — в ленте запланированного нет
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await expect(page.locator(".feed-operation").first()).toBeVisible();
+  await expect(page.getByText(/^Запланировано · /)).toHaveCount(0);
+
+  const screen = await openPlans(page);
+  await screen.locator(".st-rec", { hasText: "Спорт" }).click();
+  await expect(page.locator(".op-bar h1")).toHaveText("Изменить повтор");
+  // Стало напоминанием — строка ушла в соседний список
+  await page.getByRole("radio", { name: "Напомнить мне" }).click();
+  await expect(page.locator(".op-plan-line")).toContainText("Напомним 22 декабря");
+  await page.locator(".op-add").click();
+  await expect(page.getByText(/^Сохранено\. Напомним 22 декабря/)).toBeVisible();
+  await page.getByRole("radio", { name: "Напоминания" }).click();
+  await expect(screen.locator(".st-rec", { hasText: "Спорт" })).toContainText("22 декабря");
+  await page.getByRole("radio", { name: "Операции" }).click();
+  await expect(screen.locator(".st-rec", { hasText: "Спорт" })).toHaveCount(0);
+
+  await page.getByRole("switch", { name: /Показывать в ленте/ }).click();
+  await page.getByRole("button", { name: "Назад" }).first().click();
+  await nav.getByRole("button", { name: "Лента" }).click();
+  const day = page.locator(".feed-day-slot", { hasText: "Запланировано · 30 ноября" });
+  await expect(day).toBeVisible();
+  await expect(day.getByText("—", { exact: true })).toHaveCount(4);
+  await nav.getByRole("button", { name: "Главная" }).click();
+  await expect(plate).toHaveText(before);
+  expect(errors).toEqual([]);
+});
+
+test("демо: напоминание на сегодня — «Записать», «Пропустить»; платеж по кредиту делится на проценты и долг", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
   await page.goto("/");
   const nav = page.getByRole("navigation", { name: "Основное меню" });
-  await nav.getByRole("button", { name: "Настройки" }).click();
-  await page.locator("button.st-row", { hasText: /^Все повторы/ }).first().click();
-  const screen = page.locator(".settings-screen");
-  await expect(screen.getByText(/11\s?399/)).toBeVisible();
-
-  // Кнопка-островок внизу: Расход → статья → окно «Повтор» открывается само
-  await page.getByRole("button", { name: "Добавить повтор" }).click();
-  await expect(page.getByRole("dialog", { name: "Новый повтор" })).toBeVisible();
+  const screen = await openPlans(page);
+  await page.getByRole("radio", { name: "Напоминания" }).click();
+  // День платежа по кредиту — сегодня
+  await screen.locator(".st-rec", { hasText: "Платеж по кредиту" }).click();
+  await page.getByRole("button", { name: /День платежа/ }).click();
+  await page.getByRole("radio", { name: "25", exact: true }).click();
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  // И разовое напоминание без суммы
+  await page.getByRole("button", { name: "Добавить напоминание" }).click();
   await page.locator(".as-add-list button", { hasText: "Расход" }).click();
   await page.locator(".period-sheet button", { hasText: "Связь" }).first().click();
-  const tabs = page.getByRole("radiogroup", { name: "Повтор" });
-  await expect(tabs.getByRole("radio", { name: "Месяц" })).toHaveAttribute("aria-checked", "true");
-  // Каждый месяц 1-го: первая операция — 1 декабря, не сегодня
-  await page.locator(".rp-line").click();
-  await page.getByRole("group", { name: "Число" }).getByRole("button", { name: "1", exact: true }).click();
-  await page.locator(".rp-win .period-sheet-primary").click();
+  await page.getByRole("button", { name: /^Повтор: / }).click();
+  await page.getByRole("radio", { name: "Нет" }).click();
   await page.locator(".op-repeat .period-sheet-primary").click();
-  await expect(page.locator(".op-dates")).toContainText("1 декабря");
-  // Повтор не в прошлом, «Сегодня» расписание не меняет: начало — его первая дата
-  const dates = page.getByRole("radiogroup", { name: "Дата операции" });
-  await expect(dates.getByRole("radio", { name: "Вчера" })).toBeDisabled();
-  await dates.getByRole("radio", { name: "Сегодня" }).click();
-  await expect(page.locator(".op-dates")).toContainText("1 декабря");
-  // Окно «Повтор» снова: «Нет» нет; другое число — первая дата с сегодня
-  const repeatTool = page.locator(".op-tools .op-tool").nth(1);
-  const pickDay = async (day: string) => {
-    await repeatTool.click();
-    await expect(tabs.getByRole("radio")).toHaveCount(4);
-    await expect(tabs.getByRole("radio", { name: "Нет" })).toHaveCount(0);
-    await page.locator(".rp-line").click();
-    await page.getByRole("group", { name: "Число" }).getByRole("button", { name: day, exact: true }).click();
-    await page.locator(".rp-win .period-sheet-primary").click();
-    await page.locator(".op-repeat .period-sheet-primary").click();
-  };
-  await pickDay("26");
-  await expect(page.locator(".op-dates")).toContainText("26 ноября");
-  await pickDay("1");
-  await expect(page.locator(".op-dates")).toContainText("1 декабря");
-  for (const key of ["1", "2", "0", "0"]) await page.locator(".op-keys").getByRole("button", { name: key, exact: true }).click();
   await page.locator(".op-add").click();
+  await expect(screen.locator(".st-rec", { hasText: "Связь" })).toContainText("Без суммы");
 
-  // Снова в списке: повтор первый, ближайшая дата — сама первая операция
-  await expect(page.getByText("Повтор добавлен")).toBeVisible();
-  const first = screen.locator(".st-rec").first();
-  await expect(first).toContainText("Связь");
-  await expect(first).toContainText("1 декабря");
-  await expect(screen.getByText(/12\s?599/)).toBeVisible();
-  // Кнопка не закрывает последнюю строку списка
-  await screen.locator(".st-hint").scrollIntoViewIfNeeded();
-  const hint = await screen.locator(".st-hint").boundingBox();
-  const button = await page.locator(".st-float").boundingBox();
-  expect(hint!.y + hint!.height).toBeLessThanOrEqual(button!.y);
+  await page.getByRole("button", { name: "Назад" }).first().click();
+  await nav.getByRole("button", { name: "Лента" }).click();
+  const cards = page.locator(".feed-remind");
+  await expect(cards).toHaveCount(2);
+  await cards.filter({ hasText: "Связь" }).getByRole("button", { name: "Пропустить" }).click();
+  await expect(page.getByText("Пропущено")).toBeVisible();
+  await expect(cards).toHaveCount(1);
+
+  // Точные проценты из банка — долг пересчитался сам
+  await cards.getByRole("button", { name: "Записать" }).click();
+  const dialog = page.getByRole("dialog", { name: "Платеж по кредиту" });
+  const sums = dialog.locator(".pay-sum input");
+  await sums.nth(1).fill("4200");
+  await expect(sums.nth(2)).toHaveValue(/^7\s?800$/);
+  await dialog.getByRole("button", { name: "Записать" }).click();
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator(".feed-operation", { hasText: "Проценты по кредиту" }).first()).toContainText(/4\s?200/);
+  await expect(page.locator(".feed-operation", { hasText: "Перевод между счетами" }).first()).toContainText(/7\s?800/);
   expect(errors).toEqual([]);
 });
 
@@ -811,10 +878,10 @@ test("демо: «Помощь» — показ на экране по шага�
   await expect(page.locator(".help-screen")).toBeVisible();
 
   // Повторы — шаги в окне и «Открыть»
-  await page.locator(".help-screen button.st-row", { hasText: "Повторы" }).click();
+  await page.locator(".help-screen button.st-row", { hasText: "Повторы и напоминания" }).click();
   await expect(page.locator(".help-steps li")).toHaveCount(2);
   await page.getByRole("button", { name: "Открыть", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Добавить повтор" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Добавить операцию" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

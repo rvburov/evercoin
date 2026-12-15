@@ -1,16 +1,18 @@
-// Повторы: правило хранит шаблон операции и расписание. Операции по нему создает
-// worker (src/worker.ts) в поясе книги, в заданное время. Прошлые операции повтора
-// остаются в ленте и после удаления правила.
+// Запланировано: правило хранит шаблон операции и расписание. Операции по нему создает
+// worker (src/worker.ts) в поясе книги, в заданное время; правило-напоминание только
+// присылает уведомление и ждет, пока дату запишут или пропустят (doneRepeat).
+// Прошлые операции повтора остаются в ленте и после удаления правила.
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, isNotNull, ne, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec, Tx } from "../../db/client.js";
-import { books, items, operationTags, operations, repeatRules, tags, type RepeatRule } from "../../db/schema.js";
-import { addDays, localNow, nextDates, weekdayOf, type RepeatSchedule } from "@evercoin/domain";
+import { books, items, operationTags, operations, repeatRules, tags, type Operation, type RepeatRule } from "../../db/schema.js";
+import { addDays, dateAfter, localNow, nextDates, scheduleAt, weekdayOf, type RepeatSchedule } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
-import { noteOverspend, noteRepeat } from "../push/queue.js";
+import { noteOverspend, noteReminder, noteRepeat } from "../push/queue.js";
+import { getSettings } from "../me/settings.js";
 import { bumpRev, type BookAccess } from "./books.js";
-import { checkTags, resolveFlow } from "./validate.js";
+import { checkOpenAccounts, checkTags, resolveFlow } from "./validate.js";
 
 export interface RepeatInput {
   unit: RepeatSchedule["unit"];
@@ -20,6 +22,9 @@ export interface RepeatInput {
   until?: string | null;
   // «09:00»; по умолчанию — время повторов из настроек
   time?: string;
+  // В день повтора записать операцию или только напомнить, за before дней
+  mode?: RepeatRule["mode"];
+  before?: number;
 }
 
 export interface RuleTemplate {
@@ -60,6 +65,8 @@ export function publicRepeat(rule: RepeatRule, kind: "income" | "expense" | "tra
     targetAmount: rule.targetAmount,
     note: rule.note,
     tagIds: rule.tagIds,
+    mode: rule.mode,
+    before: rule.before,
     unit: rule.unit,
     every: rule.every,
     days: rule.days,
@@ -109,6 +116,8 @@ export async function createRule(
       ...template,
       ...schedule,
       startDate,
+      mode: input.mode ?? "operation",
+      before: input.before ?? 0,
       time: input.time ?? defaultTime,
       nextDate: firstNext(startDate, schedule, localNow(book.timezone).date),
       createdBy: userId,
@@ -136,9 +145,12 @@ export async function changeRule(
     .update(repeatRules)
     .set({
       ...template,
+      ...(input?.mode === undefined ? {} : { mode: input.mode, reminded: null }),
+      ...(input?.before === undefined ? {} : { before: input.before, reminded: null }),
       ...(reschedule
         ? {
             ...schedule,
+            reminded: null,
             startDate,
             time: input?.time ?? rule.time,
             nextDate: firstNext(startDate, schedule, localNow(book.timezone).date),
@@ -179,7 +191,94 @@ export async function listRepeats(ctx: Ctx, book: BookAccess) {
   return Promise.all(rules.map((rule) => repeatOut(ctx.db, rule)));
 }
 
+// Будущая операция, с которой начался повтор, — это и есть его ближайшая дата.
+// Дату или повтор поменяли в «Запланировано» — ее место занимает правило
+async function dropAhead(tx: Exec, book: BookAccess, ruleId: string, rev: number, date?: string) {
+  const gone = await tx
+    .update(operations)
+    .set({ deletedAt: new Date(), rev, updatedAt: new Date() })
+    .where(
+      and(
+        eq(operations.repeatRuleId, ruleId),
+        ne(operations.origin, "repeat"),
+        isNull(operations.deletedAt),
+        gt(operations.date, localNow(book.timezone).date),
+        date === undefined ? undefined : eq(operations.date, date),
+      ),
+    )
+    .returning({ id: operations.id });
+  return gone.length > 0;
+}
+
+export interface PlanInput extends RepeatInput {
+  id?: string;
+  sourceId: string;
+  targetId: string;
+  // 0 — напоминание без суммы
+  amount: number;
+  targetAmount?: number | null;
+  note?: string;
+  tagIds?: string[];
+  // Первая дата
+  date: string;
+}
+
+// Сумма нужна операции, у напоминания ее может не быть
+const checkAmount = (mode: RepeatRule["mode"], amount: number) => {
+  if (mode === "operation" && amount <= 0) throw new AppError(400, "common.validation", { field: "amount" });
+};
+// Операция задним числом не планируется. День запаса — на разницу часов устройства и книги
+const checkDate = (book: BookAccess, mode: RepeatRule["mode"], date: string) => {
+  if (mode === "operation" && date < addDays(localNow(book.timezone).date, -1)) throw new AppError(400, "ledger.plan_past");
+};
+
+// Новая строка «Запланировано»: без операции в ленте, первая дата еще впереди
+export async function createPlan(ctx: Ctx, book: BookAccess, userId: number, input: PlanInput) {
+  const time = input.time ?? (await getSettings(ctx, userId)).repeatTime;
+  const mode = input.mode ?? "operation";
+  checkAmount(mode, input.amount);
+  checkDate(book, mode, input.date);
+  return ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const id = input.id ?? randomUUID();
+    const [existing] = await tx.select().from(repeatRules).where(eq(repeatRules.id, id)).limit(1);
+    if (existing) {
+      if (existing.bookId !== book.id) throw new AppError(409, "ledger.id_taken");
+      return { repeat: await repeatOut(tx, existing), created: false };
+    }
+    const flow = await resolveFlow(tx, book.id, input, input.amount === 0);
+    checkOpenAccounts(flow);
+    const [rule] = await tx
+      .insert(repeatRules)
+      .values({
+        id,
+        bookId: book.id,
+        sourceId: input.sourceId,
+        targetId: input.targetId,
+        amount: input.amount,
+        targetAmount: flow.targetAmount,
+        note: input.note ?? "",
+        tagIds: await checkTags(tx, book.id, input.tagIds ?? []),
+        mode,
+        before: input.before ?? 0,
+        ...scheduleFrom(scheduleAt(input, input.date), input.date),
+        startDate: input.date,
+        nextDate: input.date,
+        time,
+        createdBy: userId,
+        rev,
+      })
+      .returning();
+    if (!rule) throw new Error("запись не запланирована");
+    return { repeat: publicRepeat(rule, flow.kind), created: true };
+  });
+}
+
 export interface RepeatPatch extends Partial<RepeatInput> {
+  sourceId?: string;
+  targetId?: string;
+  // Ближайшая дата: расписание считается от нее
+  date?: string;
   amount?: number;
   targetAmount?: number | null;
   note?: string;
@@ -191,32 +290,63 @@ export async function updateRepeat(ctx: Ctx, book: BookAccess, ruleId: string, p
     const rev = await bumpRev(tx, book.id);
     const rule = await activeRule(tx, book.id, ruleId);
     const template: Partial<RuleTemplate> = {};
-    if (patch.amount !== undefined || patch.targetAmount !== undefined) {
-      const flow = await resolveFlow(tx, book.id, {
-        sourceId: rule.sourceId,
-        targetId: rule.targetId,
-        amount: patch.amount ?? rule.amount,
-        targetAmount: patch.targetAmount === undefined ? rule.targetAmount : patch.targetAmount,
-      });
-      template.amount = patch.amount ?? rule.amount;
-      template.targetAmount = flow.targetAmount;
+    const mode = patch.mode ?? rule.mode;
+    const amount = patch.amount ?? rule.amount;
+    checkAmount(mode, amount);
+    if ([patch.amount, patch.targetAmount, patch.sourceId, patch.targetId].some((value) => value !== undefined)) {
+      const sides = { sourceId: patch.sourceId ?? rule.sourceId, targetId: patch.targetId ?? rule.targetId };
+      const flow = await resolveFlow(
+        tx,
+        book.id,
+        { ...sides, amount, targetAmount: patch.targetAmount === undefined ? rule.targetAmount : patch.targetAmount },
+        amount === 0,
+      );
+      checkOpenAccounts(flow, rule);
+      Object.assign(template, sides, { amount, targetAmount: flow.targetAmount });
     }
     if (patch.note !== undefined) template.note = patch.note;
     if (patch.tagIds !== undefined) template.tagIds = await checkTags(tx, book.id, patch.tagIds);
     const scheduleChanged = (["unit", "every", "days", "anchor", "until", "time"] as const).some(
       (key) => patch[key] !== undefined,
     );
-    const input: RepeatInput | undefined = scheduleChanged
-      ? {
-          unit: patch.unit ?? rule.unit,
-          every: patch.every ?? rule.every,
-          days: patch.days === undefined ? rule.days : patch.days,
-          anchor: patch.anchor === undefined ? rule.anchor : patch.anchor,
-          until: patch.until === undefined ? rule.until : patch.until,
-          time: patch.time ?? rule.time,
-        }
-      : undefined;
-    return repeatOut(tx, await changeRule(tx, book, rule, rev, template, input));
+    const input: RepeatInput = {
+      unit: patch.unit ?? rule.unit,
+      every: patch.every ?? rule.every,
+      days: patch.days === undefined ? rule.days : patch.days,
+      anchor: patch.anchor === undefined ? rule.anchor : patch.anchor,
+      until: patch.until === undefined ? rule.until : patch.until,
+      time: patch.time ?? rule.time,
+    };
+    // Просроченное напоминание стало операцией: она запишется сегодня, а не задним числом
+    const today = localNow(book.timezone).date;
+    const late = mode === "operation" && rule.mode === "reminder" && rule.nextDate !== null && rule.nextDate < today;
+    const date = patch.date ?? (late ? today : undefined);
+    if (date === undefined && scheduleChanged)
+      return repeatOut(
+        tx,
+        await changeRule(tx, book, rule, rev, template, { ...input, mode: patch.mode, before: patch.before }),
+      );
+    if (date !== undefined) {
+      checkDate(book, mode, date);
+      await dropAhead(tx, book, rule.id, rev);
+    }
+    const moved = date !== undefined || patch.mode !== undefined || patch.before !== undefined;
+    const [updated] = await tx
+      .update(repeatRules)
+      .set({
+        ...template,
+        mode,
+        before: patch.before ?? rule.before,
+        ...(date === undefined
+          ? {}
+          : { ...scheduleFrom(scheduleAt(input, date), date), startDate: date, nextDate: date, time: input.time }),
+        ...(moved ? { reminded: null } : {}),
+        rev,
+        updatedAt: new Date(),
+      })
+      .where(eq(repeatRules.id, rule.id))
+      .returning();
+    return repeatOut(tx, updated ?? rule);
   });
 }
 
@@ -224,8 +354,71 @@ export async function deleteRepeat(ctx: Ctx, book: BookAccess, ruleId: string) {
   await ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const rule = await activeRule(tx, book.id, ruleId);
+    await dropAhead(tx, book, rule.id, rev);
     await stopRule(tx, rule.id, rev);
   });
+}
+
+// Дата записана или пропущена: ближайшей становится следующая
+async function advance(tx: Exec, book: Pick<BookAccess, "timezone">, rule: RepeatRule, date: string, rev: number) {
+  const next = dateAfter(rule.startDate, rule, date, localNow(book.timezone).date);
+  const [updated] = await tx
+    .update(repeatRules)
+    .set({
+      nextDate: next,
+      reminded: null,
+      // Разовая запись сделала свое: в списке ей делать нечего
+      ...(rule.unit === "once" ? { deletedAt: new Date() } : {}),
+      rev,
+      updatedAt: new Date(),
+    })
+    .where(eq(repeatRules.id, rule.id))
+    .returning();
+  return updated ?? rule;
+}
+
+// «Записать» и «Пропустить» у напоминания, «Записать сейчас» у повтора. Операцию
+// устройство присылает отдельно. Дата уже отмечена — ничего не меняется
+export async function doneRepeat(ctx: Ctx, book: BookAccess, ruleId: string, date: string) {
+  return ctx.db.transaction(async (tx) => {
+    const rev = await bumpRev(tx, book.id);
+    const [rule] = await tx
+      .select()
+      .from(repeatRules)
+      .where(and(eq(repeatRules.id, ruleId), eq(repeatRules.bookId, book.id)))
+      .limit(1);
+    if (!rule) throw new AppError(404, "common.not_found");
+    if (rule.deletedAt || (await dropAhead(tx, book, rule.id, rev, date)) || rule.nextDate !== date) return repeatOut(tx, rule);
+    return repeatOut(tx, await advance(tx, book, rule, date, rev));
+  });
+}
+
+// За сколько дней до даты запись уже считается этим платежом
+const EARLY = { once: 3, day: 0, week: 1, month: 3, year: 3 };
+
+// Платеж уже записали — сам человек или помощник из SMS банка: напоминание о нем
+// закрывается. Те же счет и статья, сумма отличается не больше чем на пятую часть
+export async function closeReminders(tx: Exec, book: BookAccess, op: Operation, rev: number) {
+  const rules = await tx
+    .select()
+    .from(repeatRules)
+    .where(
+      and(
+        eq(repeatRules.bookId, book.id),
+        eq(repeatRules.mode, "reminder"),
+        eq(repeatRules.sourceId, op.sourceId),
+        eq(repeatRules.targetId, op.targetId),
+        isNull(repeatRules.deletedAt),
+        isNotNull(repeatRules.nextDate),
+        gt(repeatRules.amount, 0),
+      ),
+    )
+    .orderBy(asc(repeatRules.nextDate));
+  const rule = rules.find(
+    (row) =>
+      op.date >= addDays(row.nextDate!, -EARLY[row.unit]) && Math.abs(op.amount - row.amount) * 5 <= row.amount,
+  );
+  if (rule) await advance(tx, book, rule, rule.nextDate!, rev);
 }
 
 // ---------- worker ----------
@@ -244,6 +437,7 @@ export async function runDueRepeats(ctx: Ctx, now = new Date()): Promise<number>
       and(
         isNull(repeatRules.deletedAt),
         isNotNull(repeatRules.nextDate),
+        eq(repeatRules.mode, "operation"),
         sql`${repeatRules.nextDate} <= (${now.toISOString()}::timestamptz at time zone ${books.timezone})::date`,
       ),
     )
@@ -251,6 +445,58 @@ export async function runDueRepeats(ctx: Ctx, now = new Date()): Promise<number>
   let created = 0;
   for (const { id } of due) created += await runRule(ctx, id, now);
   return created;
+}
+
+// Архивные статьи сохраняют повторы, а закрытые счета больше не участвуют
+async function sidesAlive(tx: Exec, rule: RepeatRule) {
+  const alive = await tx
+    .select({ id: items.id })
+    .from(items)
+    .where(and(
+      inArray(items.id, [rule.sourceId, rule.targetId]),
+      isNull(items.deletedAt),
+      sql`(${items.kind} <> 'account' or not ${items.archived})`,
+    ));
+  return alive.length === 2;
+}
+
+// Напоминания, время которых пришло: одно уведомление на дату. Дата остается
+// ближайшей, пока ее не запишут или не пропустят
+export async function runDueReminders(ctx: Ctx, now = new Date()): Promise<number> {
+  const local = sql`(${now.toISOString()}::timestamptz at time zone ${books.timezone})`;
+  const due = await ctx.db
+    .select({ id: repeatRules.id })
+    .from(repeatRules)
+    .innerJoin(books, eq(books.id, repeatRules.bookId))
+    .where(
+      and(
+        isNull(repeatRules.deletedAt),
+        isNotNull(repeatRules.nextDate),
+        eq(repeatRules.mode, "reminder"),
+        sql`${repeatRules.reminded} is distinct from ${repeatRules.nextDate}`,
+        sql`${local} >= (${repeatRules.nextDate} - ${repeatRules.before}) + ${repeatRules.time}::time`,
+      ),
+    )
+    .limit(1000);
+  let sent = 0;
+  for (const { id } of due)
+    sent += await ctx.db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ rule: repeatRules, timezone: books.timezone, ownerId: books.ownerId })
+        .from(repeatRules)
+        .innerJoin(books, eq(books.id, repeatRules.bookId))
+        .where(eq(repeatRules.id, id))
+        .for("update", { of: repeatRules });
+      const date = row?.rule.nextDate;
+      if (!row || !date || row.rule.deletedAt || row.rule.reminded === date) return 0;
+      // Служебная отметка: устройствам забирать нечего, rev не трогаем
+      await tx.update(repeatRules).set({ reminded: date }).where(eq(repeatRules.id, id));
+      if (!(await sidesAlive(tx, row.rule))) return 0;
+      const book = { id: row.rule.bookId, ownerId: row.ownerId, timezone: row.timezone };
+      await noteReminder(tx, book, row.rule, await kindOf(tx, row.rule), date);
+      return 1;
+    });
+  return sent;
 }
 
 async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
@@ -261,7 +507,7 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
       .innerJoin(books, eq(books.id, repeatRules.bookId))
       .where(and(eq(repeatRules.id, ruleId), isNull(repeatRules.deletedAt)))
       .limit(1);
-    if (!row || row.rule.nextDate === null) return null;
+    if (!row || row.rule.nextDate === null || row.rule.mode !== "operation") return null;
     const local = localNow(row.timezone, now);
     const due = (date: string) => date < local.date || (date === local.date && row.rule.time <= local.time);
     const book = { id: row.rule.bookId, ownerId: row.ownerId, timezone: row.timezone };
@@ -279,16 +525,7 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
     if (!row) return 0;
     const { rule, due: isDue, book } = row;
 
-    // Архивные статьи сохраняют повторы, а закрытые счета больше не участвуют
-    const alive = await tx
-      .select({ id: items.id })
-      .from(items)
-      .where(and(
-        inArray(items.id, [rule.sourceId, rule.targetId]),
-        isNull(items.deletedAt),
-        sql`(${items.kind} <> 'account' or not ${items.archived})`,
-      ));
-    if (alive.length < 2) {
+    if (!(await sidesAlive(tx, rule))) {
       await tx.update(repeatRules).set({ nextDate: null, rev, updatedAt: new Date() }).where(eq(repeatRules.id, rule.id));
       return 0;
     }
@@ -302,6 +539,7 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
               .where(and(inArray(tags.id, rule.tagIds), isNull(tags.deletedAt)))
           ).map((tag) => tag.id);
     const kind = await kindOf(tx, rule);
+    const once = rule.unit === "once";
 
     let next: string | null = row.nextDate;
     let created = 0;
@@ -319,8 +557,9 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
           targetAmount: rule.targetAmount,
           date: next,
           note: rule.note,
-          origin: "repeat",
-          repeatRuleId: rule.id,
+          // Разовая запись — обычная операция: повтора у нее нет
+          origin: once ? "manual" : "repeat",
+          repeatRuleId: once ? null : rule.id,
           createdBy: rule.createdBy,
           rev,
         })
@@ -335,7 +574,10 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
       }
       next = nextDates(rule.startDate, rule, 1, next)[0] ?? null;
     }
-    await tx.update(repeatRules).set({ nextDate: next, rev, updatedAt: new Date() }).where(eq(repeatRules.id, rule.id));
+    await tx
+      .update(repeatRules)
+      .set({ nextDate: next, ...(once ? { deletedAt: new Date() } : {}), rev, updatedAt: new Date() })
+      .where(eq(repeatRules.id, rule.id));
     if (last) {
       await noteRepeat(tx, book, rule, kind, last.id, created);
       if (kind === "expense") await noteOverspend(tx, book, rule.targetId, last.date);

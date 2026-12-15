@@ -55,6 +55,10 @@ export interface ApiInterest {
   until: string | null;
   since: string;
   last: string | null;
+  mode?: "operation" | "reminder";
+  payFromId?: string | null;
+  payment?: number | null;
+  itemId?: string | null;
 }
 export interface ApiTag {
   id: string;
@@ -77,18 +81,25 @@ export interface ApiMemory {
   deleted: boolean;
 }
 export interface ApiRepeatIn {
-  unit: "day" | "week" | "month" | "year";
+  unit: "once" | "day" | "week" | "month" | "year";
   every: number;
   days?: number[];
   anchor?: string;
   until?: string | null;
   time?: string;
+  mode?: "operation" | "reminder";
+  before?: number;
 }
 export interface ApiRepeat {
   id: string;
   sourceId?: string;
   targetId?: string;
   amount?: number;
+  targetAmount?: number | null;
+  note?: string;
+  // В копии, сохраненной до «Запланировано», их нет
+  mode?: "operation" | "reminder";
+  before?: number;
   unit: ApiRepeatIn["unit"];
   every: number;
   days: number[] | null;
@@ -148,6 +159,7 @@ export interface ApiSettings {
   summaryTime: string;
   remindTime: string;
   colorOverspend: boolean;
+  plannedInFeed?: boolean;
   sounds: boolean;
   alerts: Record<"all" | "repeat" | "over" | "day" | "week" | "month" | "remind" | "sms", boolean>;
 }

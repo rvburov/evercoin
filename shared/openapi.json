@@ -158,6 +158,9 @@
           "colorOverspend": {
             "type": "boolean"
           },
+          "plannedInFeed": {
+            "type": "boolean"
+          },
           "sounds": {
             "type": "boolean"
           },
@@ -269,6 +272,7 @@
           "summaryTime",
           "remindTime",
           "colorOverspend",
+          "plannedInFeed",
           "sounds",
           "alerts",
           "confirm"
@@ -421,6 +425,31 @@
               "last": {
                 "nullable": true,
                 "type": "string"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "operation",
+                  "reminder"
+                ]
+              },
+              "payFromId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "payment": {
+                "nullable": true,
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "itemId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
               }
             },
             "required": [
@@ -429,7 +458,11 @@
               "payoutId",
               "until",
               "since",
-              "last"
+              "last",
+              "mode",
+              "payFromId",
+              "payment",
+              "itemId"
             ]
           },
           "system": {
@@ -617,9 +650,22 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
           },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "reminder"
+            ]
+          },
+          "before": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "unit": {
             "type": "string",
             "enum": [
+              "once",
               "day",
               "week",
               "month",
@@ -682,6 +728,8 @@
           "targetAmount",
           "note",
           "tagIds",
+          "mode",
+          "before",
           "unit",
           "every",
           "days",
@@ -1251,6 +1299,9 @@
           "colorOverspend": {
             "type": "boolean"
           },
+          "plannedInFeed": {
+            "type": "boolean"
+          },
           "sounds": {
             "type": "boolean"
           },
@@ -1364,6 +1415,7 @@
           "summaryTime",
           "remindTime",
           "colorOverspend",
+          "plannedInFeed",
           "sounds",
           "alerts",
           "confirm"
@@ -1519,6 +1571,31 @@
               "last": {
                 "nullable": true,
                 "type": "string"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "operation",
+                  "reminder"
+                ]
+              },
+              "payFromId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "payment": {
+                "nullable": true,
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "itemId": {
+                "nullable": true,
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
               }
             },
             "required": [
@@ -1527,7 +1604,11 @@
               "payoutId",
               "until",
               "since",
-              "last"
+              "last",
+              "mode",
+              "payFromId",
+              "payment",
+              "itemId"
             ],
             "additionalProperties": false
           },
@@ -1719,9 +1800,22 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
           },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "operation",
+              "reminder"
+            ]
+          },
+          "before": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "unit": {
             "type": "string",
             "enum": [
+              "once",
               "day",
               "week",
               "month",
@@ -1784,6 +1878,8 @@
           "targetAmount",
           "note",
           "tagIds",
+          "mode",
+          "before",
           "unit",
           "every",
           "days",
@@ -3076,6 +3172,9 @@
                     "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
                   },
                   "colorOverspend": {
+                    "type": "boolean"
+                  },
+                  "plannedInFeed": {
                     "type": "boolean"
                   },
                   "sounds": {
@@ -4632,6 +4731,32 @@
                       "until": {
                         "nullable": true,
                         "type": "string"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "operation",
+                          "reminder"
+                        ]
+                      },
+                      "payFromId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "payment": {
+                        "nullable": true,
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "itemId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       }
                     },
                     "required": [
@@ -4782,6 +4907,32 @@
                       "until": {
                         "nullable": true,
                         "type": "string"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "operation",
+                          "reminder"
+                        ]
+                      },
+                      "payFromId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "payment": {
+                        "nullable": true,
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "itemId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       }
                     },
                     "required": [
@@ -5991,12 +6142,27 @@
                       "time": {
                         "type": "string",
                         "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "operation",
+                          "reminder"
+                        ]
+                      },
+                      "before": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 30
                       }
                     },
                     "required": [
                       "unit",
                       "every"
                     ]
+                  },
+                  "keepReminders": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -6532,6 +6698,18 @@
                       "time": {
                         "type": "string",
                         "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "operation",
+                          "reminder"
+                        ]
+                      },
+                      "before": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 30
                       }
                     },
                     "required": [
@@ -7022,11 +7200,9 @@
             }
           }
         }
-      }
-    },
-    "/api/v1/books/{bookId}/repeats/{repeatId}": {
-      "patch": {
-        "summary": "Изменить повтор: расписание, сумму, заметку, метки",
+      },
+      "post": {
+        "summary": "Запланировать операцию или напоминание. Повтор отправки с тем же id вернет уже созданное (200)",
         "tags": [
           "ledger"
         ],
@@ -7040,6 +7216,7 @@
                   "unit": {
                     "type": "string",
                     "enum": [
+                      "once",
                       "day",
                       "week",
                       "month",
@@ -7073,10 +7250,36 @@
                     "type": "string",
                     "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
                   },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "operation",
+                      "reminder"
+                    ]
+                  },
+                  "before": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 30
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "sourceId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "targetId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "amount": {
                     "type": "integer",
                     "minimum": 0,
-                    "exclusiveMinimum": true,
                     "maximum": 9007199254740991
                   },
                   "targetAmount": {
@@ -7098,6 +7301,312 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     }
+                  },
+                  "date": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "unit",
+                  "every",
+                  "sourceId",
+                  "targetId",
+                  "amount",
+                  "date"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bookId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repeat"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repeat"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/books/{bookId}/repeats/{repeatId}/done": {
+      "post": {
+        "summary": "Дата записана или пропущена: ближайшей становится следующая. Операция — отдельным запросом",
+        "tags": [
+          "ledger"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "date"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bookId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "repeatId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repeat"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/books/{bookId}/items/{itemId}/interest/done": {
+      "post": {
+        "summary": "Напоминание о платеже или процентах счета записано или пропущено",
+        "tags": [
+          "ledger"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "date"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bookId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "itemId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/books/{bookId}/repeats/{repeatId}": {
+      "patch": {
+        "summary": "Изменить запланированное. date — новая ближайшая дата, расписание считается от нее",
+        "tags": [
+          "ledger"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "once",
+                      "day",
+                      "week",
+                      "month",
+                      "year"
+                    ]
+                  },
+                  "every": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 999
+                  },
+                  "days": {
+                    "nullable": true,
+                    "maxItems": 7,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 7
+                    }
+                  },
+                  "anchor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "until": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "time": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "operation",
+                      "reminder"
+                    ]
+                  },
+                  "before": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 30
+                  },
+                  "sourceId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "targetId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "targetAmount": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "maximum": 9007199254740991
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "tagIds": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "date": {
+                    "type": "string"
                   }
                 }
               }
@@ -7150,7 +7659,7 @@
         }
       },
       "delete": {
-        "summary": "Удалить повтор: прошлые операции остаются в ленте",
+        "summary": "Удалить запланированное: прошлые операции остаются в ленте",
         "tags": [
           "ledger"
         ],

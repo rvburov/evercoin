@@ -3,9 +3,9 @@
 // кредит расходом «Проценты по кредиту» со счета кредита; статья процентов
 // одна на книгу и не удаляется, пока у счета есть ставка.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accrualDates, addDays, interestFor, localNow } from "@evercoin/domain";
+import { accrualDates, addDays, interestFor, localNow, splitPayment } from "@evercoin/domain";
 import { eq } from "drizzle-orm";
-import { items as itemRows } from "../src/db/schema.js";
+import { items as itemRows, notifications } from "../src/db/schema.js";
 import { runDueInterest } from "../src/modules/ledger/interest.js";
 import { accountRest } from "../src/modules/ledger/items.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
@@ -268,5 +268,80 @@ describe("проценты по счетам", () => {
     const applied = await m({ url: url("/templates/base/apply") });
     expect(applied.statusCode, applied.body).toBe(200);
     expect(applied.json().map((item: { id: string }) => item.id)).toContain(ids.interest);
+  });
+});
+
+describe("платеж по кредиту", () => {
+  const make = async (body: Record<string, unknown>) => {
+    const res = await m({ url: url("/items"), body });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json();
+  };
+  const loan = (name: string, interest: Record<string, unknown>) =>
+    make({ kind: "account", name, icon: "bank", accountType: "loan", included: false, opening: -30_000_000, interest: { rate: 2400, day: dayOf(addDays(today(), 3)), ...interest } });
+  const last = async (id: string) => (await items()).find((item: { id: string }) => item.id === id).interest;
+
+  it("счет оплаты — свой, не кредит и той же валюты; статья — расход", async () => {
+    const bad = async (interest: Record<string, unknown>) =>
+      (
+        await m({
+          url: url("/items"),
+          body: { kind: "account", name: "Новый кредит", icon: "bank", accountType: "loan", interest: { rate: 1000, day: 5, ...interest } },
+        })
+      ).statusCode;
+    expect(await bad({ payFromId: ids.dollars })).toBe(400);
+    expect(await bad({ payFromId: ids.food })).toBe(400);
+    expect(await bad({ itemId: ids.card })).toBe(400);
+  });
+
+  it("операция: в сам день проценты — в свою статью, остальное — на кредит", async () => {
+    const own = await make({ kind: "expense", name: "Кредит %", icon: "percent" });
+    const created = await loan("Автокредит", { payFromId: ids.card, payment: 1_200_000, itemId: own.id });
+    expect(created.interest).toMatchObject({ mode: "operation", payFromId: ids.card, payment: 1_200_000, itemId: own.id });
+    const date = firstAccrual(created.interest.day);
+    const mine = async () =>
+      (await interestOps()).filter((op: { date: string; targetId: string }) => op.date === date && [own.id, created.id].includes(op.targetId));
+    await runDueInterest(env.ctx, moscow(date, "08:59"));
+    expect(await mine()).toHaveLength(0);
+    await runDueInterest(env.ctx, moscow(date, "09:00"));
+    await runDueInterest(env.ctx, moscow(date, "09:01"));
+    const interest = interestFor({ id: "l", opening: -30_000_000 }, [], 2400, "debt", today(), date);
+    const parts = splitPayment(1_200_000, interest, 30_000_000);
+    expect(parts.interest + parts.principal).toBe(1_200_000);
+    const made = await mine();
+    expect(made).toHaveLength(2);
+    expect(made).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "expense", sourceId: ids.card, targetId: own.id, amount: parts.interest }),
+        expect.objectContaining({ kind: "transfer", sourceId: ids.card, targetId: created.id, amount: parts.principal }),
+      ]),
+    );
+    // Старый клиент прислал только ставку — счет оплаты на месте
+    const res = await m({ method: "PATCH", url: url(`/items/${created.id}`), body: { interest: { rate: 2500, day: created.interest.day } } });
+    expect(res.json().interest).toMatchObject({ rate: 2500, payFromId: ids.card, payment: 1_200_000, itemId: own.id });
+  });
+
+  it("напоминание: операций нет, одно уведомление, «Записать» отмечает дату", async () => {
+    const created = await loan("Ипотека", { mode: "reminder", payFromId: ids.card, payment: 2_000_000 });
+    const date = firstAccrual(created.interest.day);
+    const count = (await interestOps()).filter((op: { targetId: string }) => op.targetId === created.id).length;
+    await runDueInterest(env.ctx, moscow(date, "09:00"));
+    await runDueInterest(env.ctx, moscow(date, "15:00"));
+    expect((await interestOps()).filter((op: { targetId: string }) => op.targetId === created.id)).toHaveLength(count);
+    const pushes = (await env.ctx.db.select().from(notifications)).filter((row) => row.key === `interest:${created.id}:${date}`);
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.title).toBe("Напоминание: Ипотека");
+    expect((await last(created.id)).last).toBeNull();
+    // Дата еще далеко — отмечать рано
+    expect((await m({ url: url(`/items/${created.id}/interest/done`), body: { date } })).statusCode).toBe(400);
+  });
+
+  it("перевод на кредит рядом с днем платежа закрывает напоминание", async () => {
+    const created = await loan("Рассрочка", { mode: "reminder", payFromId: ids.card, payment: 900_000 });
+    const date = firstAccrual(created.interest.day);
+    // Ставку задали сегодня: в счет идет платеж после этого дня
+    await env.ctx.db.update(itemRows).set({ interestSince: addDays(today(), -5) }).where(eq(itemRows.id, created.id));
+    await m({ url: url("/operations"), body: { sourceId: ids.card, targetId: created.id, amount: 600_000, date: today() } });
+    expect((await last(created.id)).last).toBe(date);
   });
 });

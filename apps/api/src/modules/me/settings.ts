@@ -65,6 +65,8 @@ export const SettingsOut = z.object({
   summaryTime: z.string().regex(TIME_RE),
   remindTime: z.string().regex(TIME_RE),
   colorOverspend: z.boolean(),
+  // Запланированные операции серым в ленте, до наступления дня
+  plannedInFeed: z.boolean(),
   sounds: z.boolean(),
   alerts: Alerts,
   confirm: Confirm,
@@ -89,6 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   summaryTime: "21:00",
   remindTime: "21:00",
   colorOverspend: true,
+  plannedInFeed: false,
   sounds: false,
   alerts: { all: true, repeat: true, over: true, day: false, week: true, month: true, remind: false, sms: true },
   // Как было до настройки: удаления, правка пачкой, слияние меток и шаблон

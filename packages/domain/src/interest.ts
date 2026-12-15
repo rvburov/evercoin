@@ -74,3 +74,11 @@ export function interestFor(
   }
   return Number((2n * numerator + denominator) / (2n * denominator));
 }
+
+// Платеж по кредиту делится на проценты (расход) и долг (перевод на кредит).
+// Процентов больше платежа — весь платеж проценты; в долг — не больше долга.
+// Все — в копейках
+export function splitPayment(payment: number, interest: number, debt: number): { interest: number; principal: number } {
+  const part = Math.min(Math.max(interest, 0), payment);
+  return { interest: part, principal: Math.min(payment - part, Math.max(debt, 0)) };
+}

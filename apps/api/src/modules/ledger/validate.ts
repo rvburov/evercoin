@@ -25,6 +25,8 @@ export async function resolveFlow(
   db: Exec,
   bookId: string,
   flow: Flow,
+  // Напоминание без суммы: сумму зачисления не спрашиваем
+  noAmount = false,
 ): Promise<{ kind: Operation["kind"]; targetAmount: number | null; source: Item; target: Item }> {
   const found = await db
     .select()
@@ -40,8 +42,8 @@ export async function resolveFlow(
   else throw new AppError(400, "ledger.direction");
 
   const crossCurrency = kind === "transfer" && source.currency !== target.currency;
-  const targetAmount = flow.targetAmount ?? null;
-  if (crossCurrency && targetAmount === null) throw new AppError(400, "ledger.target_amount");
+  const targetAmount = noAmount ? null : (flow.targetAmount ?? null);
+  if (crossCurrency && targetAmount === null && !noAmount) throw new AppError(400, "ledger.target_amount");
   if (!crossCurrency && targetAmount !== null) throw new AppError(400, "ledger.target_amount_extra");
   return { kind, targetAmount, source, target };
 }

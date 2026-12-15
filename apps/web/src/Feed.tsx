@@ -21,6 +21,7 @@ import {
   altMoney,
   amountIn,
   totalBalance,
+  today,
   type Entry,
   type FinanceItem,
   type FinanceState,
@@ -31,6 +32,8 @@ import { spanRange, type Span } from "./period";
 import "./feed.css";
 import { language, t } from "./i18n";
 import { useVirtual } from "./virtual";
+import { plannedEntries } from "./plans";
+import { ReminderCards, type ReminderActions } from "./PlanSheets";
 
 // Лента: операции по дням за период плашки, поиск и фильтр.
 // Статистика — отдельный экран Stats.tsx.
@@ -47,6 +50,9 @@ interface FeedProps {
   onSelectEntry: (entry: Entry) => void;
   // Свайп влево и корзина: удалить без окна операции
   onDeleteEntry: (entry: Entry) => void;
+  // Запланированная операция: ее окно или карточка счета
+  onPlan?: (entry: Entry) => void;
+  reminders?: ReminderActions;
 }
 
 // Один знак минуса во всей ленте: «−1 223к ₽», «−370 ₽», «+25 000 ₽».
@@ -65,6 +71,8 @@ export default function Feed({
   onSpan,
   onSelectEntry,
   onDeleteEntry,
+  onPlan,
+  reminders,
 }: FeedProps) {
   // Строка, у которой открыта корзина; открыта всегда одна
   const [openRow, setOpenRow] = useState<string | null>(null);
@@ -179,8 +187,8 @@ export default function Feed({
     entry.amount <= amountMax;
   // Дни по убыванию даты, внутри дня — порядок книги. Сравнение строк
   // без localeCompare: даты ISO так и сортируются, а localeCompare медленный
-  const days = useMemo(() => {
-    const visible = periodEntries
+  const visibleDays = (entries: Entry[]) => {
+    const visible = entries
       .filter((entry) => matchesQuery(entry) && matchesSearch(entry))
       .sort((left, right) => (left.date < right.date ? 1 : left.date > right.date ? -1 : 0));
     const days: { date: string; entries: Entry[] }[] = [];
@@ -190,9 +198,31 @@ export default function Feed({
       else days.push({ date: entry.date, entries: [entry] });
     }
     return days;
+  };
+  const days = useMemo(() => {
+    return visibleDays(periodEntries);
     // Условия поиска — в зависимостях; функции выше читают только их
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [periodEntries, needleText, typeFilter, amountMin, amountMax, texts]);
+  // Запланированное — только с включенным «Показывать в ленте» и не в итогах
+  const showPlanned = state.preferences.plannedInFeed && !only;
+  const planned = useMemo(
+    () =>
+      showPlanned
+        ? visibleDays(
+            plannedEntries(state, from, to).filter(
+              (entry) =>
+                (!filterId || entry.sourceId === filterId || entry.targetId === filterId) &&
+                itemsById.has(entry.sourceId) &&
+                itemsById.has(entry.targetId),
+            ),
+          )
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showPlanned, state, from, to, filterId, needleText, typeFilter, amountMin, amountMax, texts],
+  );
+  // Напоминания — над сегодняшним днем, без поиска и отбора
+  const showReminders = reminders && !only && !filterId && !needleText && from <= today && to >= today;
   const found = useMemo(() => days.reduce((count, day) => count + day.entries.length, 0), [days]);
   // Лента рисует только дни у экрана (virtual.ts). Ключ — день и число
   // строк: у дня с другим набором операций другая высота
@@ -223,8 +253,8 @@ export default function Feed({
   // Все, что нужно дню ленты. День перерисовывается, только когда меняется
   // он сам или это (данные, фильтр, валюта): при прокрутке новые дни
   // добавляются, нарисованные не трогаются
-  const actions = useRef({ openRow, onSelectEntry, onDeleteEntry });
-  actions.current = { openRow, onSelectEntry, onDeleteEntry };
+  const actions = useRef({ openRow, onSelectEntry, onDeleteEntry, onPlan });
+  actions.current = { openRow, onSelectEntry, onDeleteEntry, onPlan };
   const dayContext = useMemo<DayContext>(
     () => ({
       itemsById,
@@ -246,6 +276,7 @@ export default function Feed({
         if (actions.current.openRow) setOpenRow(null);
         else actions.current.onSelectEntry(entry);
       },
+      onPlan: (entry) => actions.current.onPlan?.(entry),
     }),
     // Функции выше читают только эти значения
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -468,6 +499,10 @@ export default function Feed({
           onClick={() => setFiltersOpen(false)}
         />
       )}
+      {showReminders && <ReminderCards state={state} {...reminders} />}
+      {planned.map((day) => (
+        <FeedDay key={`planned-${day.date}`} day={day} index={1} dayKey="" balance={0} openId={null} context={dayContext} planned />
+      ))}
       <div className="feed-days" ref={virtual.listRef}>
       {virtual.before > 0 && <div style={{ height: virtual.before }} aria-hidden="true" />}
       {days.slice(virtual.start, virtual.end).map((day, offset) => {
@@ -486,7 +521,7 @@ export default function Feed({
       })}
       {virtual.after > 0 && <div style={{ height: virtual.after }} aria-hidden="true" />}
       </div>
-      {!days.length && (
+      {!days.length && !planned.length && (
         <p className="feed-empty">{t("feed.empty")}</p>
       )}
       {sheet !== "none" && (
@@ -514,6 +549,7 @@ interface DayContext {
   onOpen: (id: string | null) => void;
   onDelete: (entry: Entry) => void;
   onSelect: (entry: Entry) => void;
+  onPlan: (entry: Entry) => void;
 }
 
 // День ленты: дата, операции и итоги дня. Обертка с data-key — блок,
@@ -525,7 +561,10 @@ const FeedDay = memo(function FeedDay({
   balance,
   openId,
   context,
+  planned = false,
 }: {
+  // День еще не наступил: строки бледные, вместо итогов — прочерки
+  planned?: boolean;
   day: { date: string; entries: Entry[] };
   index: number;
   dayKey: string;
@@ -541,9 +580,9 @@ const FeedDay = memo(function FeedDay({
   const dayIncome = context.sumIncome(dayEntries);
   const dayExpense = context.sumExpense(dayEntries);
   return (
-    <div className="feed-day-slot" data-key={dayKey} data-index={index}>
-      <section className={`feed-day ${index ? "" : "is-first"}`}>
-        <h2>{dateLabel(date)}</h2>
+    <div className="feed-day-slot" {...(planned ? {} : { "data-key": dayKey, "data-index": index })}>
+      <section className={`feed-day ${planned ? "is-planned" : index ? "" : "is-first"}`}>
+        <h2>{planned ? t("plans.plannedOn", { date: dateLabel(date) }) : dateLabel(date)}</h2>
         {dayEntries.map((entry) => {
           const source = itemsById.get(entry.sourceId)!;
           const target = itemsById.get(entry.targetId)!;
@@ -582,15 +621,10 @@ const FeedDay = memo(function FeedDay({
           ]
             .filter(Boolean)
             .join(" · ");
-          return (
-            <SwipeRow
-              key={entry.id}
-              open={openId === entry.id}
-              confirm={Boolean(entry.repeat)}
-              onOpen={(open) => context.onOpen(open ? entry.id : null)}
-              onDelete={() => context.onDelete(entry)}
-              onSelect={() => context.onSelect(entry)}
-            >
+          // Проценты вперед известны примерно
+          const approx = planned && entry.origin === "interest";
+          const body = (
+            <>
               <span
                 className={`feed-op-icon is-${main.kind}`}
                 aria-hidden="true"
@@ -619,45 +653,64 @@ const FeedDay = memo(function FeedDay({
                         : ""
                   }
                 >
+                  {approx ? "≈ " : ""}
                   {positive ? "+" : negative ? "−" : ""}
                   {shown}
                 </strong>
                 {meta && <small className={cross ? "is-fx" : undefined}>{meta}</small>}
               </div>
+            </>
+          );
+          if (planned)
+            return (
+              <button type="button" className="feed-operation" key={entry.id} onClick={() => context.onPlan(entry)}>
+                {body}
+              </button>
+            );
+          return (
+            <SwipeRow
+              key={entry.id}
+              open={openId === entry.id}
+              confirm={Boolean(entry.repeat)}
+              onOpen={(open) => context.onOpen(open ? entry.id : null)}
+              onDelete={() => context.onDelete(entry)}
+              onSelect={() => context.onSelect(entry)}
+            >
+              {body}
             </SwipeRow>
           );
         })}
         <div className="feed-day-total">
           <span>
             <small>{t("plate.balance")}</small>
-            <b className="balance-text">
-              {minus(compactMoney(balance, currency))}
+            <b className={planned ? "zero-text" : "balance-text"}>
+              {planned ? "—" : minus(compactMoney(balance, currency))}
             </b>
           </span>
           <span>
             <small>{t("plate.income")}</small>
-            <b className={dayIncome ? "income-text" : "zero-text"}>
-              {signed(dayIncome, currency)}
+            <b className={dayIncome && !planned ? "income-text" : "zero-text"}>
+              {planned ? "—" : signed(dayIncome, currency)}
             </b>
           </span>
           <span>
             <small>{t("plate.expense")}</small>
-            <b className={dayExpense ? "expense-text" : "zero-text"}>
-              {signed(-dayExpense, currency)}
+            <b className={dayExpense && !planned ? "expense-text" : "zero-text"}>
+              {planned ? "—" : signed(-dayExpense, currency)}
             </b>
           </span>
           <span>
             <small>{t("feed.dayTotal")}</small>
             <b
               className={
-                net > 0
+                planned ? "zero-text" : net > 0
                   ? "income-text"
                   : net < 0
                     ? "expense-text"
                     : "zero-text"
               }
             >
-              {signed(net, currency)}
+              {planned ? "—" : signed(net, currency)}
             </b>
           </span>
         </div>

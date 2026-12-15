@@ -185,6 +185,11 @@ type CloseUndo = {
   interestUntil: string | null;
   interestSince: string | null;
   interestLast: string | null;
+  // Нет в строках, закрытых до напоминаний о платеже
+  interestMode?: "operation" | "reminder";
+  interestPayFromId?: string | null;
+  interestPayment?: number | null;
+  interestItemId?: string | null;
 };
 
 // Доходы, счета и расходы — одна таблица, как плитки главного экрана
@@ -222,6 +227,16 @@ export const items = pgTable(
     interestSince: day("interest_since"),
     // Последнее начисление: удаленная операция процентов не появится снова
     interestLast: day("interest_last"),
+    // В день начисления: записать операцию или только напомнить
+    interestMode: text("interest_mode", { enum: ["operation", "reminder"] }).notNull().default("operation"),
+    // Кредит: с какого счета платят; null — проценты растят долг
+    interestPayFromId: uuid("interest_pay_from_id").references((): AnyPgColumn => items.id, { onDelete: "set null" }),
+    // Платеж в месяц: проценты и долг вместе; null — только проценты
+    interestPayment: money("interest_payment"),
+    // Статья процентов вместо общей «Проценты» или «Проценты по кредиту»
+    interestItemId: uuid("interest_item_id").references((): AnyPgColumn => items.id, { onDelete: "set null" }),
+    // О какой дате уже напомнили: служебное, в книгу не уходит
+    interestReminded: day("interest_reminded"),
     // Ставка до закрытия и операция, которую отменяют вместе с архивом
     closeUndo: jsonb("close_undo").$type<CloseUndo>(),
     // Статья процентов, которую заводит приложение: одна «Проценты» среди
@@ -322,7 +337,9 @@ export const memories = pgTable(
   (table) => [index("memories_book_rev_idx").on(table.bookId, table.rev)],
 );
 
-// Правило повтора: шаблон операции и расписание. Операции по нему создает worker
+// Запланировано: шаблон операции и расписание. В день next_date worker записывает
+// операцию (mode = operation) или только напоминает (reminder): тогда дата ждет,
+// пока человек запишет или пропустит. unit = once — один раз
 export const repeatRules = pgTable(
   "repeat_rules",
   {
@@ -340,7 +357,12 @@ export const repeatRules = pgTable(
     targetAmount: money("target_amount"),
     note: text("note").notNull().default(""),
     tagIds: uuid("tag_ids").array().notNull().default(sql`'{}'::uuid[]`),
-    unit: text("unit", { enum: ["day", "week", "month", "year"] }).notNull(),
+    mode: text("mode", { enum: ["operation", "reminder"] }).notNull().default("operation"),
+    // Напоминание: за сколько дней до даты
+    before: integer("before").notNull().default(0),
+    // О какой дате уже напомнили: служебное, в книгу не уходит
+    reminded: day("reminded"),
+    unit: text("unit", { enum: ["once", "day", "week", "month", "year"] }).notNull(),
     every: integer("every").notNull(),
     // Неделя: дни 1 (понедельник) … 7. Месяц и год: дата, от которой считаются повторы
     days: integer("days").array(),
@@ -362,7 +384,9 @@ export const repeatRules = pgTable(
     index("repeat_rules_book_rev_idx").on(table.bookId, table.rev),
     index("repeat_rules_next_idx").on(table.nextDate).where(sql`${table.deletedAt} is null`),
     check("repeat_rules_every", sql`${table.every} between 1 and 999`),
-    check("repeat_rules_amount", sql`${table.amount} > 0`),
+    // 0 — напоминание без суммы
+    check("repeat_rules_amount", sql`${table.amount} > 0 or (${table.mode} = 'reminder' and ${table.amount} = 0)`),
+    check("repeat_rules_before", sql`${table.before} between 0 and 30`),
   ],
 );
 

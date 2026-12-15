@@ -1,7 +1,8 @@
 // Расчеты дат: следующие даты повтора и «сегодня» в поясе книги.
 import { describe, expect, it } from "vitest";
 import { addDays, isDate, localNow, weekdayOf } from "../src/dates.js";
-import { nextDates } from "../src/repeat.js";
+import { splitPayment } from "../src/interest.js";
+import { dateAfter, nextDates, scheduleAt } from "../src/repeat.js";
 
 describe("даты", () => {
   it("проверка и арифметика", () => {
@@ -58,5 +59,31 @@ describe("следующие даты повтора — как в макете"
       "2029-02-28",
       "2030-02-28",
     ]);
+  });
+});
+
+describe("запланировано", () => {
+  const monthly = { unit: "month", every: 1, anchor: "2026-01-31" } as const;
+
+  it("дату отметили — следующая после нее, пропущенные не догоняются; один раз — все", () => {
+    expect(dateAfter("2026-01-31", monthly, "2026-02-28", "2026-02-27")).toBe("2026-03-31");
+    expect(dateAfter("2026-01-31", monthly, "2026-02-28", "2026-06-10")).toBe("2026-06-30");
+    expect(dateAfter("2026-01-31", { ...monthly, until: "2026-03-15" }, "2026-02-28", "2026-03-01")).toBeNull();
+    expect(dateAfter("2026-01-31", { unit: "once", every: 1 }, "2026-01-31", "2026-01-01")).toBeNull();
+  });
+
+  it("новая дата — новое расписание, «31-го» остается 31-м", () => {
+    expect(scheduleAt(monthly, "2026-02-28").anchor).toBe("2026-01-31");
+    expect(scheduleAt(monthly, "2026-02-24").anchor).toBe("2026-02-24");
+    expect(scheduleAt({ ...monthly, every: 2 }, "2026-02-28").anchor).toBe("2026-02-28");
+    expect(scheduleAt({ unit: "week", every: 1, days: [1, 5] }, "2026-11-27").days).toEqual([1, 5]);
+    expect(scheduleAt({ unit: "week", every: 1, days: [1, 5] }, "2026-11-28").days).toEqual([6]);
+  });
+
+  it("платеж делится на проценты и долг", () => {
+    expect(splitPayment(1_200_000, 411_900, 25_000_000)).toEqual({ interest: 411_900, principal: 788_100 });
+    expect(splitPayment(100_000, 411_900, 25_000_000)).toEqual({ interest: 100_000, principal: 0 });
+    // Последний платеж: долга меньше, чем осталось от платежа
+    expect(splitPayment(1_200_000, 10_000, 500_000)).toEqual({ interest: 10_000, principal: 500_000 });
   });
 });

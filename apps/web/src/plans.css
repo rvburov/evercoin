@@ -1,0 +1,233 @@
+/* «Запланировано»: записать или напомнить, напоминания над лентой,
+   серые дни вперед и окно «Платеж по кредиту» */
+.op-mode {
+  flex: none;
+}
+.op-sheet .op-mode {
+  margin: 0;
+}
+.rp-mode {
+  margin-top: 14px;
+}
+.op-plan-tools {
+  padding-bottom: 6px;
+}
+.op-tool.is-note {
+  flex: 0 0 48px;
+  padding: 0;
+}
+/* Что и когда произойдет; справа — записать сразу */
+.op-plan-line {
+  flex: none;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
+}
+.op-plan-line > button {
+  flex: none;
+  min-height: 32px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+/* ---------- Список ---------- */
+.st-plan-seg.op-seg {
+  margin-bottom: 12px;
+  background: var(--surface-3);
+}
+.st-plan-toggle {
+  margin-top: 12px;
+}
+.st .st-rec-values .is-reminder {
+  color: var(--fg-2);
+}
+
+/* ---------- Напоминание над лентой ---------- */
+.feed-remind {
+  display: flow-root;
+  margin: 26px 10px 0;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.feed-remind.is-first {
+  margin-top: 13px;
+}
+.feed-remind-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 12px;
+}
+.feed-remind-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.feed-remind-icon svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.6;
+}
+.feed-remind-names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.feed-remind-names > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.feed-remind-names strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.feed-remind-names small {
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.feed-remind-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 14px 14px;
+}
+.feed-remind-actions > button {
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.feed-remind-actions > .is-main {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+/* День вперед: бледные строки, вместо итогов — прочерки */
+.feed-day.is-planned h2 {
+  color: var(--fg-2);
+}
+.feed-day.is-planned .feed-operation > * {
+  opacity: 0.62;
+}
+
+/* ---------- Платеж по кредиту ---------- */
+.pay-group {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.pay-group + .pay-group {
+  margin-top: 12px;
+}
+.pay-row {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+}
+.pay-row + .pay-row {
+  border-top: 1px solid var(--line);
+}
+.pay-names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pay-names > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pay-names strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.pay-names small {
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.pay-sum {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.pay-sum input {
+  min-width: 2ch;
+  max-width: 34vw;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dashed var(--line);
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  text-align: right;
+  color: var(--fg);
+}
+.pay-sum input:focus {
+  border-bottom: 1px solid var(--accent);
+}
+
+/* ---------- Карточка счета: в день начисления ---------- */
+.item-editor-mode {
+  gap: 8px;
+}
+.item-editor-mode .op-seg {
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+.item-editor-mode .op-seg > button {
+  color: var(--kfg);
+}
+
+/* Экран 568 px высотой: кнопки внизу окна операции должны быть видны —
+   место отдают сумма, счета и клавиши */
+@media (max-height: 620px) {
+  .operation-screen .op-party {
+    min-height: 50px;
+    padding-block: 4px;
+  }
+  .operation-screen .op-tags {
+    height: 36px;
+  }
+  .operation-screen .op-amount {
+    min-height: 44px;
+  }
+  .operation-screen .op-keys {
+    min-height: 140px;
+    gap: 6px;
+  }
+  .operation-screen .op-keys > button {
+    font-size: var(--fs-xl);
+    line-height: 1;
+  }
+  .op-plan-line {
+    min-height: 28px;
+    gap: 8px;
+    font-size: var(--fs-xs);
+  }
+  .op-plan-line > button {
+    min-height: 28px;
+  }
+}

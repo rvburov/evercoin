@@ -1,4 +1,4 @@
-import { NAME_MAX, addDays, cleanName, evenYear, isBalance, MAX_RATE, nameIssue, planAt, withMonthPlan, withYearPlan, yearPlan } from "@evercoin/domain";
+import { NAME_MAX, addDays, cleanName, evenYear, isAmount, isBalance, MAX_RATE, nameIssue, planAt, splitPayment, withMonthPlan, withYearPlan, yearPlan } from "@evercoin/domain";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import {
@@ -32,8 +32,10 @@ import type { MemoryEdit } from "./memory";
 import { monthFrom, spanMonth, type Span } from "./period";
 import { scrollScreen } from "./zoom";
 import { DateSheet, dayMonth } from "./OperationSheets";
+import { ModeSeg } from "./RepeatSheet";
 import { BottomSheet, Icon } from "./ui";
 import "./item-editor.css";
+import "./plans.css";
 import { language, t } from "./i18n";
 
 // Карточка дохода, счета или расхода: цветной экран в цвете вида,
@@ -71,7 +73,7 @@ const groupDigits = (value: string) =>
   value.replace(/\B(?=(\d{3})+(?!\d))/g, language() === "en" ? "," : " ");
 // Сумма в поле: группы по три цифры, копейки после запятой,
 // минус только у баланса счета (кредитки и долги).
-function formatAmount(text: string, allowNegative: boolean): string {
+export function formatAmount(text: string, allowNegative: boolean): string {
   const negative = allowNegative && /^\s*[-−]/.test(text);
   const mark = decimalMark();
   const cleaned =
@@ -81,7 +83,7 @@ function formatAmount(text: string, allowNegative: boolean): string {
   const cents = rest.length ? mark + rest.join("").slice(0, 2) : "";
   return (negative ? "−" : "") + groupDigits(digits) + (digits || !cents ? "" : "0") + cents;
 }
-function parseAmount(text: string): number | null {
+export function parseAmount(text: string): number | null {
   const compact = text.replace(/\s/g, "").replace("−", "-");
   const normalized = decimalMark() === "." ? compact.replace(/,/g, "") : compact.replace(",", ".");
   if (!normalized || normalized === "-") return 0;
@@ -89,7 +91,7 @@ function parseAmount(text: string): number | null {
   const amount = Math.round(Number(normalized) * 100);
   return isBalance(amount) ? amount : null;
 }
-const amountText = (kopeks: number, allowNegative: boolean) =>
+export const amountText = (kopeks: number, allowNegative: boolean) =>
   kopeks
     ? formatAmount(
         (kopeks < 0 ? "-" : "") +
@@ -116,7 +118,7 @@ function parseRate(text: string): number | null {
   const value = Math.round(Number(text.replace(",", ".")) * 100);
   return Number.isSafeInteger(value) && value >= 0 && value <= MAX_RATE ? value : null;
 }
-type Sheet = "" | "type" | "day" | "payout" | "until";
+type Sheet = "" | "type" | "day" | "payout" | "payer" | "tile" | "until";
 
 interface ItemEditorProps {
   item: FinanceItem;
@@ -192,11 +194,37 @@ export default function ItemEditor({
       currencyOf(other) === currency,
   );
   const payout = payouts.find((other) => other.id === payoutId);
-  const tile = interestItemOf(items, { ...item, accountType: type });
+  // Откуда платить кредит — те же счета; платеж делится на проценты и долг
+  const [payerId, setPayerId] = useState(item.interest?.payFromId ?? "");
+  const payer = side === "debt" ? payouts.find((other) => other.id === payerId) : undefined;
+  const [payment, setPayment] = useState(amountText(item.interest?.payment ?? 0, false));
+  const [mode, setMode] = useState<"operation" | "reminder">(item.interest?.mode ?? "operation");
+  // Статья процентов: общая или своя
+  const [tileId, setTileId] = useState(item.interest?.itemId ?? "");
+  const tiles = items.filter((other) => other.kind === (side === "debt" ? "expense" : "income") && !other.archived && !other.system);
+  const ownTile = tiles.find((other) => other.id === tileId);
+  const tile = interestItemOf(items, { ...item, accountType: type, interest: undefined });
   const tileName = tile && !tile.archived ? tile.name : t(side === "debt" ? "interest.expense" : "interest.income");
   // Примерно за месяц, до рубля: остаток × ставка / 12
   const base = Math.max((side === "debt" ? -1 : 1) * (parseAmount(amount) ?? 0), 0);
   const estimate = Math.round((base * rateValue) / 10000 / 12 / 100) * 100;
+  const paid = payer ? (parseAmount(payment) ?? 0) : 0;
+  const parts = splitPayment(paid, estimate, base);
+  function interestNote(): string {
+    const sum = money(estimate, currency);
+    if (!rateValue) return t("item.interest.summaryNone");
+    if (paid)
+      return t("item.interest.summaryPayment", {
+        payment: money(paid, currency),
+        interest: money(parts.interest, currency),
+        debt: money(parts.principal, currency),
+      });
+    if (mode === "reminder") return t("item.interest.summaryReminder", { sum, day });
+    return `${t(side === "debt" ? "item.interest.summaryExpense" : "item.interest.summaryIncome", {
+      sum,
+      name: ownTile?.name ?? tileName,
+    })}. ${t("item.interest.auto")}`;
+  }
   // Раздел «Для помощника»: до «Сохранить» — черновик, как остальные поля
   const [hint, setHint] = useState(item.hint ?? "");
   const [known] = useState<Memory[]>(state?.memories ?? []);
@@ -254,6 +282,10 @@ export default function ItemEditor({
       onError(t("item.interest.rateError"));
       return;
     }
+    if (withInterest && rateValue > 0 && payer && payment && !isAmount(paid)) {
+      onError(t("item.interest.paymentError"));
+      return;
+    }
     // Ставка появилась — считаем с сегодняшнего дня, только вперед
     const before = item.interest && item.interest.rate > 0 ? item.interest : undefined;
     const interest: InterestSettings | undefined =
@@ -265,6 +297,9 @@ export default function ItemEditor({
             ...(until ? { until } : {}),
             since: before?.since ?? today,
             ...(before?.last ? { last: before.last } : {}),
+            ...(mode === "reminder" ? { mode } : {}),
+            ...(payer ? { payFromId: payer.id, ...(paid ? { payment: paid } : {}) } : {}),
+            ...(ownTile ? { itemId: ownTile.id } : {}),
           }
         : undefined;
     // План не трогали — месяцы остаются при своих, даже если они разные
@@ -427,8 +462,38 @@ export default function ItemEditor({
                     onClick={() => setSheet("day")}
                   >
                     <span>
-                      <small>{t("item.interest.day")}</small>
+                      <small>{t(payer ? "item.interest.payDay" : "item.interest.day")}</small>
                       <b>{t("item.interest.dayValue", { day })}</b>
+                    </span>
+                  </button>
+                  {side === "debt" && (
+                    <button type="button" className="item-editor-card item-editor-row" onClick={() => setSheet("payer")}>
+                      <span>
+                        <small>{t("item.interest.payFrom")}</small>
+                        <b>{payer ? payer.name : t("item.interest.payFromNone")}</b>
+                      </span>
+                    </button>
+                  )}
+                  {payer && (
+                    <label className="item-editor-card item-editor-row">
+                      <span>
+                        <small>{t("item.interest.payment")}</small>
+                        <input
+                          className="item-editor-amount"
+                          inputMode="decimal"
+                          value={payment}
+                          placeholder="0"
+                          autoComplete="off"
+                          onChange={(event) => setPayment(formatAmount(event.target.value, false))}
+                        />
+                      </span>
+                      <em className="item-editor-sign">{signOf(currency)}</em>
+                    </label>
+                  )}
+                  <button type="button" className="item-editor-card item-editor-row" onClick={() => setSheet("tile")}>
+                    <span>
+                      <small>{t(side === "debt" ? "item.interest.tileExpense" : "item.interest.tileIncome")}</small>
+                      <b>{ownTile?.name ?? tileName}</b>
                     </span>
                   </button>
                   {side === "asset" && (
@@ -457,16 +522,13 @@ export default function ItemEditor({
                       </b>
                     </span>
                   </button>
+                  <div className="item-editor-card item-editor-mode">
+                    <small>{t(payer ? "item.interest.onPayDay" : "item.interest.onDay")}</small>
+                    <ModeSeg value={mode} onChange={setMode} />
+                  </div>
                 </>
               )}
-              <p className="item-editor-note">
-                {rateValue > 0
-                  ? `${t(side === "debt" ? "item.interest.summaryExpense" : "item.interest.summaryIncome", {
-                      sum: money(estimate, currency),
-                      name: tileName,
-                    })}. ${t("item.interest.auto")}`
-                  : t("item.interest.summaryNone")}
-              </p>
+              <p className="item-editor-note">{interestNote()}</p>
             </>
           )}
           {isAccount ? (
@@ -568,7 +630,7 @@ export default function ItemEditor({
         </BottomSheet>
       )}
       {sheet === "day" && (
-        <BottomSheet title={t("item.interest.day")} className="st-sheet" onClose={() => setSheet("")}>
+        <BottomSheet title={t(payer ? "item.interest.payDay" : "item.interest.day")} className="st-sheet" onClose={() => setSheet("")}>
           <div className="period-cal-grid item-editor-days" role="radiogroup" aria-label={t("item.interest.day")}>
             {Array.from({ length: 31 }, (_, index) => index + 1).map((number) => (
               <button
@@ -616,6 +678,22 @@ export default function ItemEditor({
           </div>
           <p className="st-sheet-note">{t("item.interest.payoutNote")}</p>
         </BottomSheet>
+      )}
+      {(sheet === "payer" || sheet === "tile") && (
+        <PickSheet
+          title={t(sheet === "payer" ? "item.interest.payFrom" : side === "debt" ? "item.interest.tileExpense" : "item.interest.tileIncome")}
+          none={sheet === "payer" ? t("item.interest.payFromNone") : tileName}
+          noneIcon={sheet === "payer" ? icon : (tile?.icon ?? "percent")}
+          note={t(sheet === "payer" ? "item.interest.payFromNote" : "item.interest.tileNote")}
+          options={sheet === "payer" ? payouts : tiles}
+          value={(sheet === "payer" ? payer : ownTile)?.id ?? ""}
+          onPick={(id) => {
+            if (sheet === "payer") setPayerId(id);
+            else setTileId(id);
+            setSheet("");
+          }}
+          onClose={() => setSheet("")}
+        />
       )}
       {sheet === "until" && (
         <DateSheet
@@ -698,5 +776,52 @@ export default function ItemEditor({
         </BottomSheet>
       )}
     </div>
+  );
+}
+
+// Счет оплаты или статья процентов: первая строка — без своего выбора
+function PickSheet({
+  title,
+  none,
+  noneIcon,
+  note,
+  options,
+  value,
+  onPick,
+  onClose,
+}: {
+  title: string;
+  none: string;
+  noneIcon: string;
+  note: string;
+  options: FinanceItem[];
+  value: string;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <BottomSheet title={title} className="st-sheet item-editor-pick" onClose={onClose}>
+      <div className="period-steps" role="radiogroup" aria-label={title} data-scroll>
+        {[{ id: "", name: none, icon: noneIcon }, ...options].map((option) => (
+          <button
+            type="button"
+            key={option.id}
+            role="radio"
+            aria-checked={option.id === value}
+            className={option.id === value ? "is-on" : ""}
+            onClick={() => onPick(option.id)}
+          >
+            <span className="period-step-radio" />
+            <span>
+              <strong>{option.name}</strong>
+            </span>
+            <b className="st-cur">
+              <Icon name={option.icon} size={22} />
+            </b>
+          </button>
+        ))}
+      </div>
+      <p className="st-sheet-note">{note}</p>
+    </BottomSheet>
   );
 }

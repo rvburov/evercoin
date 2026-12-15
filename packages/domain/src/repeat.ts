@@ -2,7 +2,8 @@
 import { addDays, daysIn, weekdayOf, ymd } from "./dates.js";
 
 export interface RepeatSchedule {
-  unit: "day" | "week" | "month" | "year";
+  // once — один раз: дат после base нет
+  unit: "once" | "day" | "week" | "month" | "year";
   every: number;
   // Неделя: дни 1 (понедельник) … 7
   days?: number[] | null;
@@ -14,6 +15,7 @@ export interface RepeatSchedule {
 // До limit дат повтора после after (и после base). base — дата первой операции
 export function nextDates(base: string, rule: RepeatSchedule, limit: number, after = base): string[] {
   const found: string[] = [];
+  if (rule.unit === "once") return found;
   const every = Math.max(1, rule.every);
   const floor = after > base ? after : base;
   // false — дальше искать не нужно
@@ -44,3 +46,35 @@ export function nextDates(base: string, rule: RepeatSchedule, limit: number, aft
   }
   return found;
 }
+
+// Запланировано: date — ближайшая дата, на которую еще ничего не записано.
+// Дату отметили (записали или пропустили) — следующая после нее, но не раньше
+// today: пропущенные дни по одному не догоняем. null — повтор закончился
+export const dateAfter = (base: string, rule: RepeatSchedule, done: string, today: string): string | null => {
+  const yesterday = addDays(today, -1);
+  return nextDates(base, rule, 1, done > yesterday ? done : yesterday)[0] ?? null;
+};
+
+// Расписание с новой ближайшей датой: месяц и год считаются от нее, у недели
+// день даты обязательно среди дней повтора
+export function scheduleAt<T extends RepeatSchedule>(rule: T, date: string): T {
+  if (rule.unit === "month" || rule.unit === "year") return { ...rule, days: null, anchor: anchorAt(rule, date) };
+  if (rule.unit !== "week") return { ...rule, days: null, anchor: null };
+  const days = rule.days?.length ? rule.days : [weekdayOf(date)];
+  return { ...rule, anchor: null, days: days.includes(weekdayOf(date)) ? days : [weekdayOf(date)] };
+}
+// «31-го» в коротком месяце приходится на 28–30: дата совпала с расписанием —
+// число остается прежним, иначе весна сдвинула бы повтор навсегда
+function anchorAt(rule: RepeatSchedule, date: string): string {
+  if (!rule.anchor) return date;
+  const [year, month] = date.split("-").map(Number) as [number, number];
+  const day = Number(rule.anchor.slice(8));
+  const same = rule.unit === "month" || rule.anchor.slice(5, 7) === date.slice(5, 7);
+  if (!same || ymd(year, month, Math.min(day, daysIn(year, month))) !== date) return date;
+  // Дата с таким числом не позже date: от нее и считаем
+  return rule.anchor <= date && monthsBetween(rule.anchor, date) % (rule.unit === "month" ? rule.every : rule.every * 12) === 0
+    ? rule.anchor
+    : date;
+}
+const monthsBetween = (from: string, to: string) =>
+  (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));

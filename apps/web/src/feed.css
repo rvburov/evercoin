@@ -199,6 +199,7 @@
   }
 }
 /* Дата — белая капсула на верхнем краю дня, половина на зеленом */
+.feed-remind h2,
 .feed-day h2 {
   position: relative;
   width: fit-content;

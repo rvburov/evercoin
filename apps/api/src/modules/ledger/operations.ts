@@ -6,11 +6,13 @@ import { alias } from "drizzle-orm/pg-core";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { items, operationTags, operations, repeatRules, type Operation, type RepeatRule } from "../../db/schema.js";
+import { localNow } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { noteOverspend } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
-import { changeRule, createRule, repeatOut, stopRule, type RepeatInput } from "./repeats.js";
+import { closeInterestReminder } from "./interest.js";
+import { changeRule, closeReminders, createRule, repeatOut, stopRule, type RepeatInput } from "./repeats.js";
 import { checkOpenAccounts, checkTags, resolveFlow } from "./validate.js";
 
 export interface OperationInput {
@@ -23,6 +25,8 @@ export interface OperationInput {
   note?: string;
   tagIds?: string[];
   origin?: "manual" | "assistant";
+  // Записана по напоминанию: дату отметит отдельный запрос, сами ничего не закрываем
+  keepReminders?: boolean;
   // Магазин и карта, как в SMS или фразе
   place?: string | null;
   card?: string | null;
@@ -30,7 +34,7 @@ export interface OperationInput {
   repeat?: RepeatInput | null;
 }
 
-export type OperationPatch = Partial<Omit<OperationInput, "id" | "origin" | "place" | "card">> & { scope?: "one" | "following" };
+export type OperationPatch = Partial<Omit<OperationInput, "id" | "origin" | "place" | "card" | "keepReminders">> & { scope?: "one" | "following" };
 
 export function publicOperation(op: Operation, tagIds: string[]) {
   return {
@@ -148,6 +152,11 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
     if (!op) throw new Error("операция не создана");
     await setTags(tx, op.id, tagIds);
     if (op.kind === "expense") await noteOverspend(tx, book, op.targetId, op.date);
+    // Платеж записан — напоминать о нем больше не нужно
+    if (!rule && !input.keepReminders && op.date <= localNow(book.timezone).date) {
+      await closeReminders(tx, book, op, rev);
+      await closeInterestReminder(tx, book, op, rev);
+    }
     return { operation: await opOut(tx, op, rule), created: true };
   });
 }
@@ -221,7 +230,9 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
       await stopRule(tx, rule.id, rev);
       rule = null;
     } else if (rule) {
-      rule = await changeRule(tx, book, rule, rev, await ruleChanges(rule), patch.repeat ?? undefined, next.date);
+      // Дату операции не трогали — и расписание прежнее: его могли поменять в «Запланировано»
+      const moved = patch.repeat || patch.date !== undefined;
+      rule = await changeRule(tx, book, rule, rev, await ruleChanges(rule), patch.repeat ?? undefined, moved ? next.date : undefined);
     } else if (patch.repeat && op.origin !== "repeat" && op.origin !== "interest") {
       const { date: startDate, ...ruleTemplate } = template;
       rule = await createRule(tx, book, userId, rev, ruleTemplate, patch.repeat, startDate, defaultTime);

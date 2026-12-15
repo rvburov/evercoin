@@ -3,9 +3,9 @@
 // Отправляет worker (service.ts → deliver): так ответ API не ждет push-сервисы.
 import { inArray, sql } from "drizzle-orm";
 import type { Exec } from "../../db/client.js";
-import { items, notifications, type Notification } from "../../db/schema.js";
+import { items, notifications, type Item, type Notification, type RepeatRule } from "../../db/schema.js";
 import { daysIn, localNow, monthStart } from "@evercoin/domain";
-import { countOf, money, monthName, PUSH } from "./format.js";
+import { countOf, dayLabel, money, monthName, PUSH } from "./format.js";
 import { languageOf, settingsOf } from "../me/settings.js";
 import { plansAt } from "../ledger/plans.js";
 
@@ -34,8 +34,10 @@ export const monthEnd = (start: string) =>
 // Расход превысил план текущего месяца — одно уведомление на расход в месяц.
 // Операции прошлых месяцев не напоминаем: это правка истории, а не новость
 export async function noteOverspend(db: Exec, book: BookRef, categoryId: string, date: string) {
-  const month = monthStart(localNow(book.timezone).date);
-  if (monthStart(date) !== month) return;
+  const today = localNow(book.timezone).date;
+  const month = monthStart(today);
+  // Будущая операция расходом станет в свой день
+  if (monthStart(date) !== month || date > today) return;
   const plan = (await plansAt(db, [categoryId], month)).get(categoryId) ?? 0;
   if (plan <= 0) return;
   const { currency, language } = await settingsOf(db, book.ownerId);
@@ -43,7 +45,7 @@ export async function noteOverspend(db: Exec, book: BookRef, categoryId: string,
     select c.name, sum(o.amount) as spent
     from items c
     join operations o on o.target_id = c.id and o.book_id = c.book_id
-      and o.kind = 'expense' and o.deleted_at is null and o.date between ${month} and ${monthEnd(month)}
+      and o.kind = 'expense' and o.deleted_at is null and o.date between ${month} and ${today}
     join items a on a.id = o.source_id and a.currency = ${currency}
     where c.id = ${categoryId} and c.book_id = ${book.id} and c.kind = 'expense' and c.deleted_at is null
     group by c.id, c.name`);
@@ -65,7 +67,7 @@ export async function noteOverspend(db: Exec, book: BookRef, categoryId: string,
 export async function noteRepeat(
   db: Exec,
   book: BookRef,
-  rule: { id: string; sourceId: string; targetId: string; amount: number; targetAmount: number | null },
+  rule: Pick<RepeatRule, "id" | "sourceId" | "targetId" | "amount" | "targetAmount" | "unit">,
   kind: "income" | "expense" | "transfer",
   lastOperationId: string,
   created: number,
@@ -79,20 +81,21 @@ export async function noteRepeat(
   if (!source || !target) return;
   const lang = await languageOf(db, book.ownerId);
   const words = PUSH[lang];
+  const once = rule.unit === "once";
   const times = created > 1 ? ` · ${countOf(created, ["раз", "раза", "раз"], ["time", "times"], lang)}` : "";
   const text =
     kind === "income"
       ? {
-          title: words.repeatTitle(source.name),
+          title: (once ? words.plannedTitle : words.repeatTitle)(source.name),
           body: words.toAccount(money(rule.amount, target.currency ?? "RUB", true, lang), target.name),
         }
       : kind === "expense"
         ? {
-            title: words.repeatTitle(target.name),
+            title: (once ? words.plannedTitle : words.repeatTitle)(target.name),
             body: words.fromAccount(money(-rule.amount, source.currency ?? "RUB", true, lang), source.name),
           }
         : {
-            title: words.transferTitle,
+            title: once ? words.plannedTransfer : words.transferTitle,
             body: words.transfer(money(rule.amount, source.currency ?? "RUB", false, lang), source.name, target.name),
           };
   await queueNotification(db, book.ownerId, {
@@ -101,5 +104,61 @@ export async function noteRepeat(
     title: text.title,
     body: `${text.body}${times}`,
     tag: `repeat-${rule.id}`,
+  });
+}
+
+// «24 декабря», а в сам день — «сегодня»
+const whenText = (date: string, timezone: string, lang: "ru" | "en") =>
+  date === localNow(timezone).date ? PUSH[lang].today : dayLabel(date, lang);
+
+// Напоминание из «Запланировано»: операции еще нет, деньги не изменились
+export async function noteReminder(
+  db: Exec,
+  book: BookRef,
+  rule: Pick<RepeatRule, "id" | "sourceId" | "targetId" | "amount" | "note">,
+  kind: "income" | "expense" | "transfer",
+  date: string,
+) {
+  const found = await db
+    .select({ id: items.id, name: items.name, currency: items.currency })
+    .from(items)
+    .where(inArray(items.id, [rule.sourceId, rule.targetId]));
+  const source = found.find((item) => item.id === rule.sourceId);
+  const target = found.find((item) => item.id === rule.targetId);
+  if (!source || !target) return;
+  const lang = await languageOf(db, book.ownerId);
+  const account = kind === "income" ? target : source;
+  const sum = rule.amount > 0 ? money(rule.amount, account.currency ?? "RUB", false, lang) : "";
+  await queueNotification(db, book.ownerId, {
+    kind: "repeat",
+    key: `reminder:${rule.id}:${date}`,
+    title: PUSH[lang].reminderTitle(rule.note || (kind === "income" ? source.name : target.name)),
+    body: [sum, whenText(date, book.timezone, lang), account.name].filter(Boolean).join(" · "),
+    tag: `reminder-${rule.id}`,
+  });
+}
+
+// День платежа по кредиту или процентов по вкладу
+export async function noteInterest(
+  db: Exec,
+  book: BookRef,
+  account: Pick<Item, "id" | "name" | "currency">,
+  due: { debt: boolean; interest: number; payment: number | null; date: string },
+) {
+  const lang = await languageOf(db, book.ownerId);
+  const words = PUSH[lang];
+  const currency = account.currency ?? "RUB";
+  const interest = due.interest > 0 ? words.interestAbout(money(due.interest, currency, false, lang)) : "";
+  const body = [
+    due.debt && due.payment ? words.payment(money(due.payment, currency, false, lang)) : "",
+    interest,
+    whenText(due.date, book.timezone, lang),
+  ];
+  await queueNotification(db, book.ownerId, {
+    kind: "repeat",
+    key: `interest:${account.id}:${due.date}`,
+    title: words.reminderTitle(account.name),
+    body: body.filter(Boolean).join(" · "),
+    tag: `interest-${account.id}`,
   });
 }

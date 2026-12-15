@@ -23,6 +23,13 @@ export interface InterestInput {
   day: number;
   payoutId?: string | null;
   until?: string | null;
+  // В день начисления записать операцию или только напомнить
+  mode?: Item["interestMode"];
+  // Кредит: счет, с которого платят, и платеж в месяц (проценты и долг вместе)
+  payFromId?: string | null;
+  payment?: number | null;
+  // Своя статья процентов вместо общей
+  itemId?: string | null;
 }
 
 // Проценты бывают у вклада, вложений и кредита
@@ -37,6 +44,11 @@ export const NO_INTEREST = {
   interestUntil: null,
   interestSince: null,
   interestLast: null,
+  interestMode: "operation" as const,
+  interestPayFromId: null,
+  interestPayment: null,
+  interestItemId: null,
+  interestReminded: null,
 };
 
 export interface ItemInput {
@@ -120,6 +132,10 @@ export function publicItem(item: Item, history: Budget[], thisMonth: string) {
             until: item.interestUntil,
             since: item.interestSince ?? "",
             last: item.interestLast,
+            mode: item.interestMode,
+            payFromId: item.interestPayFromId,
+            payment: item.interestPayment,
+            itemId: item.interestItemId,
           },
     system: item.system,
     hint: item.hint,
@@ -185,6 +201,16 @@ async function itemOut(db: Exec, item: Item, month: string) {
 
 const invalid = (field: string) => new AppError(400, "common.validation", { field });
 
+// Статья или счет книги, не удаленные и не в архиве
+async function openItem(db: Exec, bookId: string, id: string): Promise<Item | undefined> {
+  const [item] = await db
+    .select()
+    .from(items)
+    .where(and(eq(items.id, id), eq(items.bookId, bookId), eq(items.archived, false), isNull(items.deletedAt)))
+    .limit(1);
+  return item;
+}
+
 // Поля процентов счета после правки. Ставка — только у вклада, вложений
 // и кредита; счет для процентов — другой свой счет той же валюты, не кредит.
 // Новая ставка начисляется с сегодняшнего дня книги, правка прежней сохраняет
@@ -200,7 +226,13 @@ async function interestColumns(
   if (input === undefined) {
     if (!running) return {};
     if (!hasInterest(account.accountType)) return NO_INTEREST;
-    return account.accountType === "loan" || before.interestPayoutId === account.id ? { interestPayoutId: null } : {};
+    return {
+      ...(account.accountType === "loan" || before.interestPayoutId === account.id ? { interestPayoutId: null } : {}),
+      // Тип сменился на другую сторону: счет оплаты и статья были не про нее
+      ...((account.accountType === "loan") !== (before.accountType === "loan")
+        ? { interestPayFromId: null, interestPayment: null, interestItemId: null }
+        : {}),
+    };
   }
   if (input === null) return NO_INTEREST;
   if (!hasInterest(account.accountType)) throw invalid("interest");
@@ -221,7 +253,26 @@ async function interestColumns(
     )
       throw invalid("payoutId");
   }
+  const loan = account.accountType === "loan";
+  // Не прислали — остается прежнее: помощник меняет только ставку и срок
+  const kept = running && (before.accountType === "loan") === loan ? before : undefined;
+  const payFromId = input.payFromId === undefined ? (kept?.interestPayFromId ?? null) : input.payFromId;
+  const payment = payFromId === null ? null : input.payment === undefined ? (kept?.interestPayment ?? null) : input.payment;
+  const ownItemId = input.itemId === undefined ? (kept?.interestItemId ?? null) : input.itemId;
+  if (input.payFromId) {
+    const payer = loan && input.payFromId !== account.id ? await openItem(db, book.id, input.payFromId) : undefined;
+    if (payer?.kind !== "account" || payer.accountType === "loan" || payer.currency !== account.currency)
+      throw invalid("payFromId");
+  }
+  if (input.itemId && (await openItem(db, book.id, input.itemId))?.kind !== (loan ? "expense" : "income"))
+    throw invalid("itemId");
+  const mode = input.mode ?? (running ? before.interestMode : "operation");
   return {
+    interestMode: mode,
+    interestPayFromId: payFromId,
+    interestPayment: payment,
+    interestItemId: ownItemId,
+    interestReminded: running && before.interestDay === input.day ? before.interestReminded : null,
     interestRate: input.rate,
     interestDay: input.day,
     interestPayoutId: payoutId,
@@ -244,6 +295,8 @@ async function checkInterestLink(db: Exec, item: Item) {
         eq(items.archived, false),
         isNull(items.deletedAt),
         isNotNull(items.interestRate),
+        // Со своей статьей общая не нужна
+        isNull(items.interestItemId),
       ),
     );
   if (accounts.some((account) => hasInterest(account.accountType) && systemOf(account.accountType) === item.system))
@@ -501,8 +554,10 @@ export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, i
       .returning();
     if (!operation) throw new AppError(409, "ledger.id_taken");
     const { interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast } = item;
+    const { interestMode, interestPayFromId, interestPayment, interestItemId } = item;
     const closeUndo = {
       operationId: operation.id, interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast,
+      interestMode, interestPayFromId, interestPayment, interestItemId,
     };
     const [archived] = await tx
       .update(items)

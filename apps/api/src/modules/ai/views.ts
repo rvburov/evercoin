@@ -92,8 +92,9 @@ const SAY = {
     plans: (month: string) => `Планы · ${month}`,
     spentOf: (spent: string, plan: string, n: number) => `Потрачено ${spent} из ${plan} · ${n} ${plural(n, ["статья", "статьи", "статей"])}`,
     noPlans: (month: string) => `Планов на ${month} нет`,
-    repeats: (n: number) => `Повторы · ${n}`,
-    noRepeats: "Повторов нет",
+    repeats: (n: number) => `Запланировано · ${n}`,
+    noRepeats: "Ничего не запланировано",
+    noAmount: "Без суммы",
     transfer: "Перевод между счетами",
     and: (a: string, b: string) => `${a} и ${b}`,
     byParts: { month: "по месяцам", week: "по неделям", day: "по дням" } as Record<string, string>,
@@ -138,8 +139,9 @@ const SAY = {
     plans: (month: string) => `Plans · ${month}`,
     spentOf: (spent: string, plan: string, n: number) => `Spent ${spent} of ${plan} · ${n} ${n === 1 ? "item" : "items"}`,
     noPlans: (month: string) => `No plans for ${month}`,
-    repeats: (n: number) => `Repeats · ${n}`,
-    noRepeats: "No repeats",
+    repeats: (n: number) => `Planned · ${n}`,
+    noRepeats: "Nothing planned",
+    noAmount: "No amount",
     transfer: "Transfer between accounts",
     and: (a: string, b: string) => `${a} and ${b}`,
     byParts: { month: "by month", week: "by week", day: "by day" } as Record<string, string>,
@@ -575,16 +577,18 @@ async function repeatsCard(agent: Agent): Promise<ViewCard> {
     const kind = source?.kind === "income" ? "income" : target?.kind === "expense" ? "expense" : "transfer";
     const main = kind === "income" ? rule.sourceId : kind === "expense" ? rule.targetId : rule.sourceId;
     const currency = currencyOf(agent, { kind, sourceId: rule.sourceId, targetId: rule.targetId });
-    const sum = cash(rule.amount, currency, agent.lang);
+    // Напоминание деньги не меняет — сумма без знака и цвета; без суммы — словами
+    const quiet = rule.mode === "reminder" || !rule.amount;
+    const sum = rule.amount ? cash(rule.amount, currency, agent.lang) : say.noAmount;
     return {
       item: main,
       name: kind === "transfer" ? say.transfer : nameOf(agent, main),
       sub: repeatSub(agent, rule),
-      sum: kind === "income" ? `+${sum}` : kind === "expense" ? `−${sum}` : sum,
-      ...(kind === "income" ? { tone: "plus" as const } : kind === "expense" ? { tone: "minus" as const } : {}),
+      sum: quiet || kind === "transfer" ? sum : kind === "income" ? `+${sum}` : `−${sum}`,
+      ...(quiet || kind === "transfer" ? {} : { tone: kind === "income" ? ("plus" as const) : ("minus" as const) }),
       // Повтор в другой валюте: серым — по курсу дня следующей операции
       ...(() => {
-        const alt = kind === "transfer" ? undefined : altSum(agent, rule.amount, currency, rule.nextDate ?? undefined);
+        const alt = kind === "transfer" || !rule.amount ? undefined : altSum(agent, rule.amount, currency, rule.nextDate ?? undefined);
         return alt ? { alt } : {};
       })(),
     };

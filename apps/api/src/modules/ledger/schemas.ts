@@ -57,6 +57,12 @@ export const ItemOut = z.object({
       until: z.string().nullable(),
       since: z.string(),
       last: z.string().nullable(),
+      // operation — приложение запишет само, reminder — только напомнит
+      mode: z.enum(["operation", "reminder"]),
+      // Кредит: с какого счета платят, платеж в месяц; itemId — своя статья процентов
+      payFromId: Uuid.nullable(),
+      payment: z.number().int().nullable(),
+      itemId: Uuid.nullable(),
     })
     .nullable(),
   // Статья процентов, которую завело приложение
@@ -121,7 +127,11 @@ export const RepeatOut = z.object({
   targetAmount: z.number().int().nullable(),
   note: z.string(),
   tagIds: z.array(Uuid),
-  unit: z.enum(["day", "week", "month", "year"]),
+  // operation — в nextDate запишется операция, reminder — только напоминание
+  // за before дней: nextDate ждет, пока ее запишут или пропустят
+  mode: z.enum(["operation", "reminder"]),
+  before: z.number().int(),
+  unit: z.enum(["once", "day", "week", "month", "year"]),
   every: z.number().int(),
   days: z.array(z.number().int()).nullable(),
   anchor: z.string().nullable(),
@@ -179,6 +189,10 @@ export const ItemCreate = z.object({
       day: z.number().int().min(1).max(31),
       payoutId: Uuid.nullable().optional(),
       until: Day.nullable().optional(),
+      mode: z.enum(["operation", "reminder"]).optional(),
+      payFromId: Uuid.nullable().optional(),
+      payment: Amount.nullable().optional(),
+      itemId: Uuid.nullable().optional(),
     })
     .nullable()
     .optional(),
@@ -198,6 +212,8 @@ export const RepeatIn = z.object({
   anchor: Day.nullable().optional(),
   until: Day.nullable().optional(),
   time: z.string().regex(TIME_RE).optional(),
+  mode: z.enum(["operation", "reminder"]).optional(),
+  before: z.number().int().min(0).max(30).optional(),
 });
 
 export const OperationCreate = z.object({
@@ -213,9 +229,11 @@ export const OperationCreate = z.object({
   place: z.string().max(MEMORY_NAME_MAX).nullable().optional(),
   card: z.string().max(MEMORY_NAME_MAX).nullable().optional(),
   repeat: RepeatIn.nullable().optional(),
+  // Записана по напоминанию: его дату отметит запрос done, сервер сам ничего не закрывает
+  keepReminders: z.boolean().optional(),
 });
 
-export const OperationPatch = OperationCreate.omit({ id: true, origin: true, place: true, card: true })
+export const OperationPatch = OperationCreate.omit({ id: true, origin: true, place: true, card: true, keepReminders: true })
   .partial()
   .extend({
     // Операция повтора: one — только эта, following — эта и следующие (шаблон повтора).
@@ -223,12 +241,23 @@ export const OperationPatch = OperationCreate.omit({ id: true, origin: true, pla
     scope: z.enum(["one", "following"]).optional(),
   });
 
-export const RepeatPatch = RepeatIn.partial().extend({
-  amount: Amount.optional(),
+// «Запланировано»: unit = once — один раз, amount = 0 — напоминание без суммы
+const PlanUnit = z.enum(["once", "day", "week", "month", "year"]);
+const PlanAmount = z.number().int().min(0).max(MAX);
+export const RepeatCreate = RepeatIn.extend({
+  id: Uuid.optional(),
+  unit: PlanUnit,
+  sourceId: Uuid,
+  targetId: Uuid,
+  amount: PlanAmount,
   targetAmount: Amount.nullable().optional(),
   note: Note.optional(),
   tagIds: TagIds.optional(),
+  date: Day,
 });
+
+export const RepeatPatch = RepeatCreate.omit({ id: true }).partial();
+export const DoneDate = z.object({ date: Day });
 
 export const OperationQuery = z.object({
   from: Day.optional(),

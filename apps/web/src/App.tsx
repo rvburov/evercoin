@@ -1,3 +1,4 @@
+import { scheduleAt } from "@evercoin/domain";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
@@ -27,9 +28,11 @@ import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page,
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
 import { withEdit, withLesson, type Lesson, type MemoryEdit } from "./memory";
-import OperationComposer, { DeleteSheet, type Intent } from "./OperationComposer";
+import OperationComposer, { DeleteSheet, type Intent, type PlanMode } from "./OperationComposer";
 import { RemainderSheet } from "./OperationSheets";
 import { repeatSummary } from "./RepeatSheet";
+import { PaymentSheet, planWhen, type ReminderActions } from "./PlanSheets";
+import { withDone, withInterestDone, withPlan, withoutPlan, type InterestPlan } from "./plans";
 import {
   balanceOf,
   applyTemplate,
@@ -43,6 +46,7 @@ import {
   loadState,
   localDate,
   newId,
+  planFrom,
   saveState,
   setToday,
   today,
@@ -52,7 +56,9 @@ import {
   type ItemKind,
   type EditScope,
   type OperationDraft,
+  type Plan,
   type Preferences,
+  type RepeatRule,
   type ReportKind,
   boundItem,
 } from "./data";
@@ -188,12 +194,16 @@ export default function App({
   );
   // Помощник на сервере: чьим ключом работает, лимит, голос
   const [aiInfo, setAiInfo] = useState<AiStatus | null>(null);
-  // Окно «Добавить»: op — из нижнего меню, repeat — «Новый повтор» с экрана повторов
-  const [addSheet, setAddSheet] = useState<"" | "op" | "repeat">("");
-  // Новый повтор: окно «Повтор» открывается после выбора статьи
-  const [repeatFirst, setRepeatFirst] = useState(false);
-  // Только что добавленный повтор подсвечивается в списке
-  const [freshRepeat, setFreshRepeat] = useState("");
+  // Окно «Добавить»: op — из нижнего меню, остальное — с вкладок «Запланировано»
+  const [addSheet, setAddSheet] = useState<"" | "op" | Plan["mode"]>("");
+  // Окно операции открыто на строке «Запланировано»
+  const [planEdit, setPlanEdit] = useState<{ plan: Plan; isNew: boolean } | null>(null);
+  // Операция записывается по напоминанию: вместе с ней отмечается его дата
+  const [settle, setSettle] = useState<{ plan?: Plan; interest?: InterestPlan } | null>(null);
+  const [payment, setPayment] = useState<InterestPlan | null>(null);
+  // Вкладка «Запланировано»; только что сохраненная строка подсвечивается
+  const [planTab, setPlanTab] = useState<Plan["mode"]>("operation");
+  const [freshPlan, setFreshPlan] = useState("");
   // Показ на экране: из «Помощи» (back — вернуться в нее) или при первом
   // входе на экран (first)
   const [tour, setTour] = useState<{ ids: TourId[]; first?: TourScreen; back?: boolean } | null>(null);
@@ -201,10 +211,10 @@ export default function App({
   const tourEmpty = useRef(new Set<TourScreen>());
   const [helpSheet, setHelpSheet] = useState<"" | "repeats" | "sms">("");
   useEffect(() => {
-    if (!freshRepeat) return;
-    const timer = window.setTimeout(() => setFreshRepeat(""), 3000);
+    if (!freshPlan) return;
+    const timer = window.setTimeout(() => setFreshPlan(""), 3000);
     return () => window.clearTimeout(timer);
-  }, [freshRepeat]);
+  }, [freshPlan]);
   const [intent, setIntent] = useState<Intent | undefined>();
   // Период плашки общий для главной, ленты и статистики.
   const [span, setSpan] = useState<Span>(() => spanFor(state.preferences.period));
@@ -252,7 +262,6 @@ export default function App({
   const { toast, show: showToast } = useToast();
   // Операция с повтором, удаляемая свайпом в ленте: сначала вопрос
   const [feedDelete, setFeedDelete] = useState<Entry | null>(null);
-  const [repeatToStop, setRepeatToStop] = useState<string | null>(null);
   const saveLock = useRef(false);
   const draftId = useRef<string | null>(null);
   const itemSaveLock = useRef(false);
@@ -291,7 +300,11 @@ export default function App({
       void store.refresh();
     }
     // Без связи проверяем чаще: как только сервер ответит, плашка уйдет
-    const timer = window.setInterval(() => void store.sync(), store.offline ? 15_000 : 60_000);
+    const timer = window.setInterval(() => {
+      // Приложение открыто за полночь: запланированное на новый день — уже в ленте
+      setToday(localDate());
+      void store.sync();
+    }, store.offline ? 15_000 : 60_000);
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       setToday(localDate());
@@ -313,7 +326,8 @@ export default function App({
       if (addSheet) setAddSheet("");
       else if (pendingDelete) setPendingDelete(null);
       else if (resetConfirm) setResetConfirm(false);
-      else if (operation) setOperation(null);
+      else if (payment) setPayment(null);
+      else if (operation) closeOperation();
       else if (editor) setEditor(null);
       else {
         setScreen("home");
@@ -324,7 +338,7 @@ export default function App({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addSheet, pendingDelete, resetConfirm, operation, editor]);
+  }, [addSheet, pendingDelete, resetConfirm, operation, editor, payment]);
 
   // Помощник на сервере: есть ли ключ и не кончился ли лимит — при входе
   // и при переходах между экранами (ключ могли подключить в настройках)
@@ -501,6 +515,12 @@ export default function App({
   function showFeedIds(ids: string[]) {
     const wanted = new Set(ids);
     const dates = state.entries.filter((entry) => wanted.has(entry.id)).map((entry) => entry.date).sort();
+    // Операции на потом — не в ленте, а в «Запланировано»
+    if (!dates.length && state.planned?.some((entry) => wanted.has(entry.id))) {
+      setSettingsPage("recurring");
+      setPlanTab("operation");
+      return navigate("settings");
+    }
     if (!dates.length) return notify(t("assistant.card.feedGone"));
     setFilterId(null);
     setFeedIds(ids);
@@ -540,6 +560,11 @@ export default function App({
     else if (tab === "stats") openStats();
     else navigate(tab);
   }
+  function closeOperation() {
+    setOperation(null);
+    setPlanEdit(null);
+    setSettle(null);
+  }
   function openOperation(
     values: Partial<OperationDraft> = {},
     entryId: string | null = null,
@@ -563,7 +588,8 @@ export default function App({
     setOperation(initial);
     setEditingEntryId(entryId);
     setIntent(undefined);
-    setRepeatFirst(false);
+    setPlanEdit(null);
+    setSettle(null);
     saveLock.current = false;
     draftId.current = null;
   }
@@ -574,6 +600,9 @@ export default function App({
       notify(t("app.alreadyDeleted"));
       return;
     }
+    // День операции еще не наступил — она в «Запланировано»
+    const ahead = entry.date > today ? state.plans?.find((plan) => plan.op === id) : undefined;
+    if (ahead) return openPlan(ahead);
     // Проценты черновиком помощника не становятся: пометку вернет saveOperation
     const { targetAmount, origin, ...rest } = entry;
     openOperation(
@@ -588,7 +617,7 @@ export default function App({
   }
   // «Добавить»: вид выбран, расход или источник дохода — в окне выбора.
   // Счет — тот, с которого записывали в последний раз.
-  function openNew(kind: Intent, repeat = false) {
+  function openNew(kind: Intent, mode?: Plan["mode"]) {
     const accounts = state.items.filter(
       (item) => item.kind === "account" && !item.archived,
     );
@@ -599,33 +628,182 @@ export default function App({
       if (open.has(entry.sourceId) && (!last || entry.date > last.date)) last = entry;
     const account = last?.sourceId || accounts[0]?.id || "";
     setAddSheet("");
-    setOperation({
+    // Новая строка «Запланировано»: сразу «Каждый месяц» с сегодняшнего дня
+    const repeat = mode ? { every: 1, unit: "month" as const, until: "", anchor: today } : null;
+    const draft = {
       ...defaultDraft(),
       sourceId: kind === "income" ? "" : account,
       targetId: kind === "income" ? account : "",
-      // Новый повтор: сразу «Каждый месяц» с сегодняшнего дня
-      ...(repeat ? { repeat: { every: 1, unit: "month" as const, until: "", anchor: today } } : {}),
-    });
+      repeat,
+    };
+    setOperation(draft);
     setEditingEntryId(null);
     setIntent(kind);
-    setRepeatFirst(repeat);
+    setSettle(null);
+    setPlanEdit(mode ? { isNew: true, plan: { ...draft, id: newId(), mode, before: 0, amount: 0, targetAmount: undefined } } : null);
     saveLock.current = false;
     draftId.current = null;
   }
+  // ---------- «Запланировано» ----------
+  const planTime = (plan?: Pick<Plan, "time">) => plan?.time ?? state.preferences.repeatTime;
+  // В демо никто не запишет операцию в 09:00: сегодняшняя — сразу
+  const isLate = (plan?: Pick<Plan, "time">) => !store || clockOf(new Date()) >= planTime(plan);
+  function openPlan(plan: Plan) {
+    openOperation({
+      sourceId: plan.sourceId,
+      targetId: plan.targetId,
+      amount: plan.amount ? String(plan.amount / 100) : "",
+      ...(plan.targetAmount ? { targetAmount: String(plan.targetAmount / 100) } : {}),
+      date: plan.date,
+      note: plan.note,
+      tags: plan.tags,
+      repeat: plan.repeat,
+    });
+    setPlanEdit({ plan, isNew: false });
+  }
+  const centsFrom = (text: string) => Math.round(Number(text.replace(",", ".") || "0") * 100);
+  const sidesOf = (draft: OperationDraft) => ({
+    sourceId: draft.sourceId,
+    targetId: draft.targetId,
+    amount: centsFrom(draft.amount),
+    ...(draft.targetAmount ? { targetAmount: centsFrom(draft.targetAmount) } : {}),
+    note: draft.note,
+    tags: draft.tags,
+  });
+  // Будущая операция без повтора хранится в книге операцией: на ее месте —
+  // новая строка «Запланировано»
+  function putPlan(current: FinanceState, plan: Plan): [FinanceState, Plan] {
+    if (plan.op !== plan.id) return [withPlan(current, plan), plan];
+    const { op: _op, ...rest } = plan;
+    const fresh = { ...rest, id: newId() };
+    return [withPlan(withoutPlan(current, plan.id), fresh), fresh];
+  }
+  async function savePlan(draft: OperationDraft, mode: Plan["mode"], before: number) {
+    if (!planEdit) return;
+    if (store?.offline) return warn(t("app.noServer"));
+    const { isNew, plan: old } = planEdit;
+    const { targetAmount: _target, ...kept } = old;
+    const plan: Plan = { ...kept, ...sidesOf(draft), mode, before: mode === "reminder" ? before : 0, repeat: draft.repeat, date: draft.date };
+    const now = mode === "operation" && plan.date <= today && isLate(plan);
+    // Первая дата — сегодня, время прошло: операция записывается сразу, повтор — от нее
+    if (now && isNew) return saveOperation({ ...draft, date: today });
+    if (saveLock.current) return;
+    saveLock.current = true;
+    const [next, saved] = putPlan(stateRef.current, plan);
+    const ok = await updateState({ ...next, tagItems: bindNewTags(next, { ...draft, id: "" }) });
+    saveLock.current = false;
+    if (!ok) return;
+    if (now) return recordPlan({ ...draft, date: today }, saved);
+    closeOperation();
+    setPlanTab(mode);
+    setFreshPlan(saved.id);
+    notify(t(isNew ? "plans.added" : "plans.saved", { when: planWhen(saved, planTime(saved), isLate(saved)) }));
+  }
+  // «Записать сейчас»: операция — сегодня, повтор — к следующей дате
+  async function recordPlan(draft: OperationDraft, plan: Plan) {
+    if (store?.offline) return warn(t("app.noServer"));
+    if (saveLock.current) return;
+    saveLock.current = true;
+    const current = stateRef.current;
+    const entry: Entry = { id: (draftId.current ??= newId()), ...sidesOf(draft), date: today, repeat: null, settled: true };
+    const ok = await updateState({
+      ...withDone({ ...current, entries: [entry, ...current.entries] }, plan),
+      tagItems: bindNewTags(current, entry),
+    });
+    saveLock.current = false;
+    if (!ok) return;
+    closeOperation();
+    notify(t("app.operationSaved"));
+  }
+  async function deletePlan() {
+    if (!planEdit) return;
+    if (store?.offline) return warn(t("app.noServer"));
+    const { plan } = planEdit;
+    if (!(await updateState(withoutPlan(stateRef.current, plan.id)))) return;
+    closeOperation();
+    notify(t(`plans.deleted.${plan.mode === "reminder" ? "reminder" : plan.repeat ? "repeat" : "once"}`));
+  }
+  const planMode: PlanMode | undefined = planEdit
+    ? {
+        isNew: planEdit.isNew,
+        mode: planEdit.plan.mode,
+        before: planEdit.plan.before,
+        time: planTime(planEdit.plan),
+        late: isLate(planEdit.plan),
+        onSave: (draft, mode, before) => void savePlan(draft, mode, before),
+        onRecord: (draft) => void recordPlan(draft, planEdit.plan),
+      }
+    : undefined;
+  // Карточки «Напоминание на сегодня» над лентой
+  const reminders: ReminderActions = {
+    onRecord: (plan) => {
+      openPlan({ ...plan, date: today, repeat: null });
+      setPlanEdit(null);
+      setSettle({ plan });
+    },
+    onSkip: (plan) => {
+      if (store?.offline) return warn(t("app.noServer"));
+      void updateWith((current) => withDone(current, plan)).then((ok) => {
+        if (!ok) return;
+        notify(t("plans.skipped"), () => {
+          // Разовое напоминание ушло из списка — вернется новой строкой
+          void updateWith((current) => withPlan(current, current.plans?.some((row) => row.id === plan.id) ? plan : { ...plan, id: newId() }));
+        });
+      });
+    },
+    onRecordInterest: (row) => {
+      if (row.payer) return setPayment(row);
+      const { account } = row;
+      openOperation({
+        sourceId: row.side === "debt" ? account.id : (row.item?.id ?? ""),
+        targetId: row.side === "debt" ? (row.item?.id ?? "") : (row.payout ?? account).id,
+        amount: row.interest ? String(row.interest / 100) : "",
+      });
+      setSettle({ interest: row });
+    },
+    onSkipInterest: skipInterest,
+  };
+  function skipInterest(row: InterestPlan) {
+    if (store?.offline) return warn(t("app.noServer"));
+    void updateWith((current) => withInterestDone(current, row.account.id, row.date)).then((ok) => {
+      if (!ok) return;
+      setPayment(null);
+      notify(t("plans.skipped"));
+    });
+  }
+  // Платеж по кредиту: проценты — расход, остальное — перевод на кредит
+  async function savePayment(row: InterestPlan, interest: number, principal: number) {
+    if (store?.offline) return warn(t("app.noServer"));
+    if (saveLock.current || !row.payer || !row.item) return;
+    saveLock.current = true;
+    const base = { sourceId: row.payer.id, date: today, note: "", tags: [], repeat: null, settled: true as const };
+    const made: Entry[] = [
+      { ...base, id: newId(), targetId: row.item.id, amount: interest },
+      { ...base, id: newId(), targetId: row.account.id, amount: principal },
+    ].filter((entry) => entry.amount > 0);
+    const ok = await updateWith((current) =>
+      withInterestDone({ ...current, entries: [...made, ...current.entries] }, row.account.id, row.date),
+    );
+    saveLock.current = false;
+    if (!ok) return;
+    setPayment(null);
+    notify(t("plans.paymentSaved"));
+  }
+  // Повтор операции — строка «Запланировано»: уходит вместе с ней
+  const dropRepeat = (current: FinanceState, id: string): FinanceState => ({
+    ...withoutPlan(current, current.entries.find((entry) => entry.id === id)?.planId),
+    entries: current.entries.map((entry) => (entry.id === id ? { ...entry, repeat: null } : entry)),
+  });
   // Корзина в окне операции: удалить операцию или только ее повтор —
   // прошлые операции остаются в ленте.
   function deleteEntry(repeatOnly: boolean) {
     if (store?.offline) return warn(t("app.noServer"));
     if (!editingEntryId) return;
-    updateState({
+    updateState(repeatOnly ? dropRepeat(state, editingEntryId) : {
       ...state,
-      entries: repeatOnly
-        ? state.entries.map((entry) =>
-            entry.id === editingEntryId ? { ...entry, repeat: null } : entry,
-          )
-        : state.entries.filter((entry) => entry.id !== editingEntryId),
+      entries: state.entries.filter((entry) => entry.id !== editingEntryId),
     });
-    setOperation(null);
+    closeOperation();
     setEditingEntryId(null);
     notify(repeatOnly ? t("app.repeatDeleted") : t("app.operationDeleted"));
   }
@@ -657,12 +835,15 @@ export default function App({
     if (store?.offline) return warn(t("app.noServer"));
     if (saveLock.current) return;
     saveLock.current = true;
-    const { targetAmount, ...rest } = draft;
+    const { targetAmount, repeat, ...rest } = draft;
     // Проценты и после правки — «Автоначисление», как на сервере
     const before = state.entries.find((previous) => previous.id === editingEntryId);
     const interest = before?.origin === "interest";
     const entry: Entry = {
       ...rest,
+      repeat,
+      ...(before?.planId ? { planId: before.planId } : {}),
+      ...(settle ? { settled: true as const } : {}),
       ...(interest ? { origin: "interest" as const } : {}),
       // Магазин и карта из SMS остаются у операции и после правки
       ...(before?.place ? { place: before.place } : {}),
@@ -673,11 +854,37 @@ export default function App({
       // Окно операции оставляет «Зачислено» только у перевода между валютами
       ...(targetAmount ? { targetAmount: Math.round(Number(targetAmount.replace(",", ".")) * 100) } : {}),
     };
-    const entries = editingEntryId
-      ? state.entries.map((previous) =>
-          previous.id === editingEntryId ? entry : previous,
-        )
-      : [entry, ...state.entries];
+    // День еще не наступил — это строка «Запланировано», а не операция
+    const ahead = entry.date > today;
+    let next: FinanceState = {
+      ...state,
+      entries: ahead
+        ? state.entries.filter((previous) => previous.id !== editingEntryId)
+        : editingEntryId
+          ? state.entries.map((previous) => (previous.id === editingEntryId ? entry : previous))
+          : [entry, ...state.entries],
+    };
+    let planned: Plan | undefined;
+    if (ahead) {
+      const { mode, before: days, ...schedule } = repeat ?? { mode: undefined, before: undefined };
+      planned = {
+        ...sidesOf(draft),
+        id: editingEntryId ? newId() : entry.id,
+        mode: mode ?? "operation",
+        before: days ?? 0,
+        repeat: repeat && (scheduleAt(schedule as RepeatRule, entry.date) as RepeatRule),
+        date: entry.date,
+      };
+      next = withPlan(withoutPlan(next, before?.planId), planned);
+    } else if (!store) {
+      // Сервер ведет повтор операции сам, в демо — здесь
+      const plan = planFrom(entry, entry.planId ?? newId());
+      next = { ...next, plans: [...(next.plans ?? []).filter((row) => row.id !== entry.planId), ...(plan ? [plan] : [])] };
+      if (plan) entry.planId = plan.id;
+      else delete entry.planId;
+    }
+    if (settle?.plan) next = withDone(next, settle.plan);
+    if (settle?.interest) next = withInterestDone(next, settle.interest.account.id, settle.interest.date);
     const learned = lessons.reduce<{ list: FinanceState["memories"]; said: string[] }>(
       (made, lesson) => {
         const next = withLesson(made.list, lesson);
@@ -687,24 +894,21 @@ export default function App({
       },
       { list: state.memories, said: [] },
     );
-    const ok = await updateState({ ...state, entries, tagItems: bindNewTags(state, entry), memories: learned.list });
+    const ok = await updateState({ ...next, tagItems: bindNewTags(state, entry), memories: learned.list });
     saveLock.current = false;
     if (!ok) return;
-    // Новый повтор: остаемся в списке повторов, период не листаем.
-    // Без правила это обычная операция — и сообщение обычное
-    const asRepeat = repeatFirst && Boolean(entry.repeat);
-    if (asRepeat) setFreshRepeat(entry.id);
-    else setSpan((current) => reveal(current, entry.date));
-    setOperation(null);
+    if (!ahead) setSpan((current) => reveal(current, entry.date));
+    // Операция по плану записана сразу — остаемся в «Запланировано»
+    if (planEdit && entry.planId) setFreshPlan(entry.planId);
+    closeOperation();
     setEditingEntryId(null);
     notify(
-      asRepeat
-        ? t("app.repeatSaved")
+      planned
+        ? t("plans.added", { when: planWhen(planned, planTime(), isLate()) })
         : editingEntryId
           ? learned.said.join(". ") || t("app.operationChanged")
           : t("app.operationSaved"),
     );
-    setRepeatFirst(false);
   }
   function addItem(kind: ItemKind) {
     setEditor({
@@ -983,17 +1187,17 @@ export default function App({
 
   const activeScreen = operation ? (
     <OperationComposer
-      key={editingEntryId || "new-operation"}
+      key={editingEntryId || planEdit?.plan.id || "new-operation"}
       state={state}
       initialDraft={operation}
       entryId={editingEntryId}
       intent={intent}
       initialPanel={intent ? (intent === "income" ? "source" : "target") : undefined}
-      repeatFirst={repeatFirst}
+      plan={planMode}
       onSave={saveOperation}
       askScope={!!store}
-      onDelete={deleteEntry}
-      onClose={() => setOperation(null)}
+      onDelete={planEdit ? () => void deletePlan() : deleteEntry}
+      onClose={closeOperation}
       onError={warn}
     />
   ) : editor ? (
@@ -1060,6 +1264,14 @@ export default function App({
           onSpan={setSpan}
           onSelectEntry={(entry) => editEntry(entry.id)}
           onDeleteEntry={(entry) => (entry.repeat ? setFeedDelete(entry) : removeEntry(entry))}
+          onPlan={(entry) => {
+            const plan = state.plans?.find((row) => row.id === entry.planId);
+            if (plan) return openPlan(plan);
+            // Проценты и платеж — из карточки счета
+            const account = state.items.find((item) => entry.id.startsWith(`interest:${item.id}:`));
+            if (account) setEditor(account);
+          }}
+          reminders={reminders}
         />
       )}
       {screen === "settings" && (
@@ -1101,10 +1313,12 @@ export default function App({
           onExitDemo={onExitDemo}
           account={account}
           lockScope={lockScope}
-          orphanRepeats={store?.orphanRepeats()}
-          onEditRepeat={(entry) => entry.repeatOf === entry.id ? setRepeatToStop(entry.id) : editEntry(entry.id)}
-          onAddRepeat={() => setAddSheet("repeat")}
-          freshRepeat={freshRepeat}
+          planTab={planTab}
+          onPlanTab={setPlanTab}
+          onEditPlan={openPlan}
+          onEditAccount={setEditor}
+          onAddPlan={setAddSheet}
+          freshPlan={freshPlan}
           notify={notify}
         />
       )}
@@ -1286,13 +1500,13 @@ export default function App({
       )}
       {addSheet && (
         <BottomSheet
-          title={addSheet === "repeat" ? t("settings.newRepeat") : t("nav.add")}
+          title={addSheet === "op" ? t("nav.add") : t(`plans.add.${addSheet}`)}
           className="st-sheet as-add"
           onClose={() => setAddSheet("")}
         >
           <div className="as-add-list">
             {ADD_KINDS.map((kind) => (
-              <button type="button" key={kind.id} onClick={() => openNew(kind.id, addSheet === "repeat")}>
+              <button type="button" key={kind.id} onClick={() => openNew(kind.id, addSheet === "op" ? undefined : addSheet)}>
                 <span className={`as-add-icon is-${kind.id}`} aria-hidden="true">
                   {kind.icon}
                 </span>
@@ -1381,18 +1595,14 @@ export default function App({
           </button>
         </ActionSheet>
       )}
-      {repeatToStop && store && (
-        <ActionSheet title={t("composer.deleteRepeatQ")} onClose={() => setRepeatToStop(null)}>
-          <p className="sheet-description">{t("composer.deleteRepeatHint")}</p>
-          <button type="button" className="sheet-option danger" onClick={() => {
-            if (store.offline) return warn(t("app.noServer"));
-            void store.stopRepeat(repeatToStop).then((ok) => {
-              if (!ok) return;
-              setRepeatToStop(null);
-              notify(t("app.repeatDeleted"));
-            });
-          }}>{t("composer.deleteRepeat")}</button>
-        </ActionSheet>
+      {payment && (
+        <PaymentSheet
+          row={payment}
+          onSave={(interest, principal) => void savePayment(payment, interest, principal)}
+          onSkip={() => skipInterest(payment)}
+          onClose={() => setPayment(null)}
+          onError={warn}
+        />
       )}
       {feedDelete && (() => {
         const source = state.items.find((item) => item.id === feedDelete.sourceId);
@@ -1408,12 +1618,7 @@ export default function App({
             onClose={() => setFeedDelete(null)}
             onDelete={() => removeEntry(feedDelete)}
             onRepeatOnly={() => {
-              updateWith((current) => ({
-                ...current,
-                entries: current.entries.map((item) =>
-                  item.id === feedDelete.id ? { ...item, repeat: null } : item,
-                ),
-              }));
+              updateWith((current) => dropRepeat(current, feedDelete.id));
               setFeedDelete(null);
               notify(t("app.repeatDeleted"));
             }}

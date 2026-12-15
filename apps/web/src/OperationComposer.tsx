@@ -1,4 +1,4 @@
-import { isAmount, MAX_AMOUNT, nextDates, weekdayOf } from "@evercoin/domain";
+import { isAmount, MAX_AMOUNT, scheduleAt } from "@evercoin/domain";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
@@ -24,6 +24,7 @@ import {
   type FinanceState,
   type EditScope,
   type OperationDraft,
+  type Plan,
   type RepeatRule,
 } from "./data";
 import { dots, shiftDays } from "./period";
@@ -37,7 +38,8 @@ import {
   monthTotal,
   rub,
 } from "./OperationSheets";
-import { RepeatSheet, repeatLabel, repeatSummary } from "./RepeatSheet";
+import { ModeSeg, RepeatSheet, planDate, planRule, planSummary, repeatLabel, repeatSummary } from "./RepeatSheet";
+import { planWhen } from "./PlanSheets";
 import { BottomSheet, Icon } from "./ui";
 import { categoryOf } from "./Tags";
 import { corrections, type Correction, type Lesson } from "./memory";
@@ -56,9 +58,9 @@ interface Props {
   // дохода еще нет — окно выбора открыто сразу.
   intent?: Intent;
   initialPanel?: Panel;
-  // Новый повтор из настроек: после выбора статьи сразу окно «Повтор»,
-  // дата операции — первая дата повтора, не раньше сегодня
-  repeatFirst?: boolean;
+  // Строка «Запланировано»: вместо дня — записать или напомнить, дата —
+  // ближайшая. «Сохранить» меняет только будущее, операций не создает
+  plan?: PlanMode;
   // lessons — чему правка учит помощника: статья магазина, счет карты
   onSave: (draft: OperationDraft, scope?: EditScope, lessons?: Lesson[]) => void;
   // Операция повтора на сервере: при правке спросить «Только эту / Эту и следующие»
@@ -68,6 +70,18 @@ interface Props {
   onClose: () => void;
   // Ошибка ввода — общим сообщением снизу, как на главной
   onError: (message: string) => void;
+}
+export interface PlanMode {
+  isNew: boolean;
+  mode: Plan["mode"];
+  before: number;
+  // Время операции или уведомления, «09:00»
+  time: string;
+  // Время на сегодня уже прошло: запишется или напомнит сразу
+  late: boolean;
+  onSave: (draft: OperationDraft, mode: Plan["mode"], before: number) => void;
+  // «Записать сейчас»: операция сегодня, повтор — к следующей дате
+  onRecord: (draft: OperationDraft) => void;
 }
 export type Intent = "expense" | "income" | "transfer";
 export type Panel =
@@ -154,7 +168,7 @@ export default function OperationComposer({
   entryId,
   intent,
   initialPanel,
-  repeatFirst,
+  plan,
   onSave,
   askScope,
   onDelete,
@@ -193,7 +207,11 @@ export default function OperationComposer({
       : target?.kind === "account" || (!target && intent === "transfer")
         ? "transfer"
         : "expense";
-  const title = entryId ? t(`composer.edit.${kind}`) : t(`composer.new.${kind}`);
+  const [mode, setMode] = useState<Plan["mode"]>(plan?.mode ?? "operation");
+  const [before, setBefore] = useState(plan?.before ?? 0);
+  const reminder = plan !== undefined && mode === "reminder";
+  const planKind = reminder ? "reminder" : draft.repeat ? "repeat" : "once";
+  const title = plan ? t(`plans.${plan.isNew ? "new" : "edit"}.${planKind}`) : entryId ? t(`composer.edit.${kind}`) : t(`composer.new.${kind}`);
   const kopeks = toKopeks(draft.amount);
   const alt = kopeks > 0 ? altMoney(state, kopeks, currency, draft.date) : undefined;
   const targetKopeks = toKopeks(targetAmount);
@@ -202,28 +220,15 @@ export default function OperationComposer({
   function update(values: Partial<OperationDraft>) {
     setDraft((previous) => ({ ...previous, ...values }));
   }
-  const askedRepeat = useRef(false);
-  // У нового повтора расписание задает окно «Повтор»: выбранная дата его
-  // не меняет, а только сдвигает начало — первая дата повтора с этого дня.
-  // Начало храним отдельно: дата операции — уже первая дата расписания
-  const startFrom = useRef(today);
+  // Новая ближайшая дата — расписание считается от нее
   function setDate(date: string) {
     const rule = draft.repeat;
-    if (!repeatFirst || !rule) return update({ date });
-    startFrom.current = date > today ? date : today;
-    update({ date: firstDate(rule) });
+    update({ date, ...(plan && rule ? { repeat: scheduleAt(rule, date) as RepeatRule } : {}) });
   }
-  // Первая операция повтора — его первая дата с начала (не раньше
-  // сегодня): заранее ничего не списывается
-  function firstDate(rule: RepeatRule) {
-    const from = startFrom.current;
-    if (rule.unit === "day") return from;
-    if (rule.unit === "week") {
-      const days = rule.days?.length ? rule.days : [weekdayOf(from)];
-      if (days.includes(weekdayOf(from))) return from;
-      return nextDates(from, rule, 1)[0] ?? from;
-    }
-    return nextDates(shiftDays(from, -1), rule, 1)[0] ?? from;
+  function pickMode(next: Plan["mode"]) {
+    setMode(next);
+    // Просроченное напоминание стало операцией: задним числом она не запишется
+    if (next === "operation" && draft.date < today) setDate(today);
   }
   function press(key: string) {
     // Первая цифра в «Зачислено» заменяет сумму по курсу, стирание — правит ее
@@ -265,13 +270,15 @@ export default function OperationComposer({
     return () => window.removeEventListener("keydown", onKey);
   }, [panel]);
 
-  function save() {
-    if (!isAmount(kopeks)) {
+  function save(now = false) {
+    // У напоминания суммы может не быть
+    const noAmount = reminder && !now && kopeks === 0;
+    if (!noAmount && !isAmount(kopeks)) {
       onError(t("composer.amountError", { max: rub(MAX_AMOUNT, currency) }));
       setField("amount");
       return;
     }
-    if (cross && !isAmount(targetKopeks)) {
+    if (cross && !noAmount && !isAmount(targetKopeks)) {
       onError(t("composer.creditedError", { sign: signOf(targetCurrency) }));
       setField("targetAmount");
       return;
@@ -294,8 +301,13 @@ export default function OperationComposer({
     const final = {
       ...draft,
       amount: (kopeks / 100).toString(),
-      targetAmount: cross ? (targetKopeks / 100).toString() : undefined,
+      targetAmount: cross && !noAmount ? (targetKopeks / 100).toString() : undefined,
     };
+    if (plan) {
+      if (now) plan.onRecord(final);
+      else plan.onSave(final, mode, before);
+      return;
+    }
     // Правка операции повтора: изменилось что-то кроме самого повтора — спросить,
     // только эта или эта и следующие. Поменяли повтор — это про следующие
     const entry = entryId ? state.entries.find((row) => row.id === entryId) : undefined;
@@ -410,10 +422,6 @@ export default function OperationComposer({
       setField("amount");
     }
     update({ sourceId, targetId });
-    if (repeatFirst && !askedRepeat.current) {
-      askedRepeat.current = true;
-      setPanel("repeat");
-    }
   }
 
   const dateChoice =
@@ -434,17 +442,17 @@ export default function OperationComposer({
       </>,
     ],
   ];
-  const repeatText = repeatLabel(draft.repeat);
+  const repeatText = repeatLabel(draft.repeat) || (plan ? t("plans.once") : "");
 
   return (
     <div className="operation-screen">
       <header className="op-bar">
         <h1>{title}</h1>
-        {entryId && (
+        {(entryId || (plan && !plan.isNew)) && (
           <button
             type="button"
             className="op-trash"
-            aria-label={draft.repeat ? t("composer.deleteRepeat") : t("composer.deleteOperation")}
+            aria-label={plan ? t(`plans.delete.${planKind}`) : draft.repeat ? t("composer.deleteRepeat") : t("composer.deleteOperation")}
             onClick={() => setPanel("delete")}
           >
             <Trash2 aria-hidden="true" />
@@ -555,9 +563,52 @@ export default function OperationComposer({
         </output>
         {/* Счет в другой валюте — серым та же сумма в основной по курсу дня */}
         {alt && <small className="op-alt">{alt}</small>}
+        {reminder && !kopeks && <small>{t("plans.noAmount")}</small>}
         {draft.origin === "assistant" && <small>{t("composer.draft")}</small>}
       </div>
       )}
+      {plan ? (
+        <>
+          <ModeSeg className="op-dates" value={mode} onChange={pickMode} />
+          <div className="op-tools op-plan-tools">
+            <button
+              type="button"
+              className="op-tool is-on"
+              aria-label={t("plans.dateLabel", { date: dayMonth(draft.date) })}
+              onClick={() => setPanel("date")}
+            >
+              <CalendarDays aria-hidden="true" />
+              <span>{draft.date.slice(0, 4) === today.slice(0, 4) ? dayMonth(draft.date) : dots(draft.date)}</span>
+            </button>
+            <button
+              type="button"
+              className="op-tool is-on"
+              aria-label={t("composer.repeatLabel", { repeat: repeatText })}
+              onClick={() => setPanel("repeat")}
+            >
+              <Repeat2 aria-hidden="true" />
+              <span>{repeatText}</span>
+            </button>
+            <button
+              type="button"
+              className={`op-tool is-note ${draft.note ? "is-on" : ""}`}
+              aria-label={draft.note ? t("composer.noteLabel", { note: draft.note }) : t("sheets.note")}
+              onClick={() => setPanel("note")}
+            >
+              <MessageCircle aria-hidden="true" />
+            </button>
+          </div>
+          <p className="op-plan-line">
+            <span>{planWhen({ mode, before, date: draft.date }, plan.time, plan.late)}</span>
+            {!plan.isNew && (
+              <button type="button" onClick={() => save(true)}>
+                {t("plans.recordNow")}
+              </button>
+            )}
+          </p>
+        </>
+      ) : (
+        <>
       <div className="op-seg op-dates" role="radiogroup" aria-label={t("composer.dateLabel")}>
         {dates.map(([id, label]) => (
           <button
@@ -566,8 +617,6 @@ export default function OperationComposer({
             role="radio"
             aria-checked={dateChoice === id}
             className={dateChoice === id ? "is-on" : ""}
-            // Повтор не начинается в прошлом
-            disabled={repeatFirst && id === "yesterday"}
             onClick={() =>
               id === "other"
                 ? setPanel("date")
@@ -598,6 +647,8 @@ export default function OperationComposer({
           <span>{repeatText || t("composer.repeat")}</span>
         </button>
       </div>
+        </>
+      )}
       <div className="op-keys">
         {KEYS.map((value) => (
           <button
@@ -614,8 +665,8 @@ export default function OperationComposer({
         <button type="button" className="op-cancel" onClick={onClose}>
           {t("common.cancel")}
         </button>
-        <button type="button" className="op-add" onClick={save}>
-          {entryId ? t("common.save") : t("common.add")}
+        <button type="button" className="op-add" onClick={() => save()}>
+          {entryId || (plan && !plan.isNew) ? t("common.save") : t("common.add")}
         </button>
       </footer>
       {(panel === "source" || panel === "target") && (source || target) && (
@@ -635,8 +686,9 @@ export default function OperationComposer({
       )}
       {panel === "date" && (
         <DateSheet
-          title={t("composer.dateLabel")}
+          title={t(plan ? "plans.nearest" : "composer.dateLabel")}
           value={draft.date}
+          min={plan ? today : undefined}
           onPick={(date) => {
             setDate(date);
             setPanel(null);
@@ -658,10 +710,13 @@ export default function OperationComposer({
         <RepeatSheet
           date={draft.date}
           value={draft.repeat}
-          time={state.preferences.repeatTime}
-          required={repeatFirst}
-          onSave={(repeat) => {
-            update(repeatFirst && repeat ? { repeat, date: firstDate(repeat) } : { repeat });
+          time={plan?.time ?? state.preferences.repeatTime}
+          plan={plan && { mode, before }}
+          onSave={(repeat, days) => {
+            setBefore(days);
+            // Расписание поменяли — ближайшая дата по нему, с сегодня
+            const moved = plan && repeat && (!draft.repeat || JSON.stringify(repeat) !== JSON.stringify({ ...planRule(draft.repeat, draft.date), until: draft.repeat.until }));
+            update(moved ? { repeat, date: planDate(repeat, draft.date) } : { repeat });
             setPanel(null);
           }}
           onClose={() => setPanel(null)}
@@ -711,8 +766,9 @@ export default function OperationComposer({
           main={source.kind === "income" ? source : target}
           amount={kopeks}
           sign={source.kind === "income" ? "+" : target.kind === "expense" ? "−" : ""}
-          when={draft.repeat ? repeatSummary(draft.repeat) : dayMonth(draft.date)}
+          when={plan ? planSummary({ repeat: draft.repeat, mode, before }) : draft.repeat ? repeatSummary(draft.repeat) : dayMonth(draft.date)}
           repeat={Boolean(draft.repeat)}
+          plan={plan && planKind}
           onClose={() => setPanel(null)}
           onDelete={() => onDelete(Boolean(draft.repeat))}
         />
@@ -767,6 +823,7 @@ export function DeleteSheet({
   sign,
   when,
   repeat,
+  plan,
   onClose,
   onDelete,
   onRepeatOnly,
@@ -776,13 +833,15 @@ export function DeleteSheet({
   sign: string;
   when: string;
   repeat: boolean;
+  // Строка «Запланировано»: повтор, разовая операция или напоминание
+  plan?: "repeat" | "once" | "reminder";
   onClose: () => void;
   onDelete: () => void;
   onRepeatOnly?: () => void;
 }) {
   return (
     <BottomSheet
-      title={repeat && !onRepeatOnly ? t("composer.deleteRepeatQ") : t("composer.deleteOperationQ")}
+      title={plan ? t(`plans.deleteQ.${plan}`) : repeat && !onRepeatOnly ? t("composer.deleteRepeatQ") : t("composer.deleteOperationQ")}
       className="op-sheet op-del"
       onClose={onClose}
     >
@@ -795,12 +854,14 @@ export function DeleteSheet({
           <small>{when}</small>
         </span>
         <b className={sign === "+" ? "is-plus" : sign ? "is-minus" : ""}>
-          {sign}
-          {rub(amount)}
+          {amount ? sign : ""}
+          {amount ? rub(amount) : t("plans.noAmount")}
         </b>
       </div>
       <p className="op-del-text">
-        {onRepeatOnly
+        {plan
+          ? t(`plans.deleteHint.${plan}`)
+          : onRepeatOnly
           ? t("composer.deleteWithRepeatHint")
           : repeat
             ? t("composer.deleteRepeatHint")

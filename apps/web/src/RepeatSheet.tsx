@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { addDays, daysIn, nextDates, weekdayOf, ymd } from "@evercoin/domain";
-import type { RepeatRule } from "./data";
+import { addDays, daysIn, nextDates, scheduleAt, weekdayOf, ymd } from "@evercoin/domain";
+import { today, type Plan, type RepeatRule } from "./data";
 import { BottomSheet } from "./ui";
 import { DateSheet, dayMonth } from "./OperationSheets";
 import { capital, weekdays } from "./period";
@@ -99,6 +99,10 @@ export function repeatSummary(rule: RepeatRule) {
     return `${head}, ${day} ${monthsGen()[Number(rule.anchor!.slice(5, 7)) - 1]}`;
   return head;
 }
+// Строка «Запланировано»: «Каждый месяц, 10-го, за 1 день», «Один раз»
+export const planSummary = (plan: Pick<Plan, "repeat" | "mode" | "before">) =>
+  (plan.repeat ? repeatSummary(plan.repeat) : t("plans.once")) +
+  (plan.mode === "reminder" && plan.before ? `, ${beforeText(plan.before).toLowerCase()}` : "");
 
 function startRule(unit: Unit, base: string): RepeatRule {
   return {
@@ -227,11 +231,63 @@ function DayGrid({
   );
 }
 
+// «В этот же день», «За 1 день»
+export const beforeText = (days: number) => (days ? t("plans.before", { count: days }) : t("plans.sameDay"));
+const BEFORE = [0, 1, 2, 3, 7];
+
+// Что сделать в день: записать операцию или только напомнить
+export function ModeSeg({
+  value,
+  onChange,
+  className = "",
+}: {
+  value: Plan["mode"];
+  onChange: (mode: Plan["mode"]) => void;
+  className?: string;
+}) {
+  return (
+    <div className={`op-seg op-mode ${className}`} role="radiogroup" aria-label={t("plans.modeLabel")}>
+      {(["operation", "reminder"] as const).map((mode) => (
+        <button
+          type="button"
+          key={mode}
+          role="radio"
+          aria-checked={mode === value}
+          className={mode === value ? "is-on" : ""}
+          onClick={() => onChange(mode)}
+        >
+          {t(`plans.mode.${mode}`)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Ближайшая дата расписания, не раньше from
+function firstDate(rule: RepeatRule, from: string): string {
+  if (rule.unit === "day") return from;
+  if (rule.unit === "week") {
+    const days = rule.days?.length ? rule.days : [weekdayOf(from)];
+    return days.includes(weekdayOf(from)) ? from : (nextDates(from, rule, 1)[0] ?? from);
+  }
+  return nextDates(addDays(from, -1), rule, 1)[0] ?? from;
+}
+
+// Расписание строки «Запланировано»: число то же — отсчет от ближайшей даты
+export function planRule(rule: RepeatRule, date: string): RepeatRule {
+  const next = scheduleAt(rule, date) as RepeatRule;
+  return next.anchor && next.anchor.slice(8) === date.slice(8) ? { ...next, anchor: date } : next;
+}
+// Ближайшая дата нового расписания: у месяца и года ее задает их дата,
+// у дней и недель — прежняя ближайшая
+export const planDate = (rule: RepeatRule, date: string) =>
+  firstDate(rule, date > today && (rule.unit === "day" || rule.unit === "week") ? date : today);
+
 export function RepeatSheet({
   date,
   value,
   time,
-  required = false,
+  plan,
   onSave,
   onClose,
 }: {
@@ -239,38 +295,74 @@ export function RepeatSheet({
   value: RepeatRule | null;
   // Время повторных операций из настроек, например 09:00.
   time: string;
-  // Новый повтор: без вкладки «Нет», иначе сохранится разовая операция
-  required?: boolean;
-  onSave: (rule: RepeatRule | null) => void;
+  // Строка «Запланировано»: date — ближайшая дата, на нее еще ничего
+  // не записано. Записать или напомнить выбирают в самом окне операции
+  plan?: Pick<Plan, "mode" | "before">;
+  onSave: (rule: RepeatRule | null, before: number) => void;
   onClose: () => void;
 }) {
   const [rule, setRule] = useState<RepeatRule | null>(
-    value ? { ...value, until: "" } : null,
+    value ? { ...(plan ? planRule(value, date) : value), until: "" } : null,
   );
+  const [mode, setMode] = useState<Plan["mode"]>(plan?.mode ?? value?.mode ?? "operation");
+  const [before, setBefore] = useState(plan?.before ?? value?.before ?? 0);
   const [until, setUntil] = useState(value?.until || "");
-  const [win, setWin] = useState<"" | "until" | "date">("");
+  const [win, setWin] = useState<"" | "until" | "date" | "before">("");
   const anchor = rule?.anchor || date;
   const tab = rule ? rule.unit : "none";
 
-  let summary = t("repeat.once");
+  // У запланированного ближайшая дата — сама первая из «Следующих»
+  const from = plan && rule ? planDate(rule, date) : date;
+  const nextFrom = (limit: number) => {
+    const dates = nextDates(from, { ...rule!, until }, limit);
+    return plan && (!until || from <= until) ? [from, ...dates].slice(0, limit) : dates;
+  };
+  let summary = t(plan ? (plan.mode === "reminder" ? "plans.onceRemind" : "plans.onceRecord") : "repeat.once");
   let error = false;
-  if (rule && until && until <= date) {
+  if (rule && until && (plan ? until < from : until <= date)) {
     summary = t("repeat.untilEarly");
     error = true;
   } else if (rule) {
     // Три ближайшие даты: сразу видно, когда появятся операции.
-    const next = nextDates(date, { ...rule, until }, 3);
+    const next = nextFrom(3);
     if (!next.length) {
       summary = t("repeat.noneUntil");
       error = true;
     } else {
       summary = t("repeat.next", { count: next.length, dates: datesText(next, date.slice(0, 4)) });
       if (until) {
-        const count = nextDates(date, { ...rule, until }, 1000).length;
+        const count = nextFrom(1000).length;
         summary += " " + t("repeat.total", { count });
       }
     }
   }
+
+  if (win === "before")
+    return (
+      <BottomSheet title={t("plans.when")} className="st-sheet" onClose={() => setWin("")}>
+        <div className="period-steps" role="radiogroup" aria-label={t("plans.when")}>
+          {BEFORE.map((days) => (
+            <button
+              type="button"
+              key={days}
+              role="radio"
+              aria-checked={days === before}
+              className={days === before ? "is-on" : ""}
+              onClick={() => {
+                setBefore(days);
+                setWin("");
+              }}
+            >
+              <span className="period-step-radio" />
+              <span>
+                <strong>{beforeText(days)}</strong>
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="st-sheet-note">{t("plans.whenNote", { time })}</p>
+      </BottomSheet>
+    );
 
   if (win === "until")
     return (
@@ -348,9 +440,7 @@ export function RepeatSheet({
   return (
     <BottomSheet title={t("composer.repeat")} className="op-sheet op-repeat rp" onClose={onClose}>
       <div className="op-seg rp-tabs" role="radiogroup" aria-label={t("composer.repeat")}>
-        {tabs()
-          .filter(([id]) => !(required && id === "none"))
-          .map(([id, label]) => (
+        {tabs().map(([id, label]) => (
           <button
             type="button"
             key={id}
@@ -369,7 +459,7 @@ export function RepeatSheet({
         <div className="rp-panel">
           {rule.unit === "day" ? (
             <div className="rp-note">
-              <b>{t("repeat.oncePerDay")}</b>
+              <b>{t(mode === "reminder" ? "plans.oncePerDay" : "repeat.oncePerDay")}</b>
               <span>{t("repeat.defaultTime", { time })}</span>
             </div>
           ) : (
@@ -408,6 +498,19 @@ export function RepeatSheet({
       {rule?.unit === "month" && Number(anchor.slice(8)) >= 29 && (
         <p className="op-hint">{t("repeat.lastDay")}</p>
       )}
+      {rule && !plan && (
+        <>
+          <p className="rp-cap rp-mode">{t("plans.modeLabel")}</p>
+          <ModeSeg value={mode} onChange={setMode} />
+        </>
+      )}
+      {mode === "reminder" && (rule || plan) && (
+        <button type="button" className="op-until" onClick={() => setWin("before")}>
+          <span>{t("plans.when")}</span>
+          <b>{t("plans.whenValue", { when: beforeText(before), time })}</b>
+          <ChevronRight aria-hidden="true" />
+        </button>
+      )}
       {rule && (
         <button type="button" className="op-until" onClick={() => setWin("until")}>
           <span>{t("repeat.until")}</span>
@@ -420,7 +523,14 @@ export function RepeatSheet({
         type="button"
         className="period-sheet-primary"
         disabled={error}
-        onClick={() => onSave(rule ? { ...rule, until } : null)}
+        onClick={() => {
+          if (!rule) return onSave(null, before);
+          const { mode: _mode, before: _before, ...schedule } = rule;
+          onSave(
+            { ...schedule, until, ...(!plan && mode === "reminder" ? { mode, before } : {}) },
+            before,
+          );
+        }}
       >
         {t("common.done")}
       </button>

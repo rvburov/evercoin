@@ -15,6 +15,7 @@ import {
 import {
   Bell,
   Bookmark,
+  CalendarCheck2,
   CalendarDays,
   CalendarRange,
   Check,
@@ -73,20 +74,22 @@ import {
   currencyName,
   monthName,
   money,
-  inMain,
   currencyOf,
   altMoney,
   today,
   type AlertKey,
-  type Entry,
+  type FinanceItem,
   type FinanceState,
   type Memory,
+  type Plan,
   type Preferences,
 } from "./data";
 import { AppIcon, BottomSheet, Icon, ScreenHeader } from "./ui";
 import { DateSheet, dayMonth, rub } from "./OperationSheets";
-import { nextDates, repeatSummary } from "./RepeatSheet";
-import { capital, monthRange, shiftDays, shiftMonth, spanFor, spanTitle } from "./period";
+import { planSummary } from "./RepeatSheet";
+import { interestName, planItem, planName } from "./PlanSheets";
+import { planRows, plannedTotals, type InterestPlan } from "./plans";
+import { capital, monthRange, shiftMonth, spanFor, spanTitle } from "./period";
 import {
   biometricAvailable,
   clearPin,
@@ -2130,12 +2133,14 @@ interface Props {
   // Только демо: вернуть демоданные и выйти к экрану входа
   onReset?: () => void;
   onExitDemo?: () => void;
-  onEditRepeat: (entry: Entry) => void;
-  // «Добавить повтор»: окно Расход | Доход | Перевод, затем окно операции
-  onAddRepeat: () => void;
-  // Только что добавленный повтор — подсветить в списке
-  freshRepeat?: string;
-  orphanRepeats?: Entry[];
+  // Вкладка «Запланировано»: нажатие на строку, новая строка
+  planTab: Plan["mode"];
+  onPlanTab: (tab: Plan["mode"]) => void;
+  onEditPlan: (plan: Plan) => void;
+  onEditAccount: (account: FinanceItem) => void;
+  onAddPlan: (mode: Plan["mode"]) => void;
+  // Только что сохраненная строка — подсветить в списке
+  freshPlan?: string;
   // Метки: false — новое имя не подошло
   onRenameTag: (from: string, to: string) => boolean;
   onBindTag: (name: string, itemId: string | null) => void;
@@ -2164,10 +2169,12 @@ export default function Settings({
   onExport,
   onReset,
   onExitDemo,
-  onEditRepeat,
-  onAddRepeat,
-  freshRepeat = "",
-  orphanRepeats = [],
+  planTab,
+  onPlanTab,
+  onEditPlan,
+  onEditAccount,
+  onAddPlan,
+  freshPlan = "",
   onRenameTag,
   onBindTag,
   onDeleteTag,
@@ -2284,38 +2291,9 @@ export default function Settings({
 
   // Сколько меток — только для строки на главной странице настроек
   const tagCount = page === "main" ? tagCounts(state).length : 0;
-  // Повторные операции: ближайшие сверху. Суммы — за следующий месяц.
-  // Первая операция повтора может быть впереди — тогда она и есть ближайшая;
-  // у повтора без первой операции (orphanRepeats) ее нет.
-  // Счет повтора: у дохода — получатель, у расхода и перевода — источник
-  const repeatAccount = (entry: Entry) => (item(entry.sourceId)?.kind === "income" ? entry.targetId : entry.sourceId);
-  const ahead1 = (entry: Entry) => entry.repeatOf !== entry.id && entry.date > today;
-  const recurring = state.entries
-    .filter((entry) => entry.repeat)
-    .concat(orphanRepeats)
-    .map((entry) => ({
-      entry,
-      next: ahead1(entry) ? entry.date : nextDates(entry.date, entry.repeat!, 1, today)[0] || "",
-    }))
-    .filter((rec) => rec.next)
-    .sort((left, right) => left.next.localeCompare(right.next));
+  // «Запланировано»: ближайшие сверху, суммы операций — за следующий месяц
+  const planCount = page === "main" ? planRows(state, "operation").length + planRows(state, "reminder").length : 0;
   const nextMonth = shiftMonth(today.slice(0, 7), 1);
-  const [monthStart, monthEnd] = monthRange(nextMonth);
-  const ahead = { income: 0, expense: 0 };
-  for (const { entry } of recurring) {
-    const rule = entry.repeat!;
-    const until = rule.until && rule.until < monthEnd ? rule.until : monthEnd;
-    const count = nextDates(
-      entry.date,
-      { ...rule, until },
-      100,
-      shiftDays(monthStart, -1),
-    ).length + (ahead1(entry) && entry.date >= monthStart && entry.date <= monthEnd ? 1 : 0);
-    // Другие валюты — по последнему курсу: будущих курсов нет
-    const amount = count * (inMain(state, entry.amount, currencyOf(item(repeatAccount(entry)))) ?? 0);
-    if (item(entry.sourceId)?.kind === "income") ahead.income += amount;
-    else if (item(entry.targetId)?.kind === "expense") ahead.expense += amount;
-  }
   const inMonth = textOf("format.monthsIn").split(",")[Number(nextMonth.slice(5)) - 1];
 
   if (page === "login") {
@@ -3614,58 +3592,76 @@ export default function Settings({
     );
   }
 
-  if (page === "recurring")
+  if (page === "recurring") {
+    const rows = planRows(state, planTab);
+    const reminder = planTab === "reminder";
+    const ahead = plannedTotals(state, ...monthRange(nextMonth));
     return (
       <section className="settings-screen st st-has-float">
         <ScreenHeader title={t("settings.recurring")} onBack={() => onPage("main")} />
         <div className="st-scroll">
-          {recurring.length > 0 && (
+          <div className="op-seg st-plan-seg" role="radiogroup" aria-label={t("settings.recurring")}>
+            {(["operation", "reminder"] as const).map((tab) => (
+              <button
+                type="button"
+                key={tab}
+                role="radio"
+                aria-checked={tab === planTab}
+                className={tab === planTab ? "is-on" : ""}
+                onClick={() => onPlanTab(tab)}
+              >
+                {t(`plans.tab.${tab}`)}
+              </button>
+            ))}
+          </div>
+          {!reminder && rows.length > 0 && (
             <div className="st-sum">
               <div>
                 <small>{t("settings.incomeIn", { month: inMonth })}</small>
-                <b className="is-plus">+{rub(ahead.income, state.preferences.currency)}</b>
+                <b className="is-plus">+{rub(Math.round(ahead.income / 100) * 100, state.preferences.currency)}</b>
               </div>
               <div>
                 <small>{t("settings.expenseIn", { month: inMonth })}</small>
-                <b className="is-minus">−{rub(ahead.expense, state.preferences.currency)}</b>
+                <b className="is-minus">−{rub(Math.round(ahead.expense / 100) * 100, state.preferences.currency)}</b>
               </div>
             </div>
           )}
-          {recurring.length > 0 && <Caption>{t("settings.upcoming")}</Caption>}
-          {recurring.length > 0 && (
+          {!reminder && (
+            <div className="st-group st-plan-toggle">
+              <Row
+                icon={<CalendarCheck2 />}
+                label={t("plans.inFeed")}
+                sub={t("plans.inFeedHint")}
+                toggle={preferences.plannedInFeed}
+                onClick={() => set({ plannedInFeed: !preferences.plannedInFeed })}
+              />
+            </div>
+          )}
+          {rows.length > 0 && <Caption>{t("settings.upcoming")}</Caption>}
+          {rows.length > 0 && (
             <div className="st-group">
-              {recurring.map(({ entry, next }) => {
-                const source = item(entry.sourceId);
-                const target = item(entry.targetId);
-                if (!source || !target) return null;
-                const income = source.kind === "income";
-                const transfer = target.kind === "account" && !income;
-                const main = income ? source : target;
-                // Сумма в валюте счета, ниже серым — в основной по последнему курсу
-                const currency = currencyOf(income ? target : source);
-                const alt = entry.targetAmount === undefined ? altMoney(state, entry.amount, currency) : undefined;
+              {rows.map((row) => {
+                const view = row.plan ? planView(row.plan) : interestView(row.interest);
+                const fresh = view.key === freshPlan;
                 return (
                   <button
                     type="button"
-                    key={entry.id}
-                    className={`st-rec ${entry.id === freshRepeat ? "is-fresh" : ""}`}
-                    ref={entry.id === freshRepeat ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
-                    onClick={() => onEditRepeat(entry)}
+                    key={view.key}
+                    className={`st-rec ${fresh ? "is-fresh" : ""}`}
+                    ref={fresh ? (element) => element?.scrollIntoView({ block: "nearest" }) : undefined}
+                    onClick={view.open}
                   >
-                    <span className={`st-rec-icon is-${main.kind}`} aria-hidden="true">
-                      <Icon name={main.icon} size={20} />
+                    <span className={`st-rec-icon is-${view.item?.kind}`} aria-hidden="true">
+                      <Icon name={view.item?.icon ?? "star"} size={20} />
                     </span>
                     <span className="st-rec-names">
-                      <strong>{main.name}</strong>
-                      <small>{repeatSummary(entry.repeat!)}</small>
+                      <strong>{view.name}</strong>
+                      <small>{view.sub}</small>
                     </span>
                     <span className="st-rec-values">
-                      <b className={income ? "is-plus" : transfer ? "" : "is-minus"}>
-                        {income ? "+" : transfer ? "" : "−"}
-                        {rub(entry.amount, currency)}
-                      </b>
-                      {alt && <small>{alt}</small>}
-                      <small>{nextText(next)}</small>
+                      <b className={reminder ? "is-reminder" : view.tone}>{view.sum}</b>
+                      {view.alt && <small>{view.alt}</small>}
+                      <small>{nextText(row.date)}</small>
                     </span>
                     <ChevronRight className="st-chev" aria-hidden="true" />
                   </button>
@@ -3674,18 +3670,51 @@ export default function Settings({
             </div>
           )}
           <p className="st-hint">
-            {recurring.length
-              ? t("settings.repeatHint")
-              : t("settings.noRepeats")}
+            {rows.length ? t(`plans.hint.${planTab}`, { time }) : t(`plans.empty.${planTab}`)}
           </p>
         </div>
         <footer className="st-float">
-          <button type="button" className="st-primary" onClick={onAddRepeat}>
-            {t("settings.addRepeat")}
+          <button type="button" className="st-primary" onClick={() => onAddPlan(planTab)}>
+            {t(`plans.add.${planTab}`)}
           </button>
         </footer>
       </section>
     );
+  }
+  function planView(plan: Plan) {
+    const source = item(plan.sourceId);
+    const target = item(plan.targetId);
+    const income = source?.kind === "income";
+    const expense = target?.kind === "expense";
+    // Сумма в валюте счета, ниже серым — в основной по последнему курсу
+    const currency = currencyOf(income ? target : source);
+    const signed = plan.mode === "operation";
+    return {
+      key: plan.id,
+      item: planItem(state, plan),
+      name: planName(state, plan),
+      sub: planSummary(plan),
+      sum: plan.amount ? (signed ? (income ? "+" : expense ? "−" : "") : "") + rub(plan.amount, currency) : t("plans.noAmount"),
+      tone: income ? "is-plus" : expense ? "is-minus" : "",
+      alt: plan.targetAmount === undefined && plan.amount ? altMoney(state, plan.amount, currency) : undefined,
+      open: () => onEditPlan(plan),
+    };
+  }
+  // Проценты и платеж из карточки счета: сумма примерная, нажатие открывает счет
+  function interestView(row: InterestPlan) {
+    const income = row.side === "asset";
+    const sum = rub(row.payment ?? row.interest, currencyOf(row.account));
+    return {
+      key: row.account.id,
+      item: row.side === "debt" ? row.account : (row.item ?? row.account),
+      name: interestName(row),
+      sub: t("plans.fromAccount", { name: row.account.name }),
+      sum: `≈ ${row.mode === "reminder" ? "" : income ? "+" : "−"}${sum}`,
+      tone: income ? "is-plus" : "is-minus",
+      alt: undefined,
+      open: () => onEditAccount(row.account),
+    };
+  }
 
   // Колеса времени: повторы — на главной настроек, итоги и напоминание — на «Уведомлениях»
   const timeSheet = (sheet === "time" || sheet === "summaryTime" || sheet === "remindTime") && (
@@ -3755,7 +3784,7 @@ export default function Settings({
           <div className={`st-group ${alerts.all ? "" : "is-off"}`}>
             <Row
               icon={<Repeat2 />}
-              label={t("settings.recurring")}
+              label={t("push.repeat")}
               sub={t("push.repeatHint", { time })}
               toggle={alerts.repeat}
               onClick={() => flip("repeat")}
@@ -4045,8 +4074,8 @@ export default function Settings({
         <div className="st-group">
           <Row
             icon={<Repeat2 />}
-            label={t("settings.allRepeats")}
-            value={String(recurring.length)}
+            label={t("plans.all")}
+            value={String(planCount)}
             chevron
             onClick={() => onPage("recurring")}
           />

@@ -68,7 +68,8 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `POST …/memories` | память помощника: `save` — записать магазины и карты, `forget` — забыть; остальные записи — в `…/changes` |
 | `GET …/operations` | лента: `from`, `to`, `itemId`, `tagId`, `kind`, `q`, `limit`, `offset` |
 | `POST …/operations`, `GET`, `PATCH`, `DELETE …/operations/:id` | операция; с `repeat` — и повтор; `repeat: null` при правке останавливает его |
-| `GET …/repeats`, `PATCH`, `DELETE …/repeats/:id` | «Все повторы» с тремя ближайшими датами |
+| `GET`, `POST …/repeats`, `PATCH`, `DELETE …/repeats/:id` | «Запланировано»: операции и напоминания (`mode`, `before`) с ближайшими датами |
+| `POST …/repeats/:id/done`, `POST …/items/:id/interest/done` | напоминание записано или пропущено |
 | `GET …/summary?from&to&currency` | суммы по доходам и расходам, остатки счетов на конец, баланс — по валютам; с `currency` — все в этой валюте по курсу дня операции, у счета `mainBalance` по курсу конца периода (без курса — в своей валюте) |
 | `GET /api/v1/rates?since` | курсы на каждый день: единицы валюты за 1 доллар, по дате; `since` — с этого дня |
 | `GET …/changes?since=N` | синхронизация: все измененное после `N`, включая удаленное |

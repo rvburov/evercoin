@@ -57,7 +57,7 @@ export function withTagItem(map: Record<string, string> | undefined, name: strin
 
 // Метка, которой еще нет ни на одной операции, становится подгруппой статьи
 // операции: «Бизнес ланч» в «Кафе и рестораны»
-export function bindNewTags(state: FinanceState, entry: Entry) {
+export function bindNewTags(state: FinanceState, entry: Pick<Entry, "id" | "sourceId" | "targetId" | "tags">) {
   const itemId = categoryOf(state.items, entry);
   if (!itemId || !entry.tags.length) return state.tagItems;
   const known = new Set(Object.keys(state.tagItems ?? {}).map((tag) => tag.toLowerCase()));

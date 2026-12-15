@@ -34,6 +34,7 @@ import {
   type FinanceState,
   type InterestSettings,
   type Memory,
+  type Plan,
   type Preferences,
   type RepeatRule,
   boundItem,
@@ -82,6 +83,7 @@ const SERVER_KEYS = [
   "summaryTime",
   "remindTime",
   "colorOverspend",
+  "plannedInFeed",
   "sounds",
   "alerts",
 ] as const;
@@ -129,14 +131,15 @@ function ruleOf(snap: Snapshot, op: ApiOperation): RepeatRule | null {
   // Повтор показывается у операции, с которой он начался
   if (!op.repeatRuleId || op.origin === "repeat") return null;
   const rule = snap.repeats.get(op.repeatRuleId);
-  if (!rule || rule.deleted) return null;
-  return repeatOf(rule);
+  return rule && !rule.deleted ? repeatOf(rule) : null;
 }
 
-function repeatOf(rule: ApiRepeat): RepeatRule {
+function repeatOf(rule: ApiRepeat): RepeatRule | null {
+  if (rule.unit === "once") return null;
   return {
     every: rule.every,
     unit: rule.unit,
+    ...(rule.mode === "reminder" ? { mode: rule.mode, before: rule.before ?? 0 } : {}),
     until: rule.until ?? "",
     ...(rule.unit === "week" && rule.days?.length ? { days: rule.days } : {}),
     ...((rule.unit === "month" || rule.unit === "year") && rule.anchor
@@ -169,6 +172,10 @@ function itemOf(item: ApiItem): FinanceItem {
             ...(item.interest.until ? { until: item.interest.until } : {}),
             since: item.interest.since,
             ...(item.interest.last ? { last: item.interest.last } : {}),
+            ...(item.interest.mode === "reminder" ? { mode: item.interest.mode } : {}),
+            ...(item.interest.payFromId ? { payFromId: item.interest.payFromId } : {}),
+            ...(item.interest.payment ? { payment: item.interest.payment } : {}),
+            ...(item.interest.itemId ? { itemId: item.interest.itemId } : {}),
           },
         }
       : {}),
@@ -233,6 +240,7 @@ function entriesOf(snap: Snapshot): Entry[] {
   const entries = ops.map((op): Entry => {
     const cached = entryMade.get(op);
     if (cached && cached.tags === snap.tags && cached.repeats === snap.repeats) return cached.entry;
+    const repeat = ruleOf(snap, op);
     const entry: Entry = {
       id: op.id,
       sourceId: op.sourceId,
@@ -242,7 +250,8 @@ function entriesOf(snap: Snapshot): Entry[] {
       date: op.date,
       note: op.note,
       tags: op.tagIds.map((id) => tagName.get(id)).filter((name): name is string => !!name),
-      repeat: ruleOf(snap, op),
+      repeat,
+      ...(repeat && op.repeatRuleId ? { planId: op.repeatRuleId } : {}),
       ...(op.origin === "assistant" || op.origin === "interest" ? { origin: op.origin } : {}),
       ...(op.origin === "repeat" && op.repeatRuleId && snap.repeats.get(op.repeatRuleId)?.deleted === false
         ? { repeatOf: op.repeatRuleId }
@@ -257,6 +266,69 @@ function entriesOf(snap: Snapshot): Entry[] {
   return entries;
 }
 
+// Операции с датой в будущем — не прошлое и не настоящее: в итоги, остатки
+// и ленту попадут в свой день. Списки — те же, пока не сменились день или книга
+const splitMade = new WeakMap<Entry[], { today: string; entries: Entry[]; planned: Entry[] }>();
+function splitOf(all: Entry[]) {
+  let made = splitMade.get(all);
+  if (made?.today !== today) {
+    // Новые сверху: будущие — в начале списка
+    const first = all.findIndex((entry) => entry.date <= today);
+    const count = first < 0 ? all.length : first;
+    made = { today, entries: count ? all.slice(count) : all, planned: all.slice(0, count) };
+    splitMade.set(all, made);
+  }
+  return made;
+}
+
+const plansMade = new WeakMap<Entry[], { repeats: Snapshot["repeats"]; tags: Snapshot["tags"]; plans: Plan[] }>();
+function plansOfSnap(snap: Snapshot, planned: Entry[]): Plan[] {
+  const cached = plansMade.get(planned);
+  if (cached && cached.repeats === snap.repeats && cached.tags === snap.tags) return cached.plans;
+  // Будущая операция, с которой начнется повтор, — его ближайшая дата
+  const ahead = new Map(planned.filter((entry) => entry.planId).map((entry) => [entry.planId!, entry]));
+  const plans: Plan[] = [];
+  for (const rule of snap.repeats.values()) {
+    const { sourceId, targetId, amount } = rule;
+    if (rule.deleted || !sourceId || !targetId || amount === undefined) continue;
+    const op = ahead.get(rule.id);
+    const date = op && (!rule.nextDate || op.date < rule.nextDate) ? op.date : rule.nextDate;
+    if (!date) continue;
+    const repeat = repeatOf(rule);
+    if (repeat) {
+      delete repeat.mode;
+      delete repeat.before;
+    }
+    plans.push({
+      id: rule.id,
+      mode: rule.mode ?? "operation",
+      before: rule.before ?? 0,
+      sourceId,
+      targetId,
+      amount,
+      ...(rule.targetAmount ? { targetAmount: rule.targetAmount } : {}),
+      note: rule.note ?? "",
+      tags: (rule.tagIds ?? []).flatMap((id) => {
+        const tag = snap.tags.get(id);
+        return tag && !tag.deleted ? [tag.name] : [];
+      }),
+      repeat,
+      date,
+      time: rule.time,
+      ...(op && op.date === date ? { op: op.id } : {}),
+    });
+  }
+  // Разовая операция на потом, записанная до «Запланировано» или помощником
+  for (const { id, sourceId, targetId, amount, targetAmount, note, tags, date, planId } of planned)
+    if (!planId)
+      plans.push({
+        id, op: id, mode: "operation", before: 0, sourceId, targetId, amount, note, tags, repeat: null, date,
+        ...(targetAmount === undefined ? {} : { targetAmount }),
+      });
+  plansMade.set(planned, { repeats: snap.repeats, tags: snap.tags, plans });
+  return plans;
+}
+
 export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]): FinanceState {
   let items = itemsMade.get(snap.items);
   if (!items) {
@@ -266,10 +338,13 @@ export function toState(snap: Snapshot, device: DevicePrefs, chat: ChatMessage[]
       .map(itemOf);
     itemsMade.set(snap.items, items);
   }
+  const { entries, planned } = splitOf(entriesOf(snap));
   return {
     version: 3,
     items,
-    entries: entriesOf(snap),
+    entries,
+    planned,
+    plans: plansOfSnap(snap, planned),
     preferences: {
       ...defaultPreferences(),
       ...snap.settings,
@@ -292,8 +367,16 @@ function repeatIn(rule: RepeatRule): ApiRepeatIn {
       ? { anchor: rule.anchor }
       : {}),
     until: rule.until || null,
+    mode: rule.mode ?? "operation",
+    before: rule.before ?? 0,
   };
 }
+// Расписание строки «Запланировано»; один раз — без повтора
+const scheduleIn = (repeat: RepeatRule | null) => {
+  if (!repeat) return { unit: "once" as const, every: 1, until: null };
+  const { mode: _mode, before: _before, ...schedule } = repeatIn(repeat);
+  return schedule;
+};
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 // Ставка для сервера: начало и последнее начисление он ведет сам
 const interestIn = (interest?: InterestSettings) =>
@@ -303,6 +386,10 @@ const interestIn = (interest?: InterestSettings) =>
         day: interest.day,
         payoutId: interest.payoutId ?? null,
         until: interest.until ?? null,
+        mode: interest.mode ?? ("operation" as const),
+        payFromId: interest.payFromId ?? null,
+        payment: interest.payment ?? null,
+        itemId: interest.itemId ?? null,
       }
     : null;
 const sameRepeat = (left: RepeatRule | null, right: RepeatRule | null) =>
@@ -331,11 +418,18 @@ export function planChanges(
   const tagIds = new Map<string, string>();
   for (const tag of snap.tags.values()) if (!tag.deleted) tagIds.set(tagKey(tag.name), tag.id);
   const before = new Map(prev.entries.map((entry) => [entry.id, entry]));
+  const oldPlans = new Map((prev.plans ?? []).map((plan) => [plan.id, plan]));
+  const changedPlans = prev.plans === next.plans ? [] : (next.plans ?? []).filter((plan) => oldPlans.get(plan.id) !== plan);
+  for (const plan of changedPlans)
+    if (!same(oldPlans.get(plan.id)?.tags, plan.tags)) newTags(plan.tags);
   for (const entry of next.entries) {
     const old = before.get(entry.id);
     // Тот же объект — операция не менялась: таких тысячи, сравнивать незачем
     if (old && (old === entry || same(old.tags, entry.tags))) continue;
-    for (const name of entry.tags) {
+    newTags(entry.tags);
+  }
+  function newTags(names: string[]) {
+    for (const name of names) {
       const key = tagKey(name);
       if (!key || tagIds.has(key)) continue;
       const id = makeId();
@@ -360,6 +454,8 @@ export function planChanges(
   const oldItems = new Map(prev.items.map((item) => [item.id, item]));
   const newItems = new Set(next.items.map((item) => item.id));
   const removeItems: Step[] = [];
+  // Отметки дат — после операций, которые по ним записали
+  const done: Step[] = [];
   const month = today.slice(0, 7);
   const positions: Record<string, number> = {};
   for (const item of snap.items.values())
@@ -412,6 +508,9 @@ export function planChanges(
       if (item[key] !== old[key] && item[key] !== undefined) patch[key] = item[key];
     if (item.kind === "account" && !same(interestIn(item.interest), interestIn(old.interest)))
       patch.interest = interestIn(item.interest);
+    // Напоминание о платеже записали или пропустили
+    else if (item.interest?.last && old.interest && item.interest.last !== old.interest.last)
+      done.push({ method: "POST", path: `${path}/interest/done`, body: { date: item.interest.last } });
     if ((item.hint ?? "") !== (old.hint ?? "")) patch.hint = item.hint ?? "";
     if (!item.archived && old.archived) patch.archived = false;
     const position = moved.get(item.id);
@@ -466,6 +565,7 @@ export function planChanges(
           ...(entry.place ? { place: entry.place } : {}),
           ...(entry.card ? { card: entry.card } : {}),
           ...(entry.repeat ? { repeat: repeatIn(entry.repeat) } : {}),
+          ...(entry.settled ? { keepReminders: true } : {}),
         },
       });
       continue;
@@ -475,14 +575,62 @@ export function planChanges(
       if (entry[key] !== old[key]) patch[key] = entry[key];
     if (entry.targetAmount !== old.targetAmount) patch.targetAmount = entry.targetAmount ?? null;
     if (!same(entry.tags, old.tags)) patch.tagIds = idsOf(entry.tags);
-    if (!sameRepeat(entry.repeat, old.repeat))
+    // Повтор меняли в «Запланировано» — уйдет с ним
+    const plan = old.planId ? oldPlans.get(old.planId) : undefined;
+    const viaPlan = plan !== undefined && !(next.plans ?? []).includes(plan);
+    if (!viaPlan && !sameRepeat(entry.repeat, old.repeat))
       patch.repeat = entry.repeat ? repeatIn(entry.repeat) : null;
     if (Object.keys(patch).length) {
       if (entry.scope) patch.scope = entry.scope;
       steps.push({ method: "PATCH", path: `${book}/operations/${entry.id}`, body: patch });
     }
   }
-  return [...steps, ...removeItems];
+
+  // «Запланировано»: новые, измененные, отмеченные и удаленные строки
+  const keptPlans = new Set((next.plans ?? []).map((plan) => plan.id));
+  for (const plan of prev.plans ?? []) {
+    if (keptPlans.has(plan.id) || prev.plans === next.plans) continue;
+    // Разовая операция книги с датой в будущем — удаляется сама операция
+    const path = plan.op === plan.id ? `operations/${plan.id}` : `repeats/${plan.id}`;
+    steps.push({ method: "DELETE", path: `${book}/${path}` });
+  }
+  for (const plan of changedPlans) {
+    const old = oldPlans.get(plan.id);
+    const path = `${book}/repeats`;
+    const body = {
+      sourceId: plan.sourceId,
+      targetId: plan.targetId,
+      amount: plan.amount,
+      targetAmount: plan.targetAmount ?? null,
+      note: plan.note,
+      mode: plan.mode,
+      before: plan.before,
+    };
+    if (!old) {
+      steps.push({
+        method: "POST",
+        path,
+        body: { id: plan.id, ...body, tagIds: idsOf(plan.tags), ...scheduleIn(plan.repeat), date: plan.date },
+      });
+      continue;
+    }
+    if (plan.done && plan.done !== old.done) {
+      done.push({ method: "POST", path: `${path}/${plan.id}/done`, body: { date: plan.done } });
+      continue;
+    }
+    const patch: Record<string, unknown> = {};
+    for (const key of Object.keys(body) as (keyof typeof body)[])
+      if (body[key] !== (key === "targetAmount" ? (old.targetAmount ?? null) : old[key])) patch[key] = body[key];
+    // Сменили сумму или счет — «Зачислено» уже не прежнее
+    if (body.targetAmount !== null && Object.keys(patch).length) patch.targetAmount = body.targetAmount;
+    if (!same(plan.tags, old.tags)) patch.tagIds = idsOf(plan.tags);
+    const moved = plan.date !== old.date || !same(scheduleIn(plan.repeat), scheduleIn(old.repeat));
+    if (moved) Object.assign(patch, scheduleIn(plan.repeat));
+    // С датой сервер убирает и будущую операцию, с которой повтор начинался
+    if (moved || (old.op && Object.keys(patch).length)) patch.date = plan.date;
+    if (Object.keys(patch).length) steps.push({ method: "PATCH", path: `${path}/${plan.id}`, body: patch });
+  }
+  return [...steps, ...done, ...removeItems];
 }
 
 // ---------- хранилище: очередь запросов и догрузка изменений ----------
@@ -669,25 +817,10 @@ export class ServerStore {
     return this.snap.book.id;
   }
 
-  orphanRepeats(): Entry[] {
-    const attached = new Set([...this.snap.operations.values()]
-      .filter((op) => !op.deleted && op.repeatRuleId && op.origin !== "repeat")
-      .map((op) => op.repeatRuleId));
-    return [...this.snap.repeats.values()].flatMap((rule): Entry[] =>
-      !rule.deleted && rule.nextDate && !attached.has(rule.id) && rule.sourceId && rule.targetId && rule.amount !== undefined
-        ? [{
-            id: rule.id, repeatOf: rule.id, repeat: repeatOf(rule), date: rule.startDate,
-            sourceId: rule.sourceId, targetId: rule.targetId, amount: rule.amount, note: "", tags: [],
-          }]
-        : [],
-    );
-  }
-
-  stopRepeat(id: string) {
-    return this.run(async () => { await api.delete(`/books/${this.bookId}/repeats/${id}`); });
-  }
-
+  // День последнего состояния: после полуночи запланированное на этот день — уже в ленте
+  private day = today;
   state(): FinanceState {
+    this.day = today;
     return toState(this.snap, this.device, this.chat);
   }
 
@@ -809,7 +942,7 @@ export class ServerStore {
     }
     // Переписка: SMS и сообщения с других устройств; ошибка здесь не мешает учету
     const chat = await this.syncChat().catch(() => false);
-    if (!this.pending && (this.snap.rev !== rev || needsFull !== this.needsFull || chat))
+    if (!this.pending && (this.snap.rev !== rev || needsFull !== this.needsFull || chat || this.day !== today))
       this.events?.onState(this.state());
     return true;
   }

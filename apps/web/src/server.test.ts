@@ -4,6 +4,7 @@ import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } f
 import { withMonthPlan, withYearPlan } from "@evercoin/domain";
 import { defaultPreferences, monthlyBudget, type FinanceItem, type FinanceState } from "./data";
 import { prorate } from "./period";
+import { plannedEntries, plannedTotals, withDone, withInterestDone, withPlan, withoutPlan } from "./plans";
 import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
 
 const BOOK: ApiBook = { id: "b1", name: "Мой учет", timezone: "Europe/Moscow", role: "owner", rev: 5 };
@@ -69,7 +70,7 @@ function snapshot(): Snapshot {
     operations: [
       op("rent", { repeatRuleId: "r1", date: "2026-11-10", tagIds: ["t1"] }),
       // Создана повтором: сам повтор у нее не показывается
-      op("rent-2", { repeatRuleId: "r1", origin: "repeat", date: "2026-12-10" }),
+      op("rent-2", { repeatRuleId: "r1", origin: "repeat", date: "2026-11-24" }),
       op("gone", { deleted: true }),
     ],
     repeats: [rule],
@@ -121,7 +122,7 @@ describe("состояние из ответа сервера", () => {
     expect(after.entries).toBe(before.entries);
     // Изменилась одна операция — новый список, остальные операции те же объекты
     const changed = toState(
-      mergeChanges(same, { book: BOOK, rev: 6, items: [], tags: [], operations: [op("new", { date: "2026-12-01" })], repeats: [] }),
+      mergeChanges(same, { book: BOOK, rev: 6, items: [], tags: [], operations: [op("new", { date: "2026-11-23" })], repeats: [] }),
       DEVICE,
       [],
     );
@@ -185,7 +186,7 @@ describe("изменения экрана — запросы к API", () => {
           note: "Обед",
           tagIds: ["new-1", "t1"],
           origin: "assistant",
-          repeat: { unit: "week", every: 1, days: [1, 5], until: null },
+          repeat: { unit: "week", every: 1, days: [1, 5], until: null, mode: "operation", before: 0 },
         },
       },
     ]);
@@ -374,7 +375,7 @@ describe("изменения экрана — запросы к API", () => {
       "POST /books/b1/items",
     ]);
     // Начисленное сервер знает сам: уходит только ставка
-    expect(steps[0].body).toEqual({ interest: { rate: 1500, day: 25, payoutId: "card", until: null } });
+    expect(steps[0].body).toEqual({ interest: { rate: 1500, day: 25, payoutId: "card", until: null, mode: "operation", payFromId: null, payment: null, itemId: null } });
     expect(steps[1].body).toMatchObject({
       id: "loan",
       accountType: "loan",
@@ -454,5 +455,106 @@ describe("память помощника на сервере", () => {
     const { memories: _none, ...old } = snapshot();
     expect(toState(old, DEVICE, []).memories).toEqual([]);
     expect(mergeChanges(old, { book: BOOK, rev: 6, items: [], tags: [], operations: [], repeats: [], memories: [memory("m1", "food", "LENTA")] }).memories).toBeUndefined();
+  });
+});
+
+describe("запланировано", () => {
+  const full: ApiRepeat = { ...rule, sourceId: "card", targetId: "food", amount: 1000, targetAmount: null, note: "", tagIds: ["t1"], mode: "operation", before: 0 };
+  const snap = (operations: ApiOperation[] = [], repeats: ApiRepeat[] = [full]) =>
+    mergeChanges(snapshot(), { book: BOOK, rev: 6, items: [], tags: [], operations, repeats });
+  const state = (from: Snapshot) => toState(from, DEVICE, []);
+
+  it("операция с датой в будущем — не в ленте, а в списке; разовая и начало повтора", () => {
+    const made = state(
+      snap(
+        [op("later", { date: "2026-12-01" }), op("first", { date: "2026-12-05", repeatRuleId: "r2" })],
+        [full, { ...full, id: "r2", nextDate: "2027-01-05", anchor: "2026-12-05" }],
+      ),
+    );
+    expect(made.entries.map((entry) => entry.id)).toEqual(["rent-2", "rent"]);
+    expect(made.planned!.map((entry) => entry.id)).toEqual(["first", "later"]);
+    expect(made.plans!.map(({ id, date, op: ahead }) => [id, date, ahead])).toEqual([
+      ["r1", "2026-12-10", undefined],
+      ["r2", "2026-12-05", "first"],
+      ["later", "2026-12-01", "later"],
+    ]);
+    expect(made.plans![0]).toMatchObject({ tags: ["Отпуск"], repeat: { every: 1, unit: "month", until: "", anchor: "2026-11-10" } });
+  });
+
+  it("правка меняет строку одним PATCH и не трогает операции; новая дата — вместе с расписанием", () => {
+    const from = snap();
+    const prev = state(from);
+    const plan = prev.plans![0]!;
+    const next = withPlan(prev, { ...plan, mode: "reminder", before: 1, date: "2026-12-24", repeat: { ...plan.repeat!, anchor: "2026-12-24" } });
+    expect(next.entries.find((entry) => entry.id === "rent")!.repeat).toMatchObject({ mode: "reminder", before: 1 });
+    expect(planChanges(from, prev, next)).toEqual([
+      {
+        method: "PATCH",
+        path: "/books/b1/repeats/r1",
+        body: { mode: "reminder", before: 1, unit: "month", every: 1, anchor: "2026-12-24", until: null, date: "2026-12-24" },
+      },
+    ]);
+    expect(planChanges(from, prev, withPlan(prev, { ...plan, amount: 1500 }))).toEqual([
+      { method: "PATCH", path: "/books/b1/repeats/r1", body: { amount: 1500 } },
+    ]);
+    expect(planChanges(from, prev, withoutPlan(prev, "r1"))).toEqual([{ method: "DELETE", path: "/books/b1/repeats/r1" }]);
+  });
+
+  it("«Записать»: сначала операция, потом отметка даты; разовая строка уходит", () => {
+    const from = snap();
+    const prev = state(from);
+    const plan = prev.plans![0]!;
+    const entry = { id: "now", sourceId: "card", targetId: "food", amount: 900, date: "2026-11-25", note: "", tags: [], repeat: null, settled: true as const };
+    const next = withDone({ ...prev, entries: [entry, ...prev.entries] }, plan);
+    expect(next.plans![0]).toMatchObject({ date: "2027-01-10", done: "2026-12-10" });
+    const steps = planChanges(from, prev, next);
+    expect(steps.map((step) => `${step.method} ${step.path}`)).toEqual(["POST /books/b1/operations", "POST /books/b1/repeats/r1/done"]);
+    expect(steps[0]!.body).toMatchObject({ keepReminders: true });
+    expect(steps[1]!.body).toEqual({ date: "2026-12-10" });
+    expect(withDone(prev, { ...plan, repeat: null }).plans).toEqual([]);
+  });
+
+  it("новая разовая строка — POST с unit once; будущая операция книги удаляется операцией", () => {
+    const from = snap([op("later", { date: "2026-12-01" })]);
+    const prev = state(from);
+    const next = withPlan(withoutPlan(prev, "later"), {
+      id: "p1", mode: "reminder", before: 3, sourceId: "card", targetId: "cafe", amount: 0, note: "Страховка", tags: [], repeat: null, date: "2026-12-24",
+    });
+    expect(planChanges(from, prev, next)).toEqual([
+      { method: "DELETE", path: "/books/b1/operations/later" },
+      {
+        method: "POST",
+        path: "/books/b1/repeats",
+        body: {
+          id: "p1", sourceId: "card", targetId: "cafe", amount: 0, targetAmount: null, note: "Страховка", mode: "reminder", before: 3,
+          tagIds: [], unit: "once", every: 1, until: null, date: "2026-12-24",
+        },
+      },
+    ]);
+  });
+
+  it("лента вперед — не дальше месяца; итоги месяца — только операции, без напоминаний", () => {
+    const weekly: ApiRepeat = { ...full, id: "r3", unit: "week", days: [2], anchor: null, nextDate: "2026-12-01", amount: 200 };
+    const made = state(snap([], [full, weekly, { ...full, id: "r4", mode: "reminder", amount: 5000 }]));
+    expect(plannedEntries(made, "2026-01-01", "2027-12-31").map((entry) => entry.date)).toEqual([
+      "2026-12-22", "2026-12-15", "2026-12-10", "2026-12-08", "2026-12-01",
+    ]);
+    expect(plannedTotals(made, "2026-12-01", "2026-12-31")).toEqual({ income: 0, expense: 1000 + 5 * 200 });
+  });
+
+  it("платеж по кредиту записан — отметка дня у счета", () => {
+    const from = snapshot();
+    from.items.set(
+      "loan",
+      item("loan", "account", 1, {
+        accountType: "loan",
+        opening: -100_000,
+        interest: { rate: 1800, day: 15, payoutId: null, until: null, since: "2026-10-20", last: null, mode: "reminder", payFromId: "card", payment: 12_000, itemId: null },
+      }),
+    );
+    const prev = state(from);
+    expect(planChanges(from, prev, withInterestDone(prev, "loan", "2026-11-15"))).toEqual([
+      { method: "POST", path: "/books/b1/items/loan/interest/done", body: { date: "2026-11-15" } },
+    ]);
   });
 });

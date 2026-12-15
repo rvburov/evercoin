@@ -12,11 +12,13 @@ import { exportCsv, exportJson } from "./export.js";
 import { checkName, closeAccount, createItem, itemFor, listItems, removeItem, setBudget, undoCloseAccount, updateItem } from "./items.js";
 import { saveMemories } from "./memories.js";
 import { createOperation, deleteOperation, getOperation, listOperations, restoreOperation, updateOperation } from "./operations.js";
-import { deleteRepeat, listRepeats, updateRepeat } from "./repeats.js";
+import { doneInterest } from "./interest.js";
+import { createPlan, deleteRepeat, doneRepeat, listRepeats, updateRepeat } from "./repeats.js";
 import {
   BookOut,
   ChangesOut,
   Day,
+  DoneDate,
   ItemCreate,
   ItemOut,
   ItemPatch,
@@ -28,6 +30,7 @@ import {
   OperationOut,
   OperationPatch,
   OperationQuery,
+  RepeatCreate,
   RepeatOut,
   RepeatPatch,
   SummaryOut,
@@ -465,11 +468,59 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => listRepeats(ctx, await bookOf(req)),
   );
 
+  app.post(
+    "/books/:bookId/repeats",
+    {
+      schema: {
+        summary: "Запланировать операцию или напоминание. Повтор отправки с тем же id вернет уже созданное (200)",
+        tags: ["ledger"],
+        params: BookParams,
+        body: RepeatCreate,
+        response: Created(RepeatOut),
+      },
+    },
+    async (req, reply) => {
+      const { repeat, created } = await createPlan(ctx, await bookOf(req), userId(req), req.body);
+      return reply.code(created ? 201 : 200).send(repeat);
+    },
+  );
+
+  app.post(
+    "/books/:bookId/repeats/:repeatId/done",
+    {
+      schema: {
+        summary: "Дата записана или пропущена: ближайшей становится следующая. Операция — отдельным запросом",
+        tags: ["ledger"],
+        params: RepeatParams,
+        body: DoneDate,
+        response: { 200: RepeatOut, ...errors },
+      },
+    },
+    async (req) => doneRepeat(ctx, await bookOf(req), req.params.repeatId, req.body.date),
+  );
+
+  app.post(
+    "/books/:bookId/items/:itemId/interest/done",
+    {
+      schema: {
+        summary: "Напоминание о платеже или процентах счета записано или пропущено",
+        tags: ["ledger"],
+        params: ItemParams,
+        body: DoneDate,
+        response: NoContent,
+      },
+    },
+    async (req, reply) => {
+      await doneInterest(ctx, await bookOf(req), req.params.itemId, req.body.date);
+      return reply.code(204).send(null);
+    },
+  );
+
   app.patch(
     "/books/:bookId/repeats/:repeatId",
     {
       schema: {
-        summary: "Изменить повтор: расписание, сумму, заметку, метки",
+        summary: "Изменить запланированное. date — новая ближайшая дата, расписание считается от нее",
         tags: ["ledger"],
         params: RepeatParams,
         body: RepeatPatch,
@@ -483,7 +534,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/repeats/:repeatId",
     {
       schema: {
-        summary: "Удалить повтор: прошлые операции остаются в ленте",
+        summary: "Удалить запланированное: прошлые операции остаются в ленте",
         tags: ["ledger"],
         params: RepeatParams,
         response: NoContent,

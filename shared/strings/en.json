@@ -99,7 +99,8 @@
       "name_repeat": "The name repeats itself",
       "name_long": "The name is longer than 40 characters",
       "name_taken": "An account with this name already exists",
-      "interest_locked": "Interest is added by the app: its accounts can't be changed"
+      "interest_locked": "Interest is added by the app: its accounts can't be changed",
+      "plan_past": "An operation can only be planned from today on. Choose today or a later date"
     },
     "push": {
       "endpoint": "This browser sends notifications through an unknown service",
@@ -252,11 +253,7 @@
     "centerAssistantHint": "Voice or text — AI records it",
     "centerAddHint": "Opens a new operation right away, no AI",
     "templates": "Templates",
-    "recurring": "Recurring operations",
-    "repeatHint": "A repeat can also be set with the “Repeat” button in the operation window.",
-    "addRepeat": "Add repeat",
-    "newRepeat": "New repeat",
-    "noRepeats": "No repeats yet. Add your salary, rent or a subscription — after that they are recorded on their own.",
+    "recurring": "Planned",
     "notifications": "Notifications",
     "app": "App",
     "appInstalledHint": "Opened from the device screen",
@@ -266,7 +263,6 @@
     "needKey": "AI key needed",
     "editHome": "Edit home screen",
     "templatesHint": "Ready-made income, accounts and expenses",
-    "allRepeats": "All repeats",
     "defaultTime": "Default time",
     "mainCurrency": "Main currency",
     "language": "Language",
@@ -284,7 +280,7 @@
     "periodNote": "Home, feed and statistics open with this period.",
     "startCaption": "Calculations start from this date: balances, feed and statistics.",
     "startHint": "Tap a day — the window closes. You can type the date as dd.mm.yyyy.",
-    "repeatTime": "Time of recurring operations",
+    "repeatTime": "Time of operations and reminders",
     "hours": "Hours",
     "minutes": "Minutes",
     "upcoming": "Upcoming",
@@ -296,7 +292,7 @@
     "incomeIn": "Income in {{month}}",
     "expenseIn": "Expenses in {{month}}",
     "aiSpend": "{{name}} · {{sum}} for {{month}}",
-    "repeatsAt": "Recurring operations will appear in the feed at {{time}}.",
+    "repeatsAt": "At {{time}} operations are recorded on their own and reminders arrive as notifications.",
     "voiceOnOpen": "Record on first tap",
     "voiceOnOpenOn": "Tapping the mic opens the chat and starts recording",
     "voiceOnOpenOff": "The first tap opens the chat, the second starts recording",
@@ -502,7 +498,20 @@
       "summaryIncome": "≈ {{sum}} a month goes to income “{{name}}”",
       "summaryExpense": "≈ {{sum}} a month goes to expense “{{name}}”",
       "summaryNone": "No rate — no interest",
-      "auto": "Once a month the app records it by itself — you can edit or delete it"
+      "auto": "Once a month the app records it by itself — you can edit or delete it",
+      "payDay": "Payment day",
+      "payFrom": "Pay from",
+      "payFromNone": "Not set",
+      "payFromNote": "On the payment day the interest and part of the debt are taken from this account. Not set — the interest is added to the debt.",
+      "payment": "Monthly payment",
+      "paymentError": "Enter the monthly payment",
+      "tileExpense": "Record interest as expense",
+      "tileIncome": "From: income category",
+      "tileNote": "The shared interest category by default, or choose your own",
+      "onDay": "On the accrual day",
+      "onPayDay": "On the payment day",
+      "summaryPayment": "Of {{payment}}: interest ≈ {{interest}}, debt ≈ {{debt}}",
+      "summaryReminder": "≈ {{sum}} a month. You will get a reminder on day {{day}} and enter the bank’s amount yourself"
     },
     "nameRepeat": "The name repeated itself — kept “{{fixed}}”. Check and save",
     "nameLong": "The name is longer than 40 characters — shortened to “{{fixed}}”. Check and save",
@@ -576,7 +585,7 @@
     "deleteOperationQ": "Delete operation?",
     "deleteRepeatHint": "Past operations stay in the feed. No new ones will be created by this repeat.",
     "deleteOperationHint": "The operation will disappear from the feed, totals will be recalculated.",
-    "deleteWithRepeatHint": "This operation repeats — the repeat will be deleted with it. Past operations stay in the feed.",
+    "deleteWithRepeatHint": "Only this operation is deleted. The repeat stays in “Planned” and records the next ones.",
     "deleteRepeatOnly": "Delete only the repeat",
     "interestLocked": "Interest is added by the app: its accounts can't be changed. You can fix the amount and date.",
     "scopeQ": "Change the repeat?",
@@ -652,7 +661,6 @@
     "operationDeleted": "Operation deleted",
     "operationChanged": "Operation updated",
     "operationSaved": "Operation recorded",
-    "repeatSaved": "Repeat added",
     "changesSaved": "Changes saved",
     "removedFromHome": "Removed from the home screen",
     "exported": "Data exported",
@@ -743,10 +751,10 @@
         "sub": "Drag the ring"
       },
       "repeats": {
-        "title": "Repeats",
-        "sub": "Salary, rent, subscriptions",
-        "step1": "In the operation window tap “Repeat” and choose how often.",
-        "step2": "Or Settings → “All repeats” → “Add repeat”."
+        "title": "Repeats and reminders",
+        "sub": "Salary, rent, loans",
+        "step1": "In the operation window tap “Repeat”, choose how often and what to do on that day: record the operation or remind you.",
+        "step2": "Or Settings → “Operations and reminders” → “Add operation” or “Add reminder”."
       },
       "sms": {
         "title": "SMS import",
@@ -1121,14 +1129,15 @@
     "sent_other": "Sent to {{count}} devices",
     "failed_one": "Didn't reach {{count}} device, try later",
     "failed_other": "Didn't reach {{count}} devices, try later",
-    "repeatHint": "At {{time}} on the operation day",
+    "repeatHint": "At {{time}}, on the operation day or in advance",
     "remindTime": "Reminder",
     "sms": "Bank SMS",
     "smsHint": "The assistant handled an SMS: recorded, asking or waiting",
     "summarySheet": "Summary time",
     "remindSheet": "Reminder time",
     "summaryAt": "Daily, weekly and monthly summaries come at {{time}}",
-    "remindAt": "The reminder comes at {{time}} if there were no operations that day"
+    "remindAt": "The reminder comes at {{time}} if there were no operations that day",
+    "repeat": "Repeats and reminders"
   },
   "password": {
     "weak": "Needs both letters and digits",
@@ -1434,7 +1443,8 @@
         "OBUV": "Shoe shop",
         "OOO_PRIMER": "Example Ltd"
       }
-    }
+    },
+    "insurance": "Car insurance"
   },
   "sms": {
     "caption": "Import",
@@ -1690,5 +1700,101 @@
     "times_other": "{{count}} times",
     "forgotMany_other": "Forgot {{count}} names",
     "otherItem": "Other category…"
+  },
+  "plans": {
+    "all": "Operations and reminders",
+    "modeLabel": "When the day comes",
+    "mode": {
+      "operation": "Record operation",
+      "reminder": "Remind me"
+    },
+    "tab": {
+      "operation": "Operations",
+      "reminder": "Reminders"
+    },
+    "when": "When to remind",
+    "whenValue": "{{when}}, {{time}}",
+    "whenNote": "The notification comes at {{time}}. Change the time in Settings → “Default time”.",
+    "sameDay": "On the same day",
+    "before_one": "{{count}} day before",
+    "before_few": "{{count}} days before",
+    "before_many": "{{count}} days before",
+    "before_other": "{{count}} days before",
+    "once": "Once",
+    "onceRecord": "The operation will be recorded once.",
+    "onceRemind": "We will remind you once.",
+    "oncePerDay": "One reminder a day",
+    "noAmount": "No amount",
+    "nearest": "Nearest date",
+    "dateLabel": "Nearest date: {{date}}",
+    "recordNow": "Record now",
+    "record": "Record",
+    "skip": "Skip",
+    "skipped": "Skipped",
+    "today": "today",
+    "writeAt": "Will be recorded {{date}} at {{time}}",
+    "remindAt": "We will remind you {{date}} at {{time}}",
+    "writeNow": "Will be recorded right away",
+    "remindNow": "We will remind you right away",
+    "saved": "Saved. {{when}}",
+    "added": "Planned. {{when}}",
+    "new": {
+      "repeat": "New repeat",
+      "once": "New operation",
+      "reminder": "New reminder"
+    },
+    "edit": {
+      "repeat": "Edit repeat",
+      "once": "Edit operation",
+      "reminder": "Edit reminder"
+    },
+    "delete": {
+      "repeat": "Delete repeat",
+      "once": "Delete operation",
+      "reminder": "Delete reminder"
+    },
+    "deleteQ": {
+      "repeat": "Delete repeat?",
+      "once": "Delete operation?",
+      "reminder": "Delete reminder?"
+    },
+    "deleteHint": {
+      "repeat": "Past operations stay in the feed. This repeat will not create new ones.",
+      "once": "The operation will not be recorded.",
+      "reminder": "No more notifications. Operations in the feed stay."
+    },
+    "deleted": {
+      "repeat": "Repeat deleted",
+      "once": "Operation deleted",
+      "reminder": "Reminder deleted"
+    },
+    "add": {
+      "operation": "Add operation",
+      "reminder": "Add reminder"
+    },
+    "hint": {
+      "operation": "On its day the operation is recorded on its own, at {{time}}.",
+      "reminder": "A reminder does not change your money. On the right day you get a notification — you record the operation yourself."
+    },
+    "empty": {
+      "operation": "Nothing yet. Add your salary, rent or a subscription — it will be recorded on its day.",
+      "reminder": "Nothing yet. Add a payment to be reminded of: you will get a notification on the right day."
+    },
+    "inFeed": "Show in the feed",
+    "inFeedHint": "In gray, until the day comes",
+    "plannedOn": "Planned · {{date}}",
+    "dueToday": "Reminder for today",
+    "dueOn": "Reminder for {{date}}",
+    "about": "usually ≈ {{sum}}",
+    "fromAccount": "From the “{{name}}” card",
+    "interestLoan": "Loan interest",
+    "interestDeposit": "Deposit interest",
+    "payment": "Loan payment",
+    "paymentSaved": "Payment recorded",
+    "payFrom": "Pay from · today",
+    "payInterest": "Expense",
+    "payDebt": "The debt gets smaller",
+    "payHint": "Tap an amount to enter the exact one from your bank. The other is recalculated.",
+    "paymentError": "Interest and debt together must equal the payment"
   }
 }

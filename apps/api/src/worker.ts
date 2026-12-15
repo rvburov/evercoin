@@ -7,7 +7,7 @@ import { createCtx } from "./context.js";
 import { createDb } from "./db/client.js";
 import { resumeSms } from "./modules/import/sms.js";
 import { runDueInterest } from "./modules/ledger/interest.js";
-import { runDueRepeats } from "./modules/ledger/repeats.js";
+import { runDueReminders, runDueRepeats } from "./modules/ledger/repeats.js";
 import { syncRates } from "./modules/rates/service.js";
 import { cleanupPush, deliver, planDigests } from "./modules/push/service.js";
 import { cleanup } from "./modules/users.js";
@@ -30,6 +30,8 @@ await boss.schedule("repeats", "* * * * *");
 await boss.work("repeats", async () => {
   const created = await runDueRepeats(ctx);
   if (created > 0) log("info", "операции по повторам", { created });
+  const reminded = await runDueReminders(ctx);
+  if (reminded > 0) log("info", "напоминания", { reminded });
   await writeFile(HEARTBEAT, new Date().toISOString());
 });
 

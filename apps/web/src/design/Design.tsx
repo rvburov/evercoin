@@ -26,6 +26,7 @@ import "../assistant.css";
 import { CardBody, CardFoot } from "../AssistantCard";
 import { ChatDown } from "../ChatDown";
 import { LearnedLine, MemorySection } from "../Memory";
+import { ReminderCards } from "../PlanSheets";
 import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
 import "../period.css";
@@ -38,6 +39,12 @@ import "../memory.css";
 
 setToday(DEMO_TODAY);
 const noop = () => {};
+// Напоминание из демо, день которого наступил
+const remindState = () => {
+  const state = createInitialState();
+  const plan = state.plans?.find((entry) => entry.mode === "reminder" && entry.amount > 0);
+  return { ...state, items: state.items.map((item) => ({ ...item, interest: undefined })), plans: plan ? [{ ...plan, date: DEMO_TODAY, before: 0 }] : [] };
+};
 
 const SECTIONS = [
   ["principles", "Принципы"],
@@ -450,10 +457,15 @@ export default function Design() {
               <button type="button" className="op-tool"><Repeat2 aria-hidden="true" /><span>Повтор</span></button>
             </div>
           </Specimen>
-          <Specimen label="Кнопка-островок внизу экрана: «Добавить повтор» в «Повторных операциях»" wide>
+          <Specimen label="Кнопка-островок внизу экрана: «Добавить операцию» в «Запланировано»" wide>
             <footer className="st-float ds-static" style={{ width: "100%" }}>
-              <button type="button" className="st-primary">Добавить повтор</button>
+              <button type="button" className="st-primary">Добавить операцию</button>
             </footer>
+          </Specimen>
+          <Specimen label="Напоминание над лентой: записать или пропустить" wide>
+            <div style={{ width: "100%", padding: "1px 0 12px", borderRadius: 20, background: "var(--accent)" }}>
+              <ReminderCards state={remindState()} onRecord={noop} onSkip={noop} onRecordInterest={noop} onSkipInterest={noop} />
+            </div>
           </Specimen>
           <Specimen label="Перевод между валютами: две суммы рядом, выбранная в зеленой рамке" wide>
             <div className="op-amount op-fx ds-static">

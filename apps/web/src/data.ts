@@ -184,12 +184,25 @@ export interface InterestSettings {
   since: string;
   // Последнее начисление: удаленная операция не появится снова
   last?: string;
+  // В этот день только напомнить; нет — приложение запишет само
+  mode?: "reminder";
+  // Кредит: счет, с которого платят, и платеж в месяц. Платеж делится:
+  // проценты — расход, остальное — перевод на кредит
+  payFromId?: string;
+  payment?: number;
+  // Своя статья процентов; нет — общая
+  itemId?: string;
 }
 // Статья процентов счета: «Проценты» среди доходов или «Проценты
 // по кредиту» среди расходов
 export const interestItemOf = (items: readonly FinanceItem[], account: FinanceItem) =>
+  ownInterestItem(items, account) ??
   items.find((item) => item.system === systemOf(interestSide(accountTypeOf(account))));
-const hasRate = (item: FinanceItem) =>
+const ownInterestItem = (items: readonly FinanceItem[], account: FinanceItem) =>
+  account.interest?.itemId
+    ? items.find((item) => item.id === account.interest!.itemId && !item.archived)
+    : undefined;
+export const hasRate = (item: FinanceItem) =>
   item.kind === "account" &&
   !item.archived &&
   hasInterest(accountTypeOf(item)) &&
@@ -198,7 +211,7 @@ const hasRate = (item: FinanceItem) =>
 // возвращается на главную. Без изменений — тот же массив
 export function ensureInterestItems(items: FinanceItem[]): FinanceItem[] {
   let result = items;
-  const need = new Set(items.filter(hasRate).map((item) => systemOf(interestSide(accountTypeOf(item)))));
+  const need = new Set(items.filter((item) => hasRate(item) && !ownInterestItem(items, item)).map((item) => systemOf(interestSide(accountTypeOf(item)))));
   for (const system of need) {
     const found = result.find((item) => item.system === system);
     if (found && !found.archived) continue;
@@ -234,7 +247,7 @@ export function accrueInterest(state: FinanceState, upTo: string): FinanceState 
   let changed = items !== state.items;
   const accounts = items.map((account) => {
     const rule = account.interest;
-    if (!rule || !hasRate(account)) return account;
+    if (!rule || !hasRate(account) || rule.mode === "reminder") return account;
     const after = rule.last ?? rule.since;
     const dates = domain.accrualDates(rule.day, after, upTo, rule.until);
     if (!dates.length) return account;
@@ -278,6 +291,34 @@ export interface RepeatRule {
   days?: number[];
   // Месяц и год: дата, от которой считаются повторы.
   anchor?: string;
+  // reminder — в день повтора только напомнить, за before дней
+  mode?: "reminder";
+  before?: number;
+}
+// Строка «Запланировано» (plans.ts): операция запишется сама в день date,
+// напоминание только пришлет уведомление
+export interface Plan {
+  id: string;
+  mode: "operation" | "reminder";
+  // Напомнить за столько дней
+  before: number;
+  sourceId: string;
+  targetId: string;
+  // 0 — напоминание без суммы
+  amount: number;
+  targetAmount?: number;
+  note: string;
+  tags: string[];
+  // null — один раз
+  repeat: RepeatRule | null;
+  // Ближайшая дата
+  date: string;
+  // «09:00»; нет — время из настроек
+  time?: string;
+  // Эта дата записана или пропущена: уходит на сервер отметкой
+  done?: string;
+  // Операция книги с датой в будущем, которая и есть эта дата
+  op?: string;
 }
 export interface Entry {
   id: string;
@@ -301,6 +342,10 @@ export interface Entry {
   // Правка операции повтора: только эта или эта и следующие. Уходит на сервер
   // с правкой, после ответа сервера пропадает
   scope?: EditScope;
+  // Повтор этой операции в «Запланировано»
+  planId?: string;
+  // Записана по напоминанию: его дату отмечает отдельный запрос
+  settled?: true;
 }
 export type EditScope = "one" | "following";
 export interface OperationDraft {
@@ -350,6 +395,8 @@ export interface Preferences {
   summaryTime: string;
   remindTime: string;
   colorOverspend: boolean;
+  // Запланированные операции серым в ленте
+  plannedInFeed: boolean;
   sounds: boolean;
   alerts: Record<AlertKey, boolean>;
   password: boolean;
@@ -514,7 +561,12 @@ export interface ChatDraft {
 export interface FinanceState {
   version: 3;
   items: FinanceItem[];
+  // Только то, что уже было: дата не позже сегодняшней
   entries: Entry[];
+  // Операции книги с датой в будущем: в итоги и ленту не входят
+  planned?: Entry[];
+  // Повторы, разовые операции на потом и напоминания
+  plans?: Plan[];
   preferences: Preferences;
   chat: ChatMessage[];
   // Метка → статья дохода или расхода, к которой она привязана
@@ -791,7 +843,7 @@ const entryMaps = new WeakMap<Entry[], Map<string, Entry>>();
 export function entryById(state: FinanceState, id: string): Entry | undefined {
   let map = entryMaps.get(state.entries);
   if (!map) entryMaps.set(state.entries, (map = new Map(state.entries.map((entry) => [entry.id, entry]))));
-  return map.get(id);
+  return map.get(id) ?? state.planned?.find((entry) => entry.id === id);
 }
 // Остаток счета книги на конец дня (без даты — сейчас), по индексу ledger.ts.
 // Счет с измененным на экране остатком считает accountBalance
@@ -1248,11 +1300,8 @@ export function createInitialState(): FinanceState {
     entries.find((entry) => entry.id === "save1"),
     monthly("2026-11-05"),
   );
-  repeat(
-    entries.find((entry) => entry.id === "loan1"),
-    monthly("2026-11-15"),
-  );
-  repeat(on("home", "2026-11-10"), monthly("2026-11-10"));
+  // ЖКХ — напоминанием: сумма каждый раз своя
+  repeat(on("home", "2026-11-10"), { ...monthly("2026-11-10"), mode: "reminder", before: 0 });
   repeat(
     entries.find((entry) => entry.id === "e9"),
     monthly("2026-11-22"),
@@ -1271,7 +1320,10 @@ export function createInitialState(): FinanceState {
   );
   const target = new Map(accountItems.map(([id, , balance]) => [id, balance * 100]));
   const finalItems = accrued.items.map((item) =>
-    item.kind === "account" && !item.interest && target.has(item.id)
+    // Кредит: платеж с карты, в день платежа — напоминание
+    item.id === "loan" && item.interest
+      ? { ...item, interest: { ...item.interest, mode: "reminder" as const, payFromId: "card", payment: LOAN_PAYMENT * 100 } }
+      : item.kind === "account" && !item.interest && target.has(item.id)
       ? {
           ...item,
           opening: target.get(item.id)! - domain.accountBalance({ ...item, opening: 0 }, accrued.entries),
@@ -1279,16 +1331,62 @@ export function createInitialState(): FinanceState {
       : item,
   );
   const finalEntries = [...accrued.entries].sort((left, right) => left.date.localeCompare(right.date));
+  const plans = plansFrom(finalEntries);
   return {
     version: 3,
     items: finalItems,
     entries: finalEntries,
+    plans: [
+      ...plans,
+      {
+        id: "plan-insurance",
+        mode: "reminder",
+        before: 3,
+        sourceId: "card",
+        targetId: "service",
+        amount: 0,
+        note: t("demo.insurance"),
+        tags: [],
+        repeat: null,
+        date: "2026-12-24",
+      },
+    ],
     // В демо раздел «Для помощника» виден сразу
     preferences: { ...defaultPreferences(), memoryCards: true },
     chat: demoChat(finalEntries),
     memories: demoMemories(),
     rates: DEMO_RATES,
   };
+}
+
+// Повтор операции — строка «Запланировано»: ближайшая дата после сегодня.
+// Операция и повтор связаны: entry.planId
+export function planFrom(entry: Entry, id: string): Plan | undefined {
+  if (!entry.repeat) return undefined;
+  const { mode, before, ...repeat } = entry.repeat;
+  const date = domain.dateAfter(entry.date, repeat, entry.date, domain.addDays(today, 1));
+  if (!date) return undefined;
+  return {
+    id,
+    mode: mode ?? "operation",
+    before: before ?? 0,
+    sourceId: entry.sourceId,
+    targetId: entry.targetId,
+    amount: entry.amount,
+    ...(entry.targetAmount === undefined ? {} : { targetAmount: entry.targetAmount }),
+    note: entry.note,
+    tags: entry.tags,
+    repeat,
+    date,
+  };
+}
+function plansFrom(entries: Entry[]): Plan[] {
+  return entries.flatMap((entry) => {
+    const plan = planFrom(entry, `plan-${entry.id}`);
+    if (!plan) return [];
+    entry.planId = plan.id;
+    return [plan];
+  });
 }
 
 // Шаблон главной: доходы, счета и расходы с операциями или остатком
@@ -1308,8 +1406,12 @@ export function applyTemplate(
   const needed = new Set(
     kept.filter(hasRate).map((item) => systemOf(interestSide(accountTypeOf(item)))),
   );
+  const linked = new Set([
+    ...kept.flatMap((item) => [item.interest?.payFromId, item.interest?.itemId]),
+    ...(state.plans ?? []).flatMap((plan) => [plan.sourceId, plan.targetId]),
+  ]);
   const keep = state.items.filter(
-    (item) => kept.includes(item) || (item.system !== undefined && needed.has(item.system)),
+    (item) => kept.includes(item) || linked.has(item.id) || (item.system !== undefined && needed.has(item.system)),
   );
   const names = new Set(
     keep
@@ -1384,6 +1486,7 @@ export function defaultPreferences(): Preferences {
     summaryTime: "21:00",
     remindTime: "21:00",
     colorOverspend: true,
+    plannedInFeed: false,
     sounds: false,
     alerts: {
       all: true,
@@ -1528,6 +1631,7 @@ const demoTexts = [
   "demo.memory.hintCafe",
   "demo.memory.word",
   "demo.memory.market",
+  "demo.insurance",
   ...Object.values(demoPlaces).flat().map((place) => `demo.memory.places.${place.replace(/ /g, "_")}`),
 ];
 // Демо на другом языке: названия статей и переписка-пример переводятся,
@@ -1549,6 +1653,7 @@ export function relabelDemo(state: FinanceState, from: Language): FinanceState {
   });
   return {
     ...state,
+    plans: state.plans?.map((plan) => (before.has(plan.note) ? { ...plan, note: before.get(plan.note)! } : plan)),
     items: items.map((entry) => (entry.hint && before.has(entry.hint) ? { ...entry, hint: before.get(entry.hint)! } : entry)),
     chat,
     ...(memories ? { memories } : {}),
@@ -1617,6 +1722,13 @@ export function loadState(): FinanceState {
         Object.values(tagItems).some((itemId) => typeof itemId !== "string"))
     )
       delete state.tagItems;
+    // Сохранено до «Запланировано»: повторы были только у операций
+    if (
+      !Array.isArray(state.plans) ||
+      !state.plans.every((plan) => ids.has(plan.sourceId) && ids.has(plan.targetId) && isValidDate(plan.date) && Array.isArray(plan.tags))
+    )
+      state.plans = plansFrom(state.entries);
+    if (typeof state.preferences.plannedInFeed !== "boolean") state.preferences.plannedInFeed = false;
     // Сохранено до настройки «Запись с первого нажатия»
     if (typeof state.preferences.voiceOnOpen !== "boolean") state.preferences.voiceOnOpen = true;
     if (typeof state.preferences.memoryCards !== "boolean") state.preferences.memoryCards = true;

@@ -20,6 +20,9 @@ export async function summary(ctx: Ctx, book: Pick<BookAccess, "id">, from: stri
 }
 
 async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, to: string, main: string | undefined, rates: Rates) {
+  // Будущие операции в итоги и остатки не идут, пока не наступит их день
+  // по поясу книги
+  const now = sql`(select (now() at time zone b.timezone)::date from books b where b.id = ${book.id})`;
   // По дням: другая валюта переводится по курсу дня операции
   const days = await db.execute<{ item_id: string; kind: string; currency: string; date: string; amount: string; count: number }>(sql`
     select case when o.kind = 'income' then o.source_id else o.target_id end as item_id,
@@ -27,7 +30,7 @@ async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, t
     from operations o
     join items a on a.id = case when o.kind = 'income' then o.target_id else o.source_id end
     where o.book_id = ${book.id} and o.deleted_at is null and o.kind in ('income', 'expense')
-      and o.date between ${from} and ${to}
+      and o.date between ${from} and ${to} and o.date <= ${now}
     group by 1, 2, 3, 4`);
   const lines = new Map<string, { item_id: string; kind: string; currency: string; amount: number; count: number }>();
   for (const row of days.rows) {
@@ -49,9 +52,9 @@ async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, t
     select i.id, i.currency, i.included, i.archived,
            i.opening
            + coalesce((select sum(coalesce(o.target_amount, o.amount)) from operations o
-                       where o.target_id = i.id and o.deleted_at is null and o.date <= ${to}), 0)
+                       where o.target_id = i.id and o.deleted_at is null and o.date <= ${to} and o.date <= ${now}), 0)
            - coalesce((select sum(o.amount) from operations o
-                       where o.source_id = i.id and o.deleted_at is null and o.date <= ${to}), 0) as balance
+                       where o.source_id = i.id and o.deleted_at is null and o.date <= ${to} and o.date <= ${now}), 0) as balance
     from items i
     where i.book_id = ${book.id} and i.kind = 'account' and i.deleted_at is null
     order by i.position, i.created_at`);

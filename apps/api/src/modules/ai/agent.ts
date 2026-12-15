@@ -40,7 +40,7 @@ import { accountRest, closeAccount, createItem, currentMonth, hasInterest, remov
 import { plansAt } from "../ledger/plans.js";
 import { listMemories, writeMemories } from "../ledger/memories.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
-import { repeatOut, type RepeatInput } from "../ledger/repeats.js";
+import { type RepeatInput } from "../ledger/repeats.js";
 import { summary } from "../ledger/summary.js";
 import { loadRates } from "../rates/service.js";
 import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
@@ -96,6 +96,8 @@ const RepeatSnap = z
     anchor: z.string().nullable().optional(),
     until: z.string().nullable().optional(),
     time: z.string().optional(),
+    mode: z.enum(["operation", "reminder"]).optional(),
+    before: z.number().optional(),
   })
   .nullable();
 export const Step = z.discriminatedUnion("t", [
@@ -738,6 +740,8 @@ export async function findOps(agent: Agent, raw: unknown, limit = EXPORT_LIMIT):
   let from = filter.from && isDate(filter.from) ? filter.from : undefined;
   let to = filter.to && isDate(filter.to) ? filter.to : undefined;
   if (from && to && from > to) [from, to] = [to, from];
+  // Запланированное на потом — не расходы и не доходы: только если спросили про будущее
+  if (!filter.ops?.length && !(from && from > agent.today)) conds.push(lte(operations.date, agent.today));
   if (from) conds.push(gte(operations.date, from));
   if (to) conds.push(lte(operations.date, to));
   if (filter.kind) conds.push(eq(operations.kind, filter.kind));
@@ -1322,6 +1326,11 @@ function accountDraft(agent: Agent, name: string, account: AccountParams): Item 
     interestUntil: account.interest?.until ?? null,
     interestSince: null,
     interestLast: null,
+    interestMode: "operation",
+    interestPayFromId: null,
+    interestPayment: null,
+    interestItemId: null,
+    interestReminded: null,
     closeUndo: null,
     system: null,
     hint: "",
@@ -1638,7 +1647,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
   list_repeats: {
     spec: {
       name: "list_repeats",
-      description: "Действующие повторы: с какой операции (o…), что, сколько, как часто и ближайшая дата",
+      description: "Запланировано: повторы, разовые записи на потом и напоминания (reminder: true — деньги сами не запишутся): с какой операции (o…), что, сколько, как часто и ближайшая дата",
       parameters: { type: "object", properties: {} },
     },
     async run(agent) {
@@ -1666,8 +1675,12 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
             ...(start ? { op: opRef(agent, start.id) } : {}),
             from: nameOf(agent, rule.sourceId),
             to: nameOf(agent, rule.targetId),
-            amount: money(agent, rule.amount, itemById(agent, rule.sourceId)?.currency ?? itemById(agent, rule.targetId)?.currency ?? "RUB"),
-            every: `${rule.every} ${rule.unit}`,
+            ...(rule.amount
+              ? { amount: money(agent, rule.amount, itemById(agent, rule.sourceId)?.currency ?? itemById(agent, rule.targetId)?.currency ?? "RUB") }
+              : {}),
+            every: rule.unit === "once" ? "once" : `${rule.every} ${rule.unit}`,
+            ...(rule.mode === "reminder" ? { reminder: true } : {}),
+            ...(rule.note ? { note: rule.note } : {}),
             next: rule.nextDate,
             ...(rule.until ? { until: rule.until } : {}),
           };
@@ -2426,9 +2439,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const id = opArg(agent, args.op);
       const before = await currentRepeat(agent, id);
       const say = T[agent.lang];
-      const unit = ["day", "week", "month", "year"].includes(String(args.unit)) ? (String(args.unit) as RepeatInput["unit"]) : "month";
+      const unit = ["day", "week", "month", "year"].includes(String(args.unit)) ? (String(args.unit) as "day" | "week" | "month" | "year") : "month";
       const every = Math.min(999, Math.max(1, Math.round(Number(args.every) || 1)));
-      const repeat: RepeatInput | null = args.stop ? null : { unit, every };
+      const repeat = args.stop ? null : ({ unit, every } as const);
       if (args.stop && !before) throw new ToolError("у операции нет повтора");
       const fact: Fact = repeat ? [say.repeatSet, say.every(unit, every)] : [say.repeatStopped, ""];
       const [op] = await agent.ctx.db.select().from(operations).where(eq(operations.id, id)).limit(1);
@@ -2743,7 +2756,7 @@ function changeFacts(agent: Agent, set: Extract<Plan, { tool: "change_operations
   return facts;
 }
 
-async function currentRepeat(agent: Agent, opId: string): Promise<RepeatInput | null> {
+async function currentRepeat(agent: Agent, opId: string): Promise<z.infer<typeof RepeatSnap>> {
   const [op] = await agent.ctx.db.select().from(operations).where(eq(operations.id, opId)).limit(1);
   if (!op?.repeatRuleId || op.origin === "repeat") return null;
   const [rule] = await agent.ctx.db
@@ -2751,9 +2764,10 @@ async function currentRepeat(agent: Agent, opId: string): Promise<RepeatInput | 
     .from(repeatRules)
     .where(and(eq(repeatRules.id, op.repeatRuleId), isNull(repeatRules.deletedAt)))
     .limit(1);
-  if (!rule) return null;
-  const out = await repeatOut(agent.ctx.db, rule);
-  return { unit: out.unit, every: out.every, days: out.days, anchor: out.anchor, until: out.until, time: out.time };
+  // once — разовая запись: у операции повтора нет
+  if (!rule || rule.unit === "once") return null;
+  const { unit, every, days, anchor, until, time, mode, before } = rule;
+  return { unit, every, days, anchor, until, time, mode, before };
 }
 
 // Выполнить план — сразу или после «Подтвердить». Шаги для «Отменить» — в agent.steps

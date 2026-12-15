@@ -3,8 +3,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addDays, localNow } from "@evercoin/domain";
 import { eq } from "drizzle-orm";
-import { items } from "../src/db/schema.js";
-import { runDueRepeats } from "../src/modules/ledger/repeats.js";
+import { items, notifications } from "../src/db/schema.js";
+import { runDueReminders, runDueRepeats } from "../src/modules/ledger/repeats.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -215,5 +215,122 @@ describe("повторы", () => {
     expect(await ofRule(ruleId)).toHaveLength(1);
     const rules = (await m({ method: "GET", url: url("/repeats") })).json();
     expect(rules.find((rule: { id: string }) => rule.id === ruleId)).toMatchObject({ nextDate: null });
+  });
+});
+
+describe("запланировано", () => {
+  const plan = (body: Record<string, unknown>) => m({ url: url("/repeats"), body });
+  const list = async () => (await m({ method: "GET", url: url("/repeats") })).json() as Record<string, unknown>[];
+  const find = async (id: string) => (await list()).find((row) => row.id === id);
+  const ops = async () => (await m({ method: "GET", url: url("/operations?limit=1000") })).json().operations as Record<string, unknown>[];
+  const queued = async (key: string) =>
+    (await env.ctx.db.select().from(notifications)).filter((row) => row.key.startsWith(key));
+  const monthly = { unit: "month", every: 1, time: "09:00" };
+
+  it("операция на потом: в ленте нет, в свой день записывается; первая дата — она сама", async () => {
+    const date = addDays(today(), 5);
+    const id = "00000000-0000-4000-8000-0000000000a1";
+    const body = { id, sourceId: ids.card, targetId: ids.gym, amount: 250_000, date, note: "Абонемент", ...monthly };
+    const res = await plan(body);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json()).toMatchObject({ id, mode: "operation", before: 0, startDate: date, nextDate: date, anchor: date });
+    expect((await plan(body)).statusCode).toBe(200);
+    expect(await ofRule(id)).toHaveLength(0);
+    await runDueRepeats(env.ctx, moscow(date, "08:59"));
+    expect(await ofRule(id)).toHaveLength(0);
+    await runDueRepeats(env.ctx, moscow(date, "09:00"));
+    expect(await ofRule(id)).toMatchObject([{ date, amount: 250_000, note: "Абонемент", origin: "repeat" }]);
+    expect((await find(id))!.nextDate).not.toBe(date);
+    await m({ method: "DELETE", url: url(`/repeats/${id}`) });
+    expect(await ofRule(id)).toHaveLength(1);
+  });
+
+  it("один раз: после записи — обычная операция, в списке ее больше нет", async () => {
+    const date = addDays(today(), 2);
+    const { id } = (await plan({ sourceId: ids.card, targetId: ids.gym, amount: 111_100, date, unit: "once", every: 1, time: "09:00" })).json();
+    await runDueRepeats(env.ctx, moscow(date, "09:01"));
+    expect((await ops()).filter((op) => op.amount === 111_100)).toMatchObject([{ date, origin: "manual", repeatRuleId: null }]);
+    expect(await find(id)).toBeUndefined();
+    expect((await queued(`repeat:${id}`)).concat(await queued("repeat:")).some((row) => row.title === "Записано: Спорт")).toBe(true);
+  });
+
+  it("правка меняет только будущее: новых операций нет, дата и режим — новые", async () => {
+    const date = addDays(today(), 4);
+    const { id } = (await plan({ sourceId: ids.card, targetId: ids.home, amount: 320_000, date, ...monthly })).json();
+    const before = (await ops()).length;
+    const later = addDays(today(), 9);
+    const res = await m({ method: "PATCH", url: url(`/repeats/${id}`), body: { date: later, mode: "reminder", before: 1, targetId: ids.gym } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ nextDate: later, anchor: later, mode: "reminder", before: 1, targetId: ids.gym });
+    expect(await ops()).toHaveLength(before);
+    await m({ method: "DELETE", url: url(`/repeats/${id}`) });
+  });
+
+  it("будущая операция с повтором: новая дата из «Запланировано» переносит ее в правило", async () => {
+    const res = await m({
+      url: url("/operations"),
+      body: { sourceId: ids.card, targetId: ids.gym, amount: 300_000, date: addDays(today(), 9), repeat: monthly },
+    });
+    const { repeat } = res.json();
+    const date = addDays(today(), 12);
+    const moved = await m({ method: "PATCH", url: url(`/repeats/${repeat.id}`), body: { date } });
+    expect(moved.json()).toMatchObject({ nextDate: date, startDate: date });
+    expect(await ofRule(repeat.id)).toHaveLength(0);
+    await m({ method: "DELETE", url: url(`/repeats/${repeat.id}`) });
+  });
+
+  it("напоминание: одно уведомление заранее, денег не меняет, «Записать» ведет к следующей дате", async () => {
+    const date = addDays(today(), 1);
+    const res = await plan({ sourceId: ids.card, targetId: ids.home, amount: 0, date, note: "Счетчики", mode: "reminder", before: 1, ...monthly });
+    expect(res.statusCode, res.body).toBe(201);
+    const { id } = res.json();
+    const count = (await ops()).length;
+    await runDueRepeats(env.ctx, moscow(addDays(date, 1), "12:00"));
+    expect(await ops()).toHaveLength(count);
+    const at = moscow(addDays(date, -1), "09:00");
+    await runDueReminders(env.ctx, new Date(at.getTime() - 60_000));
+    expect(await queued(`reminder:${id}`)).toHaveLength(0);
+    await runDueReminders(env.ctx, at);
+    await runDueReminders(env.ctx, moscow(date, "12:00"));
+    const [push, ...more] = await queued(`reminder:${id}`);
+    expect(more).toHaveLength(0);
+    expect(push).toMatchObject({ kind: "repeat", title: "Напоминание: Счетчики" });
+    expect(push!.body).toContain("Карта");
+    expect((await find(id))!.nextDate).toBe(date);
+
+    const done = (day: string) => m({ url: url(`/repeats/${id}/done`), body: { date: day } });
+    const next = (await done(date)).json().nextDate;
+    expect(next > date).toBe(true);
+    // Второе устройство отметило ту же дату — ничего не меняется
+    expect((await done(date)).json().nextDate).toBe(next);
+    await m({ method: "DELETE", url: url(`/repeats/${id}`) });
+  });
+
+  it("платеж уже записан — напоминание закрывается само; чужая сумма его не трогает", async () => {
+    const date = addDays(today(), 1);
+    const { id } = (await plan({ sourceId: ids.card, targetId: ids.home, amount: 500_000, date, mode: "reminder", ...monthly })).json();
+    const pay = (amount: number) => m({ url: url("/operations"), body: { sourceId: ids.card, targetId: ids.home, amount, date: today() } });
+    await pay(200_000);
+    expect((await find(id))!.nextDate).toBe(date);
+    await pay(512_000);
+    expect((await find(id))!.nextDate).not.toBe(date);
+    await m({ method: "DELETE", url: url(`/repeats/${id}`) });
+  });
+
+  it("операция без суммы и задним числом не планируется", async () => {
+    const body = { sourceId: ids.card, targetId: ids.home, date: addDays(today(), 3), ...monthly };
+    expect((await plan({ ...body, amount: 0 })).statusCode).toBe(400);
+    const past = await plan({ ...body, amount: 100, date: addDays(today(), -3) });
+    expect(past.statusCode).toBe(400);
+    expect(past.json().error).toBe("ledger.plan_past");
+  });
+
+  it("будущая операция не входит в остатки и итоги, пока не наступит ее день", async () => {
+    const path = url(`/summary?month=${today().slice(0, 7)}`);
+    const before = (await m({ method: "GET", url: path })).json();
+    const op = await m({ url: url("/operations"), body: { sourceId: ids.card, targetId: ids.home, amount: 777_700, date: addDays(today(), 1) } });
+    const after = (await m({ method: "GET", url: path })).json();
+    expect({ ...after, rev: 0 }).toEqual({ ...before, rev: 0 });
+    await m({ method: "DELETE", url: url(`/operations/${op.json().id}`) });
   });
 });
