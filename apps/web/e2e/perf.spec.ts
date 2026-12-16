@@ -377,6 +377,20 @@ test("чат: читаешь старое — новое не сбивает м�
       const root = document.getElementById("root")!;
       return root.scrollHeight - root.scrollTop - root.clientHeight;
     });
+  // Чат плавно едет к концу доли секунды; колесо в этот миг браузер теряет
+  const wheelUp = async () => {
+    let last = -1;
+    await expect
+      .poll(async () => {
+        const top = await page.evaluate(() => document.getElementById("root")!.scrollTop);
+        const still = top === last;
+        last = top;
+        return still;
+      }, { intervals: [150] })
+      .toBe(true);
+    await page.mouse.move(195, 400);
+    await page.mouse.wheel(0, -1500);
+  };
   const arrive = (n: number) =>
     data.arrived.push({ ...data.chat[1]!, id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, at: new Date(Date.now() + n).toISOString(), n: total + n, rev: 1000 + n, body: { text: `Новое ${n}` } });
 
@@ -386,8 +400,7 @@ test("чат: читаешь старое — новое не сбивает м�
   await expect(down).toHaveCount(0);
 
   // Ушел вверх: кнопка без числа
-  await page.mouse.move(195, 400);
-  await page.mouse.wheel(0, -1500);
+  await wheelUp();
   await expect(down).toHaveAccessibleName("Вниз, к последнему сообщению");
   await page.waitForTimeout(500);
   const place = () =>
@@ -409,8 +422,7 @@ test("чат: читаешь старое — новое не сбивает м�
   await expect.poll(distance).toBeLessThanOrEqual(2);
 
   // Свое сообщение из старого места листает к себе
-  await page.mouse.move(195, 400);
-  await page.mouse.wheel(0, -1500);
+  await wheelUp();
   await expect(down).toBeVisible();
   await page.getByRole("textbox", { name: "Сообщение помощнику" }).fill("кофе 250");
   await page.keyboard.press("Enter");
