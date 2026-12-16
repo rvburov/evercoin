@@ -35,7 +35,7 @@ import {
   type Usage,
 } from "./memory";
 import { SwipeRow } from "./Feed";
-import { ItemCircle, ItemPickSheet, dayMonth } from "./OperationSheets";
+import { ItemCircle, ItemPickSheet, PickField, dayMonth } from "./OperationSheets";
 import { BottomSheet, ScreenHeader } from "./ui";
 import { t } from "./i18n";
 import { scrollScreen } from "./zoom";
@@ -333,11 +333,12 @@ export function MemorySheet({
         {!ask && (
           <>
             <span className="tg-cap mm-cap">{t(kind === "account" ? "memory.whereAccount" : "memory.where")}</span>
-            <button type="button" className="mm-pick" onClick={() => setPicking(true)}>
-              {item && <ItemCircle item={item} />}
-              <span>{item?.name ?? t("memory.pickWhere")}</span>
-              <ChevronRight aria-hidden="true" />
-            </button>
+            <PickField
+              label={t(kind === "account" ? "memory.whereAccount" : "memory.where")}
+              item={item}
+              empty={t("memory.pickWhere")}
+              onClick={() => setPicking(true)}
+            />
           </>
         )}
         {taken && <p className="mm-note">{t("memory.taken", taken)}</p>}

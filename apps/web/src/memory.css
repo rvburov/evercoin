@@ -68,10 +68,14 @@
   background: color-mix(in srgb, var(--surface) 30%, transparent);
   color: var(--kfg);
 }
-.mm-chips .mm-more svg,
 .mm-chips .mm-add svg {
   width: 14px;
   height: 14px;
+}
+.mm-chips .mm-more svg {
+  width: var(--arrow);
+  height: var(--arrow);
+  margin-right: -6px;
 }
 .mm-chips .mm-add {
   gap: 6px;
@@ -115,8 +119,14 @@
   color: color-mix(in srgb, var(--kfg) 62%, transparent);
   opacity: 1;
 }
+/* Последняя в прокрутке: снизу место для ореола */
+.mm-hint {
+  margin-bottom: 4px;
+}
 .mm-hint:has(textarea:focus) {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--kfg) 60%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--kfg) 60%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--kfg) 18%, transparent);
 }
 
 /* Полный список */
@@ -200,7 +210,9 @@
   background: var(--surface);
   color: var(--fg);
 }
-.mm-pick,
+.mm-names > input:focus {
+  box-shadow: var(--halo);
+}
 .mm-tog {
   width: 100%;
   display: flex;
@@ -210,32 +222,9 @@
   font-size: var(--fs-md);
   color: var(--fg);
 }
-.mm-pick {
-  min-height: 56px;
-  padding: 8px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: var(--surface);
-}
-.mm-pick .op-circle {
-  flex: none;
-  width: 36px;
-  height: 36px;
-}
-.mm-pick .op-circle svg {
-  width: 19px;
-  height: 19px;
-}
-.mm-pick > span:not(.op-circle),
 .mm-tog > span:first-child {
   flex: 1;
   min-width: 0;
-}
-.mm-pick > svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--fg-3);
 }
 .mm-tog {
   min-height: 44px;
@@ -282,13 +271,12 @@
   color: var(--accent-ink);
 }
 .mm-learned > svg:last-child {
-  width: 16px;
-  height: 16px;
-  color: var(--fg-3);
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
 }
 .mm-chips button:focus-visible,
 .mm-names button:focus-visible,
-.mm-pick:focus-visible,
 .mm-tog:focus-visible,
 .mm-learned:focus-visible {
   outline: 2px solid currentColor;

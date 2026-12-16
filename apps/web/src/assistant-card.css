@@ -278,8 +278,8 @@
   color: var(--accent-ink);
 }
 .as-more svg {
-  width: 15px;
-  height: 15px;
+  width: var(--arrow);
+  height: var(--arrow);
 }
 
 /* План статьи полосой */

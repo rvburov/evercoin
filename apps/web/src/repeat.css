@@ -96,9 +96,9 @@
 }
 .rp-line > svg {
   flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--fg-3);
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
 }
 
 /* «Дата повтора»: месяцы по 4 в ряд и числа по 7, как в календаре. */

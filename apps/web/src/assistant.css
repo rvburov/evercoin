@@ -49,6 +49,9 @@
   border-radius: 10px;
   background: var(--surface);
 }
+.as-find-box:focus-within {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-fg) 28%, transparent);
+}
 .as-find-icon {
   position: absolute;
   left: 11px;
@@ -646,6 +649,7 @@
 }
 .as-field:focus-within {
   border-color: var(--accent);
+  box-shadow: var(--halo), var(--float-shadow);
 }
 .as-field textarea {
   flex: 1;
@@ -986,9 +990,9 @@
 }
 .as-add-chev {
   flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--fg-3);
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
 }
 
 /* ---------- Ответы агента ----------

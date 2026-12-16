@@ -245,6 +245,11 @@
   color: var(--accent-ink);
 }
 
+.stats-more > svg {
+  width: var(--arrow);
+  height: var(--arrow);
+}
+
 /* График: пара столбиков на часть периода, доход слева, расход справа.
    Цвета как у сумм в таблице. Текущая часть — подпись в зеленой капсуле,
    линии под столбиками нет. */
@@ -403,8 +408,10 @@ button.stats-cat {
 }
 .stats-cat-chev {
   flex: none;
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
   margin-left: -4px;
-  color: var(--fg-3);
   transition: transform 0.2s;
 }
 .is-open > .stats-cat .stats-cat-chev {

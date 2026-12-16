@@ -246,8 +246,7 @@
 }
 .period-date:focus-within,
 .period-date.is-next {
-  background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), var(--halo);
 }
 .period-date-box {
   position: relative;
@@ -310,7 +309,7 @@
 }
 .period-sheet .period-steps > button.is-on {
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: none;
 }
 .period-step-radio {
   flex: none;

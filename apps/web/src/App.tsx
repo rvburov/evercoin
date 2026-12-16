@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
-import Feed from "./Feed";
+import Feed, { newFeedMemory } from "./Feed";
 import Stats from "./Stats";
 import ArchivePage, { archivedAfter } from "./Archive";
 import { bindNewTags, cleanTag, withTagItem } from "./Tags";
@@ -222,6 +222,7 @@ export default function App({
   // Период плашки общий для главной, ленты и статистики.
   const [span, setSpan] = useState<Span>(() => spanFor(state.preferences.period));
   const [filterId, setFilterId] = useState<string | null>(null);
+  const [feedMemory, setFeedMemory] = useState(newFeedMemory);
   // Лента с отбором из карточки помощника: «Показать в ленте»
   const [feedIds, setFeedIds] = useState<string[] | null>(null);
   const [report, setReport] = useState<ReportKind | undefined>();
@@ -510,12 +511,18 @@ export default function App({
       }),
     [],
   );
+  // Новый вход в ленту — поиск пустой и лента с начала. Из операции
+  // возвращаемся без входа: поиск и место прежние
+  function enterFeed(filter: string | null, ids: string[] | null) {
+    setFilterId(filter);
+    setFeedIds(ids);
+    setFeedMemory(newFeedMemory());
+    navigate("feed");
+  }
   // Лента — операции по дням, Статистика — категории, график и таблица.
   function openFeed(id?: string) {
-    setFilterId(id || null);
-    setFeedIds(null);
     setReport(undefined);
-    navigate("feed");
+    enterFeed(id || null, null);
   }
   function openStats(kind?: ReportKind) {
     setFilterId(null);
@@ -566,10 +573,8 @@ export default function App({
       return navigate("settings");
     }
     if (!dates.length) return notify(t("assistant.card.feedGone"));
-    setFilterId(null);
-    setFeedIds(ids);
     setSpan((current) => fromRange(current, dates[0]!, dates[dates.length - 1]!));
-    navigate("feed");
+    enterFeed(null, ids);
   }
   // «Открыть статистику» за период ответа
   function openStatsFor(stats: { from: string; to: string; kind?: "expense" | "income" }) {
@@ -949,7 +954,8 @@ export default function App({
     const ok = await updateState({ ...next, tagItems: bindNewTags(state, entry), memories: learned.list });
     saveLock.current = false;
     if (!ok) return;
-    if (!ahead) setSpan((current) => reveal(current, entry.date));
+    // Правка из ленты период не меняет: человек возвращается к тому, что искал
+    if (!ahead && !(screen === "feed" && editingEntryId)) setSpan((current) => reveal(current, entry.date));
     // Операция по плану записана сразу — остаемся в «Запланировано»
     if (planEdit && entry.planId) setFreshPlan(entry.planId);
     closeOperation();
@@ -1312,6 +1318,8 @@ export default function App({
       )}
       {screen === "feed" && (
         <Feed
+          key={feedMemory.id}
+          memory={feedMemory}
           /* Лента не пересоздается при смене фильтра: панель поиска
              остается открытой, шаг листания и свой период сохраняются. */
           state={state}
@@ -1428,10 +1436,8 @@ export default function App({
           }}
           onBack={() => navigate(archivePlace.from)}
           onFeed={(item, from, to) => {
-            setFilterId(item.id);
-            setFeedIds(null);
             setSpan((current) => fromRange(current, from, to));
-            navigate("feed");
+            enterFeed(item.id, null);
           }}
           onRestore={(item) => void restoreItem(item)}
           onEmpty={setPendingDelete}

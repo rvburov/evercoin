@@ -96,6 +96,11 @@
   height: 18px;
   stroke-width: 1.6;
 }
+.ar-home > svg:last-child {
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
+}
 .ar-home span {
   flex: 1;
   text-align: left;

@@ -124,6 +124,12 @@
   height: 18px;
   color: var(--fg-3);
 }
+.op-party > svg:last-child,
+.op-tags > svg:last-child {
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
+}
 .op-link {
   position: absolute;
   top: 50%;
@@ -386,6 +392,7 @@
 }
 .op-search:focus-within {
   border-color: var(--accent);
+  box-shadow: var(--halo);
 }
 .op-search svg {
   flex: none;
@@ -441,15 +448,29 @@
 }
 .op-pick-list button {
   width: 100%;
-  min-height: 60px;
+  min-height: 56px;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 2px;
+  padding: 8px 10px;
+  border-radius: 12px;
   text-align: left;
 }
-.op-pick-list button + button {
-  border-top: 1px solid var(--line);
+.op-pick-list .op-sheet-h {
+  margin-inline: 10px;
+}
+/* Выбранная строка: светло-зеленая, с галочкой */
+.op-pick-list button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.op-pick-list button[aria-pressed="true"] strong {
+  font-weight: 600;
+}
+.op-pick-list .op-circle.is-none {
+  background: var(--surface-2);
+  box-shadow: none;
+  color: var(--fg-2);
 }
 .op-pick-list button > span:nth-child(2) {
   flex: 1;
@@ -510,7 +531,52 @@
 }
 .op-note textarea:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  box-shadow: var(--halo);
+}
+
+/* Поле выбора (PickField): значок, название, стрелка вниз. */
+.pick-field {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: left;
+  font-size: var(--fs-md);
+  color: var(--fg);
+}
+.pick-field:focus-visible,
+.pick-field:active {
+  border-color: var(--accent);
+  outline: 2px solid transparent;
+  box-shadow: var(--halo);
+}
+.pick-field .op-circle {
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+.pick-field .op-circle svg {
+  width: 16px;
+  height: 16px;
+}
+.pick-field > span:not(.op-circle) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Рисунок стрелки уже ее квадрата: край — как у текста слева */
+.pick-field > svg {
+  flex: none;
+  width: var(--arrow);
+  height: var(--arrow);
+  margin-right: -5px;
+  stroke-width: 2;
+  color: var(--arrow-color);
 }
 .op-note-meta {
   display: flex;
@@ -581,9 +647,9 @@
   font-weight: 600;
 }
 .op-until > svg {
-  width: 18px;
-  height: 18px;
-  color: var(--fg-3);
+  width: var(--arrow);
+  height: var(--arrow);
+  color: var(--arrow-color);
 }
 .op-hint {
   margin: 12px 0 0;

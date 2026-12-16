@@ -28,6 +28,14 @@ function upper(tops: readonly number[], value: number): number {
   return low;
 }
 
+// Измеренные высоты: ключ блока, строка, самая маленькая база
+export interface Sizes {
+  heights: Map<string, number>;
+  unit: number;
+  base: number;
+}
+export const newSizes = (): Sizes => ({ heights: new Map(), unit: 0, base: Infinity });
+
 export interface Virtual {
   // Контейнер списка: в нем подряд пустое место, блоки, пустое место
   listRef: React.RefObject<HTMLDivElement | null>;
@@ -38,14 +46,18 @@ export interface Virtual {
 }
 
 // keys — ключи блоков по порядку, sizes — сколько строк в каждом.
-// Блоки в разметке — прямые потомки listRef с data-key
-export function useVirtual(keys: readonly string[], sizes: readonly number[], unitSelector: string): Virtual {
+// Блоки в разметке — прямые потомки listRef с data-key. known — высоты с прошлого
+// раза: список вернулся на экран и стоит на том же месте
+export function useVirtual(
+  keys: readonly string[],
+  sizes: readonly number[],
+  unitSelector: string,
+  known?: Sizes,
+): Virtual {
   const listRef = useRef<HTMLDivElement>(null);
-  const heights = useRef(new Map<string, number>());
-  const unit = useRef(0);
   // База — у самого простого блока: меньшая
   // из измеренных, кроме первого. Блоки сложнее меряются, когда видны
-  const base = useRef(Infinity);
+  const [seen] = useState(() => known ?? newSizes());
   const [measured, setMeasured] = useState(0);
   const [range, setRange] = useState<[number, number]>([0, Math.min(keys.length, 8)]);
   const rangeRef = useRef(range);
@@ -55,10 +67,10 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
   const tops = useMemo(() => {
     const tops = new Array<number>(keys.length + 1);
     tops[0] = 0;
-    const one = unit.current || UNIT;
-    const rest = Number.isFinite(base.current) ? base.current : BASE;
+    const one = seen.unit || UNIT;
+    const rest = Number.isFinite(seen.base) ? seen.base : BASE;
     keys.forEach((key, index) => {
-      tops[index + 1] = tops[index]! + (heights.current.get(key) ?? rest + one * (sizes[index] ?? 1));
+      tops[index + 1] = tops[index]! + (seen.heights.get(key) ?? rest + one * (sizes[index] ?? 1));
     });
     return tops;
     // measured — новые высоты: пересчет
@@ -115,11 +127,11 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
     const list = listRef.current;
     if (!list) return;
     let changed = false;
-    if (!unit.current) {
+    if (!seen.unit) {
       const row = list.querySelector<HTMLElement>(unitSelector);
       const height = row?.getBoundingClientRect().height;
       if (height) {
-        unit.current = height;
+        seen.unit = height;
         changed = true;
       }
     }
@@ -128,16 +140,16 @@ export function useVirtual(keys: readonly string[], sizes: readonly number[], un
       const key = element.dataset.key;
       if (!key) continue;
       const height = element.getBoundingClientRect().height;
-      if (Math.abs((heights.current.get(key) ?? -1) - height) > 0.25) {
-        heights.current.set(key, height);
+      if (Math.abs((seen.heights.get(key) ?? -1) - height) > 0.25) {
+        seen.heights.set(key, height);
         changed = true;
       }
       const index = Number(element.dataset.index);
       // У первого блока свой отступ сверху: по нему остальные не оцениваем
-      if (unit.current && index > 0) {
-        const rest = height - unit.current * (sizes[index] ?? 1);
-        if (rest > 0 && rest < base.current - 0.25) {
-          base.current = rest;
+      if (seen.unit && index > 0) {
+        const rest = height - seen.unit * (sizes[index] ?? 1);
+        if (rest > 0 && rest < seen.base - 0.25) {
+          seen.base = rest;
           changed = true;
         }
       }

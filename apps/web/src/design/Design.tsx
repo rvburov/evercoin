@@ -32,6 +32,7 @@ import { FileLine } from "../ChatPhoto";
 import { ChatDown } from "../ChatDown";
 import { LearnedLine, MemorySection } from "../Memory";
 import { ReminderCards } from "../PlanSheets";
+import { PickField } from "../OperationSheets";
 import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
 import "../period.css";
@@ -44,6 +45,7 @@ import "../memory.css";
 
 setToday(DEMO_TODAY);
 const noop = () => {};
+const PICKED = createInitialState().items.find((item) => item.id === "cafe");
 // Фото-образец: рисунок, а не чей-то чек
 const PHOTO_SAMPLE = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="560"><rect width="420" height="560" fill="#8a6a4c"/><g transform="rotate(-3 210 280)" font-family="monospace" font-size="22" fill="#26302a"><rect x="60" y="40" width="300" height="470" fill="#fbfaf4"/><text x="210" y="100" font-size="30" font-weight="700" text-anchor="middle">КОФЕЙНЯ</text><text x="85" y="180">Капучино</text><text x="335" y="180" text-anchor="end">290</text><text x="85" y="220">Сырники</text><text x="335" y="220" text-anchor="end">580</text><text x="85" y="300" font-weight="700">ИТОГО</text><text x="335" y="300" font-weight="700" text-anchor="end">870,00</text></g></svg>`,
@@ -583,6 +585,9 @@ export default function Design() {
           </Specimen>
           <Specimen label="Флажок метки">
             <span className="ds-check"><Check size={16} /></span>
+          </Specimen>
+          <Specimen label="Поле выбора: список — окном снизу, без системного select" wide>
+            <PickField label="Статья" item={PICKED} empty="Общая" onClick={noop} />
           </Specimen>
         </div>
       </Section>

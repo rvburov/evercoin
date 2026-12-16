@@ -17,6 +17,12 @@
   --nav-space: calc(var(--nav-height) + var(--nav-bottom));
   /* Высота экрана — видимая область; точное значение ставит src/zoom.ts */
   --app-h: 100dvh;
+  /* Стрелка строки и списка: вправо — откроется окно или экран, вниз —
+     список. Везде одного размера и цвета */
+  --arrow: 22px;
+  --arrow-color: var(--fg-2);
+  /* Поле в работе: зеленая рамка 1 px и мягкий ореол вокруг */
+  --halo: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
   color-scheme: light;
 }
 * {

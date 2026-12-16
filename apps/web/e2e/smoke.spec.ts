@@ -567,7 +567,20 @@ test("демо: «Настройки» → «Метки» — переимено
   // Переименовать и сделать общей: операция та же, имя новое
   await rows.first().click();
   await page.getByRole("textbox").last().fill("Поездка");
-  await page.getByRole("combobox", { name: "Статья" }).selectOption("");
+  // Список статей — свое окно снизу: текущая отмечена, поиск по названию
+  const field = page.locator(".pick-field");
+  await expect(field).toHaveText(owner);
+  await field.click();
+  const list = page.getByRole("dialog", { name: "Статья" });
+  await expect(list.locator('[aria-pressed="true"]')).toHaveText(owner);
+  await list.getByRole("textbox").fill("продук");
+  await expect(list.locator(".op-pick-list button")).toHaveText(["Продукты"]);
+  // Escape закрывает список, а окно метки с новым именем остается
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox").last()).toHaveValue("Поездка");
+  await field.click();
+  await list.getByRole("button", { name: "Общая, у всех статей" }).click();
+  await expect(field).toHaveText("Общая, у всех статей");
   await page.getByRole("button", { name: "Сохранить" }).click();
   await expect(rows.first()).toContainText("Поездка");
   await expect(caption).toHaveText("Общие");
@@ -592,6 +605,87 @@ test("демо: «Настройки» → «Метки» — переимено
   await nav.getByRole("button", { name: "Лента" }).click();
   await expect(page.locator(".feed-days > .feed-day-slot:first-child .feed-operation")).not.toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("демо: после операции лента помнит поиск, отбор и место", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Лента" }).click();
+  const search = page.getByRole("textbox", { name: "Поиск и фильтр" });
+  const panel = page.getByRole("dialog", { name: "Поиск и фильтр" });
+  const scroll = () => page.evaluate(() => document.getElementById("root")!.scrollTop);
+
+  // Год, «карта», расходы от 100 ₽ — и вниз по ленте
+  await page.locator(".period-plate-title").click();
+  await page.getByRole("radio", { name: /^Год/ }).click();
+  await search.fill("карта");
+  await panel.getByRole("radio", { name: "Расходы" }).click();
+  await panel.getByRole("textbox", { name: "Сумма от" }).fill("100");
+  await panel.getByRole("button", { name: /^Показать/ }).click();
+  const title = await page.locator(".period-plate-title").textContent();
+  await page.evaluate(() => document.getElementById("root")!.scrollTo(0, 4000));
+  await expect.poll(scroll).toBe(4000);
+
+  const seen = page.locator(".feed-swipe .feed-operation");
+  const openVisible = async () => {
+    const index = await seen.evaluateAll((rows) => rows.findIndex((row) => row.getBoundingClientRect().top > 250));
+    await seen.nth(index).click();
+    await expect(page.getByText("Изменить расход")).toBeVisible();
+  };
+  const same = async () => {
+    await expect(search).toHaveValue("карта");
+    await expect(page.locator(".period-plate-title")).toHaveText(title!);
+    await expect.poll(async () => Math.abs((await scroll()) - 4000)).toBeLessThan(3);
+  };
+  await openVisible();
+  await page.getByRole("button", { name: "Отмена" }).click();
+  await same();
+  await search.click();
+  await expect(panel.getByRole("radio", { name: "Расходы" })).toBeChecked();
+  await expect(panel.getByRole("textbox", { name: "Сумма от" })).toHaveValue("100");
+  await panel.getByRole("button", { name: /^Показать/ }).click();
+
+  // Сохранили — тоже на прежнем месте
+  await openVisible();
+  await page.locator(".op-add").click();
+  await expect(page.getByText("Изменить расход")).toBeHidden();
+  await same();
+
+  // Новый вход в ленту — с чистого листа
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await expect(search).toHaveValue("");
+  await expect.poll(scroll).toBe(0);
+
+  // Операцию прошлого месяца перенесли на сегодня — период остается выбранным
+  await page.locator(".period-plate-title").click();
+  await page.getByRole("radio", { name: /^Месяц/ }).click();
+  await page.locator(".period-plate-row button").first().click();
+  const october = await page.locator(".period-plate-title").textContent();
+  expect(october).toContain("Октябрь");
+  await seen.first().click();
+  await page.locator(".op-dates button").nth(1).click();
+  await page.locator(".op-add").click();
+  await expect(page.locator(".op-add")).toBeHidden();
+  await expect(page.locator(".period-plate-title")).toHaveText(october!);
+  expect(errors).toEqual([]);
+});
+
+test("демо: заметки нет в строке ленты, но поиск ее находит", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Лента" }).click();
+  const rows = page.locator(".feed-swipe .feed-operation");
+  await rows.first().click();
+  await page.getByRole("button", { name: "Заметка" }).click();
+  await page.locator(".op-note textarea").fill("синяя папка на верхней полке");
+  await page.getByRole("button", { name: "Готово" }).click();
+  await page.locator(".op-add").click();
+  await page.getByRole("textbox", { name: "Поиск и фильтр" }).fill("синяя папка");
+  await page.getByRole("button", { name: /^Показать/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).not.toContainText("папка");
 });
 
 test("демо: правка меняет вид операции — расход → доход → перевод → расход", async ({ page }) => {

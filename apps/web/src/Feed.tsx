@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,13 +32,44 @@ import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { spanRange, type Span } from "./period";
 import "./feed.css";
 import { language, t } from "./i18n";
-import { useVirtual } from "./virtual";
+import { newSizes, useVirtual, type Sizes } from "./virtual";
 import { plannedEntries } from "./plans";
 import { ReminderCards, type ReminderActions } from "./PlanSheets";
 
 // Лента: операции по дням за период плашки, поиск и фильтр.
 // Статистика — отдельный экран Stats.tsx.
+type TypeFilter = "all" | "expense" | "income" | "transfer";
+
+// Что искали и где остановились. Операция открывается вместо ленты, поэтому
+// лента пишет это сюда, а после операции берет обратно. Новый вход в ленту —
+// новая память (App.tsx, enterFeed)
+export interface FeedMemory {
+  id: number;
+  query: string;
+  type: TypeFilter;
+  from: string;
+  to: string;
+  // Прокрутка: верна только для того же периода
+  top: number;
+  range: string;
+  // Высоты дней: без них место в длинной ленте угадывается неточно
+  sizes: Sizes;
+}
+let visits = 0;
+export const newFeedMemory = (): FeedMemory => ({
+  id: ++visits,
+  query: "",
+  type: "all",
+  from: "",
+  to: "",
+  top: 0,
+  range: "",
+  sizes: newSizes(),
+});
+
 interface FeedProps {
+  // Память ленты; без нее (витрина) поиск живет, пока лента на экране
+  memory?: FeedMemory;
   state: FinanceState;
   // Период общий с главной и статистикой.
   span: Span;
@@ -62,6 +94,7 @@ function signed(value: number, currency?: string): string {
   return (value < 0 ? "−" : value > 0 ? "+" : "") + compactMoney(Math.abs(value), currency);
 }
 export default function Feed({
+  memory: given,
   state,
   span,
   filterId,
@@ -78,14 +111,16 @@ export default function Feed({
   const [openRow, setOpenRow] = useState<string | null>(null);
   const selectedItem = state.items.find((item) => item.id === filterId);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [memory] = useState(() => given ?? newFeedMemory());
+  const [query, setQuery] = useState(memory.query);
   // Лента: окна периода и фильтры поиска.
   const [sheet, setSheet] = useState<SheetKind>("none");
-  const [typeFilter, setTypeFilter] = useState<"all" | "expense" | "income" | "transfer">(
-    "all",
-  );
-  const [amountFrom, setAmountFrom] = useState("");
-  const [amountTo, setAmountTo] = useState("");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(memory.type);
+  const [amountFrom, setAmountFrom] = useState(memory.from);
+  const [amountTo, setAmountTo] = useState(memory.to);
+  useEffect(() => {
+    Object.assign(memory, { query, type: typeFilter, from: amountFrom, to: amountTo });
+  }, [memory, query, typeFilter, amountFrom, amountTo]);
   // Группы меток, раскрытые целиком: «Еще N»
   const [expanded, setExpanded] = useState<FinanceItem["kind"][]>([]);
   const itemsById = useMemo(
@@ -228,7 +263,21 @@ export default function Feed({
   // строк: у дня с другим набором операций другая высота
   const dayKeys = useMemo(() => days.map((day) => `${day.date}:${day.entries.length}`), [days]);
   const daySizes = useMemo(() => days.map((day) => day.entries.length), [days]);
-  const virtual = useVirtual(dayKeys, daySizes, ".feed-swipe");
+  // Назад из операции — на то же место. Раньше useVirtual: он считает дни
+  // у экрана уже по этой прокрутке
+  const rangeKey = range.join();
+  const rangeRef = useRef(rangeKey);
+  rangeRef.current = rangeKey;
+  useLayoutEffect(() => {
+    const root = document.getElementById("root");
+    if (!root) return;
+    if (memory.top && memory.range === rangeRef.current) root.scrollTop = memory.top;
+    return () => {
+      memory.top = root.scrollTop;
+      memory.range = rangeRef.current;
+    };
+  }, [memory]);
+  const virtual = useVirtual(dayKeys, daySizes, ".feed-swipe", memory.sizes);
   // Баланс на конец дня — по индексу остатков, без перебора всех операций
   function balanceAt(date: string): number {
     return selectedItem?.kind === "account" ? balanceOf(state, selectedItem, date) : totalBalance(state, date, currency);
@@ -612,12 +661,13 @@ const FeedDay = memo(function FeedDay({
               ? t("feed.credited", { sum: money(credited(entry), currencyOf(target)) })
               : t("feed.debited", { sum: money(entry.amount, sourceCurrency) })
             : "";
+          // Заметки в строке нет: длинная занимает место. Она в самой операции,
+          // поиск по ней работает
           const meta = [
             cross ? "" : context.altOf(entry),
             entry.origin === "interest" ? t("feed.interestAuto") : "",
             second,
             ...entry.tags.map((value) => "#" + value),
-            entry.note,
           ]
             .filter(Boolean)
             .join(" · ");

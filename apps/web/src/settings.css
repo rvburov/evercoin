@@ -174,10 +174,10 @@
 }
 .st-chev {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: var(--arrow);
+  height: var(--arrow);
   margin-left: -6px;
-  color: var(--fg-3);
+  color: var(--arrow-color);
 }
 .st-row.is-danger,
 .st-row.is-center {
@@ -718,7 +718,8 @@
 }
 .st-field input:focus {
   border-color: var(--accent);
-  outline: 1px solid var(--accent);
+  outline: 2px solid transparent;
+  box-shadow: var(--halo);
 }
 .rp-cap.st-field-cap {
   margin-top: 16px;
@@ -1036,7 +1037,9 @@
 .au-field input[aria-invalid],
 .au-field input[aria-invalid]:focus {
   border-color: var(--bad);
-  outline-color: var(--bad);
+}
+.au-field input[aria-invalid]:focus {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 16%, transparent);
 }
 .au-field.is-mono input {
   font-variant-numeric: tabular-nums;
@@ -1085,7 +1088,7 @@
 }
 .au-otp:focus-within i.is-next {
   border-color: var(--accent);
-  outline: 1px solid var(--accent);
+  box-shadow: var(--halo);
 }
 .au-step {
   display: flex;
@@ -1262,6 +1265,9 @@ img.au-qr {
 .st-ava.is-brown {
   background: var(--warn-ink);
 }
+.st-opt.is-on {
+  background: var(--accent-soft);
+}
 .st-opt .period-step-radio {
   margin-left: auto;
 }
@@ -1279,7 +1285,7 @@ img.au-qr {
 /* Своя строка без стрелки: сумма в одном столбце с остальными. */
 .st-chev-gap {
   flex: none;
-  width: 12px;
+  width: calc(var(--arrow) - 6px);
 }
 /* Сервис ИИ — квадрат с буквой, чтобы не путать с кругами людей. */
 .st-ai {
@@ -1514,7 +1520,7 @@ img.au-qr {
 }
 .st-key-field:focus-within {
   border-color: var(--accent);
-  outline: 1px solid var(--accent);
+  box-shadow: var(--halo);
 }
 .st-field.st-key-field input {
   flex: 1;

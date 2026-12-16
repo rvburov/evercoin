@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Hash, Search, Trash2 } from "lucide-react";
 import { boundItem, type Entry, type FinanceItem, type FinanceState } from "./data";
 import { SwipeRow } from "./Feed";
+import { CategoryPickSheet, PickField } from "./OperationSheets";
 import { locale, t } from "./i18n";
 import { BottomSheet, ScreenHeader } from "./ui";
 import "./tags.css";
@@ -151,7 +152,7 @@ export function TagsPage({
           name={editing[0]}
           count={editing[1]}
           itemId={tagOwner(state, editing[0])?.id ?? ""}
-          items={state.items}
+          state={state}
           onClose={() => setEdit(null)}
           onSave={(to, itemId) => {
             if (!onRename(editing[0], to)) return;
@@ -173,7 +174,7 @@ function TagSheet({
   name,
   count,
   itemId,
-  items,
+  state,
   onClose,
   onSave,
   onDelete,
@@ -181,14 +182,28 @@ function TagSheet({
   name: string;
   count: number;
   itemId: string;
-  items: FinanceItem[];
+  state: FinanceState;
   onClose: () => void;
   onSave: (to: string, itemId: string) => void;
   onDelete: () => void;
 }) {
   const [value, setValue] = useState(name);
   const [owner, setOwner] = useState(itemId);
-  const live = items.filter((item) => !item.archived);
+  const [picking, setPicking] = useState(false);
+  if (picking)
+    return (
+      <CategoryPickSheet
+        state={state}
+        title={t("tags.item")}
+        none={t("tags.generalPick")}
+        currentId={owner}
+        onPick={(id) => {
+          setOwner(id);
+          setPicking(false);
+        }}
+        onClose={() => setPicking(false)}
+      />
+    );
   return (
     <BottomSheet title={t("tags.edit")} className="op-sheet tg-sheet" onClose={onClose}>
       <form
@@ -201,23 +216,15 @@ function TagSheet({
           <span className="tg-cap">{t("tags.name")}</span>
           <input value={value} maxLength={40} onChange={(event) => setValue(event.target.value)} />
         </label>
-        <label className="st-field tg-owner">
+        <div className="tg-owner">
           <span className="tg-cap">{t("tags.item")}</span>
-          <select value={owner} onChange={(event) => setOwner(event.target.value)}>
-            <option value="">{t("tags.general")}</option>
-            {(["expense", "income"] as const).map((kind) => (
-              <optgroup key={kind} label={t(kind === "expense" ? "tags.expenses" : "tags.incomes")}>
-                {live
-                  .filter((item) => item.kind === kind)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
+          <PickField
+            label={t("tags.item")}
+            item={state.items.find((item) => item.id === owner)}
+            empty={t("tags.generalPick")}
+            onClick={() => setPicking(true)}
+          />
+        </div>
         <p className="st-field-hint">{t("tags.itemHint")}</p>
         <button type="button" className="tg-delete" onClick={onDelete}>
           <Trash2 aria-hidden="true" />

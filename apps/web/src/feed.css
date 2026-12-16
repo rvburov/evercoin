@@ -61,6 +61,10 @@
   border-radius: 12px;
   background: var(--surface);
 }
+/* На зеленой шапке ореол белый */
+.feed-filter-box:focus-within {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-fg) 28%, transparent);
+}
 .feed-search-icon {
   position: absolute;
   left: 11px;
@@ -560,7 +564,7 @@
   color: var(--fg);
 }
 .feed-screen .feed-search-amounts input:focus {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), var(--halo);
 }
 /* Кнопки панели всегда видны внизу. */
 .feed-search-actions {

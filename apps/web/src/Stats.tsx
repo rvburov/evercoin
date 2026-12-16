@@ -698,7 +698,7 @@ export default function Stats({
                   onClick={() => setOpenRow(open ? null : row.item.id)}
                 >
                   {body}
-                  <ChevronDown className="stats-cat-chev" size={16} aria-hidden="true" />
+                  <ChevronDown className="stats-cat-chev" aria-hidden="true" />
                 </button>
                 {open && (
                   <ul className="stats-tags">
@@ -733,9 +733,9 @@ export default function Stats({
             >
               {allRows ? t("stats.collapse") : t("stats.showAll", { count: rows.length })}
               {allRows ? (
-                <ChevronUp size={16} aria-hidden="true" />
+                <ChevronUp aria-hidden="true" />
               ) : (
-                <ChevronDown size={16} aria-hidden="true" />
+                <ChevronDown aria-hidden="true" />
               )}
             </button>
           )}

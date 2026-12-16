@@ -1,5 +1,5 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronLeft, ChevronRight, Hash, Plus, Search } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Hash, Plus, Search } from "lucide-react";
 import {
   balanceOf,
   entryById,
@@ -187,11 +187,77 @@ export function ItemPickSheet({
   );
 }
 
-// Список статей и счетов с поиском по названию
+// Статья метки: все расходы и доходы, первой строкой — «Общая». Суммы за
+// месяц здесь не нужны
+export function CategoryPickSheet({
+  state,
+  title,
+  none,
+  currentId,
+  onPick,
+  onClose,
+}: {
+  state: FinanceState;
+  title: string;
+  // Строка без статьи
+  none: string;
+  currentId: string;
+  // "" — без статьи
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  const live = (kind: FinanceItem["kind"]) => state.items.filter((item) => item.kind === kind && !item.archived);
+  return (
+    <PickList
+      state={state}
+      title={title}
+      groups={[
+        [t("tags.expenses"), live("expense")],
+        [t("tags.incomes"), live("income")],
+      ]}
+      none={none}
+      onNone={() => onPick("")}
+      currentId={currentId}
+      month=""
+      skipId={null}
+      onPick={(item) => onPick(item.id)}
+      onClose={onClose}
+    />
+  );
+}
+
+// Поле выбора: значок, название и стрелка вниз; список — окном снизу.
+// Один вид в браузере и на телефоне, системный select не используем
+export function PickField({
+  label,
+  item,
+  empty,
+  onClick,
+}: {
+  // Подпись поля для чтения вслух
+  label: string;
+  item: FinanceItem | undefined;
+  // Что написать, когда ничего не выбрано
+  empty: string;
+  onClick: () => void;
+}) {
+  const name = item?.name ?? empty;
+  return (
+    <button type="button" className="pick-field" aria-haspopup="dialog" aria-label={`${label}: ${name}`} onClick={onClick}>
+      {item && <ItemCircle item={item} />}
+      <span>{name}</span>
+      <ChevronDown aria-hidden="true" />
+    </button>
+  );
+}
+
+// Список статей и счетов с поиском по названию. Без month — одни названия
 function PickList({
   state,
   title,
   groups: all,
+  none,
+  onNone,
   currentId,
   month,
   skipId,
@@ -201,6 +267,8 @@ function PickList({
   state: FinanceState;
   title: string;
   groups: Array<[string, FinanceItem[]]>;
+  none?: string;
+  onNone?: () => void;
   currentId: string;
   month: string;
   skipId: string | null;
@@ -208,6 +276,15 @@ function PickList({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  // Выбранное видно сразу: длинный список открывается на нем
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!list || !row) return;
+    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (top + row.offsetHeight > list.clientHeight) list.scrollTop = top - (list.clientHeight - row.offsetHeight) / 2;
+  }, []);
   const search = query.trim().toLowerCase();
   const groups = search
     ? all.map(([heading, items]): [string, FinanceItem[]] => [
@@ -229,18 +306,29 @@ function PickList({
           />
         </label>
       )}
-      <div className="op-pick-list" data-scroll>
+      <div className="op-pick-list" data-scroll ref={listRef}>
+        {none && !search && (
+          <button type="button" aria-pressed={!currentId} onClick={onNone}>
+            <span className="op-circle is-none">
+              <Hash aria-hidden="true" />
+            </span>
+            <span>
+              <strong>{none}</strong>
+            </span>
+            {!currentId && <Check aria-hidden="true" />}
+          </button>
+        )}
         {groups.map(([heading, items]) =>
           items.length ? (
             <section key={heading || "items"}>
               {heading && <h3 className="op-sheet-h">{heading}</h3>}
               {items.map((item) => {
                 const on = item.id === currentId;
-                const spent = monthTotal(state, item, month, skipId);
+                const spent = month ? monthTotal(state, item, month, skipId) : 0;
                 const over =
                   item.kind === "expense" && item.budget > 0 && spent > item.budget;
                 const note =
-                  item.kind === "account"
+                  !month ? "" : item.kind === "account"
                     ? t("sheets.left", { sum: rub(balanceOf(state, item), currencyOf(item)) })
                     : item.budget
                       ? t("sheets.of", { spent: plainAmount(spent), plan: rub(item.budget, state.preferences.currency) })
@@ -255,7 +343,7 @@ function PickList({
                     <ItemCircle item={item} />
                     <span>
                       <strong>{item.name}</strong>
-                      <small className={over ? "is-over" : ""}>{note}</small>
+                      {note && <small className={over ? "is-over" : ""}>{note}</small>}
                     </span>
                     {on && <Check aria-hidden="true" />}
                   </button>
