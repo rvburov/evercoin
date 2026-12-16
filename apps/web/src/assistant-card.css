@@ -205,11 +205,17 @@
 .as-op.is-muted {
   opacity: 0.55;
 }
-/* Полоса под названием: доля плана или от большего */
+/* Полоса во всю ширину строки, под названием и суммой: доля плана или
+   от большего */
+.as-op.has-bar {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding-bottom: 10px;
+}
 .as-row-bar {
+  flex: 0 0 100%;
   display: block;
   height: 4px;
-  margin: 3px 0 1px;
   overflow: hidden;
   border-radius: 2px;
   background: var(--surface-2);
@@ -360,23 +366,29 @@
   text-align: left;
 }
 
-/* Ответ по группам: итог крупно, доли полосами */
+/* Итог крупно: сумма всегда справа вверху. Не хватает места — переносится
+   подпись, а не сумма */
 .as-total {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0 8px;
+  gap: 12px;
   margin: 0;
 }
 .as-total span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
   font-size: var(--fs-md);
   font-weight: 600;
 }
 .as-total b {
-  margin-left: auto;
+  flex: none;
+  /* Несколько валют сразу — суммы друг под другом */
+  max-width: 68%;
   font: 600 var(--fs-xl) / 1.2 var(--font-display);
-  white-space: nowrap;
+  overflow-wrap: normal;
+  text-align: right;
 }
 .as-total b.is-minus {
   color: var(--bad-ink);

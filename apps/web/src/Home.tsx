@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Pencil, Plus, X } from "lucide-react";
+import { Archive, ChevronRight, Pencil, Plus, X } from "lucide-react";
 import {
   balanceOf,
   compactMoney,
@@ -19,6 +19,7 @@ import {
   type ReportKind,
 } from "./data";
 import { FolderTab, Icon } from "./ui";
+import { archivedOf } from "./Archive";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
 import { ghostTransform, useFinanceDrag } from "./useFinanceDrag";
@@ -48,6 +49,7 @@ interface HomeProps {
   // папки в один ряд
   fold: ItemKind | null;
   onFold: (fold: ItemKind | null) => void;
+  onArchive: (kind: ItemKind) => void;
 }
 export default function Home({
   state,
@@ -66,6 +68,7 @@ export default function Home({
   notify,
   fold,
   onFold,
+  onArchive,
 }: HomeProps) {
   const [incomePage, setIncomePage] = useState(0);
   const [accountPage, setAccountPage] = useState(0);
@@ -309,6 +312,18 @@ export default function Home({
       </div>
     );
   }
+  // Закрытые счета и статьи: строка под плитками открытой папки
+  const archiveLine = (kind: ItemKind) => {
+    const count = fold === kind && !editing ? archivedOf(state, kind).length : 0;
+    return count > 0 ? (
+      <button type="button" className="ar-home" onClick={() => onArchive(kind)}>
+        <Archive aria-hidden="true" />
+        <span>{t("archive.inArchive")}</span>
+        <b>{t(`home.fold.${kind}`, { count })}</b>
+        <ChevronRight aria-hidden="true" />
+      </button>
+    ) : null;
+  };
   return (
     <div
       ref={rootRef}
@@ -348,6 +363,7 @@ export default function Home({
               {page === incomePages - 1 && addTile("income")}
             </div>
           ))}
+          {archiveLine("income")}
         </div>
         {(editing || incomes.length > 4) && (
           <div className="income-page-control">
@@ -389,6 +405,7 @@ export default function Home({
               {page === accountPages - 1 && addTile("account")}
             </div>
           ))}
+          {archiveLine("account")}
         </div>
         <div className="account-page-control" aria-label={t("home.accountPages")}>
           {Array.from({ length: accountPages }, (_, page) => (
@@ -411,6 +428,7 @@ export default function Home({
             {expenses.map(tile)}
             {addTile("expense")}
           </div>
+          {archiveLine("expense")}
         </div>
       </section>
       {editing && (

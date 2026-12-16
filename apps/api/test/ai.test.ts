@@ -450,7 +450,8 @@ describe("агент", () => {
 
     const balances = await ask([["balances", {}]], '{"action":"show","view":"balances","text":"Почти все на Сбере."}');
     expect(balances).toMatchObject({ kind: "answer", text: "Почти все на Сбере.", card: { total: { label: "Баланс · сегодня" } } });
-    expect(balances.card.rows.map((row: { name: string }) => row.name)).toEqual(["Сбер", "Наличные"]);
+    expect(balances.card.rows.map((row: { name: string }) => row.name)).toEqual(["Сбер"]);
+    expect(balances.card.rest).toBe("С нулем еще 1 счет");
 
     const plans = await ask([["plans", {}]], '{"action":"show","view":"plans","text":""}');
     expect(plans.card).toMatchObject({
@@ -484,6 +485,21 @@ describe("агент", () => {
       text: "Должно хватить: на счетах больше, чем осталось по планам.",
       card: { basis: ["остатки на сегодня", expect.stringMatching(/^планы: /)] },
     });
+  });
+
+  it("отчет: карточку собирает сервер, модель видит те же числа; вместо show — фраза, карточка все равно есть", async () => {
+    replies.push({ tools: [["report", { what: "account", item: "a1" }]] }, '{"action":"show","view":"account","text":"Денег хватает."}');
+    const card = (await say(admin.cookie, "что по карте")).json();
+    expect(card).toMatchObject({ kind: "answer", text: "Денег хватает.", card: { total: { label: "Сбер · сегодня" } } });
+    expect(card.actionId).toBeTruthy();
+    expect(toolResults()[0].title).toMatch(/^Сбер · сегодня: /);
+
+    replies.push({ tools: [["report", { what: "items", kind: "expense" }]] }, '{"action":"reply","text":"Вот ваши расходы."}');
+    expect((await say(admin.cookie, "какие у меня расходы")).json().card).toMatchObject({ title: "Расходы · 2 статьи", open: { to: "home", kind: "expense" } });
+
+    replies.push({ tools: [["report", { what: "account", item: "e1" }]] }, '{"action":"reply","text":"Не понял."}');
+    expect((await say(admin.cookie, "что по продуктам")).json()).toEqual({ kind: "text", text: "Не понял." });
+    expect(toolResults()[0].error).toContain("нужен счет");
   });
 
   it("новый счет: тип, остаток и ставка — по одному с кнопками; карточка со всеми параметрами; имя проверяет сервер", async () => {

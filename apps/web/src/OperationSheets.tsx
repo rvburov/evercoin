@@ -312,7 +312,7 @@ export function RemainderSheet({
       onClose={onClose}
     >
       <p className="op-sheet-text">
-        {t("remainder.hint", { name: account.name, sum: rub(rest, currency) })}
+        {t(account.archived ? "archive.zeroAsk" : "remainder.hint", { name: account.name, sum: rub(rest, currency) })}
       </p>
       {(count > 8 || !!search) && (
         <label className="op-search">

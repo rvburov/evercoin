@@ -8815,7 +8815,8 @@
                                 "type": "string",
                                 "enum": [
                                   "tag",
-                                  "ask"
+                                  "ask",
+                                  "fx"
                                 ]
                               }
                             },
@@ -9081,6 +9082,31 @@
                           },
                           "required": [
                             "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "open": {
+                          "type": "object",
+                          "properties": {
+                            "to": {
+                              "type": "string",
+                              "enum": [
+                                "archive",
+                                "home",
+                                "memory"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "income",
+                                "account",
+                                "expense"
+                              ]
+                            }
+                          },
+                          "required": [
                             "to"
                           ],
                           "additionalProperties": false
@@ -9445,7 +9471,8 @@
                                 "type": "string",
                                 "enum": [
                                   "tag",
-                                  "ask"
+                                  "ask",
+                                  "fx"
                                 ]
                               }
                             },
@@ -9711,6 +9738,31 @@
                           },
                           "required": [
                             "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "open": {
+                          "type": "object",
+                          "properties": {
+                            "to": {
+                              "type": "string",
+                              "enum": [
+                                "archive",
+                                "home",
+                                "memory"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "income",
+                                "account",
+                                "expense"
+                              ]
+                            }
+                          },
+                          "required": [
                             "to"
                           ],
                           "additionalProperties": false
@@ -10075,7 +10127,8 @@
                                 "type": "string",
                                 "enum": [
                                   "tag",
-                                  "ask"
+                                  "ask",
+                                  "fx"
                                 ]
                               }
                             },
@@ -10341,6 +10394,31 @@
                           },
                           "required": [
                             "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "open": {
+                          "type": "object",
+                          "properties": {
+                            "to": {
+                              "type": "string",
+                              "enum": [
+                                "archive",
+                                "home",
+                                "memory"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "income",
+                                "account",
+                                "expense"
+                              ]
+                            }
+                          },
+                          "required": [
                             "to"
                           ],
                           "additionalProperties": false
@@ -10739,7 +10817,8 @@
                                 "type": "string",
                                 "enum": [
                                   "tag",
-                                  "ask"
+                                  "ask",
+                                  "fx"
                                 ]
                               }
                             },
@@ -11005,6 +11084,31 @@
                           },
                           "required": [
                             "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "open": {
+                          "type": "object",
+                          "properties": {
+                            "to": {
+                              "type": "string",
+                              "enum": [
+                                "archive",
+                                "home",
+                                "memory"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "income",
+                                "account",
+                                "expense"
+                              ]
+                            }
+                          },
+                          "required": [
                             "to"
                           ],
                           "additionalProperties": false
@@ -11349,7 +11453,8 @@
                                 "type": "string",
                                 "enum": [
                                   "tag",
-                                  "ask"
+                                  "ask",
+                                  "fx"
                                 ]
                               }
                             },
@@ -11615,6 +11720,31 @@
                           },
                           "required": [
                             "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "open": {
+                          "type": "object",
+                          "properties": {
+                            "to": {
+                              "type": "string",
+                              "enum": [
+                                "archive",
+                                "home",
+                                "memory"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "income",
+                                "account",
+                                "expense"
+                              ]
+                            }
+                          },
+                          "required": [
                             "to"
                           ],
                           "additionalProperties": false

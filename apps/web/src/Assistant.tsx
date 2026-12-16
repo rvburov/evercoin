@@ -531,6 +531,8 @@ interface Props {
   // «Показать в ленте» и «Открыть статистику» из карточки
   onShowFeed: (ids: string[]) => void;
   onOpenStats: (stats: NonNullable<ChatCard["stats"]>) => void;
+  // Кнопка карточки: архив, папка на главной, «Что запомнил»
+  onOpen: (open: NonNullable<ChatCard["open"]>) => void;
   notify: (message: string, undo?: () => void) => void;
 }
 
@@ -555,6 +557,7 @@ export default function Assistant({
   onManual,
   onShowFeed,
   onOpenStats,
+  onOpen,
   notify,
 }: Props) {
   const [text, setText] = useState("");
@@ -1068,8 +1071,8 @@ export default function Assistant({
   }, [state.chat, hasServer]);
 
   // Кнопки сообщений — через ссылку: ввод текста не перерисовывает переписку
-  const handlers = useRef({ act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, fileUrl: server?.fileUrl });
-  handlers.current = { act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, fileUrl: server?.fileUrl };
+  const handlers = useRef({ act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, onOpen, fileUrl: server?.fileUrl });
+  handlers.current = { act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, onOpen, fileUrl: server?.fileUrl };
   const canEditItem = Boolean(onEditItem);
   const actions = useMemo<BubbleActions>(
     () => ({
@@ -1077,6 +1080,7 @@ export default function Assistant({
       ...(canEditItem ? { onEditItem: (id: string) => handlers.current.onEditItem?.(id) } : {}),
       onOption: (option, msg) => handlers.current.pickOption(option, msg),
       onStats: (stats) => handlers.current.onOpenStats(stats),
+      onOpen: (open) => handlers.current.onOpen(open),
       onMemory: setMemoryId,
       onPhoto: setViewing,
       ...(hasServer

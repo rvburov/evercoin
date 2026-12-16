@@ -13,6 +13,7 @@ import {
   Check,
   ChevronRight,
   Clock3,
+  Coins,
   Filter,
   Hash,
   Lightbulb,
@@ -78,7 +79,14 @@ const STATUS_TONE: Record<NonNullable<ChatCard["status"]>, string> = {
 const ROWS_SHOWN = 5;
 
 // Круг статьи из книги; статьи уже нет — серый круг, метка — #
-function Orb({ item, tag, ask }: { item?: FinanceItem; tag?: boolean; ask?: boolean }) {
+function Orb({ item, tag, ask, fx }: { item?: FinanceItem; tag?: boolean; ask?: boolean; fx?: boolean }) {
+  // Курс валюты — не статья: круг счета со значком монет
+  if (fx && !item)
+    return (
+      <span className="op-circle" style={{ "--dc": "var(--account)" } as CSSProperties} aria-hidden="true">
+        <Coins />
+      </span>
+    );
   if (ask && !item)
     return (
       <span className="op-circle" aria-hidden="true">
@@ -136,17 +144,18 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
   ) : null;
   const body = (
     <>
-      <Orb item={item} tag={row.glyph === "tag"} ask={row.glyph === "ask"} />
+      <Orb item={item} tag={row.glyph === "tag"} ask={row.glyph === "ask"} fx={row.glyph === "fx"} />
       <span className="as-op-names">
         <b>{row.name}</b>
         {row.sub && <small>{row.sub}</small>}
-        {row.bar !== undefined && (
-          <i className={`as-row-bar ${row.over ? "is-over" : ""}`} aria-hidden="true">
-            <em style={{ width: `${Math.max(row.bar ? 2 : 0, Math.round(row.bar * 100))}%` }} />
-          </i>
-        )}
       </span>
       {right}
+      {/* Полоса — отдельной строкой во всю ширину, под названием и суммой */}
+      {row.bar !== undefined && (
+        <i className={`as-row-bar ${row.over ? "is-over" : ""}`} aria-hidden="true">
+          <em style={{ width: `${Math.max(row.bar ? 2 : 0, Math.round(row.bar * 100))}%` }} />
+        </i>
+      )}
     </>
   );
   // Операцию можно открыть, пока она есть в книге
@@ -156,7 +165,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
       {body}
     </button>
   ) : (
-    <div className={`as-op ${row.muted ? "is-muted" : ""}`}>{body}</div>
+    <div className={`as-op ${row.muted ? "is-muted" : ""} ${row.bar !== undefined ? "has-bar" : ""}`}>{body}</div>
   );
 }
 
@@ -197,6 +206,7 @@ export function CardBody({
   onOption,
   onFeed,
   onStats,
+  onOpen,
   onMemory,
 }: {
   msg: ChatMessage;
@@ -210,6 +220,8 @@ export function CardBody({
   onOption: (option: ChatOption) => void;
   onFeed?: (msg: ChatMessage) => void;
   onStats?: (stats: NonNullable<ChatCard["stats"]>) => void;
+  // «Открыть архив», «Открыть на главной», «Открыть «Что запомнил»»
+  onOpen?: (open: NonNullable<ChatCard["open"]>) => void;
   // «Запомнил: …»: открыть запись памяти
   onMemory?: (id: string) => void;
 }) {
@@ -499,6 +511,13 @@ export function CardBody({
           <button type="button" className="as-act" onClick={() => onStats(card.stats!)}>
             <ChartPie aria-hidden="true" />
             {t("assistant.card.stats")}
+          </button>
+        </div>
+      )}
+      {card.open && onOpen && (
+        <div className="as-actions is-one">
+          <button type="button" className="as-act" onClick={() => onOpen(card.open!)}>
+            {t(`assistant.card.open.${card.open.to}`)}
           </button>
         </div>
       )}

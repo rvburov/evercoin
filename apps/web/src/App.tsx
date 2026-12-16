@@ -23,6 +23,7 @@ import BottomNav, { type NavTab } from "./BottomNav";
 import Home from "./Home";
 import Feed from "./Feed";
 import Stats from "./Stats";
+import ArchivePage, { archivedAfter } from "./Archive";
 import { bindNewTags, cleanTag, withTagItem } from "./Tags";
 import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
 import Assistant, { type AssistantServer } from "./Assistant";
@@ -54,6 +55,7 @@ import {
   type Entry,
   type FinanceItem,
   type FinanceState,
+  type ChatCard,
   type ItemKind,
   type EditScope,
   type OperationDraft,
@@ -137,7 +139,7 @@ const ADD_KINDS: { id: Intent; icon: ReactNode }[] = [
   { id: "transfer", icon: <ArrowLeftRight /> },
 ];
 
-type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help";
+type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help" | "archive";
 const clockOf = (date: Date) =>
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 // «20:15» сегодня, «28.11, 20:15» в другой день
@@ -466,6 +468,34 @@ export default function App({
   function navigate(next: Screen) {
     setScreen(next);
     scrollScreen(0);
+  }
+  // Архив: с главной, из настроек и из ответа помощника; «Назад» — туда же
+  const [archivePlace, setArchive] = useState<{ kind: ItemKind; from: Screen }>({ kind: "account", from: "settings" });
+  function openArchive(kind: ItemKind = "account") {
+    if (screen !== "archive") setArchive({ kind, from: screen });
+    navigate("archive");
+  }
+  // Кнопка карточки помощника: экран приложения
+  function openFromCard(open: NonNullable<ChatCard["open"]>) {
+    if (open.to === "archive") return openArchive(open.kind);
+    if (open.to === "memory") {
+      setSettingsPage("memory");
+      return navigate("settings");
+    }
+    setFold(open.kind ?? null);
+    navigate("home");
+  }
+  // Счет или статья снова среди плиток главной
+  async function restoreItem(item: FinanceItem) {
+    if (store?.offline) return warn(t("app.noServer"));
+    if (itemSaveLock.current) return;
+    itemSaveLock.current = true;
+    const ok = await updateWith((current) => ({
+      ...current,
+      items: current.items.map((row) => (row.id === item.id ? { ...row, archived: false } : row)),
+    }));
+    itemSaveLock.current = false;
+    if (ok) notify(t("archive.restored", { name: item.name }));
   }
   // Нажали на уведомление по SMS — переписка с помощником. Начатая операция
   // или карточка не теряется: чат под ней, виден после закрытия
@@ -819,16 +849,24 @@ export default function App({
     });
     closeOperation();
     setEditingEntryId(null);
-    notify(repeatOnly ? t("app.repeatDeleted") : t("app.operationDeleted"));
+    const entry = entryById(state, editingEntryId);
+    notify(repeatOnly ? t("app.repeatDeleted") : entry ? deletedText(entry) : t("app.operationDeleted"));
+  }
+  // Удалили операцию счета, который в архиве: остаток там изменился, на главной
+  // этого не видно — говорим сразу
+  function deletedText(entry: Entry) {
+    const left = archivedAfter(state, entry);
+    return left ? t("archive.deleted", left) : t("app.operationDeleted");
   }
   // Свайп в ленте: восстановление сохраняет номер и исходный повтор.
   function removeEntry(entry: Entry) {
     if (store?.offline) return warn(t("app.noServer"));
     setFeedDelete(null);
+    const text = deletedText(entry);
     if (store) {
       void store.removeOperation(entry.id).then((rev) => {
         if (rev === null) return;
-        notify(t("app.operationDeleted"), () => {
+        notify(text, () => {
           void store.restoreOperation(entry.id, rev).then((ok) => {
             if (ok) notify(t("app.operationRestored"));
           });
@@ -840,7 +878,7 @@ export default function App({
       ...current,
       entries: current.entries.filter((item) => item.id !== entry.id),
     }));
-    notify(t("app.operationDeleted"), () => {
+    notify(text, () => {
       updateWith((current) => ({ ...current, entries: [...current.entries, entry] }));
       notify(t("app.operationRestored"));
     });
@@ -1017,11 +1055,13 @@ export default function App({
     notify(t("app.removedFromHome"));
   }
   // Непустой счет: остаток или долг одной операцией сегодня уходит на other,
-  // счет становится пустым и уходит в архив. «Отменить» возвращает оба
+  // счет становится пустым и уходит в архив. «Отменить» возвращает оба.
+  // Счет уже в архиве — переносится только остаток
   function moveRest(account: FinanceItem, other: FinanceItem) {
     if (store?.offline) return warn(t("app.noServer"));
     if (itemSaveLock.current) return;
     const rest = balanceOf(state, account, today);
+    const doneText = t(account.archived ? "archive.zeroed" : rest > 0 ? "remainder.done" : "remainder.doneDebt");
     const previous = closeAttempt.current;
     const id = previous?.accountId === account.id && previous.targetId === other.id ? previous.id : newId();
     const entry: Entry = {
@@ -1030,7 +1070,7 @@ export default function App({
       targetId: rest > 0 ? other.id : account.id,
       amount: Math.abs(rest),
       date: today,
-      note: t("remainder.note", { name: account.name }),
+      note: t(account.archived ? "archive.note" : "remainder.note", { name: account.name }),
       tags: [],
       repeat: null,
     };
@@ -1043,7 +1083,7 @@ export default function App({
         closeAttempt.current = null;
         setPendingDelete(null);
         setEditor(null);
-        notify(t(rest > 0 ? "remainder.done" : "remainder.doneDebt"), () => {
+        notify(doneText, () => {
           void store.undoCloseAccount(account.id, entry.id, rev).then((ok) => {
             if (ok) notify(t("remainder.undone"));
           });
@@ -1058,7 +1098,7 @@ export default function App({
     });
     setPendingDelete(null);
     setEditor(null);
-    notify(t(rest > 0 ? "remainder.done" : "remainder.doneDebt"), () => {
+    notify(doneText, () => {
       updateWith((current) => ({
         ...current,
         items: current.items.map((item) => (item.id === account.id ? account : item)),
@@ -1258,6 +1298,7 @@ export default function App({
           notify={notify}
           fold={fold}
           onFold={setFold}
+          onArchive={openArchive}
         />
       )}
       {screen === "stats" && (
@@ -1327,6 +1368,7 @@ export default function App({
           onDeleteTag={deleteTag}
           onMemories={(change) => updateWith((current) => ({ ...current, memories: change(current.memories) }))}
           onExport={exportEntries}
+          onArchive={() => openArchive()}
           onReset={store ? undefined : () => setResetConfirm(true)}
           onExitDemo={onExitDemo}
           account={account}
@@ -1372,7 +1414,27 @@ export default function App({
           onManual={() => setAddSheet("op")}
           onShowFeed={showFeedIds}
           onOpenStats={openStatsFor}
+          onOpen={openFromCard}
           notify={notify}
+        />
+      )}
+      {screen === "archive" && (
+        <ArchivePage
+          state={state}
+          kind={archivePlace.kind}
+          onKind={(kind) => {
+            setArchive((current) => ({ ...current, kind }));
+            scrollScreen(0);
+          }}
+          onBack={() => navigate(archivePlace.from)}
+          onFeed={(item, from, to) => {
+            setFilterId(item.id);
+            setFeedIds(null);
+            setSpan((current) => fromRange(current, from, to));
+            navigate("feed");
+          }}
+          onRestore={(item) => void restoreItem(item)}
+          onEmpty={setPendingDelete}
         />
       )}
       {screen === "help" && (

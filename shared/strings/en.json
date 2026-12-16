@@ -995,6 +995,11 @@
         "deposit": "Deposit",
         "investment": "Investments",
         "loan": "Loan"
+      },
+      "open": {
+        "archive": "Open the archive",
+        "home": "Open on home",
+        "memory": "Open “What it remembers”"
       }
     },
     "file": {
@@ -1831,5 +1836,57 @@
     "payDebt": "The debt gets smaller",
     "payHint": "Tap an amount to enter the exact one from your bank. The other is recalculated.",
     "paymentError": "Interest and debt together must equal the payment"
+  },
+  "archive": {
+    "title": "Archive",
+    "settingsHint": "Closed accounts and categories",
+    "inArchive": "In the archive",
+    "what": "What to show",
+    "tab": {
+      "account": "Accounts {{count}}",
+      "expense": "Expenses {{count}}",
+      "income": "Income {{count}}"
+    },
+    "find": "Search the archive",
+    "notZero": "Balance is not zero",
+    "inBalance": "Counted in the balance: {{sum}}",
+    "outside": "Not counted in the total balance",
+    "empty": "Empty",
+    "last": "last {{date}}",
+    "noOps": "No operations",
+    "none": {
+      "account": "No closed accounts. An account with operations comes here when it is removed from home.",
+      "expense": "No closed expenses. An expense with operations comes here when it is removed from home.",
+      "income": "No closed income. An income with operations comes here when it is removed from home."
+    },
+    "sheet": {
+      "account": "Archived account",
+      "expense": "Archived expense",
+      "income": "Archived income"
+    },
+    "rest": "Balance",
+    "ops": "Operations",
+    "span": "In use",
+    "why": "Only an empty account goes to the archive. The balance appeared later: an old operation was deleted or changed.",
+    "zero": "Clear the balance",
+    "zeroHint": "To your account or write off as an expense",
+    "zeroHintDebt": "Pay from your account or write off as income",
+    "show": "Show operations",
+    "showHint": {
+      "account": "Opens the feed of this account",
+      "expense": "Opens the feed of this expense",
+      "income": "Opens the feed of this income"
+    },
+    "restore": "Return to home",
+    "restoreHint": {
+      "account": "The account is back among the tiles",
+      "expense": "The expense is back among the tiles",
+      "income": "The income is back among the tiles"
+    },
+    "restored": "“{{name}}” is back on home",
+    "deleted": "Deleted. “{{name}}” in the archive now has {{sum}}",
+    "zeroAsk": "“{{name}}” in the archive has {{sum}}. Choose where to move it: the account stays in the archive.",
+    "zeroed": "Balance moved, the archived account is empty",
+    "note": "Balance of “{{name}}”"
   }
 }

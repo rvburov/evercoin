@@ -47,8 +47,9 @@ import { loadRates } from "../rates/service.js";
 import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
 import { Draft, SmsRecord, fits, isCredit, questionOf } from "./draft.js";
-import type { CardChoose, CardDiff, CardOption, CardRow, Part } from "./card.js";
+import { REPORT_NAMES, type CardChoose, type CardDiff, type CardOption, type CardRow, type Part } from "./card.js";
 import { ACCOUNT_TYPES, TYPE_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName } from "./rows.js";
+import { reportCard, reportText } from "./reports.js";
 import type { View } from "./views.js";
 import type { ToolSpec } from "./providers.js";
 
@@ -1740,6 +1741,42 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     },
   },
 
+  report: {
+    spec: {
+      name: "report",
+      description:
+        "Готовые ответы: archive — что в архиве (счета, с kind — расходы или доходы); account — один счет: остаток, пришло и ушло за месяц, последние операции (нужен item); debts — сколько должен, кредиты и платежи; spendable — сколько можно тратить до конца месяца по планам; average — сколько в среднем за месяц (item, tag или kind); items — какие есть расходы или доходы (kind); rates — курсы валют; memory — какие магазины, карты и слова запомнены (kind или item)",
+      parameters: {
+        type: "object",
+        properties: {
+          what: { type: "string", enum: [...REPORT_NAMES] },
+          item: { type: "string", description: "Метка счета или статьи: a…, e…, i…" },
+          tag: { type: "string", description: "Метка t… — для average" },
+          kind: { type: "string", enum: ["expense", "income", "account"] },
+        },
+        required: ["what"],
+      },
+    },
+    async run(agent, args) {
+      const what = REPORT_NAMES.find((name) => name === args.what);
+      if (!what) throw new ToolError(`what — одно из: ${REPORT_NAMES.join(", ")}`);
+      const item = typeof args.item === "string" && args.item.trim() ? agent.aliases.get(args.item.trim()) : undefined;
+      if (typeof args.item === "string" && args.item.trim() && !item) throw new ToolError(`нет такой статьи: ${args.item}`);
+      if (what === "account" && item?.kind !== "account") throw new ToolError("нужен счет: item — метка a…");
+      const tagRef = typeof args.tag === "string" ? args.tag.trim() : "";
+      const tag = tagRef ? agent.tagAliases.get(tagRef) : undefined;
+      if (tagRef && !tag) throw new ToolError(`нет такой метки: ${tagRef}`);
+      const kind = (["expense", "income", "account"] as const).find((value) => value === args.kind);
+      const view = await reportCard(agent, what, {
+        ...(item ? { item } : {}),
+        ...(tag ? { tag: { ref: tagRef, name: tag.name } } : {}),
+        ...(kind ? { kind } : {}),
+      });
+      agent.views.push({ t: "report", what, view });
+      return reportText(view);
+    },
+  },
+
   create_operation: {
     spec: {
       name: "create_operation",
@@ -3169,7 +3206,10 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - compare — сравнить: два вызова totals с group none (два периода или две статьи) или totals с group month, week, day;
 - balances — сколько денег, остатки: balances;
 - plans — как с планами: plans;
-- repeats — какие повторы: list_repeats.
+- repeats — какие повторы: list_repeats;
+- last — когда последний раз («когда платил за спорт»): find_operations с условием и без периода;
+- archive, account, debts, spendable, average, items, rates, memory — report с таким же what: что в архиве; «что по карте»; «сколько я должен»; «сколько можно тратить»; «сколько в среднем»; «какие у меня расходы»; «какой курс доллара»; «куда ты записываешь магазины».
+Список счетов, статей или названий — всегда карточкой через инструмент, а не перечислением в тексте, даже если он есть в подсказке.
 Как работать:
 - Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз, с вариантами ответа options: названия статей или счетов из списков, до 6.
 - Магазин или отправителя передавай в place, карту — в card, как в тексте. «Запомнено из ответов человека» — его прошлые ответы: бери статью и счет оттуда. Сомневаешься в статье — вызови create_operation без нее, с options: сервер спросит сам. Статью назвал сам человек — named: true.
@@ -3185,7 +3225,7 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - Нельзя: пароль, вход, доступ участников, коды приглашения, ключи ИИ, удаление аккаунта — refuse: это делается в настройках вручную.
 - Вопрос не подходит ни к одному шаблону («хватит ли до зарплаты») — answer: до 3 коротких фраз с выводом, числа только из инструментов; что использовал, сервер покажет сам.
 Ответ после инструментов — один JSON-объект:
-{"action":"show","view":"list|total|period|top|groups|compare|balances|plans|repeats","text":"одна фраза или пустая строка"};
+{"action":"show","view":"list|total|period|top|groups|compare|balances|plans|repeats|last|archive|account|debts|spendable|average|items|rates|memory","text":"одна фраза или пустая строка"};
 {"action":"answer","text":"свободный ответ до 3 фраз"};
 {"action":"ask","text":"один вопрос","options":["вариант",...]};
 {"action":"refuse","text":"почему нельзя и что можно","options":["подсказка",...]};

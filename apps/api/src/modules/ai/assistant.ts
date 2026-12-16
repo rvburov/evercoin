@@ -704,6 +704,9 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
     const options = optionsOf(agent, intent.options, false);
     reply = { kind: "text", text: clip(intent.text, 400) || say.notUnderstood, card: { status: "refused", ...(options.length ? { options } : {}) } };
   }
+  // Отчет собран, а модель ответила просто фразой — карточка все равно нужна
+  else if (intent?.action === "reply" && !agent.steps.length && agent.views.length === 1 && agent.views[0]!.t === "report")
+    reply = await shown(agent, { action: "show", view: null, text: intent.text });
   else if (intent?.action === "reply") reply = { kind: "text", text: clip(intent.text, 600) || (agent.steps.length ? "" : say.notUnderstood) };
   // Модель ответила словами, а не JSON — показываем как есть
   else if (content.trim() && !content.trim().startsWith("{")) reply = { kind: "text", text: clip(content, 600) };

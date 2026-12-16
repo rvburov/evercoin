@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Archive,
   Bell,
   Bookmark,
   CalendarCheck2,
@@ -124,6 +125,7 @@ import {
 import "./settings.css";
 import { language, locale, t, textOf } from "./i18n";
 import { Markdown } from "./Markdown";
+import { archivedOf } from "./Archive";
 import { TagsPage, tagCounts } from "./Tags";
 import { MemoryPage } from "./Memory";
 import { liveMemories } from "./memory";
@@ -2130,6 +2132,8 @@ interface Props {
   onTemplate: (template: Template) => void;
   onHelp: () => void;
   onExport: () => void;
+  // «Архив» — экран App: туда ведут и главная, и помощник
+  onArchive: () => void;
   // Только демо: вернуть демоданные и выйти к экрану входа
   onReset?: () => void;
   onExitDemo?: () => void;
@@ -2167,6 +2171,7 @@ export default function Settings({
   onTemplate,
   onHelp,
   onExport,
+  onArchive,
   onReset,
   onExitDemo,
   planTab,
@@ -4068,6 +4073,14 @@ export default function Settings({
             value={String(tagCount)}
             chevron
             onClick={() => onPage("tags")}
+          />
+          <Row
+            icon={<Archive />}
+            label={t("archive.title")}
+            sub={t("archive.settingsHint")}
+            value={String(archivedOf(state).length)}
+            chevron
+            onClick={onArchive}
           />
         </div>
         <Caption>{t("settings.recurring")}</Caption>

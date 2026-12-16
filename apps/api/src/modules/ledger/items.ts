@@ -509,6 +509,8 @@ export interface CloseAccountInput {
   origin?: "manual" | "assistant";
 }
 
+// Счет уже в архиве, а остаток не ноль (удалили старую операцию) — переносим
+// так же: счет остается в архиве, «Отменить» вернет только операцию
 export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, itemId: string, input: CloseAccountInput) {
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
@@ -525,7 +527,7 @@ export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, i
       return { item: await itemOut(tx, item, monthStart(today)), operation: publicOperation(existing, []) };
     }
     if (item.kind !== "account" || item.id === input.targetId) throw invalid("targetId");
-    if (item.archived || input.date !== today) throw new AppError(409, "ledger.account_changed");
+    if (input.date !== today) throw new AppError(409, "ledger.account_changed");
     const rest = await accountRest(tx, item, today);
     if (!Number.isSafeInteger(rest) || rest === 0 || rest !== input.expectedRest)
       throw new AppError(409, "ledger.account_changed");
@@ -534,7 +536,7 @@ export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, i
     const [sourceId, targetId] = rest > 0 ? [item.id, input.targetId] : [input.targetId, item.id];
     const amount = Math.abs(rest);
     const flow = await resolveFlow(tx, book.id, { sourceId, targetId, amount });
-    if (flow.source.archived || flow.target.archived) throw invalid("targetId");
+    if ((rest > 0 ? flow.target : flow.source).archived) throw invalid("targetId");
     const [operation] = await tx
       .insert(operations)
       .values({
@@ -556,7 +558,7 @@ export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, i
     const { interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast } = item;
     const { interestMode, interestPayFromId, interestPayment, interestItemId } = item;
     const closeUndo = {
-      operationId: operation.id, interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast,
+      operationId: operation.id, ...(item.archived ? { archived: true as const } : {}), interestRate, interestDay, interestPayoutId, interestUntil, interestSince, interestLast,
       interestMode, interestPayFromId, interestPayment, interestItemId,
     };
     const [archived] = await tx
@@ -583,7 +585,7 @@ export async function undoCloseAccount(ctx: Ctx, book: BookAccess, itemId: strin
         or(eq(operations.sourceId, item.id), eq(operations.targetId, item.id)),
       ));
     if (!operation) throw new AppError(404, "common.not_found");
-    if (!item.archived && operation.deletedAt && operation.rev === item.rev && item.rev > archivedRev)
+    if (!item.closeUndo && operation.deletedAt && operation.rev === item.rev && item.rev > archivedRev)
       return { item: await itemOut(tx, item, currentMonth(book.timezone)) };
     if (
       !item.archived || item.closeUndo?.operationId !== operationId || operation.deletedAt ||
@@ -593,12 +595,12 @@ export async function undoCloseAccount(ctx: Ctx, book: BookAccess, itemId: strin
 
     const other = await itemFor(tx, book.id, operation.sourceId === item.id ? operation.targetId : operation.sourceId);
     if (other.kind === "account" && other.archived) throw new AppError(409, "ledger.account_changed");
-    const { operationId: _operationId, ...interest } = item.closeUndo;
+    const { operationId: _operationId, archived = false, ...interest } = item.closeUndo;
     const now = new Date();
     await tx.update(operations).set({ deletedAt: now, rev, updatedAt: now }).where(eq(operations.id, operation.id));
     const [restored] = await tx
       .update(items)
-      .set({ archived: false, ...interest, closeUndo: null, rev, updatedAt: now })
+      .set({ archived, ...interest, closeUndo: null, rev, updatedAt: now })
       .where(eq(items.id, item.id))
       .returning();
     if (!restored) throw new Error("счет не восстановлен");

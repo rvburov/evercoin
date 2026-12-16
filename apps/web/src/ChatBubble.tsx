@@ -17,6 +17,7 @@ export interface BubbleActions {
   onOption: (option: ChatOption, msg: ChatMessage) => void;
   onFeed?: (msg: ChatMessage) => void;
   onStats: (stats: NonNullable<ChatCard["stats"]>) => void;
+  onOpen: (open: NonNullable<ChatCard["open"]>) => void;
   onMemory: (id: string) => void;
   fileUrl?: (actionId: string) => string;
   onPhoto: (file: ChatFile) => void;
@@ -73,6 +74,7 @@ export const Bubble = memo(function Bubble({
           onOption={(option) => actions.onOption(option, msg)}
           onFeed={actions.onFeed}
           onStats={actions.onStats}
+          onOpen={actions.onOpen}
           onMemory={actions.onMemory}
         />
         {msg.rows && <FoundRows msg={msg} onEdit={actions.onEdit} />}

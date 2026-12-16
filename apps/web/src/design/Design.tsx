@@ -74,7 +74,7 @@ const PDF_ANSWER: ChatMessage = {
     skip: true,
   },
 };
-const PHOTO_ACTIONS: BubbleActions = { onEdit: noop, onOption: noop, onStats: noop, onMemory: noop, onPhoto: noop };
+const PHOTO_ACTIONS: BubbleActions = { onEdit: noop, onOption: noop, onStats: noop, onOpen: noop, onMemory: noop, onPhoto: noop };
 const PDF_ACTIONS: BubbleActions = { ...PHOTO_ACTIONS, onAct: noop };
 // Напоминание из демо, день которого наступил
 const remindState = () => {
@@ -153,6 +153,40 @@ const ANSWERS: [string, ChatMessage, string?][] = [
           { glyph: "tag", name: "Парковка", sub: "Транспорт · 1 850 ₽", sum: "1 операция" },
         ],
       },
+    }),
+  ],
+  [
+    "Итог крупно: сумма справа вверху, длинная подпись переносится; полоса — во всю ширину строки",
+    answer("spendable", {
+      card: {
+        total: { label: "Осталось по планам · ноябрь", value: "21 300 ₽" },
+        note: "6 дней с сегодня · по 3 550 ₽ в день",
+        rows: [
+          { item: "cafe", name: "Кафе и рестораны", sub: "9 800 из 8 000 ₽", sum: "−1 800 ₽", tone: "minus", bar: 1, over: true },
+          { item: "food", name: "Продукты", sub: "21 400 из 25 000 ₽", sum: "3 600 ₽", bar: 0.86 },
+        ],
+        rest: "Еще 11 статей — 19 500 ₽",
+      },
+    }),
+  ],
+  [
+    "Список со входом в приложение: одна кнопка «Открыть архив»",
+    answer("archive", {
+      card: {
+        title: "В архиве · 2 счета",
+        note: "У одного остаток не ноль: 1 200 ₽",
+        rows: [
+          { item: "credit-card", name: "Старая кредитка", sub: "последняя операция 12 ноября", sum: "1 200 ₽" },
+          { item: "savings", name: "Копилка на отпуск", sub: "последняя операция 2 августа", sum: "0 ₽" },
+        ],
+        open: { to: "archive", kind: "account" },
+      },
+    }),
+  ],
+  [
+    "Курсы: значок валюты вместо круга статьи",
+    answer("rates", {
+      card: { title: "Курсы · 25 ноября", rows: [{ glyph: "fx", name: "Доллар", sub: "месяц назад 81,40 ₽", sum: "82,50 ₽" }] },
     }),
   ],
   [
@@ -278,6 +312,7 @@ function Screens() {
           notify={noop}
           fold={fold}
           onFold={setFold}
+          onArchive={noop}
         />
       </Phone>
       <Phone title="Лента">
@@ -575,7 +610,7 @@ export default function Design() {
                     <p className="as-sms-text">{sms}</p>
                   </div>
                 )}
-                <CardBody msg={msg} card={msg.card!} state={ANSWER_BOOK} open={msg.action?.kind === "confirm"} busy={false} onEdit={noop} onAct={noop} onOption={noop} />
+                <CardBody msg={msg} card={msg.card!} state={ANSWER_BOOK} open={msg.action?.kind === "confirm"} busy={false} onEdit={noop} onAct={noop} onOption={noop} onOpen={noop} />
                 <CardFoot msg={msg} card={msg.card!} state={ANSWER_BOOK} onEdit={noop} />
               </div>
             </Specimen>

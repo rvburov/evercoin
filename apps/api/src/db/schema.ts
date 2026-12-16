@@ -181,6 +181,8 @@ export const bookMembers = pgTable(
 
 type CloseUndo = {
   operationId: string;
+  // Обнулили остаток счета, который уже был в архиве: «Отменить» его там и оставит
+  archived?: true;
   interestRate: number | null;
   interestDay: number | null;
   interestPayoutId: string | null;

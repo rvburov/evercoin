@@ -481,14 +481,14 @@ export interface ChatCardRow {
   // Та же сумма в основной валюте — серым под sum
   alt?: string;
   tone?: "plus" | "minus";
-  // Полоса под названием (0–1): доля плана или от большего; over — перерасход
+  // Полоса под строкой во всю ширину (0–1): доля плана или от большего; over — перерасход
   bar?: number;
   over?: boolean;
   // Счет в архиве — серым
   muted?: boolean;
   // Строка — метка: значок # вместо круга статьи; ask — магазин, о котором
-  // помощник спрашивает каждый раз
-  glyph?: "tag" | "ask";
+  // помощник спрашивает каждый раз; fx — курс валюты
+  glyph?: "tag" | "ask" | "fx";
 }
 // Вариант ответа: нажатие отправляет label, «…» в конце — в поле ввода.
 // В выборе «Что мешает» value — что выбрано
@@ -513,6 +513,10 @@ export interface ChatChoose {
   key: string;
   text: string;
   groups: { title?: string; options: ChatOption[] }[];
+}
+export interface ChatOpen {
+  to: "archive" | "home" | "memory";
+  kind?: ItemKind;
 }
 export interface ChatCard {
   status?: ChatCardStatus;
@@ -549,6 +553,8 @@ export interface ChatCard {
   op?: string;
   bar?: { item: string; month: string };
   stats?: { from: string; to: string; kind?: "expense" | "income" };
+  // Одна кнопка на экран приложения: архив, папка на главной, «Что запомнил»
+  open?: ChatOpen;
   button?: string;
   danger?: boolean;
   // Запись с фото: вторая кнопка — «Не записывать»

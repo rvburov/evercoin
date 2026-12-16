@@ -8,6 +8,10 @@
 import { z } from "zod";
 import type { Lang } from "../push/format.js";
 
+// Ответы инструмента report (reports.ts)
+export const REPORT_NAMES = ["archive", "account", "debts", "spendable", "average", "items", "rates", "memory"] as const;
+export type ReportName = (typeof REPORT_NAMES)[number];
+
 const Tone = z.enum(["plus", "minus"]);
 
 // ask — уточняю, idea — предлагаю, wait — ждет подтверждения, recorded —
@@ -32,14 +36,14 @@ export const CardRow = z.object({
   // Сумма в другой валюте: та же в основной по курсу, серым под sum
   alt: z.string().optional(),
   tone: Tone.optional(),
-  // Полоса под названием: доля плана или от большего (0–1), over — перерасход
+  // Полоса под строкой во всю ширину: доля плана или от большего (0–1), over — перерасход
   bar: z.number().optional(),
   over: z.boolean().optional(),
   // Счет в архиве — серым
   muted: z.boolean().optional(),
   // Строка — метка: вместо круга статьи значок #; ask — магазин, о котором
-  // спрашивать каждый раз: знак вопроса
-  glyph: z.enum(["tag", "ask"]).optional(),
+  // спрашивать каждый раз: знак вопроса; fx — курс валюты: значок валют
+  glyph: z.enum(["tag", "ask", "fx"]).optional(),
 });
 export type CardRow = z.infer<typeof CardRow>;
 
@@ -120,6 +124,9 @@ export const Card = z.object({
   bar: z.object({ item: z.string(), month: z.string() }).optional(),
   // «Открыть статистику» за период
   stats: z.object({ from: z.string(), to: z.string(), kind: z.enum(["expense", "income"]).optional() }).optional(),
+  // Одна кнопка на экран приложения: «Открыть архив», папка на главной,
+  // «Что запомнил»
+  open: z.object({ to: z.enum(["archive", "home", "memory"]), kind: z.enum(["income", "account", "expense"]).optional() }).optional(),
   // Глагол и число на кнопке: «Удалить 23», «Поставить 7», «Выполнить»
   button: z.string().optional(),
   danger: z.boolean().optional(),

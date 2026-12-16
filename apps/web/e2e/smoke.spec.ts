@@ -1247,6 +1247,113 @@ test("операция из окна «Добавить» записываетс
   expect(errors).toEqual([]);
 });
 
+// Демо с архивом: счет с остатком и пустой, в чате — карточки с полосой и архивом
+async function demoWithArchive(page: Page) {
+  const key = "evercoin-screenshot-mockup-v9";
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/?open=assistant");
+  await page.getByPlaceholder("Напишите сообщение").fill("Сколько на карте?");
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect.poll(() => page.evaluate((name) => localStorage.getItem(name)?.includes("Сколько на карте?") ?? false, key)).toBe(true);
+  await page.evaluate((name) => {
+    const state = JSON.parse(localStorage.getItem(name)!);
+    const account = (id: string, title: string) => ({ id, name: title, icon: "card", kind: "account", budget: 0, opening: 0, included: true, goal: false, archived: true });
+    state.items.push(account("old-left", "Старая карта"), account("old-empty", "Копилка на отпуск"));
+    const move = (id: string, sourceId: string, targetId: string, amount: number, date: string) => ({ id, sourceId, targetId, amount, date, note: "", tags: [], repeat: null });
+    state.entries.push(
+      move("ar1", "card", "old-left", 200_000, "2026-11-03"),
+      move("ar2", "old-left", "food", 80_000, "2026-11-12"),
+      move("ar3", "card", "old-empty", 50_000, "2026-08-02"),
+      move("ar4", "old-empty", "card", 50_000, "2026-08-02"),
+    );
+    const date = state.chat.at(-1).date;
+    const bot = (id: string, card: object) => ({ id, who: "bot", date, time: "14:00", card });
+    state.chat.push(
+      bot("left", {
+        total: { label: "Осталось по планам · ноябрь", value: "21 300 ₽" },
+        note: "6 дней с сегодня · по 3 550 ₽ в день",
+        rows: [{ item: "cafe", name: "Кафе и рестораны", sub: "9 800 из 8 000 ₽", sum: "−1 800 ₽", tone: "minus", bar: 0.5, over: true }],
+      }),
+      bot("arch", { title: "В архиве · 2 счета", rows: [{ item: "old-left", name: "Старая карта", sum: "1 200 ₽" }], open: { to: "archive", kind: "account" } }),
+    );
+    localStorage.setItem(name, JSON.stringify(state));
+  }, key);
+  await page.goto("/?open=assistant");
+}
+
+test("карточка помощника: сумма справа вверху, полоса во всю ширину строки; «Открыть архив» и обратно", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await demoWithArchive(page);
+  const card = page.locator(".as-card", { hasText: "Осталось по планам" });
+  const box = async (selector: string) => (await card.locator(selector).first().boundingBox())!;
+  const [total, label, sum] = [await box(".as-total"), await box(".as-total span"), await box(".as-total b")];
+  // Подпись в две строки, сумма — в правом верхнем углу
+  expect(label.height).toBeGreaterThan(sum.height * 1.3);
+  expect(Math.abs(sum.x + sum.width - (total.x + total.width))).toBeLessThan(1);
+  expect(sum.y - total.y).toBeLessThan(6);
+  expect(label.x + label.width).toBeLessThanOrEqual(sum.x);
+  const [row, bar, value] = [await box(".as-op"), await box(".as-row-bar"), await box(".as-op-sum")];
+  expect(Math.abs(bar.width - row.width)).toBeLessThan(1);
+  expect(bar.y).toBeGreaterThan(value.y + value.height - 1);
+
+  await page.getByRole("button", { name: "Открыть архив" }).click();
+  await expect(page.getByRole("heading", { name: "Архив", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Назад" }).click();
+  await expect(card).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("архив: вход с главной, остаток обнуляется, операции в ленте, счет возвращается", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await demoWithArchive(page);
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  await nav.getByRole("button", { name: "Главная" }).click();
+  await expect(page.locator(".ar-home")).toHaveCount(0);
+  await page.locator(".account-band .band-tab-button").click();
+  await page.getByRole("button", { name: /^В архиве 2 счета/ }).click();
+
+  await expect(page.getByRole("radio", { name: "Счета 2" })).toBeChecked();
+  await expect(page.getByText("Входят в баланс: +1 200 ₽")).toBeVisible();
+  const left = page.getByRole("button", { name: /^Старая карта/ });
+  await expect(left).toContainText("2 операции · последняя 12 ноября");
+
+  // Обнулить: перенос на свой счет, счет остается в архиве
+  await left.click();
+  const sheet = page.getByRole("dialog", { name: "Счет в архиве" });
+  await expect(sheet).toContainText("3 – 12 ноября 2026");
+  await sheet.getByRole("button", { name: /^Обнулить остаток/ }).click();
+  const where = page.getByRole("dialog", { name: "Куда перенести остаток" });
+  await expect(where).toContainText("счет останется в архиве");
+  await where.getByRole("button", { name: /^Дебетовая карта/ }).click();
+  await expect(page.getByRole("status")).toContainText("Остаток перенесен, счет в архиве пустой");
+  await expect(page.getByText("Входят в баланс")).toHaveCount(0);
+  await page.getByRole("button", { name: "Отменить" }).click();
+  await expect(page.getByText("Входят в баланс: +1 200 ₽")).toBeVisible();
+
+  // Операции счета в ленте; удалили — сразу видно новый остаток в архиве
+  await left.click();
+  await sheet.getByRole("button", { name: /^Показать операции/ }).click();
+  const rows = page.locator(".feed-swipe");
+  await expect(rows).toHaveCount(2);
+  await rows.first().locator(".feed-swipe-delete").dispatchEvent("click");
+  await expect(page.getByRole("status")).toContainText("Удалено. На счете «Старая карта» в архиве теперь 2 000 ₽");
+  await page.getByRole("button", { name: "Отменить" }).click();
+  await expect(rows).toHaveCount(2);
+
+  // Из настроек — тот же экран; счет снова среди плиток
+  await nav.getByRole("button", { name: "Настройки" }).click();
+  await page.getByRole("button", { name: /^Архив/ }).click();
+  await page.getByRole("button", { name: /^Копилка на отпуск/ }).click();
+  await sheet.getByRole("button", { name: /^Вернуть на главную/ }).click();
+  await expect(page.getByRole("radio", { name: "Счета 1" })).toBeChecked();
+  await page.getByRole("button", { name: "Назад" }).click();
+  await nav.getByRole("button", { name: "Главная" }).click();
+  await expect(page.getByRole("button", { name: "Копилка на отпуск", exact: true })).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
 test("уведомление по SMS открывает чат, «Не записывать» в вопросе одно", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));

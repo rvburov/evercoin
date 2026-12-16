@@ -5,7 +5,7 @@
 // числа — из базы
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { operations, repeatRules, type Item, type Operation } from "../../db/schema.js";
-import { addDays, monthStart } from "@evercoin/domain";
+import { addDays, daysBetween, monthStart } from "@evercoin/domain";
 import type { Lang } from "../push/format.js";
 import { summary } from "../ledger/summary.js";
 import {
@@ -28,14 +28,16 @@ import {
   type CountRange,
   type Totals,
 } from "./agent.js";
-import type { Card, CardRow } from "./card.js";
+import { REPORT_NAMES, type CardOption, type CardRow, type ReportName } from "./card.js";
+import type { ViewCard } from "./reports.js";
 import { accountRow, cash, plural, planRow, repeatSub, signed } from "./rows.js";
 import { plansAt } from "../ledger/plans.js";
 
 // Что нашли инструменты: list — операции, total — итог по условию (без
 // статей и меток — итог за период четырьмя суммами), top — по группам,
 // timeline — по месяцам, неделям или дням, balances — остатки, plans —
-// планы месяца, repeats — повторы. compare собирает сервер
+// планы месяца, repeats — повторы, report — готовая карточка (reports.ts).
+// compare и last собирает сервер
 export type View =
   | { t: "list"; filter: unknown; ids: string[] }
   | { t: "total"; filter: unknown; ids: string[]; cents: number; currency: string; sums: string; count: number }
@@ -46,12 +48,15 @@ export type View =
   | { t: "compare"; subject: string; rows: CompareRow[] }
   | { t: "balances"; date: string }
   | { t: "plans"; month: string }
-  | { t: "repeats" };
+  | { t: "repeats" }
+  // Когда последний раз: самая новая из найденных операций
+  | { t: "last"; filter: unknown; ids: string[] }
+  | { t: "report"; what: ReportName; view: ViewCard };
 // Шаблоны, которые называет модель
-export const VIEW_NAMES = ["list", "total", "period", "top", "groups", "compare", "balances", "plans", "repeats"] as const;
+export const VIEW_NAMES = ["list", "total", "period", "top", "groups", "compare", "balances", "plans", "repeats", "last", ...REPORT_NAMES] as const;
 export type ViewName = (typeof VIEW_NAMES)[number];
 export const nameOfView = (view: View): ViewName =>
-  view.t === "total" ? (isPeriodOnly(view.filter) ? "period" : "total") : view.t === "timeline" ? "compare" : view.t;
+  view.t === "total" ? (isPeriodOnly(view.filter) ? "period" : "total") : view.t === "timeline" ? "compare" : view.t === "report" ? view.what : view.t;
 
 interface CompareRow {
   label: string;
@@ -89,6 +94,14 @@ const SAY = {
     balanceToday: "Баланс · сегодня",
     balanceOn: (date: string) => `Баланс · на ${date}`,
     noConvert: (list: string) => `Без пересчета: ${list}`,
+    ahead: "День еще не наступил: считаю по операциям до сегодня",
+    zeros: (n: number) => `с нулем еще ${n} ${plural(n, ["счет", "счета", "счетов"])}`,
+    inArchive: (n: number, sum: string) => `в архиве ${n} ${plural(n, ["счет", "счета", "счетов"])}, ${sum}`,
+    allOfTime: "За все время",
+    anySum: "Без суммы",
+    whole: (period: string, month: boolean) => (month ? `Весь ${period}` : `Все за ${period}`),
+    last: (what: string) => `${what} · последний раз`,
+    ago: (n: number) => (n === 0 ? "сегодня" : n === 1 ? "вчера" : `${n} ${plural(n, ["день", "дня", "дней"])} назад`),
     plans: (month: string) => `Планы · ${month}`,
     spentOf: (spent: string, plan: string, n: number) => `Потрачено ${spent} из ${plan} · ${n} ${plural(n, ["статья", "статьи", "статей"])}`,
     noPlans: (month: string) => `Планов на ${month} нет`,
@@ -110,6 +123,7 @@ const SAY = {
       balances: (date: string) => `остатки на ${date}`,
       plans: (month: string) => `планы: ${month}`,
       repeats: "повторы",
+      last: (cond: string) => (cond ? `последняя операция: ${cond}` : "последняя операция"),
     },
     today: "сегодня",
   },
@@ -136,6 +150,14 @@ const SAY = {
     balanceToday: "Balance · today",
     balanceOn: (date: string) => `Balance · on ${date}`,
     noConvert: (list: string) => `Not converted: ${list}`,
+    ahead: "That day is still ahead: counting operations up to today",
+    zeros: (n: number) => `${n} more at zero`,
+    inArchive: (n: number, sum: string) => `${n} ${n === 1 ? "account" : "accounts"} in the archive, ${sum}`,
+    allOfTime: "All time",
+    anySum: "Any amount",
+    whole: (period: string, _month: boolean) => `All of ${period}`,
+    last: (what: string) => `${what} · last time`,
+    ago: (n: number) => (n === 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`),
     plans: (month: string) => `Plans · ${month}`,
     spentOf: (spent: string, plan: string, n: number) => `Spent ${spent} of ${plan} · ${n} ${n === 1 ? "item" : "items"}`,
     noPlans: (month: string) => `No plans for ${month}`,
@@ -157,6 +179,7 @@ const SAY = {
       balances: (date: string) => `balances on ${date}`,
       plans: (month: string) => `plans: ${month}`,
       repeats: "repeats",
+      last: (cond: string) => (cond ? `last operation: ${cond}` : "last operation"),
     },
     today: "today",
   },
@@ -232,15 +255,11 @@ export function basisOf(agent: Agent, view: View): string {
       return say.basis.plans(monthYear(agent, view.month, view.month.slice(0, 4) !== agent.today.slice(0, 4)));
     case "repeats":
       return say.basis.repeats;
+    case "last":
+      return say.basis.last(condOf(agent, view.filter).join(", "));
+    case "report":
+      return view.view.title;
   }
-}
-
-export interface ViewCard {
-  card: Card;
-  // Заголовок сообщения — для поиска и прежних версий
-  title: string;
-  // Операции для «Показать в ленте»
-  feed?: string[];
 }
 
 async function opsByIds(agent: Agent, ids: string[]): Promise<Operation[]> {
@@ -253,12 +272,58 @@ async function opsByIds(agent: Agent, ids: string[]): Promise<Operation[]> {
   return ids.map((id) => byId.get(id)).filter((op): op is Operation => !!op);
 }
 
+// Ничего не нашлось — чем ослабить условие: без периода, без суммы, без
+// остального. Предлагаем только то, где операции есть
+async function widerOptions(agent: Agent, raw: unknown): Promise<CardOption[]> {
+  const say = SAY[agent.lang];
+  const filter = Filter.safeParse(raw ?? {}).data;
+  if (!filter || filter.ops?.length) return [];
+  const { from, to, min, max, ...other } = filter;
+  const dated = Boolean(from || to);
+  const summed = Boolean(min || max);
+  const rest = Boolean(other.kind || other.items?.length || other.tags?.length || other.no_tags || other.text?.trim() || other.repeat);
+  const wholeMonth = Boolean(from && to && from === monthStart(from) && to === monthEndOf(from));
+  const tries: [string, Record<string, unknown>][] = [
+    ...(dated && (rest || summed) ? [[say.allOfTime, { ...other, min, max }] as [string, Record<string, unknown>]] : []),
+    ...(summed && (rest || dated) ? [[say.anySum, { ...other, from, to }] as [string, Record<string, unknown>]] : []),
+    ...(dated && (rest || summed)
+      ? [[say.whole(periodLabel(agent, from ?? undefined, to ?? undefined), wholeMonth), { from, to }] as [string, Record<string, unknown>]]
+      : []),
+  ];
+  const found = await Promise.all(tries.map(([, wide]) => findOps(agent, wide, 1).then((result) => result.rows.length > 0, () => false)));
+  return tries.filter((_, index) => found[index]).map(([label]) => ({ label }));
+}
+
+// Когда последний раз: дата крупно, сколько дней прошло, сама операция
+async function lastCard(agent: Agent, view: Extract<View, { t: "last" }>): Promise<ViewCard> {
+  const all = await opsByIds(agent, view.ids.slice(0, 5000));
+  const past = all.filter((op) => op.date <= agent.today);
+  const newest = past.reduce<Operation | undefined>((best, op) => (!best || op.date > best.date ? op : best), undefined);
+  if (!newest) return listCard(agent, { t: "list", filter: view.filter, ids: [] });
+  const say = SAY[agent.lang];
+  const label = say.last(subjectOf(agent, view.filter).subject);
+  const date = dayText(agent, newest.date);
+  return {
+    card: {
+      total: { label, value: date },
+      note: say.ago(daysBetween(newest.date, agent.today)),
+      rows: [opCardRow(agent, newest)],
+      feed: view.ids.length,
+    },
+    title: `${label}: ${date}`,
+    feed: view.ids,
+  };
+}
+
 // Операции: «2 перевода · 10 800 ₽», «Как понял», до пяти строк, как
 // в ленте, и «Показать все N в ленте»
 async function listCard(agent: Agent, view: Extract<View, { t: "list" }>): Promise<ViewCard> {
   const say = SAY[agent.lang];
   const cond = condOf(agent, view.filter);
-  if (!view.ids.length) return { card: { title: say.nothing, ...(cond.length ? { cond } : {}) }, title: say.nothing };
+  if (!view.ids.length) {
+    const options = await widerOptions(agent, view.filter);
+    return { card: { title: say.nothing, ...(cond.length ? { cond } : {}), ...(options.length ? { options } : {}) }, title: say.nothing };
+  }
   // Сумма и вид — по всем найденным, строки — первые пять
   const all = await opsByIds(agent, view.ids.slice(0, 5000));
   const kinds = new Set(all.map((op) => op.kind));
@@ -507,7 +572,8 @@ export function timelineOf(
   };
 }
 
-// Остатки: баланс крупно, как на главной, счета — от большего в основной валюте
+// Остатки: баланс крупно, как на главной, счета с деньгами — от большего
+// в основной валюте, долги в конце. Пустые и архивные — одной строкой
 async function balancesCard(agent: Agent, view: Extract<View, { t: "balances" }>): Promise<ViewCard> {
   const say = SAY[agent.lang];
   const data = await summary(agent.ctx, agent.book, view.date, view.date, agent.currency);
@@ -515,19 +581,30 @@ async function balancesCard(agent: Agent, view: Extract<View, { t: "balances" }>
   // Счета в других валютах — по курсу на дату, серым под остатком; без курса — строкой «Без пересчета»
   const list = data.accounts
     .map((row) => ({ item: itemById(agent, row.itemId), balance: row.balance, currency: row.currency, inMain: row.mainBalance }))
-    .filter((row): row is { item: Item; balance: number; currency: string; inMain: number | undefined } => !!row.item && (!row.item.archived || row.balance !== 0))
+    .filter((row): row is { item: Item; balance: number; currency: string; inMain: number | undefined } => !!row.item)
     .sort((a, b) => (b.inMain ?? b.balance) - (a.inMain ?? a.balance));
-  const own = list.filter((row) => row.inMain !== undefined);
-  const others = list.filter((row) => row.inMain === undefined);
+  const full = list.filter((row) => row.balance !== 0);
+  const own = full.filter((row) => row.inMain !== undefined && !row.item.archived);
+  // Архивный счет с остатком входит в баланс, если его учитывают
+  const archived = full.filter((row) => row.inMain !== undefined && row.item.archived && row.item.included);
+  const others = full.filter((row) => row.inMain === undefined && (!row.item.archived || row.item.included));
+  const zeros = list.filter((row) => row.balance === 0 && !row.item.archived).length;
   const total = data.totals.find((line) => line.currency === main)?.balance ?? 0;
   const label = view.date === agent.today ? say.balanceToday : say.balanceOn(dayText(agent, view.date));
+  const tail = [
+    ...(zeros ? [say.zeros(zeros)] : []),
+    ...(archived.length ? [say.inArchive(archived.length, signed(archived.reduce((sum, row) => sum + row.inMain!, 0), main, agent.lang))] : []),
+  ].join(" · ");
+  const rest = [
+    ...(others.length ? [say.noConvert(others.map((row) => `${signed(row.balance, row.currency, agent.lang)} · ${row.item.name}`).join("; "))] : []),
+    ...(tail ? [capital(tail)] : []),
+  ].join(". ");
   return {
     card: {
       total: { label, value: signed(total, main, agent.lang), ...(total < 0 ? { tone: "minus" as const } : {}) },
+      ...(view.date > agent.today ? { note: say.ahead } : {}),
       rows: own.map((row) => accountRow(agent, row.item, row.balance, main, row.inMain)),
-      ...(others.length
-        ? { rest: say.noConvert(others.map((row) => `${signed(row.balance, row.currency, agent.lang)} · ${row.item.name}`).join("; ")) }
-        : {}),
+      ...(rest ? { rest } : {}),
     },
     title: `${label}: ${signed(total, main, agent.lang)}`,
   };
@@ -621,6 +698,10 @@ export async function viewCard(agent: Agent, view: View): Promise<ViewCard | nul
       return plansCard(agent, view);
     case "repeats":
       return repeatsCard(agent);
+    case "last":
+      return lastCard(agent, view);
+    case "report":
+      return view.view;
   }
 }
 
@@ -632,6 +713,10 @@ export function pickView(agent: Agent, name: string | null | undefined): View | 
   const last = (want: ViewName) => [...views].reverse().find((view) => nameOfView(view) === want) ?? null;
   if (name === "compare") return last("compare") ?? compareOf(agent, totals);
   if (name === "total") return last("total") ?? last("period");
+  if (name === "last") {
+    const list = [...views].reverse().find((view): view is Extract<View, { t: "list" }> => view.t === "list");
+    return list ? { t: "last", filter: list.filter, ids: list.ids } : null;
+  }
   if (name && (VIEW_NAMES as readonly string[]).includes(name)) return last(name as ViewName);
   if (views.length === 1) return views[0]!;
   if (totals.length >= 2 && totals.length === views.length) return compareOf(agent, totals);
