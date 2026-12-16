@@ -99,7 +99,16 @@ export function useFinanceDrag(
     const editTimer = setTimeout(() => {
       if (active.current) return;
       cleanup();
-      suppressedUntil.current = Date.now() + 450;
+      // Плитки сдвинулись, и под пальцем уже другая: отпускание ее не
+      // открывает, сколько бы палец ни держали. Новое нажатие — обычное
+      suppressedUntil.current = Infinity;
+      const released = (event: PointerEvent) => {
+        suppressedUntil.current = event.type === "pointerdown" ? 0 : Date.now() + 450;
+        for (const type of ["pointerup", "pointercancel", "pointerdown"] as const)
+          window.removeEventListener(type, released, true);
+      };
+      for (const type of ["pointerup", "pointercancel", "pointerdown"] as const)
+        window.addEventListener(type, released, true);
       navigator.vibrate?.(20);
       onEditMode();
     }, EDIT_MS);

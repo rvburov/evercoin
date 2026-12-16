@@ -8,7 +8,8 @@ export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  // github — упавший тест виден в сводке проверки, без журнала
+  reporter: process.env.CI ? [["list"], ["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: url || "http://127.0.0.1:3000", locale: "ru-RU" },
   projects: [{ name: "chromium", use: { ...devices["Pixel 7"] } }],
   webServer: url

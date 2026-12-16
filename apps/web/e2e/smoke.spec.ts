@@ -284,8 +284,13 @@ test("демо: перенос счета сразу вниз, вбок посл
 
   // Долгое нажатие на расход — режим изменения, верх экрана не зеленый: плашки периода нет
   const cafe = middle(await page.getByRole("button", { name: "Кафе и рестораны", exact: true }).boundingBox());
-  await touch.hold(cafe, 1200);
+  // Палец лежит, пока режим не включится: на загруженной машине секунда
+  // приложения длиннее секунды теста
+  await touch.down(cafe);
   await expect(page.locator(".home-editing")).toBeVisible();
+  // Держали и дальше: под пальцем уже другая плитка, ее карточка не открылась
+  await page.waitForTimeout(600);
+  await touch.up();
   await expect(page.getByRole("button", { name: "Удалить Кафе и рестораны" })).toBeVisible();
   await expect(page.locator('meta[name="theme-color"]')).not.toHaveAttribute("content", "#14684a");
   // В режиме изменения плитку держат и ведут на место другой плитки своего

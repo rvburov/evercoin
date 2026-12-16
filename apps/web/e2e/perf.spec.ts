@@ -275,8 +275,9 @@ test("большая книга: Face ID открывает сразу, отка
   // Кнопка Face ID снова спрашивает: узнали — открыто
   await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
   await page.reload();
+  // Меню появляется после загрузки книги; экран кода к этому времени ушел сам
+  await expect(nav(page)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".lock-screen")).toBeHidden({ timeout: 10_000 });
-  await expect(nav(page)).toBeVisible();
 });
 
 // Переписка за годы: рисуются только сообщения у экрана, при листании
