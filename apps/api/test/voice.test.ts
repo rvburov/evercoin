@@ -1,11 +1,13 @@
 // Голос: свое распознавание (apps/speech) вместо сервиса ИИ и вопрос о числе,
 // которое две модели услышали по-разному.
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { aiActions, aiUsage, operations } from "../src/db/schema.js";
 import { adminSession, call, setup, type TestEnv } from "./helpers.js";
 
-const KEY = "sk-test-1234567890abcdef";
+// Ключа в коде нет: сервисы ИИ здесь подменены, подойдет любой
+const KEY = randomBytes(12).toString("hex");
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 // Что ответит сервис распознавания и модель

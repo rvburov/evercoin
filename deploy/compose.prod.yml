@@ -93,7 +93,6 @@ services:
     build:
       context: ..
       dockerfile: deploy/speech.Dockerfile
-      provenance: false
     restart: unless-stopped
     networks: [speech]
     mem_limit: 2g
