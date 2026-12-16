@@ -8,6 +8,7 @@ import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { costMicro } from "./prices.js";
 import { PROVIDERS, listModels, type ProviderId } from "./providers.js";
+import { speechReady } from "./speech.js";
 
 export function publicKey(key: AiKey) {
   return {
@@ -273,12 +274,9 @@ export async function aiStatus(ctx: Ctx, user: User) {
     if (!(error instanceof AppError)) throw error;
     if (error.code === "ai.limit") source = "admin";
   }
-  let voice = true;
-  try {
-    await resolveKey(ctx, user, "voice");
-  } catch {
-    voice = false;
-  }
+  let voice = await speechReady(ctx);
+  if (!voice)
+    voice = await resolveKey(ctx, user, "voice").then(() => true, () => false);
   return { keys, source, active, voice, usage: toTotal(mine), admin };
 }
 

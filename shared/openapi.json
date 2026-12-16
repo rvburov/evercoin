@@ -8472,7 +8472,11 @@
                 "properties": {
                   "text": {
                     "type": "string",
-                    "maxLength": 2000
+                    "maxLength": 4000
+                  },
+                  "second": {
+                    "type": "string",
+                    "maxLength": 4000
                   },
                   "history": {
                     "default": [],
@@ -11682,7 +11686,7 @@
     },
     "/api/v1/ai/transcribe": {
       "post": {
-        "summary": "Голос в текст (тело — запись audio/*). Нужен ключ ChatGPT",
+        "summary": "Голос в текст (тело — запись audio/*): распознает сервер, запасной — ChatGPT по ключу",
         "tags": [
           "ai"
         ],
@@ -11695,6 +11699,9 @@
                   "type": "object",
                   "properties": {
                     "text": {
+                      "type": "string"
+                    },
+                    "second": {
                       "type": "string"
                     }
                   },

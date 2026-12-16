@@ -448,6 +448,12 @@ export const files = {
   save: (file: ChatFileUpload) => request<{ id: string; size: number }>("POST", "/me/chat/files", file, UPLOAD_WAIT[file.kind]),
 };
 
+// Надиктованное: second — та же запись второй моделью, сервер сверит по ней числа
+export interface Heard {
+  text: string;
+  second?: string;
+}
+
 export const ai = {
   status: () => api.get<AiStatus>("/ai"),
   check: (provider: AiProvider, key: string) =>
@@ -458,8 +464,8 @@ export const ai = {
   model: (provider: AiProvider, model: string) => api.patch<AiKey>(`/ai/keys/${provider}`, { model }),
   remove: (provider: AiProvider) => api.delete(`/ai/keys/${provider}`),
   // file — id сохраненного файла. answerTo — вопрос помощника с черновиком операции, на который отвечают словами
-  ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[], answerTo?: string, file?: string) =>
-    api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history, ...(answerTo ? { answerTo } : {}), ...(file ? { file } : {}) }),
+  ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[], answerTo?: string, file?: string, second?: string) =>
+    api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history, ...(answerTo ? { answerTo } : {}), ...(file ? { file } : {}), ...(second ? { second } : {}) }),
   // Кнопка в вопросе об операции: счет или статья
   answer: (actionId: string, itemId: string) =>
     api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/answer`, { itemId }),
@@ -474,7 +480,7 @@ export const ai = {
   access: (userId: number, open: boolean, limitMicro: number) =>
     api.put<void>(`/admin/ai/users/${userId}`, { open, limitMicro }),
   // Запись голоса уходит как есть: тело — звук, длительность — в заголовке
-  async transcribe(audio: Blob, seconds: number, signal?: AbortSignal): Promise<string> {
+  async transcribe(audio: Blob, seconds: number, signal?: AbortSignal): Promise<Heard> {
     const session = sessionOf("/ai/transcribe")!;
     const stop = new AbortController();
     const cancel = () => stop.abort();
@@ -493,12 +499,12 @@ export const ai = {
         body: audio,
         signal: stop.signal,
       });
-      const data = (await res.json()) as { text?: string; error?: string; message?: string };
+      const data = (await res.json()) as Partial<Heard> & { error?: string; message?: string };
       checkSession(session, res.status, data.error);
       if (!res.ok)
         throw new ApiError(res.status, data.error || "http", messageOf(data.error || "http", data.message || offline()));
       if (typeof data.text !== "string") throw new ApiError(502, "ai.audio", t("assistant.voiceFailed"));
-      return data.text;
+      return { text: data.text, ...(data.second ? { second: data.second } : {}) };
     } catch (error) {
       if (error instanceof ApiError || signal?.aborted) throw error;
       if (stop.signal.aborted) throw new ApiError(408, "ai.audio_timeout", t("assistant.voiceTimeout"));

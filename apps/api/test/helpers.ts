@@ -27,7 +27,7 @@ export interface TestEnv {
   close: () => Promise<void>;
 }
 
-export async function setup(options: { hibp?: boolean; fetch?: Fetch } = {}): Promise<TestEnv> {
+export async function setup(options: { hibp?: boolean; fetch?: Fetch; speech?: string } = {}): Promise<TestEnv> {
   const name = `evercoin_test_${randomBytes(6).toString("hex")}`;
   const admin = new pg.Client({ connectionString: BASE_URL });
   await admin.connect();
@@ -42,6 +42,7 @@ export async function setup(options: { hibp?: boolean; fetch?: Fetch } = {}): Pr
     EVERCOIN_PUBLIC_ORIGIN: ORIGIN,
     EVERCOIN_HIBP: options.hibp ? "on" : "off",
     EVERCOIN_VERSION: "test",
+    EVERCOIN_SPEECH_URL: options.speech ?? "",
     LOG_LEVEL: "silent",
   });
   const { db, pool } = createDb(config.databaseUrl);

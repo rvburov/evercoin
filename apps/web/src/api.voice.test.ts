@@ -48,10 +48,10 @@ describe("распознавание голоса", () => {
   });
 
   it("после успешного распознавания убирает таймер и обработчик отмены", async () => {
-    const fetch = vi.fn().mockResolvedValue(Response.json({ text: "Кофе 250" }));
+    const fetch = vi.fn().mockResolvedValue(Response.json({ text: "Кофе 250", second: "кофе двести пятьдесят" }));
     vi.stubGlobal("fetch", fetch);
     const stop = new AbortController();
-    expect(await ai.transcribe(audio(), 5, stop.signal)).toBe("Кофе 250");
+    expect(await ai.transcribe(audio(), 5, stop.signal)).toEqual({ text: "Кофе 250", second: "кофе двести пятьдесят" });
     stop.abort();
     expect(fetch.mock.calls[0]![1].signal.aborted).toBe(false);
     expect(vi.getTimerCount()).toBe(0);

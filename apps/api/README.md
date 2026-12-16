@@ -88,7 +88,7 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
 | `POST …/assistant` | фраза помощнику: записать операцию, уточнить, ответить по данным книги |
 | `POST /api/v1/me/chat/files` | фото (JPEG и миниатюра) или PDF к сообщению, в base64, id дает устройство |
 | `GET /api/v1/me/chat/files/:id`, `…/thumb` | файл целиком (PDF — скачиванием) и миниатюра фото, только хозяину |
-| `POST /api/v1/ai/transcribe` | голос в текст (тело — запись `audio/*`), нужен ключ ChatGPT |
+| `POST /api/v1/ai/transcribe` | голос в текст (тело — запись `audio/*`): распознает `apps/speech` (`EVERCOIN_SPEECH_URL`), запасной — ключ ChatGPT; `second` — та же запись второй моделью, ее возвращают помощнику для сверки чисел |
 | `GET /api/v1/admin/ai`, `PUT /api/v1/admin/ai/users/:id` | администратор: расход на его ключах по людям, доступ и лимит в месяц |
 | `POST /api/v1/import/sms` | SMS банка о покупке от «Команд» или MacroDroid: без входа, ключ импорта `evk_…` в `Authorization: Bearer` или `X-Evercoin-Key`; ответ `skipped`, `duplicate`, `pending`, `recorded`, `asked` или `unparsed` |
 | `GET`, `POST`, `DELETE /api/v1/import/sms/key` | ключ импорта: последние 4 знака, новый (целиком один раз), отозвать |

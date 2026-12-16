@@ -22,7 +22,7 @@ BRANCH=master
 HEALTH_ATTEMPTS=30
 SITE_NAME=evercoin
 # Сервис → образ. Перед сборкой образ, на котором работает сервис, получает тег previous
-SERVICE_IMAGES=("api:evercoin-api" "web:evercoin-web")
+SERVICE_IMAGES=("api:evercoin-api" "web:evercoin-web" "speech:evercoin-speech")
 # Копий базы перед миграциями хранится столько
 BACKUP_KEEP=10
 

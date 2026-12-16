@@ -18,7 +18,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { ApiError, type AssistantAnswer } from "./api";
+import { ApiError, type AssistantAnswer, type Heard } from "./api";
 import {
   balanceOf,
   entryById,
@@ -487,7 +487,7 @@ async function askAboutFile(run: () => Promise<AssistantAnswer>): Promise<Assist
 export interface AssistantServer {
   // answerTo — вопрос с черновиком, на который отвечают словами
   // file — id файла, уже сохраненного через upload
-  ask: (text: string, history: History, answerTo?: string, file?: string) => Promise<AssistantAnswer>;
+  ask: (text: string, history: History, answerTo?: string, file?: string, second?: string) => Promise<AssistantAnswer>;
   upload: (chosen: Attachment & { thumb?: string }) => Promise<void>;
   // Ответ кнопкой: счет или статья. Запись без ИИ
   answer: (actionId: string, itemId: string) => Promise<AssistantAnswer>;
@@ -502,9 +502,9 @@ export interface AssistantServer {
   fileUrl: (actionId: string) => string;
   // Агент изменил учет: подтянуть с сервера; settings — и настройки
   onChanged: (settings: boolean) => Promise<void>;
-  // Голос распознает сервер (есть ключ ChatGPT), иначе — браузер
+  // Голос распознает сервер; не отвечает — браузер
   voice: boolean;
-  transcribe: (audio: Blob, seconds: number, signal?: AbortSignal) => Promise<string>;
+  transcribe: (audio: Blob, seconds: number, signal?: AbortSignal) => Promise<Heard>;
   // Нет ключа или лимит: true — ошибку показали карточкой
   onBlocked: (error: unknown) => boolean;
   // Карточка вместо демо-текста: свой для администратора, участника и лимита
@@ -594,13 +594,13 @@ export default function Assistant({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
 
   // ИИ на сервере: ответ приходит, когда операция уже записана
-  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage, file?: ChatFile) {
+  async function sendToServer(api: AssistantServer, message: string, question?: ChatMessage, file?: ChatFile, second?: string) {
     const history: History = state.chat.slice(-8).map((msg) =>
       msg.who === "me" ? { role: "user", text: [msg.file ? `[${msg.file.kind === "pdf" ? "PDF" : t("assistant.file.word")}]` : "", msg.text].filter(Boolean).join(" ").slice(0, 600) } : { role: "assistant", text: asText(msg) },
     );
     try {
       const asked = question?.action?.kind === "ask" ? question.action.id : undefined;
-      const run = () => api.ask(message, history, asked, file?.id);
+      const run = () => api.ask(message, history, asked, file?.id, second);
       const answer = await (file?.kind === "pdf" ? askAboutFile(run) : run());
       // Ответ словами на вопрос по SMS меняет и ее карточку — с сервера
       if (answer.undo || answer.operationId || asked) await api.onChanged(Boolean(answer.settings)).catch(() => undefined);
@@ -819,7 +819,7 @@ export default function Assistant({
     }, 900);
   }
 
-  function send(raw: string, voice?: string) {
+  function send(raw: string, voice?: string, second?: string) {
     const message = raw.trim();
     if (!message) return;
     chatEnd.current.follow();
@@ -839,7 +839,7 @@ export default function Assistant({
     onChange((current) => ({ ...current, chat: [...current.chat, mine] }));
     setWaiting(true);
     if (server) {
-      void sendToServer(server, message, openQuestion(state.chat));
+      void sendToServer(server, message, openQuestion(state.chat), undefined, second);
       return;
     }
     // Демо: ответ приходит через секунду, операция уже записана.
@@ -955,11 +955,11 @@ export default function Assistant({
     chatEnd.current.follow();
     setWaiting(true);
     try {
-      const text = await api.transcribe(result.audio, result.seconds, request.signal);
+      const { text, second } = await api.transcribe(result.audio, result.seconds, request.signal);
       if (transcribing.current !== request) return;
       transcribing.current = null;
       setWaiting(false);
-      if (text.trim()) voiceActions.current.send(text, voice);
+      if (text.trim()) voiceActions.current.send(text, voice, second);
       else voiceActions.current.notify(t("assistant.notHeard"));
     } catch (error) {
       if (transcribing.current !== request) return;

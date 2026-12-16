@@ -142,7 +142,9 @@ async function openAssistant(page: Page) {
     return route.fulfill({ json: { text: phrase } });
   });
   const sent: string[] = [];
+  const bodies: { text: string; second?: string; answerTo?: string }[] = [];
   await page.route("**/api/v1/books/*/assistant", (route) => {
+    bodies.push(route.request().postDataJSON());
     sent.push(route.request().postDataJSON().text);
     return route.fulfill({ json: { kind: "text", text: "Принято" } });
   });
@@ -163,7 +165,7 @@ async function openAssistant(page: Page) {
     await expect(toggle).toHaveClass(/\bis-rec\b/);
     await expect.poll(async () => (await media.stats()).starts).toBe(number);
   };
-  return { media, toggle, start, assertIdle, transcriptions, sent, errors };
+  return { media, toggle, start, assertIdle, transcriptions, sent, bodies, errors };
 }
 
 test("Отключение микрофона сбрасывает запись, повторная запись отправляется один раз", async ({ page }) => {
@@ -258,5 +260,61 @@ test("Повторное нажатие во время распознавани
   await start(2);
   await page.getByRole("button", { name: "Отмена", exact: true }).click();
   await assertIdle();
+  expect(errors).toEqual([]);
+});
+
+test("Число услышано по-разному: помощник спрашивает, ответ — кнопкой", async ({ page }) => {
+  const { toggle, start, bodies, errors } = await openAssistant(page);
+  const heard = { text: "Оплата ипотеки 4500 с карты", second: "оплата ипотеки сорок две тысячи пятьсот с карты" };
+  await page.route("**/api/v1/ai/transcribe", (route) => route.fulfill({ json: heard }));
+  const id = "7f0d1c8e-6b7a-4c38-9d55-0f5f3c1f2a10";
+  await page.route("**/api/v1/books/*/assistant", (route) => {
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    return route.fulfill({
+      json: body.answerTo
+        ? { kind: "text", text: "Принято", answered: true }
+        : { kind: "ask", text: "Не расслышал число: 4\u00a0500 или 42\u00a0500?", actionId: id, card: { status: "ask", options: [{ label: "4\u00a0500" }, { label: "42\u00a0500" }, { label: "Другое…" }] } },
+    });
+  });
+  await start(1);
+  await toggle.click();
+  await expect(page.getByText("Не расслышал число: 4 500 или 42 500?")).toBeVisible();
+  if (process.env.EVERCOIN_E2E_SHOT) await page.screenshot({ path: process.env.EVERCOIN_E2E_SHOT });
+  await page.getByRole("button", { name: "42 500", exact: true }).click();
+  await expect(page.getByText("Принято", { exact: true })).toBeVisible();
+  expect(bodies[0]).toMatchObject(heard);
+  expect(bodies[1]).toMatchObject({ text: "42\u00a0500", answerTo: id });
+  await expect(page.getByRole("button", { name: "42 500", exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("Сервер не распознал запись: следующую слушает браузер", async ({ page }) => {
+  await page.addInitScript(() => {
+    class Speech extends EventTarget {
+      onstart: (() => void) | null = null;
+      onresult: ((event: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() { queueMicrotask(() => this.onstart?.()); }
+      stop() {
+        this.onresult?.({ results: [[{ transcript: "Такси 300" }]] });
+        this.onend?.();
+      }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: Speech, webkitSpeechRecognition: Speech });
+  });
+  const { media, toggle, start, assertIdle, sent, errors } = await openAssistant(page);
+  await page.route("**/api/v1/ai/transcribe", (route) => route.fulfill({ status: 409, json: { error: "ai.no_voice", message: "" } }));
+  await start(1);
+  await toggle.click();
+  await expect(page.getByText("Сервер не распознал запись. Скажите еще раз — послушает браузер")).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveClass(/\bis-rec\b/);
+  await toggle.click();
+  await assertIdle();
+  await expect(page.getByText("Принято", { exact: true })).toBeVisible();
+  expect(sent).toEqual(["Такси 300"]);
+  expect((await media.stats()).starts).toBe(1);
   expect(errors).toEqual([]);
 });

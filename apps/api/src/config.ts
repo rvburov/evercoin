@@ -11,6 +11,8 @@ const Env = z.object({
   EVERCOIN_TRUSTED_PROXIES: z.string().default("127.0.0.1"),
   // Проверка пароля по базе утечек Have I Been Pwned
   EVERCOIN_HIBP: z.enum(["on", "off"]).default("on"),
+  // Сервис распознавания голоса (apps/speech); пусто — его нет
+  EVERCOIN_SPEECH_URL: z.union([z.literal(""), z.url()]).default(""),
   EVERCOIN_VERSION: z.string().default("dev"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
@@ -23,6 +25,7 @@ export interface Config {
   cookieSecure: boolean;
   trustedProxies: string[];
   hibp: boolean;
+  speechUrl: string | null;
   version: string;
   port: number;
   logLevel: string;
@@ -42,6 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cookieSecure: value.EVERCOIN_COOKIE_SECURE === "true",
     trustedProxies: value.EVERCOIN_TRUSTED_PROXIES.split(",").map((item) => item.trim()).filter(Boolean),
     hibp: value.EVERCOIN_HIBP === "on",
+    speechUrl: value.EVERCOIN_SPEECH_URL.replace(/\/+$/, "") || null,
     version: value.EVERCOIN_VERSION,
     port: value.PORT,
     logLevel: value.LOG_LEVEL,

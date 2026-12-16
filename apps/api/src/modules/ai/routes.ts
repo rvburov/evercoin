@@ -11,6 +11,7 @@ import { AssistantIn, answerAction, ask } from "./assistant.js";
 import { Card } from "./card.js";
 import { PROVIDER_IDS, transcribe, VOICE_MODEL } from "./providers.js";
 import { costMicro, VOICE_MICRO_PER_SECOND } from "./prices.js";
+import { hear } from "./speech.js";
 import {
   aiStatus,
   checkKey,
@@ -273,9 +274,10 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
     "/ai/transcribe",
     {
       schema: {
-        summary: "Голос в текст (тело — запись audio/*). Нужен ключ ChatGPT",
+        summary: "Голос в текст (тело — запись audio/*): распознает сервер, запасной — ChatGPT по ключу",
         tags: ["ai"],
-        response: { 200: z.object({ text: z.string() }), ...errors },
+        // second — та же запись второй моделью: вернуть с фразой помощнику для сверки чисел
+        response: { 200: z.object({ text: z.string(), second: z.string().optional() }), ...errors },
       },
     },
     async (req) => {
@@ -283,8 +285,10 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
       const audio = req.body;
       const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim();
       if (!Buffer.isBuffer(audio) || audio.length < 100 || !type.startsWith("audio/")) throw new AppError(400, "ai.audio");
-      const used = await resolveKey(ctx, user, "voice");
       const { language } = await getSettings(ctx, user.id);
+      const heard = await hear(ctx, audio, language === "ru");
+      if (heard) return heard;
+      const used = await resolveKey(ctx, user, "voice");
       return withUsage(ctx, user, used, async () => {
         const { text, input, output, seconds } = await transcribe(ctx.fetch, used.key, audio, type, language);
         // Если сервис не прислал расход, используем верхнюю оценку по пределам модели.

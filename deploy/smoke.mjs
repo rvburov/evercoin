@@ -1,8 +1,9 @@
 // Дымовая проверка стенда через Caddy сайта (CI и deploy/compose.yml), без пакетов:
 // вход администратора с кодом из приложения, приглашение, регистрация, учет и операция,
-// которую создает worker по повтору, PWA и уведомления.
+// которую создает worker по повтору, PWA и уведомления, голос в текст.
 //   node deploy/smoke.mjs http://127.0.0.1:8090 <логин администратора>   пароль — SMOKE_PASSWORD
 import { createHmac, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 const base = process.argv[2] ?? "http://127.0.0.1:8090";
 const adminLogin = process.argv[3] ?? "ci-admin";
@@ -130,6 +131,18 @@ const memberId = (await api("GET", "/api/v1/me", { cookie: member })).json.id;
 await api("PUT", `/api/v1/admin/ai/users/${memberId}`, { body: { open: true, limitMicro: 500_000 }, cookie: admin, expect: [204] });
 if (!(await api("GET", "/api/v1/ai", { cookie: member })).json.admin.open) throw new Error("ключи администратора не открылись");
 await api("GET", "/api/v1/admin/ai", { cookie: member, expect: [403] });
+
+step("голос: записи как с телефона распознает сервер, без ключа ИИ");
+if (aiStatus.voice !== true) throw new Error("распознавание голоса не готово");
+for (const type of ["mp4", "webm"]) {
+  const res = await fetch(`${base}/api/v1/ai/transcribe`, {
+    method: "POST",
+    headers: { origin, cookie: `evercoin_session=${member}`, "content-type": `audio/${type}` },
+    body: await readFile(new URL(`../apps/speech/test/fixtures/coffee.${type}`, import.meta.url)),
+  });
+  const heard = await res.json();
+  if (!/350/.test(heard.text ?? "") || !/триста пятьдесят/.test(heard.second ?? "")) throw new Error(`голос ${type}: ${res.status} ${JSON.stringify(heard)}`);
+}
 
 step("удаление: участник — себя по паролю, администратор — участника");
 for (const [login, self] of [["smoke.gone.a", true], ["smoke.gone.b", false]]) {

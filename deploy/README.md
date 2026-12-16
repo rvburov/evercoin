@@ -9,6 +9,7 @@
 Интернет ─ 443 ─▶ edge (/opt/edge: порты, сертификаты) ─ caddy-ingress ─▶ web (Caddy сайта)
 web ─ /api/* ─ сеть app (10.206.0.0/24) ─▶ api ─ сеть db ─▶ postgres ◀─ worker (повторы)
 api ─ сеть egress ─▶ интернет (только проверка паролей по базе утечек)
+api ─ сеть speech ─▶ speech (голос в текст, без выхода в интернет)
 worker ─ сеть egress ─▶ интернет (уведомления, ИИ, курсы валют: cdn.jsdelivr.net, currency-api.pages.dev)
 ```
 
@@ -16,9 +17,10 @@ worker ─ сеть egress ─▶ интернет (уведомления, ИИ
 |---|---|
 | `web.Dockerfile` | Сборка `apps/web` и Caddy со статикой в одном образе |
 | `api.Dockerfile` | Сборка `apps/api`: в образе только `dist`, миграции и нужные пакеты |
+| `speech.Dockerfile` | Распознавание голоса: две модели (455 МБ), ffmpeg только для звука, `apps/speech` |
 | `Caddyfile` | Caddy сайта: статика, `/api/*` — серверу api, заголовки безопасности, CSP |
 | `compose.yml` | Пробный запуск в `~/dev` на `127.0.0.1:8090`, база во временной памяти |
-| `compose.prod.yml` | Сервер: `postgres`, `api`, `worker`, `backup`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
+| `compose.prod.yml` | Сервер: `postgres`, `api`, `worker`, `speech`, `backup`, `web` и `migrate` (шаг `deploy.sh`); `web` в сети `caddy-ingress` под именем `evercoin` |
 | `backup.sh` | Сервис `backup`: копия базы раз в сутки в `deploy/backups/daily`, 14 дней |
 | `smoke.mjs` | Сквозная проверка стенда в CI: вход с кодом из приложения, приглашение, учет, операция от worker |
 | `.env.example` | Образец `deploy/.env` на сервере |

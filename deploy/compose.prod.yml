@@ -68,9 +68,12 @@ services:
       args:
         EVERCOIN_VERSION: ${EVERCOIN_VERSION:-dev}
     restart: unless-stopped
-    environment: *api-env
-    # db — база; app — запросы от Caddy сайта; egress — проверка паролей по базе утечек
-    networks: [db, app, egress]
+    environment:
+      <<: *api-env
+      EVERCOIN_SPEECH_URL: http://speech:3100
+    # db — база; app — запросы от Caddy сайта; egress — проверка паролей по базе утечек;
+    # speech — распознавание голоса
+    networks: [db, app, egress, speech]
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:
@@ -79,6 +82,33 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    logging: *logging
+
+  # Голос в текст: две модели, около 0,7 ГБ памяти. Виден только api, выхода в интернет
+  # нет. Пределы — чтобы распознавание не мешало другим сайтам сервера. Без него сайт
+  # работает: голос слушает браузер
+  speech:
+    <<: *hardening
+    image: evercoin-speech:latest
+    build:
+      context: ..
+      dockerfile: deploy/speech.Dockerfile
+      provenance: false
+    restart: unless-stopped
+    networks: [speech]
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 2
+    cpu_shares: 512
+    pids_limit: 100
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3100/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 4
+      # Модели загружаются 5–10 с, под нагрузкой дольше
+      start_period: 90s
+      start_interval: 3s
     logging: *logging
 
   # Копия базы раз в сутки в deploy/backups/daily, 14 дней. Тот же образ, что у базы:
@@ -173,6 +203,8 @@ networks:
       config:
         - subnet: ${EVERCOIN_APP_SUBNET:-10.206.0.0/24}
   db:
+    internal: true
+  speech:
     internal: true
   egress: {}
   # Общая сеть сайтов; создает edge (~/dev/edge/edge.sh install)

@@ -1151,7 +1151,7 @@ export default function App({
     };
   }
   const assistantServer: AssistantServer | undefined = store && {
-    ask: (text, history, answerTo, file) => ai.ask(store.bookId, text, history, answerTo, file),
+    ask: (text, history, answerTo, file, second) => ai.ask(store.bookId, text, history, answerTo, file, second),
     upload: async ({ file, data, thumb }) => {
       await files.save({ id: file.id, kind: file.kind, name: file.name, data, ...(thumb ? { w: file.w, h: file.h, thumb } : {}) });
     },
@@ -1179,8 +1179,9 @@ export default function App({
         return true;
       }
       if (error.code === "ai.no_voice") {
-        notify(t("app.voiceNeedsKey"));
-        refreshAi();
+        notify(t("app.voiceAgain"));
+        // Следующую запись слушает браузер, пока сервер не ответит, что готов
+        setAiInfo((info) => info && { ...info, voice: false });
         return true;
       }
       return false;
