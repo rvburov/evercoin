@@ -9,6 +9,7 @@ import { localNow, shiftMonth } from "@evercoin/domain";
 import { parseIntent, toCents } from "../src/modules/ai/assistant.js";
 import { cleanupFiles, freeSpace } from "../src/modules/me/files.js";
 import { splitKnown } from "../src/modules/ai/known.js";
+import { clip } from "../src/modules/ai/assistant.js";
 import { hideNumbers, pdfLines } from "../src/modules/ai/pdf.js";
 import { amountSeen, chunks } from "../src/modules/ai/statement.js";
 import { toClaude } from "../src/modules/ai/claude.js";
@@ -146,6 +147,13 @@ const say = async (cookie: string, text: string, history: { role: "user" | "assi
   const res = await as(cookie)({ url: `/api/v1/books/${book}/assistant`, body: { text, history } });
   return { statusCode: res.statusCode, body: res.body, json: () => plain(res.json()) };
 };
+
+it("длинный текст модели обрывается по слову и с «…», короткий не меняется", () => {
+  expect(clip(" Привет! ", 600)).toBe("Привет!");
+  const long = clip(Array.from({ length: 80 }, (_, index) => `Счет ${index}`).join(", "), 100);
+  expect(long.length).toBeLessThanOrEqual(100);
+  expect(long).toMatch(/ \d+…$/);
+});
 
 describe("ключи ИИ", () => {
   it("проверка ключа: модели сервиса без лишних; чужой ключ — 400", async () => {

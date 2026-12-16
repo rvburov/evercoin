@@ -5,11 +5,13 @@ import "./tokens.css";
 import "./style.css";
 import Root from "./Root";
 import { loadStyles } from "./boot";
+import { startOpenFrom } from "./openFrom";
 import { startPwa } from "./pwa";
 import { watchTopColor } from "./topColor";
 import { lockViewport, lockZoom } from "./zoom";
 
 startPwa();
+startOpenFrom();
 lockZoom();
 
 // Стили приложения грузятся, пока виден экран загрузки (src/boot.ts):

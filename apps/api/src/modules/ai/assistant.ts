@@ -571,6 +571,18 @@ async function askAnyway(agent: Agent) {
 const plainName = (text: string) => text.toLowerCase().replaceAll("\u0451", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 // «Другой источник…», «Другое» от модели: свое «Другое…» сервер ставит сам
 const OTHER = /^(друг(ое|ой|ая|ие|ую)|other|another)(\s|…|\.|$)/i;
+// Отказ от модели: свое «Не записывать» сервер тоже ставит сам, один раз
+const REFUSAL = /^(отмена|отменить|не надо|не нужно|не записывать|пропустить|cancel|skip|don['’]t record)[.! ]*$/i;
+
+// Текст модели до limit знаков: обрываем по слову и с «…», а не посреди
+// перечисления, чтобы было видно, что это не все
+export function clip(text: string, limit: number): string {
+  const clean = text.trim();
+  if (clean.length <= limit) return clean;
+  const cut = clean.slice(0, limit - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${cut.slice(0, space > limit / 2 ? space : cut.length).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
 
 // Варианты ответа: названия статей и счетов — с кругом статьи. Статью
 // из архива не предлагаем: в нее не записать. «Другое…» подставляет пустое
@@ -638,7 +650,7 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
     ? await record(agent, intent)
     : null;
   // Одна фраза модели под карточкой
-  const phrase = intent && "text" in intent && typeof intent.text === "string" ? intent.text.trim().slice(0, 300) : "";
+  const phrase = intent && "text" in intent && typeof intent.text === "string" ? clip(intent.text, 300) : "";
   if (agent.pending.length) {
     const parts = agent.pending.map((entry) => entry.part);
     const card = cardOf(parts, parts.every((part) => part.kind === "plans") ? "idea" : "wait", lang);
@@ -685,16 +697,16 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
   else if (intent?.action === "ask")
   {
     const options = optionsOf(agent, intent.options, true);
-    reply = { kind: "ask", text: intent.text.slice(0, 400), card: { status: "ask", ...(options.length ? { options } : {}) } };
+    reply = { kind: "ask", text: clip(intent.text, 400), card: { status: "ask", ...(options.length ? { options } : {}) } };
   }
   else if (intent?.action === "refuse")
   {
     const options = optionsOf(agent, intent.options, false);
-    reply = { kind: "text", text: intent.text.slice(0, 400) || say.notUnderstood, card: { status: "refused", ...(options.length ? { options } : {}) } };
+    reply = { kind: "text", text: clip(intent.text, 400) || say.notUnderstood, card: { status: "refused", ...(options.length ? { options } : {}) } };
   }
-  else if (intent?.action === "reply") reply = { kind: "text", text: intent.text.slice(0, 600) || (agent.steps.length ? "" : say.notUnderstood) };
+  else if (intent?.action === "reply") reply = { kind: "text", text: clip(intent.text, 600) || (agent.steps.length ? "" : say.notUnderstood) };
   // Модель ответила словами, а не JSON — показываем как есть
-  else if (content.trim() && !content.trim().startsWith("{")) reply = { kind: "text", text: content.trim().slice(0, 600) };
+  else if (content.trim() && !content.trim().startsWith("{")) reply = { kind: "text", text: clip(content, 600) };
   else reply = agent.steps.length || agent.exportIds ? { kind: "text" } : content.trim() ? notUnderstood(lang) : { kind: "text", text: say.tooLong };
 
   if (agent.exportIds) {
@@ -703,8 +715,10 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
     return { kind: "file", title: say.file(count), ...(reply.text ? { text: reply.text } : {}), actionId };
   }
   // Вопрос по SMS или фото: отказаться можно одной кнопкой
-  if ((agent.sms || agent.file) && reply.kind === "ask")
-    reply = { ...reply, card: { ...reply.card, status: "ask", options: [...(reply.card?.options ?? []), { label: say.skip }] } };
+  if ((agent.sms || agent.file) && reply.kind === "ask") {
+    const options = (reply.card?.options ?? []).filter((option) => option.item || !REFUSAL.test(option.label));
+    reply = { ...reply, card: { ...reply.card, status: "ask", options: [...options, { label: say.skip }] } };
+  }
   if (!agent.steps.length) return reply;
   const actionId = await saveAction(ctx, agent, "change", "done", { steps: agent.steps });
   const extra = { actionId, undo: true, ...(agent.settingsChanged ? { settings: true } : {}) };
@@ -740,12 +754,12 @@ async function shown(agent: Agent, intent: Extract<Intent, { action: "show" | "l
     view = { t: "list", filter: {}, ids };
   }
   if (view) {
-    const reply = await templateReply(agent, view, phrase.slice(0, 300));
+    const reply = await templateReply(agent, view, clip(phrase, 300));
     if (reply) return reply;
   }
   if (phrase) {
     const basis = [...new Set(agent.views.map((item) => basisOf(agent, item)))].slice(0, 4);
-    return { kind: "answer", text: phrase.slice(0, 600), ...(basis.length ? { card: { basis } } : {}) };
+    return { kind: "answer", text: clip(phrase, 600), ...(basis.length ? { card: { basis } } : {}) };
   }
   // Прежний ответ модели строками «ключ: значение»
   if (intent.action === "answer" && intent.facts?.length)

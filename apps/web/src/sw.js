@@ -81,16 +81,27 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// Нажали на уведомление: открытое приложение показываем и говорим, какой экран
+// нужен, закрытое открываем по адресу. Экран еще и запоминаем: iPhone может
+// открыть приложение с начального адреса или не донести сообщение до спящего
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const target = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin);
+  const open = target.searchParams.get("open");
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      for (const client of list) {
-        if (new URL(client.url).origin === target.origin && "focus" in client) return client.focus();
+    (async () => {
+      if (open) {
+        await caches
+          .open("open-from")
+          .then((cache) => cache.put("/open-from", new Response(JSON.stringify({ open, at: Date.now() }))))
+          .catch(() => undefined);
       }
-      return self.clients.openWindow(target.href);
-    }),
+      const list = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const client = list.find((one) => new URL(one.url).origin === target.origin && "focus" in one);
+      if (!client) return self.clients.openWindow(target.href);
+      if (open) client.postMessage({ type: "open", open });
+      return client.focus();
+    })(),
   );
 });
 

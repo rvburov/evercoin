@@ -476,12 +476,6 @@ export function CardBody({
               </button>
             );
           })}
-          {/* Вопрос по SMS можно закрыть без записи */}
-          {msg.action?.kind === "ask" && msg.id.startsWith("sms-") && (
-            <button type="button" className="as-chip is-plain" disabled={busy} onClick={() => onOption({ label: t("assistant.card.noRecord") })}>
-              {t("assistant.card.noRecord")}
-            </button>
-          )}
         </div>
       ) : null}
       {card.learned?.length && onMemory && !faded ? <LearnedLine ids={card.learned} state={state} onOpen={onMemory} /> : null}

@@ -213,6 +213,15 @@ describe("память помощника", () => {
     expect((await as("POST", `/ai/actions/${actionId}/answer`, { itemId: ids.food })).json().card.status).toBe("cancelled");
   });
 
+  it("«Не записывать» в вопросе по SMS одно, даже если его предложила модель", async () => {
+    replies.push('{"action":"ask","text":"Записать 915 ₽?","options":["Продукты","Не записывать","Отмена"]}');
+    const { id } = await sms("MIR-0001 19:30 Покупка 915р POVTOR", "2026-12-11T19:30:00+03:00");
+    const { card } = (await smsRow(id)).reply as { card: { options: { label: string }[] } };
+    const labels = card.options.map((option) => option.label);
+    expect(labels.filter((label) => /не записывать|отмена/i.test(label))).toEqual(["Не записывать"]);
+    expect(labels.at(-1)).toBe("Не записывать");
+  });
+
   it("внесли наличные: вопрос словами модели, выбор счета — перевод, дохода — доход", async () => {
     replies.push({ tools: [["create_operation", { kind: "transfer", amount: 5000, target: "a1", question: "Внесли 5 000 ₽ через банкомат. Откуда деньги?" }]] });
     const { id } = await sms("MIR-0001 11:00 Зачисление 5000р ATM 1234", "2026-12-12T11:00:00+03:00");

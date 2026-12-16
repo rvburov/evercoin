@@ -143,11 +143,15 @@ export async function deliver(ctx: Ctx, now = new Date()): Promise<number> {
     let own = settings.get(row.user_id);
     if (!own) settings.set(row.user_id, (own = await getSettings(ctx, row.user_id)));
     if (!own.alerts.all || !own.alerts[row.kind]) continue;
-    const result = await sendToUser(ctx, row.user_id, { title: row.title, body: row.body, tag: row.tag, url: "/" });
+    const result = await sendToUser(ctx, row.user_id, { title: row.title, body: row.body, tag: row.tag, url: urlOf(row.kind) });
     sent += result.sent;
   }
   return sent;
 }
+
+// Что открыть по нажатию: вопрос и запись по SMS — переписка с помощником,
+// остальное — приложение как было. Адрес разбирает сайт (src/openFrom.ts)
+const urlOf = (kind: keyof Settings["alerts"]) => (kind === "sms" ? "/?open=assistant" : "/");
 
 type Totals = Awaited<ReturnType<typeof summary>>["totals"];
 

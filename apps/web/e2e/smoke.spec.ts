@@ -1247,6 +1247,60 @@ test("операция из окна «Добавить» записываетс
   expect(errors).toEqual([]);
 });
 
+test("уведомление по SMS открывает чат, «Не записывать» в вопросе одно", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/?open=assistant");
+  // Демо сохраняет переписку после первого сообщения
+  await page.getByPlaceholder("Напишите сообщение").fill("Сколько на карте?");
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("evercoin-screenshot-mockup-v9")?.includes("Сколько на карте?") ?? false)).toBe(true);
+  // Вопрос по SMS, как его присылает сервер: отказ — уже среди вариантов
+  await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    const date = state.chat.at(-1).date;
+    state.chat.push(
+      { id: "sms-77", who: "sms", date, time: "14:00", text: "MIR-0001 14:00 Покупка 88р VESNA" },
+      {
+        id: "sms-77-asked",
+        who: "bot",
+        date,
+        time: "14:00",
+        text: "VESNA вижу впервые. К какой статье отнести 88 ₽?",
+        card: { status: "ask", options: [{ label: "Другая статья…" }, { label: "Не записывать" }] },
+        action: { id: "00000000-0000-4000-8000-000000000077", kind: "ask" },
+      },
+    );
+    localStorage.setItem(key, JSON.stringify(state));
+  }, "evercoin-screenshot-mockup-v9");
+
+  // Приложение было закрыто: уведомление открывает его по адресу
+  await page.goto("/?open=assistant");
+  const card = page.locator(".as-card", { hasText: "VESNA" });
+  await expect(card).toBeInViewport();
+  await expect(card.getByRole("button", { name: "Не записывать" })).toHaveCount(1);
+  // Адрес очищен: обновление страницы в чат не уводит
+  expect(new URL(page.url()).search).toBe("");
+  await page.reload();
+  await expect(page.locator(".home-screen")).toBeVisible();
+
+  // Приложение было открыто: сообщение от service worker
+  await page.evaluate(() =>
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "open", open: "assistant" } })),
+  );
+  await expect(card).toBeInViewport();
+  await page.getByRole("navigation", { name: "Основное меню" }).getByRole("button", { name: "Главная" }).click();
+
+  // Сообщение не дошло до спящего приложения: осталась запись в кэше
+  await page.evaluate(async () => {
+    const cache = await caches.open("open-from");
+    await cache.put("/open-from", new Response(JSON.stringify({ open: "assistant", at: Date.now() })));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(card).toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
 test("PWA: манифест, значки и service worker", async ({ page, request }) => {
   test.skip(!stand, "нужен стенд с сервером");
   const manifest = await request.get("/manifest.webmanifest");

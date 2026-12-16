@@ -29,6 +29,7 @@ import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
 import { withEdit, withLesson, type Lesson, type MemoryEdit } from "./memory";
 import OperationComposer, { DeleteSheet, type Intent, type PlanMode } from "./OperationComposer";
+import { onOpenFrom } from "./openFrom";
 import { RemainderSheet } from "./OperationSheets";
 import { repeatSummary } from "./RepeatSheet";
 import { PaymentSheet, planWhen, type ReminderActions } from "./PlanSheets";
@@ -466,6 +467,19 @@ export default function App({
     setScreen(next);
     scrollScreen(0);
   }
+  // Нажали на уведомление по SMS — переписка с помощником. Начатая операция
+  // или карточка не теряется: чат под ней, виден после закрытия
+  useEffect(
+    () =>
+      onOpenFrom(() => {
+        setTour(null);
+        setAddSheet("");
+        setHelpSheet("");
+        setEditing(false);
+        navigate("assistant");
+      }),
+    [],
+  );
   // Лента — операции по дням, Статистика — категории, график и таблица.
   function openFeed(id?: string) {
     setFilterId(id || null);

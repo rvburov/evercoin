@@ -8,6 +8,7 @@ import { localNow } from "@evercoin/domain";
 import { deriveVapid, encryptPayload, pushEndpointAllowed, vapidAuthorization } from "../src/lib/webpush.js";
 import { runDueRepeats } from "../src/modules/ledger/repeats.js";
 import { dayLabel, money, plural, rangeLabel } from "../src/modules/push/format.js";
+import { queueNotification } from "../src/modules/push/queue.js";
 import { deliver, planDigests } from "../src/modules/push/service.js";
 import {
   ORIGIN,
@@ -306,11 +307,18 @@ describe("что приходит", () => {
     });
 
     expect(await deliver(env.ctx)).toBe(1);
-    expect(open(device("phone"), sent[0]!.body)).toMatchObject({ title: "Перерасход: Продукты" });
+    expect(open(device("phone"), sent[0]!.body)).toMatchObject({ title: "Перерасход: Продукты", url: "/" });
     // Уже отправлено — второй раз не уходит
     sent.length = 0;
     expect(await deliver(env.ctx)).toBe(0);
     expect(sent).toHaveLength(0);
+  });
+
+  it("уведомление по SMS открывает переписку с помощником", async () => {
+    const [device1] = await env.ctx.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, device("phone").endpoint));
+    await queueNotification(env.ctx.db, device1!.userId, { kind: "sms", key: "sms:1:asked", tag: "sms-1", title: "SMS банка", body: "Помощник спрашивает: ответьте в переписке" });
+    expect(await deliver(env.ctx)).toBe(1);
+    expect(open(device("phone"), sent[0]!.body)).toMatchObject({ tag: "sms-1", url: "/?open=assistant" });
   });
 
   it("выключенный в настройках вид не отправляется", async () => {

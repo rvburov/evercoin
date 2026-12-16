@@ -40,7 +40,8 @@ const SAY = {
     expense: (names: string) => `На какой расход записать: ${names}?`,
     income: (names: string) => `Какой это доход: ${names}?`,
     more: (n: number) => ` и еще ${n}`,
-    skip: "Не записывать",
+    // Внизу карточки уже есть «Не записывать» — про весь файл
+    skip: "Пропустить их",
     noItem: "Без статьи",
     transfer: "Перевод",
     unnamed: "без названия",
@@ -61,7 +62,7 @@ const SAY = {
     expense: (names: string) => `Which expense should these go to: ${names}?`,
     income: (names: string) => `What income is this: ${names}?`,
     more: (n: number) => ` and ${n} more`,
-    skip: "Don't record",
+    skip: "Skip them",
     noItem: "No category",
     transfer: "Transfer",
     unnamed: "no name",

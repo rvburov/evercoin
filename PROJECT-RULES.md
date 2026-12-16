@@ -62,6 +62,8 @@ Push в `master` = выкладка на сайт.
   `src/sw.js` — service worker (список файлов подставляет `vite.config.ts`),
   `public/` — манифест и значки; `src/offline.ts` — копия книги в IndexedDB
   для просмотра без сети.
+- `src/openFrom.ts` — какой экран открыть по нажатию на уведомление
+  (SMS — переписка с помощником).
 - `src/server.ts` — копия книги с сервера и перевод изменений экрана
   в запросы (`planChanges`, тесты — `src/server.test.ts`, `pnpm --filter
   @evercoin/web test`).
