@@ -364,26 +364,6 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
-          "budgets": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "month": {
-                  "type": "string"
-                },
-                "amount": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "month",
-                "amount"
-              ]
-            }
-          },
           "accountType": {
             "nullable": true,
             "type": "string",
@@ -497,7 +477,6 @@
           "archived",
           "position",
           "budget",
-          "budgets",
           "accountType",
           "interest",
           "system",
@@ -1509,27 +1488,6 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
-          "budgets": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "month": {
-                  "type": "string"
-                },
-                "amount": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "month",
-                "amount"
-              ],
-              "additionalProperties": false
-            }
-          },
           "accountType": {
             "nullable": true,
             "type": "string",
@@ -1644,7 +1602,6 @@
           "archived",
           "position",
           "budget",
-          "budgets",
           "accountType",
           "interest",
           "system",
@@ -5254,7 +5211,7 @@
     },
     "/api/v1/books/{bookId}/items/{itemId}/budgets/{month}": {
       "put": {
-        "summary": "План в месяц с этого месяца (ГГГГ-ММ). 0 — без плана. through — убрать свои планы месяцев до него включительно: план на год",
+        "summary": "План в месяц, один для всех месяцев. 0 — без плана. Месяц в адресе и through остались от прежних версий приложения и ничего не меняют",
         "tags": [
           "ledger"
         ],
