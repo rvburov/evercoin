@@ -278,6 +278,48 @@
           "confirm"
         ]
       },
+      "ChatMessageInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string",
+            "enum": [
+              "me",
+              "bot",
+              "sms"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "n": {
+            "type": "number"
+          },
+          "rev": {
+            "type": "number"
+          },
+          "smsId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "who",
+          "at",
+          "n",
+          "rev",
+          "smsId",
+          "body"
+        ]
+      },
       "BookInput": {
         "type": "object",
         "properties": {
@@ -445,12 +487,205 @@
               "itemId"
             ]
           },
+          "terms": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string",
+                "enum": [
+                  "bank-loan",
+                  "credit-card",
+                  "org-loan",
+                  "person-loan",
+                  "org-lent",
+                  "person-lent",
+                  "debts"
+                ]
+              },
+              "who": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "sum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "start": {
+                "type": "string"
+              },
+              "term": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20000
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "month",
+                      "year"
+                    ]
+                  }
+                },
+                "required": [
+                  "count",
+                  "unit"
+                ],
+                "additionalProperties": false
+              },
+              "rateUnit": {
+                "type": "string",
+                "enum": [
+                  "month",
+                  "day"
+                ]
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "annuity",
+                  "diff",
+                  "interest",
+                  "end",
+                  "free"
+                ]
+              },
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "month"
+                ]
+              },
+              "base": {
+                "type": "string",
+                "enum": [
+                  "min"
+                ]
+              },
+              "fromStart": {
+                "type": "boolean"
+              },
+              "accrualDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "every": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "quarter",
+                  "year",
+                  "end"
+                ]
+              },
+              "before": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "maximum": 9007199254740991
+              },
+              "grace": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 400
+              },
+              "cardRate": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999
+              },
+              "monthStart": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "minShare": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "put": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "papers": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{1,40}$"
+                    },
+                    "put": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "now": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "icon",
+                    "put",
+                    "now"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "remindDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "valued": {
+                "type": "string"
+              },
+              "dividendsId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "additionalProperties": false
+          },
           "system": {
             "nullable": true,
             "type": "string",
             "enum": [
               "interest",
-              "loan-interest"
+              "loan-interest",
+              "growth",
+              "loss"
             ]
           },
           "hint": {
@@ -479,6 +714,7 @@
           "budget",
           "accountType",
           "interest",
+          "terms",
           "system",
           "hint",
           "rev",
@@ -689,6 +925,17 @@
               "type": "string"
             }
           },
+          "who": {
+            "nullable": true,
+            "type": "string"
+          },
+          "whoKind": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "org"
+            ]
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -718,6 +965,8 @@
           "time",
           "nextDate",
           "next",
+          "who",
+          "whoKind",
           "rev",
           "deleted"
         ]
@@ -796,6 +1045,23 @@
             "nullable": true,
             "type": "string"
           },
+          "who": {
+            "nullable": true,
+            "type": "string"
+          },
+          "whoKind": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "org"
+            ]
+          },
+          "forId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -822,6 +1088,9 @@
           "repeatRuleId",
           "place",
           "card",
+          "who",
+          "whoKind",
+          "forId",
           "createdAt",
           "rev",
           "deleted"
@@ -1080,48 +1349,6 @@
           "income",
           "account",
           "expense"
-        ]
-      },
-      "ChatMessageInput": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "who": {
-            "type": "string",
-            "enum": [
-              "me",
-              "bot",
-              "sms"
-            ]
-          },
-          "at": {
-            "type": "string"
-          },
-          "n": {
-            "type": "number"
-          },
-          "rev": {
-            "type": "number"
-          },
-          "smsId": {
-            "nullable": true,
-            "type": "number"
-          },
-          "body": {
-            "type": "object",
-            "additionalProperties": {}
-          }
-        },
-        "required": [
-          "id",
-          "who",
-          "at",
-          "n",
-          "rev",
-          "smsId",
-          "body"
         ]
       },
       "User": {
@@ -1401,6 +1628,49 @@
         ],
         "additionalProperties": false
       },
+      "ChatMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string",
+            "enum": [
+              "me",
+              "bot",
+              "sms"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "n": {
+            "type": "number"
+          },
+          "rev": {
+            "type": "number"
+          },
+          "smsId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "id",
+          "who",
+          "at",
+          "n",
+          "rev",
+          "smsId",
+          "body"
+        ],
+        "additionalProperties": false
+      },
       "Book": {
         "type": "object",
         "properties": {
@@ -1570,12 +1840,205 @@
             ],
             "additionalProperties": false
           },
+          "terms": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string",
+                "enum": [
+                  "bank-loan",
+                  "credit-card",
+                  "org-loan",
+                  "person-loan",
+                  "org-lent",
+                  "person-lent",
+                  "debts"
+                ]
+              },
+              "who": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "sum": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "start": {
+                "type": "string"
+              },
+              "term": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20000
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "month",
+                      "year"
+                    ]
+                  }
+                },
+                "required": [
+                  "count",
+                  "unit"
+                ],
+                "additionalProperties": false
+              },
+              "rateUnit": {
+                "type": "string",
+                "enum": [
+                  "month",
+                  "day"
+                ]
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "annuity",
+                  "diff",
+                  "interest",
+                  "end",
+                  "free"
+                ]
+              },
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "month"
+                ]
+              },
+              "base": {
+                "type": "string",
+                "enum": [
+                  "min"
+                ]
+              },
+              "fromStart": {
+                "type": "boolean"
+              },
+              "accrualDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "every": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "quarter",
+                  "year",
+                  "end"
+                ]
+              },
+              "before": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "maximum": 9007199254740991
+              },
+              "grace": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 400
+              },
+              "cardRate": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999
+              },
+              "monthStart": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "minShare": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "put": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "papers": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "icon": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{1,40}$"
+                    },
+                    "put": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "now": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "icon",
+                    "put",
+                    "now"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "remindDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31
+              },
+              "valued": {
+                "type": "string"
+              },
+              "dividendsId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "additionalProperties": false
+          },
           "system": {
             "nullable": true,
             "type": "string",
             "enum": [
               "interest",
-              "loan-interest"
+              "loan-interest",
+              "growth",
+              "loss"
             ]
           },
           "hint": {
@@ -1604,6 +2067,7 @@
           "budget",
           "accountType",
           "interest",
+          "terms",
           "system",
           "hint",
           "rev",
@@ -1817,6 +2281,17 @@
               "type": "string"
             }
           },
+          "who": {
+            "nullable": true,
+            "type": "string"
+          },
+          "whoKind": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "org"
+            ]
+          },
           "rev": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -1846,6 +2321,8 @@
           "time",
           "nextDate",
           "next",
+          "who",
+          "whoKind",
           "rev",
           "deleted"
         ],
@@ -1925,6 +2402,23 @@
             "nullable": true,
             "type": "string"
           },
+          "who": {
+            "nullable": true,
+            "type": "string"
+          },
+          "whoKind": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "org"
+            ]
+          },
+          "forId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -1951,6 +2445,9 @@
           "repeatRuleId",
           "place",
           "card",
+          "who",
+          "whoKind",
+          "forId",
           "createdAt",
           "rev",
           "deleted"
@@ -2215,49 +2712,6 @@
           "income",
           "account",
           "expense"
-        ],
-        "additionalProperties": false
-      },
-      "ChatMessage": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "who": {
-            "type": "string",
-            "enum": [
-              "me",
-              "bot",
-              "sms"
-            ]
-          },
-          "at": {
-            "type": "string"
-          },
-          "n": {
-            "type": "number"
-          },
-          "rev": {
-            "type": "number"
-          },
-          "smsId": {
-            "nullable": true,
-            "type": "number"
-          },
-          "body": {
-            "type": "object",
-            "additionalProperties": {}
-          }
-        },
-        "required": [
-          "id",
-          "who",
-          "at",
-          "n",
-          "rev",
-          "smsId",
-          "body"
         ],
         "additionalProperties": false
       }
@@ -4858,7 +5312,7 @@
                     "properties": {
                       "rate": {
                         "type": "integer",
-                        "minimum": 1,
+                        "minimum": 0,
                         "maximum": 99999
                       },
                       "day": {
@@ -4908,11 +5362,204 @@
                       "day"
                     ]
                   },
+                  "terms": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "view": {
+                        "type": "string",
+                        "enum": [
+                          "bank-loan",
+                          "credit-card",
+                          "org-loan",
+                          "person-loan",
+                          "org-lent",
+                          "person-lent",
+                          "debts"
+                        ]
+                      },
+                      "who": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      "sum": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "start": {
+                        "type": "string"
+                      },
+                      "term": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 20000
+                          },
+                          "unit": {
+                            "type": "string",
+                            "enum": [
+                              "day",
+                              "month",
+                              "year"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "unit"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "rateUnit": {
+                        "type": "string",
+                        "enum": [
+                          "month",
+                          "day"
+                        ]
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "annuity",
+                          "diff",
+                          "interest",
+                          "end",
+                          "free"
+                        ]
+                      },
+                      "basis": {
+                        "type": "string",
+                        "enum": [
+                          "month"
+                        ]
+                      },
+                      "base": {
+                        "type": "string",
+                        "enum": [
+                          "min"
+                        ]
+                      },
+                      "fromStart": {
+                        "type": "boolean"
+                      },
+                      "accrualDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "every": {
+                        "type": "string",
+                        "enum": [
+                          "day",
+                          "quarter",
+                          "year",
+                          "end"
+                        ]
+                      },
+                      "before": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 30
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "grace": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 400
+                      },
+                      "cardRate": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999
+                      },
+                      "monthStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "minShare": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "put": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "papers": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60
+                            },
+                            "icon": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9-]{1,40}$"
+                            },
+                            "put": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "now": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "icon",
+                            "put",
+                            "now"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "remindDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "valued": {
+                        "type": "string"
+                      },
+                      "dividendsId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "system": {
                     "type": "string",
                     "enum": [
                       "interest",
-                      "loan-interest"
+                      "loan-interest",
+                      "growth",
+                      "loss"
                     ]
                   },
                   "hint": {
@@ -5034,7 +5681,7 @@
                     "properties": {
                       "rate": {
                         "type": "integer",
-                        "minimum": 1,
+                        "minimum": 0,
                         "maximum": 99999
                       },
                       "day": {
@@ -5083,6 +5730,197 @@
                       "rate",
                       "day"
                     ]
+                  },
+                  "terms": {
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "view": {
+                        "type": "string",
+                        "enum": [
+                          "bank-loan",
+                          "credit-card",
+                          "org-loan",
+                          "person-loan",
+                          "org-lent",
+                          "person-lent",
+                          "debts"
+                        ]
+                      },
+                      "who": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      "sum": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "start": {
+                        "type": "string"
+                      },
+                      "term": {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 20000
+                          },
+                          "unit": {
+                            "type": "string",
+                            "enum": [
+                              "day",
+                              "month",
+                              "year"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "count",
+                          "unit"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "rateUnit": {
+                        "type": "string",
+                        "enum": [
+                          "month",
+                          "day"
+                        ]
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "annuity",
+                          "diff",
+                          "interest",
+                          "end",
+                          "free"
+                        ]
+                      },
+                      "basis": {
+                        "type": "string",
+                        "enum": [
+                          "month"
+                        ]
+                      },
+                      "base": {
+                        "type": "string",
+                        "enum": [
+                          "min"
+                        ]
+                      },
+                      "fromStart": {
+                        "type": "boolean"
+                      },
+                      "accrualDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "every": {
+                        "type": "string",
+                        "enum": [
+                          "day",
+                          "quarter",
+                          "year",
+                          "end"
+                        ]
+                      },
+                      "before": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 30
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "grace": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 400
+                      },
+                      "cardRate": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999
+                      },
+                      "monthStart": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "minShare": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "put": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "papers": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60
+                            },
+                            "icon": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9-]{1,40}$"
+                            },
+                            "put": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "now": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "icon",
+                            "put",
+                            "now"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "remindDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 31
+                      },
+                      "valued": {
+                        "type": "string"
+                      },
+                      "dividendsId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
+                    "additionalProperties": false
                   },
                   "hint": {
                     "type": "string",
@@ -6247,6 +7085,25 @@
                     "type": "string",
                     "maxLength": 40
                   },
+                  "who": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "whoKind": {
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "org"
+                    ]
+                  },
+                  "forId": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "repeat": {
                     "nullable": true,
                     "type": "object",
@@ -6410,6 +7267,23 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "who": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "whoKind": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "org"
+                      ]
+                    },
+                    "forId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6444,6 +7318,9 @@
                     "repeatRuleId",
                     "place",
                     "card",
+                    "who",
+                    "whoKind",
+                    "forId",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -6532,6 +7409,23 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "who": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "whoKind": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "org"
+                      ]
+                    },
+                    "forId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6566,6 +7460,9 @@
                     "repeatRuleId",
                     "place",
                     "card",
+                    "who",
+                    "whoKind",
+                    "forId",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -6696,6 +7593,23 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "who": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "whoKind": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "org"
+                      ]
+                    },
+                    "forId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -6730,6 +7644,9 @@
                     "repeatRuleId",
                     "place",
                     "card",
+                    "who",
+                    "whoKind",
+                    "forId",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -6802,6 +7719,25 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     }
+                  },
+                  "who": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "whoKind": {
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "org"
+                    ]
+                  },
+                  "forId": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "repeat": {
                     "nullable": true,
@@ -6974,6 +7910,23 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "who": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "whoKind": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "org"
+                      ]
+                    },
+                    "forId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -7008,6 +7961,9 @@
                     "repeatRuleId",
                     "place",
                     "card",
+                    "who",
+                    "whoKind",
+                    "forId",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -7244,6 +8200,23 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "who": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "whoKind": {
+                      "nullable": true,
+                      "type": "string",
+                      "enum": [
+                        "org"
+                      ]
+                    },
+                    "forId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -7278,6 +8251,9 @@
                     "repeatRuleId",
                     "place",
                     "card",
+                    "who",
+                    "whoKind",
+                    "forId",
                     "createdAt",
                     "rev",
                     "deleted",
@@ -7445,6 +8421,19 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     }
+                  },
+                  "who": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "whoKind": {
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "org"
+                    ]
                   },
                   "date": {
                     "type": "string"
@@ -7748,6 +8737,19 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     }
+                  },
+                  "who": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "whoKind": {
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "org"
+                    ]
                   },
                   "date": {
                     "type": "string"
@@ -8765,6 +9767,9 @@
                               "over": {
                                 "type": "boolean"
                               },
+                              "limit": {
+                                "type": "boolean"
+                              },
                               "muted": {
                                 "type": "boolean"
                               },
@@ -9421,6 +10426,9 @@
                               "over": {
                                 "type": "boolean"
                               },
+                              "limit": {
+                                "type": "boolean"
+                              },
                               "muted": {
                                 "type": "boolean"
                               },
@@ -9766,7 +10774,7 @@
     },
     "/api/v1/ai/actions/{id}/answer": {
       "post": {
-        "summary": "Ответ на вопрос помощника об операции: счет или статья. Операция записывается без ИИ, ответ запоминается",
+        "summary": "Ответ на вопрос помощника: счет или статья (itemId) либо вариант (choice) — долг, возврат, доход, стоимость вложений, остаток карты. Без ИИ, счет и статья запоминаются",
         "tags": [
           "ai"
         ],
@@ -9781,11 +10789,13 @@
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "choice": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
                   }
-                },
-                "required": [
-                  "itemId"
-                ]
+                }
               }
             }
           }
@@ -10075,6 +11085,9 @@
                                 "type": "number"
                               },
                               "over": {
+                                "type": "boolean"
+                              },
+                              "limit": {
                                 "type": "boolean"
                               },
                               "muted": {
@@ -10767,6 +11780,9 @@
                               "over": {
                                 "type": "boolean"
                               },
+                              "limit": {
+                                "type": "boolean"
+                              },
                               "muted": {
                                 "type": "boolean"
                               },
@@ -11401,6 +12417,9 @@
                                 "type": "number"
                               },
                               "over": {
+                                "type": "boolean"
+                              },
+                              "limit": {
                                 "type": "boolean"
                               },
                               "muted": {

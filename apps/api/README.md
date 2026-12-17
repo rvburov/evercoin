@@ -112,6 +112,14 @@ Fastify, zod, Drizzle ORM, PostgreSQL и pg-boss (этап 1, `docs/ROADMAP.md`)
   у вклада и вложений `payoutId` — свой счет той же валюты, не кредит,
   `until`. `since` и `last` ведет сервер: новая ставка — с сегодняшнего дня
   книги, только вперед. Счет в архиве ставку теряет.
+- Условия счета `terms` (`Terms` в `packages/domain/src/terms.ts`, хранятся
+  в `items.terms jsonb`, неизвестное поле — 400). `view` — только у `loan`:
+  `bank-loan`, `credit-card`, `org-loan`, `person-loan`, `org-lent`,
+  `person-lent`, `debts`. У кредита `sum`, `start`, `term`, `method`; у карты
+  `limit`, `grace`, `cardRate`, `monthStart`, `minShare`; у вложений `put`,
+  `papers`, `remindDay`. Без ставки (`rate: 0`) `interest` — только вместе
+  с расписанием. Имя в счете «Долги» — `who` и `whoKind: "org"` у операции,
+  `forId` — счет, к которому относится доход или расход (проценты, рост).
 - Проценты (`modules/ledger/interest.ts`, расчет — `interestFor`
   из `packages/domain`): после завершения дня начисления по поясу книги worker пишет
   операцию с `origin: "interest"` — у вклада доход статьи `system: "interest"`

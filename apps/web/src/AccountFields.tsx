@@ -418,10 +418,10 @@ export function AccountFields(props: FieldsProps) {
         )}
         {!plan && <p className="item-editor-note">{t("acc.justDebt")}</p>}
         <Head note={t(view === "bank-loan" ? "acc.termsNote" : "acc.termsNoteOther")}>{t("acc.terms")}</Head>
-        {scheduled || done.until ? <Row label={t("acc.method.label")} value={methodName(done.method, done.rate)} onClick={() => setOpen("method")} /> : null}
+        {done.until ? <Row label={t("acc.method.label")} value={methodName(done.method, done.rate)} onClick={() => setOpen("method")} /> : null}
         {isRate(done.rate) && <Row label={t("acc.how.label")} value={howText(form)} onClick={() => setOpen("how")} />}
         <div className={done.rule && done.method !== "end" ? "fx-pair" : ""}>
-          <Row label={t(lent ? "acc.givenOn" : "acc.takenOn")} value={shortFull(dated)} onClick={() => setOpen("start")} />
+          <Row label={t(lent ? "acc.givenOn" : "acc.takenOn")} value={form.start ? shortFull(form.start) : t("acc.notSet")} none={!form.start} onClick={() => setOpen("start")} />
           {done.rule && done.method !== "end" && <Row label={t("item.interest.payDay")} value={t("item.interest.dayValue", { day: done.day })} onClick={() => setOpen("day")} />}
         </div>
         {isNew && done.isFresh && (
@@ -666,9 +666,10 @@ function creditRows(done: Settled, plan: Plan, currency: string, lent: boolean):
   } else {
     const varied = done.method === "diff" && isRate(done.rate);
     result.push([t(lent ? "acc.comesMonth" : "acc.payMonth"), varied ? t("acc.range", { from: bare(next.pay), to: sum(last.pay) }) : sum(next.pay)]);
-    result.push([t("acc.lastPay"), fullDay(last.date)]);
+    // Платеж меньше процентов — долг не кончится, дня нет
+    if (!last.left) result.push([t("acc.lastPay"), fullDay(last.date)]);
   }
-  if (over > 0) result.push([t(lent ? "acc.gain" : "acc.over"), sum(over)]);
+  if (over > 0 && !last.left) result.push([t(lent ? "acc.gain" : "acc.over"), sum(over)]);
   if (passed) result.push([t("acc.paysLeft"), t("acc.ofCount", { left: rows.length - passed, all: rows.length })]);
   return result;
 }

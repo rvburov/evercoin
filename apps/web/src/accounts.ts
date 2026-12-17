@@ -31,6 +31,8 @@ export interface AccountForm {
   sum: number;
   // Остаток из банка: вписали сами, а не по графику
   left?: number;
+  // Платеж в месяц у кредита без срока: вписали раньше, по графику не посчитать
+  payment?: number;
   // Ставка, как ввели: сотые доли процента в год, месяц или день
   rate: number;
   rateUnit: "year" | "month" | "day";
@@ -72,6 +74,8 @@ export function formOf(item: FinanceItem, view: View, balance: number, defaults:
   const { interest, terms = {} } = item;
   const rateUnit = terms.rateUnit ?? "year";
   const fresh = !interest && !item.terms;
+  // Прежней кредитке задали вид: ставка — в условия, списывать долг сам не начнет
+  const turned = view === "credit-card" && !item.terms;
   return {
     view,
     who: terms.who ?? "",
@@ -81,7 +85,8 @@ export function formOf(item: FinanceItem, view: View, balance: number, defaults:
     count: terms.term?.count ?? 0,
     unit: terms.term?.unit ?? "month",
     until: terms.term ? "" : (interest?.until ?? ""),
-    start: terms.start ?? (item.interest && !item.terms ? "" : today),
+    start: terms.start ?? (interest ? "" : today),
+    payment: interest && !interest.until ? interest.payment : undefined,
     day: interest?.day,
     method: terms.method,
     basis: terms.basis,
@@ -90,14 +95,14 @@ export function formOf(item: FinanceItem, view: View, balance: number, defaults:
     accrualDay: terms.accrualDay,
     every: terms.every,
     before: terms.before,
-    mode: interest ? (interest.mode ?? "operation") : undefined,
+    mode: interest && !turned ? (interest.mode ?? "operation") : undefined,
     moneyId: defaults.moneyId ?? "",
     payFromId: interest?.payFromId ?? (fresh ? (defaults.payFromId ?? "") : ""),
     payoutId: interest?.payoutId ?? "",
     itemId: interest?.itemId ?? "",
     limit: terms.limit ?? 0,
     grace: terms.grace ?? 0,
-    cardRate: terms.cardRate ?? 0,
+    cardRate: terms.cardRate ?? (turned ? (interest?.rate ?? 0) : 0),
     monthStart: terms.monthStart,
     minShare: terms.minShare ?? 0,
     put: terms.put,
@@ -109,7 +114,7 @@ export function formOf(item: FinanceItem, view: View, balance: number, defaults:
 
 // Нет ставки — рассрочка или дата возврата, нет срока — просто долг
 function methodOf(form: AccountForm, hasTerm: boolean): Method {
-  if (!hasTerm) return "free";
+  if (!hasTerm) return form.payment ? "annuity" : "free";
   if (form.method) return form.method;
   if (form.view === "org-loan") return form.unit === "day" && form.count ? "end" : "annuity";
   if (PEOPLE.includes(form.view)) return form.rate ? "interest" : "end";
@@ -158,7 +163,8 @@ export function settle(form: AccountForm): Settled {
   const before = form.before ?? (people || view === "deposit" || view === "credit-card" ? 3 : 0);
   const shared: Terms = {
     start,
-    ...(form.count ? { term: { count: form.count, unit: form.unit } } : {}),
+    // Когда взяли, не знаем — срок хранится датой, иначе он сдвигался бы каждый день
+    ...(form.count && start ? { term: { count: form.count, unit: form.unit } } : {}),
     ...(form.rateUnit !== "year" ? { rateUnit: form.rateUnit } : {}),
     basis: form.basis,
     fromStart: form.fromStart || undefined,
@@ -181,7 +187,7 @@ export function settle(form: AccountForm): Settled {
     return { side, rate: 0, day, method, mode, before, terms, rule, isFresh: true, left: form.sum, rows: [], passed: 0 };
   }
   const first = { rate, day, ...(until ? { until } : {}), since: accrualStart({ start: from, fromStart: form.fromStart })! };
-  const payment = method === "annuity" || method === "diff" ? monthlyPayment(method, form.sum, rate, dueDates(first, terms, first.since, until ?? from).length) : undefined;
+  const payment = !until && method !== "free" ? form.payment : method === "annuity" || method === "diff" ? monthlyPayment(method, form.sum, rate, dueDates(first, terms, first.since, until ?? from).length) : undefined;
   const full = { ...first, ...(payment ? { payment } : {}) };
   const begun = startOf(full, terms, today);
   const rows = rowsOf(form.sum, side, full, terms, grows(form.view, form.payoutId, method), until);
@@ -194,7 +200,7 @@ const grows = (view: View, payoutId: string, method: Method) => (isCredit(view) 
 function rowsOf(sum: number, side: "debt" | "asset", rule: PayRule, terms: Terms, grow: boolean, until?: string): PayRow[] {
   const account = { id: "x", opening: side === "debt" ? -sum : sum };
   // Без срока — год вперед от сегодняшнего дня
-  return payRows(account, [], rule, terms, side, { grows: grow, ...(until ? {} : { upTo: monthLater(today > rule.since ? today : rule.since, 12) }) });
+  return payRows(account, [], rule, terms, side, { grows: grow, ...(until || rule.payment ? {} : { upTo: monthLater(today > rule.since ? today : rule.since, 12) }) });
 }
 
 // Что сохранить: условия, расписание, остаток со знаком и операция открытия
@@ -269,7 +275,7 @@ export function planOf(state: FinanceState, account: FinanceItem): Plan | undefi
   const growing = !isScheduled(terms) && !interest.payoutId;
   const coming = payRows(account, state.entries, rule, terms, side, {
     grows: growing,
-    ...(rule.until ? {} : { upTo: monthLater(today, 12) }),
+    ...(rule.until || (rule.payment && !growing) ? {} : { upTo: monthLater(today, 12) }),
   });
   const sum = terms?.sum ?? left;
   const last = afterOf(rule);

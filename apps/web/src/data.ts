@@ -738,7 +738,8 @@ function withSign(number: string, negative: boolean, currency: string) {
   const minus = negative ? "-" : "";
   return language() === "en"
     ? `${minus}${signOf(currency)}${number}`
-    : `${minus}${number} ${signOf(currency)}`;
+    : // Знак валюты не уходит на другую строку: неразрывный пробел
+      `${minus}${number}\u00a0${signOf(currency)}`;
 }
 // Копейки — всегда две цифры: «213 061,40», не «213 061,4»
 // Форматы Intl создаются долго, а суммы и даты на экране — тысячами:

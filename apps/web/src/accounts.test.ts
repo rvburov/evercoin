@@ -106,6 +106,36 @@ describe("карточка счета с условиями", () => {
   });
 });
 
+describe("прежний кредит без срока", () => {
+  const old = (rest: Partial<FinanceItem> = {}) =>
+    blank({ accountType: "loan", opening: -25_000_000, interest: { rate: 1800, day: 15, since: "2026-06-01", last: "2026-11-15", mode: "reminder", payFromId: "card", payment: 1_200_000 }, ...rest });
+  const items = base().items;
+  it("выбрали вид — платеж, счет оплаты и прошлые даты на месте", () => {
+    const account = old();
+    const made = accountFrom(formOf(account, "bank-loan", -25_000_000), account, { isNew: false, balance: -25_000_000, currency: "RUB", items });
+    expect(made.interest).toEqual(account.interest);
+    expect(made.terms).toMatchObject({ view: "bank-loan", method: "annuity" });
+    expect(made.terms!.start).toBeUndefined();
+    expect(made.balance).toBe(-25_000_000);
+    // График — пока долг не кончится, а не на год
+    const plan = planOf({ ...base(), items: [...items, { ...account, ...made }] }, { ...account, ...made })!;
+    expect(plan.rows.length).toBeGreaterThan(24);
+    expect(plan.rows.at(-1)!.left).toBe(0);
+  });
+  it("срок без дня выдачи хранится датой: завтра он тот же", () => {
+    const account = old();
+    const made = accountFrom({ ...formOf(account, "bank-loan", -25_000_000), count: 24 }, account, { isNew: false, balance: -25_000_000, currency: "RUB", items });
+    expect(made.terms!.term).toBeUndefined();
+    expect(made.interest).toMatchObject({ until: "2028-11-15", since: "2026-06-01", last: "2026-11-15" });
+  });
+  it("кредитка: ставка переходит в условия, весь долг сам не спишется", () => {
+    const account = old();
+    const made = accountFrom({ ...formOf(account, "credit-card", -25_000_000), limit: 30_000_000 }, account, { isNew: false, balance: -25_000_000, currency: "RUB", items });
+    expect(made.terms).toMatchObject({ view: "credit-card", limit: 30_000_000, cardRate: 1800 });
+    expect(made.interest).toMatchObject({ rate: 0, day: 15, mode: "reminder" });
+  });
+});
+
 describe("экран счета", () => {
   it("платеж: проценты — расход за этот кредит, остальное — перевод", () => {
     const [state, account] = open(base(), "bank-loan", { ...LOAN, payFromId: "card" });

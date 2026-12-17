@@ -33,7 +33,8 @@ import { ChatDown } from "../ChatDown";
 import { LearnedLine, MemorySection } from "../Memory";
 import { ReminderCards } from "../PlanSheets";
 import { PickField } from "../OperationSheets";
-import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type ItemKind } from "../data";
+import AccountScreen, { type AccountActions } from "../AccountScreen";
+import { createInitialState, DEMO_TODAY, setToday, type ChatMessage, type Entry, type FinanceItem, type ItemKind } from "../data";
 import { spanFor, type Span } from "../period";
 import "../period.css";
 import "../feed.css";
@@ -100,6 +101,7 @@ const SECTIONS = [
   ["photo", "Фото и файлы"],
   ["memory", "Память помощника"],
   ["plan", "План статьи"],
+  ["account", "Экран счета"],
   ["down", "Вниз в чате"],
   ["plate", "Плашка периода"],
   ["folder", "Папка"],
@@ -112,7 +114,43 @@ const SECTIONS = [
 
 // Карточки помощника на длинных названиях и крупных суммах
 const answer = (id: string, rest: Partial<ChatMessage>): ChatMessage => ({ id, who: "bot", date: DEMO_TODAY, time: "16:14", ...rest });
-const ANSWER_BOOK = createInitialState();
+// Демо-книга со счетами всех видов: долги по именам, займ, вклад, вложения
+const ANSWER_BOOK = (() => {
+  const state = createInitialState();
+  const account = (id: string, name: string, icon: string, rest: Partial<FinanceItem>): FinanceItem =>
+    ({ id, name, icon, kind: "account", budget: 0, opening: 0, included: true, goal: false, currency: "RUB", ...rest });
+  const entry = (id: string, sourceId: string, targetId: string, amount: number, rest: Partial<Entry> = {}): Entry =>
+    ({ id, sourceId, targetId, amount, date: DEMO_TODAY, note: "", tags: [], repeat: null, ...rest });
+  state.items.push(
+    account("debts", "Долги", "notebook", { accountType: "loan", terms: { view: "debts" } }),
+    account("invest", "Инвестиции", "chart", { accountType: "investment", opening: 26_190_000, terms: { put: 24_000_000, remindDay: 25 } }),
+    account("term-deposit", "Вклад «Осень»", "piggy", {
+      accountType: "deposit", opening: 30_356_700, interest: { rate: 1400, day: 1, since: "2026-10-01", last: "2026-11-01", until: "2027-04-01" },
+      terms: { sum: 30_000_000, start: "2026-10-01", term: { count: 6, unit: "month" }, before: 3 },
+    }),
+    { ...account("growth", "Вложения", "chart", {}), kind: "income", currency: undefined, system: "growth" },
+  );
+  state.entries.push(
+    entry("buy", "credit-card", "food", 186_000),
+    entry("gave", "card", "debts", 500_000, { who: "Антон", date: "2026-11-12" }),
+    entry("gave-2", "card", "debts", 120_000, { who: "Марина", date: "2026-11-18" }),
+    entry("took", "debts", "card", 150_000, { who: "Ольга", date: "2026-11-20" }),
+    entry("back", "debts", "card", 200_000, { who: "Антон" }),
+    entry("up", "growth", "invest", 650_000, { forId: "invest" }),
+  );
+  return state;
+})();
+const ACCOUNT_ACTIONS: AccountActions = {
+  onBack: () => {}, onEdit: () => {}, onFeed: () => {}, onDraft: () => {}, onPay: () => {}, onRemind: () => {}, onSplit: () => {}, onMove: () => {}, onError: () => {},
+  onChange: () => Promise.resolve(false),
+};
+const ACCOUNT_SCREENS: [string, string][] = [
+  ["credit-card", "Кредитная карта: доступно, долг и лимит одной полосой"],
+  ["loan", "Кредит: долг, ближайший платеж"],
+  ["debts", "Долги: имена внутри одного счета"],
+  ["term-deposit", "Вклад: проценты и день, когда заканчивается"],
+  ["invest", "Вложения: вложено, сейчас, прибыль"],
+];
 const ANSWERS: [string, ChatMessage, string?][] = [
   [
     "SMS и ответ — одна карточка; после «Записать» меняется она же",
@@ -127,6 +165,47 @@ const ANSWERS: [string, ChatMessage, string?][] = [
       action: { id: "1", kind: "confirm" },
     }),
     "Счет карты MIR-0001 16:14 Покупка 348.98р Перекресток Баланс: 25 846.68р",
+  ],
+  [
+    "Деньги от человека, который должен: первым — «Вернули долг»",
+    answer("sms-debt", {
+      text: "Пришло 2 000 ₽: Антон К. Антон – долг вам 5 000 ₽. Это возврат долга?",
+      card: { status: "ask", options: [{ label: "Вернули долг", value: "back" }, { label: "Это доход", value: "income" }, { label: "Другое…", pick: "source" }, { label: "Не записывать" }] },
+    }),
+    "СЧЁТ0001 13:02 Перевод 2000р от Антон К. Баланс: 43 300р",
+  ],
+  [
+    "Долг записан: имя вместо «Перевод», в конце — сколько осталось",
+    answer("debt-back", { text: "Вам теперь должны 3 000 ₽.", card: { status: "recorded", title: "Вернули долг · Антон", op: "back" } }),
+  ],
+  [
+    "Покупка по кредитке: под записью — сколько осталось от лимита",
+    answer("sms-limit", { card: { status: "recorded", op: "buy" } }),
+    "MIR-0002 13:02 Покупка 1 860р PRODUKTY U DOMA Баланс: 79 740р",
+  ],
+  [
+    "Сколько доступно на кредитке: полоса — занятая часть лимита, цвет счета",
+    answer("limit", {
+      card: {
+        total: { label: "Кредитная карта · доступно", value: "79 740 ₽" },
+        rows: [{ item: "credit-card", name: "Занято", sub: "лимит 100 000 ₽", sum: "20 260 ₽", bar: 0.203, limit: true }],
+        rest: "Чтобы не платить проценты, внесите 20 260 ₽ до 25 декабря",
+      },
+    }),
+  ],
+  [
+    "Стоимость вложений: вопрос в день напоминания, в ответ — сумма",
+    answer("value-ask", {
+      text: "Пора обновить стоимость счета «Инвестиции». Сейчас записано 261 900 ₽. Сколько он стоит?",
+      card: { status: "ask", options: [{ label: "Не изменилась", value: "same" }, { label: "Напомнить завтра", value: "tomorrow" }] },
+    }),
+  ],
+  [
+    "Стоимость обновлена: разница — доход или расход «Вложения»",
+    answer("value", {
+      text: "Теперь 268 400 ₽, прибыль 28 400 ₽.",
+      card: { status: "recorded", title: "Обновил стоимость", rows: [{ op: "up", item: "invest", name: "Инвестиции", sub: "Доход «Вложения»", sum: "+6 500 ₽", tone: "plus" }] },
+    }),
   ],
   [
     "Доли: сумма и процент под полосой, итог один раз, без копеек",
@@ -608,7 +687,7 @@ export default function Design() {
         <div className="ds-grid">
           {ANSWERS.map(([label, msg, sms]) => (
             <Specimen key={msg.id} label={label} wide>
-              <div className={`as-bot as-card ds-answer ${sms ? "has-sms is-wait" : ""}`}>
+              <div className={`as-bot as-card ds-answer ${sms ? "has-sms" : ""} ${sms && msg.card?.status !== "recorded" ? "is-wait" : ""}`}>
                 {sms && (
                   <div className="as-sms">
                     <p className="as-sms-from">SMS</p>
@@ -719,6 +798,20 @@ export default function Design() {
         <Rules
           yes={["Год — сумма планов своих месяцев", "Месяц в подписи назван: в карточке плашки периода нет"]}
           no={["Переключатель срока в карточке", "Менять прошлые месяцы вместе с текущим"]}
+        />
+      </Section>
+
+      <Section id="account" title="Экран счета" lead="Нажатие на кредит, карту, долги, вклад или вложения открывает экран счета (AccountScreen.tsx): главное число и полоса, ближайшее событие, строки с подробностями, снизу одна-две кнопки. Поля условий — AccountFields.tsx, расчеты — packages/domain.">
+        <div className="ds-phones">
+          {ACCOUNT_SCREENS.map(([id, title]) => (
+            <Phone key={id} title={title}>
+              <AccountScreen state={ANSWER_BOOK} account={ANSWER_BOOK.items.find((item) => item.id === id)!} {...ACCOUNT_ACTIONS} />
+            </Phone>
+          ))}
+        </div>
+        <Rules
+          yes={["Одно число крупно: доступно, долг, остаток", "Под суммой на главной — только лимит кредитки", "Имя — круг с первой буквой"]}
+          no={["Счет на каждого, кто занял до зарплаты", "Окно-предупреждение перед обычным действием"]}
         />
       </Section>
 

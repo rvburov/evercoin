@@ -2219,7 +2219,7 @@ test("депозитный счет со ставкой: сервер храни
   await page.getByRole("button", { name: /Тип счета/ }).click();
   await page.getByRole("radio", { name: /Депозитный счет/ }).click();
   await page.getByLabel(/Ставка/).fill("14,5");
-  await expect(page.getByRole("button", { name: /День начисления/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /День выплаты/ })).toBeVisible();
   await page.getByRole("button", { name: "Добавить", exact: true }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 
@@ -2526,5 +2526,146 @@ test("демо: «Сегодня» в окне «Листать по» возв�
   await expect(sheet.getByRole("radio", { name: /^Месяц/ })).toContainText("Ноябрь 2026");
   await today.click();
   await expect(title).toHaveText("Ноябрь 2026");
+  expect(errors).toEqual([]);
+});
+
+// Условия счетов: кредит с графиком, лимит карты, долги по именам, вложения
+function accountPage(page: Page) {
+  const button = (name: string | RegExp, exact = false) => page.getByRole("button", { name, exact });
+  return {
+    button,
+    add: async (name: string, type: RegExp, view?: RegExp) => {
+      await button("Добавить счет").first().evaluate((node: HTMLElement) => node.click());
+      await page.getByPlaceholder("Введите название").fill(name);
+      await button(/Тип счета/).click();
+      await page.getByRole("radio", { name: type }).click();
+      if (!view) return;
+      await button(/^Вид/).click();
+      await page.getByRole("radio", { name: view }).click();
+    },
+    // Плитки сложены в папку: нажатие без прокрутки
+    open: (name: string) => button(name, true).evaluate((node: HTMLElement) => node.click()),
+    keys: async (digits: string) => {
+      for (const digit of digits) await button(digit, true).click();
+    },
+  };
+}
+
+test("демо: кредит на 36 месяцев — платеж и график считаются сами, досрочный платеж показывает выгоду", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const { button, add, open } = accountPage(page);
+  await add("Кредит на ремонт", /Кредиты и займы/, /Кредит в банке/);
+  await page.getByLabel(/^Сумма/).fill("500000");
+  await page.getByLabel("Ставка", { exact: true }).fill("18");
+  await button(/^Срок/).click();
+  await page.getByLabel("Сколько").fill("36");
+  await button("Готово").click();
+  // Аннуитет: 500 000 ₽ под 18% на 36 месяцев — 18 076,20 ₽ в месяц
+  await expect(page.getByText(/18\s076/).first()).toBeVisible();
+  await button("Добавить", true).click();
+  await expect(button("Кредит на ремонт", true)).toBeAttached();
+  await open("Кредит на ремонт");
+  await expect(page.getByText(/^500\s000\s₽$/).first()).toBeVisible();
+  await expect(page.getByText("36 из 36")).toBeVisible();
+  await button("Досрочно").click();
+  await page.getByLabel(/Сумма сверх/).fill("50000");
+  await button("Записать").click();
+  await expect(page.getByText(/^450\s000\s₽$/).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("демо: под суммой на главной — только лимит кредитки; на экране карты видно, сколько доступно", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const tile = (name: string) => page.locator(".finance-tile", { hasText: name });
+  await expect(tile("Кредитная карта")).toContainText(/100\s000/);
+  await accountPage(page).open("Кредитная карта");
+  await expect(page.getByText("Доступно", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^81\s600\s₽$/)).toBeVisible();
+  await page.getByRole("button", { name: "Погасить" }).click();
+  await expect(page.locator(".op-sheet, .operation-screen, [role=dialog]").first()).toContainText(/Кредитная карта/);
+  expect(errors).toEqual([]);
+});
+
+test("демо: долги — один счет, имена внутри; дали, взяли, вернули", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const { button, add, open, keys } = accountPage(page);
+  await add("Долги", /Кредиты и займы/, /^Долги/);
+  await button("Добавить", true).click();
+  await open("Долги");
+  await button("Дать в долг").click();
+  await button(/Выберите имя/).click();
+  await page.getByLabel("Имя", { exact: true }).fill("Антон");
+  await button(/Добавить «Антон»/).click();
+  await keys("5000");
+  await button("Добавить", true).click();
+  await expect(button(/Антон/)).toContainText(/5\s000\s₽/);
+  await button("Взять в долг").click();
+  await button(/Выберите имя/).click();
+  await page.getByRole("radio", { name: "Организация" }).click();
+  await page.getByLabel("Имя", { exact: true }).fill("Автосервис");
+  await button(/Добавить «Автосервис»/).click();
+  await keys("3000");
+  await button("Добавить", true).click();
+  await expect(button(/Автосервис/)).toContainText(/3\s000\s₽/);
+  // Вернули все — имя уходит в «Закрытые»
+  await button(/Антон/).click();
+  await button("Вернул", true).click();
+  await button("Добавить", true).click();
+  await button(/Закрытые/).click();
+  await expect(page.getByText("Антон").last()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("демо: вложения — новая стоимость пишет доход «Вложения», а не пополнение", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const { button, add, open } = accountPage(page);
+  await add("Инвестиции", /Финансовые вложения/);
+  await page.getByLabel(/Сколько вложили/).fill("240000");
+  await page.getByLabel(/Сколько стоят/).fill("261900");
+  await button("Добавить", true).click();
+  await open("Инвестиции");
+  await expect(page.getByText(/^261\s900\s₽$/).first()).toBeVisible();
+  await expect(page.getByText(/\+21\s900\s₽/).first()).toBeVisible();
+  await button("Обновить стоимость").click();
+  await page.getByRole("dialog").getByRole("textbox").first().fill("268400");
+  await button("Записать", true).click();
+  await expect(page.getByText(/^268\s400\s₽$/).first()).toBeVisible();
+  await expect(page.getByText(/\+28\s400\s₽/).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("долги на сервере: вид счета и имя в операции остаются после перезагрузки", async ({ page }) => {
+  test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
+  const errors = watchErrors(page);
+  await signIn(page);
+  const { button, add, open, keys } = accountPage(page);
+  const name = `Долги ${Date.now() % 100_000}`;
+  await add(name, /Кредиты и займы/, /^Долги/);
+  await button("Добавить", true).click();
+  await open(name);
+  await button("Дать в долг").click();
+  await button(/Выберите имя/).click();
+  await page.getByLabel("Имя", { exact: true }).fill("Антон");
+  await button(/Добавить «Антон»/).click();
+  await keys("700");
+  await button("Добавить", true).click();
+  await expect(button(/Антон/)).toContainText(/700\s₽/);
+  const [book] = await (await page.request.get("/api/v1/books")).json();
+  const rows = async () => (await (await page.request.get(`/api/v1/books/${book.id}/operations?kind=transfer&limit=1000`)).json()).operations as { who?: string; amount: number; targetId: string }[];
+  const items = (await (await page.request.get(`/api/v1/books/${book.id}/items`)).json()) as { id: string; name: string; terms?: { view?: string } }[];
+  const own = items.find((item) => item.name === name)!;
+  expect(own.terms).toMatchObject({ view: "debts" });
+  await expect.poll(async () => (await rows()).filter((row) => row.targetId === own.id)).toMatchObject([{ who: "Антон", amount: 70_000 }]);
+  await page.reload();
+  await open(name);
+  await expect(button(/Антон/)).toContainText(/700\s₽/);
   expect(errors).toEqual([]);
 });

@@ -142,7 +142,7 @@ export default function ItemEditor({
     const own = old && isCredit(old.view) === isCredit(view);
     return {
       ...made,
-      start: made.start || (isCredit(view) ? today : ""),
+      start: made.start || (isCredit(view) && !item.interest ? today : ""),
       ...(old ? { sum: old.sum, who: old.who } : {}),
       ...(own ? { rate: old.rate, rateUnit: old.rateUnit, count: old.count, unit: old.unit, until: old.until, start: old.start } : {}),
       ...(made.put !== undefined ? { put: made.put + invested } : {}),

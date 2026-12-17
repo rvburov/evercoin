@@ -119,12 +119,14 @@ function CreditScreen(props: Props) {
   const facts: [string, ReactNode][] = [];
   if (who) facts.push([t(lent ? "acc.screen.whoOwes" : "acc.screen.whoLent"), who]);
   if (account.interest?.rate) facts.push([t("acc.screen.rate"), rateText(account)]);
-  if (scheduled && left > 0 && last) {
+  // Платеж меньше процентов: долг не кончится, срок и переплату не показать
+  const ends = last !== undefined && !last.left;
+  if (scheduled && left > 0 && ends) {
     if (plan!.rows.length > 1) facts.push([t("acc.screen.paysLeft"), t("acc.ofCount", { left: coming.length, all: plan!.rows.length })]);
     facts.push([t("acc.screen.closes"), fullDay(last.date)]);
   }
   const got = totalOf(past, "interest");
-  const will = scheduled ? totalOf(coming, "interest") : 0;
+  const will = scheduled && ends ? totalOf(coming, "interest") : 0;
   if (got) facts.push([t(lent ? "acc.screen.gotInterest" : "acc.screen.paidInterest"), sum(got)]);
   if (will && left) facts.push([t(lent ? "acc.screen.willInterest" : "acc.screen.leftInterest"), sum(will)]);
   const pays: [string, () => void] | undefined =
@@ -199,7 +201,10 @@ function EarlySheet({ state, account, plan, wallet, onChange, onError, onClose }
           onPick={setPick}
           rows={[
             { id: "shorter", title: t("acc.early.shorter"), sub: t("acc.early.shorterSub", { payment: sum(was), date: fullDay(made.shorter.until ?? today) }), sums: gain(made.shorter.saved) },
-            { id: "lighter", title: t("acc.early.lighter"), sub: t("acc.early.lighterSub", { payment: sum(made.lighter.payment), was: sum(was), date: fullDay(made.lighter.rows.at(-1)?.date ?? today) }), sums: gain(made.lighter.saved) },
+            // Срока нет — уменьшать платеж не от чего
+            ...(account.interest?.until
+              ? [{ id: "lighter" as const, title: t("acc.early.lighter"), sub: t("acc.early.lighterSub", { payment: sum(made.lighter.payment), was: sum(was), date: fullDay(made.lighter.rows.at(-1)?.date ?? today) }), sums: gain(made.lighter.saved) }]
+              : []),
           ]}
         />
       )}

@@ -45,7 +45,7 @@ describe("перевод", () => {
     expect(rangeLabel(["2026-11-23", "2026-11-29"])).toBe("23 – 29 November");
     expect(t("nav.home")).toBe("Home");
     setLanguage("ru");
-    expect(money(120000, "USD")).toBe("1 200 $");
+    expect(money(120000, "USD")).toBe("1\u00a0200\u00a0$");
     expect(t("nav.home")).toBe("Главная");
   });
 
