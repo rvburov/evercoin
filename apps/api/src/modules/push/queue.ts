@@ -7,7 +7,7 @@ import { items, notifications, type Item, type Notification, type RepeatRule } f
 import { daysIn, localNow, monthStart } from "@evercoin/domain";
 import { countOf, dayLabel, money, monthName, PUSH } from "./format.js";
 import { languageOf, settingsOf } from "../me/settings.js";
-import { plansAt } from "../ledger/plans.js";
+import { plansOf } from "../ledger/plans.js";
 
 export type NotificationInput = Pick<Notification, "kind" | "key" | "title" | "body" | "tag"> & {
   // Уже обработано без отправки: например, итогов дня нет — операций не было
@@ -38,7 +38,7 @@ export async function noteOverspend(db: Exec, book: BookRef, categoryId: string,
   const month = monthStart(today);
   // Будущая операция расходом станет в свой день
   if (monthStart(date) !== month || date > today) return;
-  const plan = (await plansAt(db, [categoryId], month)).get(categoryId) ?? 0;
+  const plan = (await plansOf(db, [categoryId])).get(categoryId) ?? 0;
   if (plan <= 0) return;
   const { currency, language } = await settingsOf(db, book.ownerId);
   const result = await db.execute<{ name: string; spent: string }>(sql`

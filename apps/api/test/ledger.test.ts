@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addDays, localNow } from "@evercoin/domain";
-import { operationTags, operations } from "../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { budgets, operationTags, operations } from "../src/db/schema.js";
 import { adminSession, call, memberSession, setup, type Call, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -72,7 +73,6 @@ describe("доходы, счета, расходы и планы", () => {
     await item("usd", { kind: "account", name: "Доллары", icon: "money", currency: "USD", included: false });
     const food = await item("food", { kind: "expense", name: "Продукты", icon: "cart", color: "s3", budget: 3_000_000 });
     expect(food).toMatchObject({ budget: 3_000_000, currency: null });
-    expect(food.budgets).toHaveLength(1);
     await item("cafe", { kind: "expense", name: "Кафе", icon: "cafe" });
 
     const wrong = await m({ url: url("/items"), body: { kind: "expense", name: "Х", icon: "x", currency: "USD" } });
@@ -94,35 +94,16 @@ describe("доходы, счета, расходы и планы", () => {
     ids.home = id;
   });
 
-  it("первый план — и на прошлые месяцы; правка раньше него прежние месяцы не меняет", async () => {
-    const res = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-01`), body: { amount: 1_000_000 } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().budget).toBe(3_000_000);
-    expect(res.json().budgets.slice(0, 2)).toEqual([
-      { month: "2019-12", amount: 3_000_000 },
-      { month: "2020-01", amount: 1_000_000 },
-    ]);
-    const future = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2099-12`), body: { amount: 1 } });
-    expect(future.json().budget).toBe(3_000_000);
-    expect(future.json().budgets).toHaveLength(4);
-    const bad = await m({ method: "PUT", url: url(`/items/${ids.food}/budgets/2020-13`), body: { amount: 1 } });
-    expect(bad.statusCode).toBe(400);
-  });
-
-  it("план на год: одна сумма в месяц с января, свои планы месяцев года убраны, другие годы — нет", async () => {
+  it("план один для всех месяцев: новая сумма вместо прежней, какой бы месяц ни прислала прежняя версия приложения", async () => {
     const put = (month: string, body: object) => m({ method: "PUT", url: url(`/items/${ids.food}/budgets/${month}`), body });
-    for (const month of ["2019-12", "2021-03", "2021-12", "2022-01"]) await put(month, { amount: 5 });
-    const res = await put("2021-01", { amount: 700, through: "2021-12" });
-    expect(res.statusCode).toBe(200);
-    const rows = (res.json().budgets as { month: string; amount: number }[]).filter((row) => row.month < "2023");
-    expect(rows).toEqual([
-      { month: "2019-11", amount: 3_000_000 },
-      { month: "2019-12", amount: 5 },
-      { month: "2020-01", amount: 1_000_000 },
-      { month: "2021-01", amount: 700 },
-      { month: "2022-01", amount: 5 },
-    ]);
-    expect((await put("2021-01", { amount: 1, through: "2021" })).statusCode).toBe(400);
+    for (const [month, body] of [["2020-01", { amount: 1_000_000 }], ["2099-12", { amount: 5 }], ["2021-01", { amount: 700, through: "2021-12" }]] as const) {
+      const res = await put(month, body);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().budget).toBe(body.amount);
+      expect(await env.ctx.db.select().from(budgets).where(eq(budgets.itemId, ids.food!))).toHaveLength(1);
+    }
+    expect((await put("2020-13", { amount: 1 })).statusCode).toBe(400);
+    expect((await put("2020-01", { amount: 3_000_000 })).json().budget).toBe(3_000_000);
   });
 });
 

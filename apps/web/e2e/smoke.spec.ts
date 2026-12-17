@@ -2406,7 +2406,7 @@ test("демо: помощник запоминает магазин из отв
   expect(errors).toEqual([]);
 });
 
-test("демо: срок плана — период на главной, год делится на месяцы", async ({ page }) => {
+test("демо: план один для всех месяцев, год делится на двенадцать", async ({ page }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
   await page.goto("/");
@@ -2430,48 +2430,44 @@ test("демо: срок плана — период на главной, год
   const field = page.locator(".item-editor-amount");
   const card = page.locator(".item-editor");
 
-  // Год: сумма на год, в месяце — двенадцатая часть
+  // Год: сумма на год, в каждом месяце — двенадцатая часть
   await show(/2026 год/);
   await expect(plan("Путешествия")).toHaveText("72 000 ₽");
   await open("Путешествия");
-  await expect(card).toContainText("План на год · 2026");
+  await expect(card).toContainText("План на год");
   await expect(field).toHaveValue("72 000");
   await field.fill("100000");
-  await expect(card).toContainText("В месяц — 8 333 ₽");
+  await expect(card).toContainText("Для всех месяцев. В месяц — 8 333 ₽");
   await save();
   await expect(plan("Путешествия")).toHaveText("100 000 ₽");
   await show(/Ноябрь 2026/);
   await expect(plan("Путешествия")).toHaveText("8 333 ₽");
-  await page.getByRole("button", { name: "Предыдущий месяц" }).click();
-  await expect(plan("Путешествия")).toHaveText("8 333 ₽");
 
-  // Октябрь открыт на главной: его план и дальше, сентябрь прежний, год — сумма
+  // План поменяли в октябре — он такой же в сентябре, ноябре и в году
+  await page.getByRole("button", { name: "Предыдущий месяц" }).click();
   await open("Продукты");
-  await expect(card).toContainText("План на месяц · октябрь 2026");
-  await expect(card).toContainText("С октября и дальше");
+  await expect(card).toContainText("План на месяц");
   await field.fill("30000");
+  await expect(card).toContainText("Для всех месяцев. За год — 360 000 ₽");
   await save();
   await expect(plan("Продукты")).toHaveText("30 000 ₽");
   await page.getByRole("button", { name: "Предыдущий месяц" }).click();
-  await expect(plan("Продукты")).toHaveText("25 000 ₽");
-  await open("Продукты");
-  await expect(card).toContainText("С сентября. С октября свой план — 30 000 ₽");
-  // План не трогали — месяцы остаются при своих
-  await save();
+  await expect(plan("Продукты")).toHaveText("30 000 ₽");
+  for (let step = 0; step < 2; step++) await page.getByRole("button", { name: "Следующий месяц" }).click();
+  await expect(plan("Продукты")).toHaveText("30 000 ₽");
   await show(/2026 год/);
-  await expect(plan("Продукты")).toHaveText("315 000 ₽");
-  await open("Продукты");
-  await expect(card).toContainText("У месяцев разные планы");
-  await save();
-  await expect(plan("Продукты")).toHaveText("315 000 ₽");
+  await expect(plan("Продукты")).toHaveText("360 000 ₽");
+  await page.getByRole("button", { name: "Предыдущий год" }).click();
+  await expect(plan("Продукты")).toHaveText("360 000 ₽");
+  await page.getByRole("button", { name: "Следующий год" }).click();
 
-  // Новая статья: первый план — и на прошлые месяцы, год — двенадцать таких
+  // Новая статья: план и на прошлые месяцы, год — двенадцать таких
   await show(/^Месяц/);
   await nav.getByRole("button", { name: "Настройки" }).click();
   await page.locator("button.st-row", { hasText: "Изменить главный экран" }).click();
   await page.getByRole("button", { name: "Добавить расход" }).click();
   await card.getByRole("textbox", { name: "Название" }).fill("Кошка");
-  await expect(card).toContainText("Для всех месяцев, пока не измените");
+  await expect(card).toContainText("Один для всех месяцев, прошлых и будущих");
   await field.fill("2000");
   await page.getByRole("button", { name: "Добавить", exact: true }).click();
   await expect(card).toHaveCount(0);

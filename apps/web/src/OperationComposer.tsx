@@ -17,7 +17,6 @@ import {
   currencyOf,
   inMain,
   isValidDate,
-  monthlyBudget,
   signOf,
   today,
   type FinanceItem,
@@ -371,7 +370,7 @@ export default function OperationComposer({
         over: false,
       };
     const spent = monthTotal(state, item, month, entryId);
-    const plan = monthlyBudget(item, month);
+    const plan = item.budget;
     const inMonth = t("format.monthsIn").split(",")[Number(month.slice(5, 7)) - 1];
     return {
       text: plan

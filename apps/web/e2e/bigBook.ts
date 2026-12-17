@@ -46,7 +46,6 @@ export function bigBook({ operations = 12_000, since = "2019-10-20", period = "m
       archived: false,
       position,
       budget,
-      budgets: budget ? [{ month: since.slice(0, 7), amount: budget }] : [],
       accountType: null,
       interest: null,
       system: null,

@@ -4,7 +4,8 @@ import { and, asc, eq, gt } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import { books, items, memories, operations, repeatRules, tags } from "../../db/schema.js";
 import { publicBook, type BookAccess } from "./books.js";
-import { budgetsFor, currentMonth, publicItem } from "./items.js";
+import { publicItem } from "./items.js";
+import { plansOf } from "./plans.js";
 import { publicMemory } from "./memories.js";
 import { operationsOut } from "./operations.js";
 import { publicRepeat } from "./repeats.js";
@@ -20,7 +21,7 @@ export async function changes(ctx: Ctx, book: BookAccess, since: number) {
         .from(items)
         .where(and(eq(items.bookId, book.id), gt(items.rev, since)))
         .orderBy(asc(items.position), asc(items.createdAt));
-      const history = await budgetsFor(tx, changedItems.map((item) => item.id));
+      const plans = await plansOf(tx, changedItems.map((item) => item.id));
       const changedTags = await tx.select().from(tags).where(and(eq(tags.bookId, book.id), gt(tags.rev, since)));
       const changedOps = await tx
         .select()
@@ -38,12 +39,11 @@ export async function changes(ctx: Ctx, book: BookAccess, since: number) {
           row.kind,
         ]),
       );
-      const month = currentMonth((fresh ?? book).timezone);
       return {
         book: publicBook({ ...(fresh ?? book), role: book.role }),
         // Следующий запрос — с since = rev
         rev: fresh?.rev ?? book.rev,
-        items: changedItems.map((item) => publicItem(item, history, month)),
+        items: changedItems.map((item) => publicItem(item, plans)),
         tags: changedTags.map(publicTag),
         operations: await operationsOut(tx, changedOps),
         repeats: changedRules.map((rule) =>

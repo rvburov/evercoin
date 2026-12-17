@@ -45,7 +45,6 @@ export const ItemOut = z.object({
   archived: z.boolean(),
   position: z.number().int(),
   budget: z.number().int(),
-  budgets: z.array(z.object({ month: z.string(), amount: z.number().int() })),
   // Только у счета; null — текущий
   accountType: AccountType.nullable(),
   // Проценты счета: since — с какого дня, last — последнее начисление

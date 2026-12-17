@@ -848,7 +848,7 @@ describe("агент", () => {
     expect(await names()).toEqual(before);
   });
 
-  it("средние траты: карточка «Предлагаю» с «Поставить N»; планы ставятся на месяц, «Отменить» возвращает", async () => {
+  it("средние траты: карточка «Предлагаю» с «Поставить N»; план один на все месяцы, «Отменить» возвращает", async () => {
     const next = shiftMonth(today.slice(0, 7), 1);
     replies.push({ tools: [["suggest_plans", { month: next }]] }, '{"action":"reply","text":"Можно так"}');
     const card = plain((await say(admin.cookie, "что можно спланировать на следующий месяц?")).json());
@@ -859,13 +859,13 @@ describe("агент", () => {
     // Средние посчитал сервер, модели — для одной фразы
     expect(toolResults()[0]).toMatchObject({ needs_confirmation: true, month: next });
     const planFor = async (itemId: string) =>
-      (await env.ctx.db.select().from(budgets).where(and(eq(budgets.itemId, itemId), eq(budgets.month, `${next}-01`))))[0]?.amount;
-    expect(await planFor(ids.food)).toBeUndefined();
+      (await env.ctx.db.select().from(budgets).where(eq(budgets.itemId, itemId))).map((row) => row.amount);
+    expect(await planFor(ids.food)).toEqual([3_000_000]);
     const done = plain((await confirm(card.actionId)).json());
     expect(done).toMatchObject({ kind: "done", undo: true, card: { status: "edited", title: card.card.title } });
-    expect(await planFor(ids.food)).toBe(170_000);
+    expect(await planFor(ids.food)).toEqual([170_000]);
     await undo(card.actionId);
-    expect(await planFor(ids.food)).toBeUndefined();
+    expect(await planFor(ids.food)).toEqual([3_000_000]);
   });
 
   it("несколько действий — одна карточка шагами, одно «Подтвердить» и одно «Отменить»; «Показать в ленте»", async () => {

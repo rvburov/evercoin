@@ -31,7 +31,7 @@ import {
 import { REPORT_NAMES, type CardOption, type CardRow, type ReportName } from "./card.js";
 import type { ViewCard } from "./reports.js";
 import { accountRow, cash, plural, planRow, repeatSub, signed } from "./rows.js";
-import { plansAt } from "../ledger/plans.js";
+import { plansOf } from "../ledger/plans.js";
 
 // Что нашли инструменты: list — операции, total — итог по условию (без
 // статей и меток — итог за период четырьмя суммами), top — по группам,
@@ -351,7 +351,7 @@ async function totalCard(agent: Agent, view: Extract<View, { t: "total" }>): Pro
   const label = [what.subject, period].filter(Boolean).join(" · ");
   const month = what.from && what.to && what.from === monthStart(what.from) && what.to === monthEndOf(what.from) ? what.from : undefined;
   const item = what.item;
-  const plan = item && month ? await planOf(agent, item.id, month) : 0;
+  const plan = item && month ? await planOf(agent, item.id) : 0;
   const note = [say.opsCount(view.count), ...(plan ? [say.plan(cash(plan, "RUB", agent.lang))] : [])].join(" · ");
   const kind = item ? item.kind : what.kind;
   return {
@@ -615,7 +615,7 @@ async function plansCard(agent: Agent, view: Extract<View, { t: "plans" }>): Pro
   const say = SAY[agent.lang];
   const month = view.month;
   const data = await summary(agent.ctx, agent.book, month, monthEndOf(month), agent.currency);
-  const planOfItem = await plansAt(agent.ctx.db, agent.items.map((item) => item.id), month);
+  const planOfItem = await plansOf(agent.ctx.db, agent.items.map((item) => item.id));
   const rows = agent.items
     .filter((item) => item.kind === "expense" && !item.archived && (planOfItem.get(item.id) ?? 0) > 0)
     .map((item) => ({

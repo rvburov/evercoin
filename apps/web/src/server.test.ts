@@ -1,8 +1,7 @@
 // Перевод изменений экрана в запросы к API и сборка состояния из ответа сервера.
 import { describe, expect, it } from "vitest";
 import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
-import { withMonthPlan, withYearPlan } from "@evercoin/domain";
-import { defaultPreferences, monthlyBudget, type FinanceItem, type FinanceState } from "./data";
+import { defaultPreferences, type FinanceState } from "./data";
 import { prorate } from "./period";
 import { plannedEntries, plannedTotals, withDone, withInterestDone, withPlan, withoutPlan } from "./plans";
 import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
@@ -78,14 +77,12 @@ function snapshot(): Snapshot {
 }
 
 describe("состояние из ответа сервера", () => {
-  it("планы прошлых месяцев и периодов на стыке месяцев берутся из истории", () => {
+  it("план один для всех месяцев: период на стыке месяцев складывается из них", () => {
     const snap = snapshot();
-    const budgets = [{ month: "2026-10", amount: 10_000 }, { month: "2026-11", amount: 20_000 }];
-    snap.items.set("food", item("food", "expense", 0, { budget: 20_000, budgets }));
+    snap.items.set("food", item("food", "expense", 0, { budget: 20_000 }));
     const food = toState(snap, DEVICE, []).items.find((entry) => entry.id === "food")!;
-    expect(monthlyBudget(food, "2026-09")).toBe(10_000);
-    expect(monthlyBudget(food, "2026-10")).toBe(10_000);
-    expect(prorate((month) => monthlyBudget(food, month), ["2026-10-01", "2026-11-30"])).toBe(30_000);
+    expect(prorate(food.budget, ["2025-10-01", "2025-11-30"])).toBe(40_000);
+    expect(prorate(food.budget, ["2026-01-01", "2026-12-31"])).toBe(240_000);
   });
 
   it("повтор — у операции, с которой начался; удаленное скрыто; метки — названиями", () => {
@@ -261,7 +258,7 @@ describe("изменения экрана — запросы к API", () => {
     ]);
   });
 
-  it("строки: новая — в конец своего вида, план — на текущий месяц, удаление — после операций", () => {
+  it("строки: новая — в конец своего вида, план — отдельным шагом, удаление — после операций", () => {
     const prev = base();
     const next: FinanceState = {
       ...prev,
@@ -287,28 +284,6 @@ describe("изменения экрана — запросы к API", () => {
     ]);
     expect(steps[0].body).toEqual({ name: "Продукты" });
     expect(steps[2].body).toMatchObject({ id: "gym", position: 2, budget: 0, color: "s2" });
-  });
-
-  it("план месяца и года — на свой месяц; у новой статьи план после создания", () => {
-    const snap = snapshot();
-    const budgets = [{ month: "2026-10", amount: 100 }, { month: "2026-12", amount: 300 }];
-    snap.items.set("food", item("food", "expense", 0, { budget: 100, budgets }));
-    const prev = toState(snap, DEVICE, []);
-    const withFood = (next: typeof budgets): FinanceState => ({ ...prev, items: prev.items.map((entry) => (entry.id === "food" ? { ...entry, budgets: next } : entry)) });
-    const path = "/books/b1/items/food/budgets";
-    expect(planChanges(snap, prev, withFood(withMonthPlan(budgets, "2026-11", 200)))).toEqual([{ method: "PUT", path: `${path}/2026-11`, body: { amount: 200 } }]);
-    expect(planChanges(snap, prev, withFood(withYearPlan(budgets, "2026", 1200)))).toEqual([
-      { method: "PUT", path: `${path}/2026-01`, body: { amount: 100, through: "2026-12" } },
-    ]);
-    expect(planChanges(snap, prev, withFood(withYearPlan(budgets, "2026", 2400)))).toEqual([
-      { method: "PUT", path: `${path}/2025-12`, body: { amount: 100 } },
-      { method: "PUT", path: `${path}/2026-01`, body: { amount: 200, through: "2026-12" } },
-    ]);
-    const gym: FinanceItem = { id: "gym", kind: "expense", name: "Спорт", icon: "dumbbell", budget: 0, budgets: [{ month: "2027-01", amount: 50 }], opening: 0, included: true, goal: false };
-    const steps = planChanges(snap, prev, { ...prev, items: [...prev.items, gym] });
-    expect(steps.map((step) => step.method)).toEqual(["POST", "PUT"]);
-    expect(steps[0]!.body).not.toHaveProperty("budget");
-    expect(steps[1]).toMatchObject({ path: "/books/b1/items/gym/budgets/2027-01", body: { amount: 50 } });
   });
 
   it("проценты: тип и ставка счета, статья процентов; начало и последнее начисление ведет сервер", () => {

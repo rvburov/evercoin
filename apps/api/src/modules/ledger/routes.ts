@@ -9,7 +9,7 @@ import { errors } from "../schemas.js";
 import { currentUser, requireUser } from "../session.js";
 import { bookFor, listBooks, publicBook, updateBook } from "./books.js";
 import { exportCsv, exportJson } from "./export.js";
-import { checkName, closeAccount, createItem, itemFor, listItems, removeItem, setBudget, undoCloseAccount, updateItem } from "./items.js";
+import { checkName, closeAccount, createItem, itemFor, listItems, removeItem, setPlan, undoCloseAccount, updateItem } from "./items.js";
 import { saveMemories } from "./memories.js";
 import { createOperation, deleteOperation, getOperation, listOperations, restoreOperation, updateOperation } from "./operations.js";
 import { doneInterest } from "./interest.js";
@@ -239,14 +239,14 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/items/:itemId/budgets/:month",
     {
       schema: {
-        summary: "План в месяц с этого месяца (ГГГГ-ММ). 0 — без плана. through — убрать свои планы месяцев до него включительно: план на год",
+        summary: "План в месяц, один для всех месяцев. 0 — без плана. Месяц в адресе и through остались от прежних версий приложения и ничего не меняют",
         tags: ["ledger"],
         params: ItemParams.extend({ month: Month }),
         body: z.object({ amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), through: Month.optional() }),
         response: { 200: ItemOut, ...errors },
       },
     },
-    async (req) => setBudget(ctx, await bookOf(req), req.params.itemId, req.params.month, req.body.amount, req.body.through),
+    async (req) => setPlan(ctx, await bookOf(req), req.params.itemId, req.body.amount),
   );
 
   app.post(

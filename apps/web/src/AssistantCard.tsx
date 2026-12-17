@@ -30,7 +30,6 @@ import {
   currencyOf,
   money,
   plainAmount,
-  monthlyBudget,
   sharePercent,
   type ChatCard,
   type ChatCardRow,
@@ -171,7 +170,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
 
 // План статьи за месяц полосой: «Кафе за ноябрь 14 950 из 12 000 ₽»
 function PlanBar({ item, month, state }: { item: FinanceItem; month: string; state: FinanceState }) {
-  const plan = monthlyBudget(item, month);
+  const plan = item.budget;
   if (!plan || item.kind === "account") return null;
   const spent = monthTotal(state, item, month, null);
   const over = item.kind === "expense" && spent > plan;

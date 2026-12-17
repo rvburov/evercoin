@@ -1,17 +1,17 @@
 // Доходы, счета и расходы. Планы по месяцам хранятся историей.
 // Удаление: с операциями или повтором — в архив (операции остаются), пустой — удаляется.
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
-import { books, budgets, items, operations, repeatRules, type Budget, type Item } from "../../db/schema.js";
-import { cleanName as tidyName, localNow, monthStart, nameIssue, pastPlan, planAt } from "@evercoin/domain";
+import { books, items, operations, repeatRules, type Item } from "../../db/schema.js";
+import { cleanName as tidyName, localNow, monthStart, nameIssue } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { noteOverspend } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
 import { publicOperation } from "./operations.js";
-import { plansOf } from "./plans.js";
+import { plansOf, writePlan } from "./plans.js";
 import { resolveFlow } from "./validate.js";
 
 export type ItemKind = Item["kind"];
@@ -102,11 +102,7 @@ export async function checkName(db: Exec, bookId: string, kind: ItemKind, raw: s
   throw new AppError(400, issue.issue === "repeat" ? "ledger.name_repeat" : "ledger.name_long", { fixed: issue.fixed });
 }
 
-export function publicItem(item: Item, history: Budget[], thisMonth: string) {
-  const own = history
-    .filter((row) => row.itemId === item.id)
-    .map((row) => ({ month: row.month.slice(0, 7), amount: row.amount }))
-    .sort((a, b) => a.month.localeCompare(b.month));
+export function publicItem(item: Item, plans: Map<string, number>) {
   return {
     id: item.id,
     kind: item.kind,
@@ -118,9 +114,8 @@ export function publicItem(item: Item, history: Budget[], thisMonth: string) {
     included: item.included,
     archived: item.archived,
     position: item.position,
-    // План текущего месяца и вся история: «2026-11» — с какого месяца
-    budget: planAt(own, thisMonth.slice(0, 7)),
-    budgets: own,
+    // План в месяц, один для всех месяцев
+    budget: plans.get(item.id) ?? 0,
     accountType: item.accountType,
     interest:
       item.interestRate === null
@@ -144,11 +139,6 @@ export function publicItem(item: Item, history: Budget[], thisMonth: string) {
   };
 }
 
-export async function budgetsFor(db: Exec, itemIds: string[]): Promise<Budget[]> {
-  if (itemIds.length === 0) return [];
-  return db.select().from(budgets).where(inArray(budgets.itemId, itemIds));
-}
-
 // Первое число текущего месяца по часам книги
 export const currentMonth = (timeZone: string) => monthStart(localNow(timeZone).date);
 
@@ -158,8 +148,8 @@ export async function listItems(ctx: Ctx, book: BookAccess) {
     .from(items)
     .where(and(eq(items.bookId, book.id), isNull(items.deletedAt)))
     .orderBy(asc(items.kind), asc(items.position), asc(items.createdAt));
-  const history = await budgetsFor(ctx.db, rows.map((row) => row.id));
-  return rows.map((row) => publicItem(row, history, currentMonth(book.timezone)));
+  const plans = await plansOf(ctx.db, rows.map((row) => row.id));
+  return rows.map((row) => publicItem(row, plans));
 }
 
 // Строка книги для изменения. Удаленная — 404
@@ -188,15 +178,8 @@ async function itemUsed(db: Exec, itemId: string): Promise<boolean> {
   return rule !== undefined;
 }
 
-async function setBudgetRow(db: Exec, item: Item, month: string, amount: number) {
-  await db
-    .insert(budgets)
-    .values({ itemId: item.id, bookId: item.bookId, month, amount })
-    .onConflictDoUpdate({ target: [budgets.itemId, budgets.month], set: { amount, updatedAt: new Date() } });
-}
-
-async function itemOut(db: Exec, item: Item, month: string) {
-  return publicItem(item, await budgetsFor(db, [item.id]), month);
+async function itemOut(db: Exec, item: Item) {
+  return publicItem(item, await plansOf(db, [item.id]));
 }
 
 const invalid = (field: string) => new AppError(400, "common.validation", { field });
@@ -319,7 +302,7 @@ export async function createItem(ctx: Ctx, book: BookAccess, userId: number, inp
     if (existing) {
       // Повторная отправка того же: отдаем уже созданное
       if (existing.bookId !== book.id) throw new AppError(409, "ledger.id_taken");
-      return { item: await itemOut(tx, existing, currentMonth(book.timezone)), created: false };
+      return { item: await itemOut(tx, existing), created: false };
     }
     if (input.system !== undefined) {
       const [taken] = await tx
@@ -352,8 +335,8 @@ export async function createItem(ctx: Ctx, book: BookAccess, userId: number, inp
       })
       .returning();
     if (!item) throw new Error("строка не создана");
-    if (input.budget !== undefined && !isAccount) await setBudgetRow(tx, item, currentMonth(book.timezone), input.budget);
-    return { item: await itemOut(tx, item, currentMonth(book.timezone)), created: true };
+    if (input.budget !== undefined && !isAccount) await writePlan(tx, item, currentMonth(book.timezone), input.budget);
+    return { item: await itemOut(tx, item), created: true };
   });
 }
 
@@ -408,24 +391,19 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
       })
       .where(eq(items.id, item.id))
       .returning();
-    return itemOut(tx, updated ?? item, currentMonth(book.timezone));
+    return itemOut(tx, updated ?? item);
   });
 }
 
-// План с месяца month («2026-11-01») и дальше, пока не задан следующий
-// through — месяц, по который включительно свои планы убираются: план на год
-export async function setBudget(ctx: Ctx, book: BookAccess, itemId: string, month: string, amount: number, through?: string) {
+// План в месяц, один для всех месяцев
+export async function setPlan(ctx: Ctx, book: BookAccess, itemId: string, amount: number) {
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const item = await itemFor(tx, book.id, itemId);
     if (item.kind === "account") throw new AppError(400, "common.validation", { field: "kind" });
-    // Прошлые месяцы держатся за первый план: правка его не меняет их
-    const past = pastPlan((await plansOf(tx, [item.id])).get(item.id) ?? [], month.slice(0, 7), amount);
-    if (past) await setBudgetRow(tx, item, `${past.month}-01`, past.amount);
-    await setBudgetRow(tx, item, month, amount);
-    if (through) await tx.delete(budgets).where(and(eq(budgets.itemId, item.id), gt(budgets.month, month), lte(budgets.month, through)));
+    await writePlan(tx, item, currentMonth(book.timezone), amount);
     const [updated] = await tx.update(items).set({ rev, updatedAt: new Date() }).where(eq(items.id, item.id)).returning();
-    return itemOut(tx, updated ?? item, currentMonth(book.timezone));
+    return itemOut(tx, updated ?? item);
   });
 }
 
@@ -496,7 +474,7 @@ export async function removeItem(ctx: Ctx, book: BookAccess, itemId: string) {
       )
       .where(eq(items.id, item.id))
       .returning();
-    return { result: used ? ("archived" as const) : ("deleted" as const), item: await itemOut(tx, updated ?? item, currentMonth(book.timezone)) };
+    return { result: used ? ("archived" as const) : ("deleted" as const), item: await itemOut(tx, updated ?? item) };
   });
 }
 
@@ -524,7 +502,7 @@ export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, i
         throw new AppError(409, "ledger.id_taken");
       if (!item.archived || existing.deletedAt || existing.rev !== item.rev)
         throw new AppError(409, "ledger.account_changed");
-      return { item: await itemOut(tx, item, monthStart(today)), operation: publicOperation(existing, []) };
+      return { item: await itemOut(tx, item), operation: publicOperation(existing, []) };
     }
     if (item.kind !== "account" || item.id === input.targetId) throw invalid("targetId");
     if (input.date !== today) throw new AppError(409, "ledger.account_changed");
@@ -568,7 +546,7 @@ export async function closeAccount(ctx: Ctx, book: BookAccess, userId: number, i
       .returning();
     if (!archived) throw new Error("счет не закрыт");
     if (flow.kind === "expense") await noteOverspend(tx, { ...book, timezone }, targetId, today);
-    return { item: await itemOut(tx, archived, monthStart(today)), operation: publicOperation(operation, []) };
+    return { item: await itemOut(tx, archived), operation: publicOperation(operation, []) };
   });
 }
 
@@ -586,7 +564,7 @@ export async function undoCloseAccount(ctx: Ctx, book: BookAccess, itemId: strin
       ));
     if (!operation) throw new AppError(404, "common.not_found");
     if (!item.closeUndo && operation.deletedAt && operation.rev === item.rev && item.rev > archivedRev)
-      return { item: await itemOut(tx, item, currentMonth(book.timezone)) };
+      return { item: await itemOut(tx, item) };
     if (
       !item.archived || item.closeUndo?.operationId !== operationId || operation.deletedAt ||
       item.rev !== archivedRev || operation.rev !== archivedRev
@@ -604,7 +582,7 @@ export async function undoCloseAccount(ctx: Ctx, book: BookAccess, itemId: strin
       .where(eq(items.id, item.id))
       .returning();
     if (!restored) throw new Error("счет не восстановлен");
-    return { item: await itemOut(tx, restored, currentMonth(book.timezone)) };
+    return { item: await itemOut(tx, restored) };
   });
 }
 

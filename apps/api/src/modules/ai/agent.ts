@@ -14,7 +14,6 @@ import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import {
   books,
-  budgets,
   items,
   memories,
   operationTags,
@@ -37,8 +36,8 @@ import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../
 import type { Lang } from "../push/format.js";
 import { bumpRev, type BookAccess } from "../ledger/books.js";
 import { knownAround, splitKnown } from "./known.js";
-import { accountRest, closeAccount, createItem, currentMonth, hasInterest, removeItem, setBudget, undoCloseAccount, updateItem, usedItemIds } from "../ledger/items.js";
-import { plansAt } from "../ledger/plans.js";
+import { accountRest, closeAccount, createItem, currentMonth, hasInterest, removeItem, setPlan, undoCloseAccount, updateItem, usedItemIds } from "../ledger/items.js";
+import { plansOf, writePlan } from "../ledger/plans.js";
 import { listMemories, writeMemories } from "../ledger/memories.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { type RepeatInput } from "../ledger/repeats.js";
@@ -124,8 +123,8 @@ export const Step = z.discriminatedUnion("t", [
       included: z.boolean(),
       hint: z.string().optional(),
     }),
-    // План этого месяца до правки: null — записи плана на месяц не было
-    budget: z.object({ month: z.string(), amount: z.number().nullable() }).optional(),
+    // План в месяц до правки; null остался в старых записях — плана не было
+    budget: z.object({ amount: z.number().nullable() }).optional(),
   }),
   // Память помощника: запись до правки, null — ее не было
   z.object({
@@ -171,8 +170,8 @@ export const Plan = z.discriminatedUnion("tool", [
   // rest — куда остаток или долг счета: свой счет или статья для списания;
   // нет — выбор в карточке («Что мешает»), ключ выбора — «rest:UUID»
   z.object({ tool: z.literal("delete_item"), id: z.string(), rest: z.string().optional() }),
-  // Планы по средним тратам: с месяца month (ГГГГ-ММ-01)
-  z.object({ tool: z.literal("set_plans"), month: z.string(), plans: z.array(z.object({ id: z.string(), amount: z.number() })) }),
+  // Планы по средним тратам
+  z.object({ tool: z.literal("set_plans"), plans: z.array(z.object({ id: z.string(), amount: z.number() })) }),
   z.object({ tool: z.literal("merge_tags"), ids: z.array(z.string()), into: z.string() }),
   z.object({ tool: z.literal("delete_tag"), id: z.string() }),
   // Операции из файла. Чего не хватает, человек выбирает в карточке:
@@ -305,7 +304,7 @@ const T = {
     noPlanNamed: (name: string) => `Без плана · ${name}`,
     editNamed: (name: string) => `Изменить «${name}»`,
     editedNamed: (name: string) => `Изменил «${name}»`,
-    plansFor: (month: string, n: number) => `Планы на ${month} · ${n} ${plural(n, ["статья", "статьи", "статей"])}`,
+    plansFor: (n: number) => `Планы в месяц · ${n} ${plural(n, ["статья", "статьи", "статей"])}`,
     averages: (range: string) => `средние траты за ${range}`,
     noTags: "без меток",
     withRepeat: "с повтором",
@@ -448,7 +447,7 @@ const T = {
     noPlanNamed: (name: string) => `No plan · ${name}`,
     editNamed: (name: string) => `Change “${name}”`,
     editedNamed: (name: string) => `Changed “${name}”`,
-    plansFor: (month: string, n: number) => `Plans for ${month} · ${n} ${n === 1 ? "item" : "items"}`,
+    plansFor: (n: number) => `Monthly plans · ${n} ${n === 1 ? "item" : "items"}`,
     averages: (range: string) => `average spending ${range}`,
     noTags: "no tags",
     withRepeat: "repeating",
@@ -1013,9 +1012,9 @@ function changeDiff(agent: Agent, set: Extract<Plan, { tool: "change_operations"
   return diff;
 }
 
-// План статьи на месяц
-export async function planOf(agent: Agent, itemId: string, month: string): Promise<number> {
-  return (await plansAt(agent.ctx.db, [itemId], month)).get(itemId) ?? 0;
+// План статьи в месяц, один для всех месяцев
+export async function planOf(agent: Agent, itemId: string): Promise<number> {
+  return (await plansOf(agent.ctx.db, [itemId])).get(itemId) ?? 0;
 }
 
 // Действие ждет «Подтвердить»: что сделать, часть карточки и строки
@@ -1054,23 +1053,14 @@ async function snapshotOps(agent: Agent, ids: string[]): Promise<z.infer<typeof 
   }));
 }
 
-async function snapshotItem(agent: Agent, item: Item, withBudget: boolean, month = currentMonth(agent.book.timezone)): Promise<Step> {
+async function snapshotItem(agent: Agent, item: Item, withBudget: boolean): Promise<Step> {
   const [current] = await agent.ctx.db.select().from(items).where(and(eq(items.id, item.id), eq(items.bookId, agent.book.id)));
   if (!current) throw new AppError(404, "common.not_found");
-  let budget: { month: string; amount: number | null } | undefined;
-  if (withBudget) {
-    const [row] = await agent.ctx.db
-      .select()
-      .from(budgets)
-      .where(and(eq(budgets.itemId, item.id), eq(budgets.month, month)))
-      .limit(1);
-    budget = { month, amount: row?.amount ?? null };
-  }
   return {
     t: "item.before",
     row: { id: current.id, name: current.name, icon: current.icon, color: current.color, archived: current.archived, included: current.included, hint: current.hint },
     previousRev: current.rev,
-    ...(budget ? { budget } : {}),
+    ...(withBudget ? { budget: { amount: await planOf(agent, item.id) } } : {}),
   };
 }
 
@@ -1666,7 +1656,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const end = monthEndOf(month);
       const data = await summary(agent.ctx, agent.book, month, end, agent.currency);
       agent.views.push({ t: "plans", month });
-      const planOf = await plansAt(agent.ctx.db, agent.items.map((item) => item.id), month);
+      const planOf = await plansOf(agent.ctx.db, agent.items.map((item) => item.id));
       const current = month === monthStart(agent.today);
       const elapsed = current ? Number(agent.today.slice(8, 10)) : 0;
       const days = Number(end.slice(8, 10));
@@ -2187,7 +2177,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         properties: {
           item: { type: "string", description: "Метка i…/a…/e…" },
           name: { type: "string" },
-          plan: { type: "number", description: "План в месяц с текущего месяца, 0 — без плана" },
+          plan: { type: "number", description: "План в месяц, один для всех месяцев, прошлых и будущих; сумму на год подели на 12; 0 — без плана" },
           icon: { type: "string", description: ICON_HINT },
           color: { type: "string", enum: COLORS },
           archived: { type: "boolean" },
@@ -2226,7 +2216,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const renamed = patch.name && patch.name !== item.name ? patch.name : undefined;
       const other = Boolean(patch.icon || patch.color || patch.archived !== undefined || patch.hint !== undefined);
       const planText = (cents: number) => (cents ? money(agent, cents) : say.none);
-      const before = plan !== null ? await planOf(agent, item.id, currentMonth(agent.book.timezone)) : 0;
+      const before = plan !== null ? await planOf(agent, item.id) : 0;
       // Счет — его строкой (тип, ставка, остаток), имя — «было → стало»
       const row: CardRow =
         item.kind === "account" && plan === null
@@ -2281,7 +2271,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (deferred(agent, "itemEdit", "change_item", { ...args, item: `@${item.id}` }, part, facts)) return { needs_confirmation: true };
       agent.steps.push(await snapshotItem(agent, item, plan !== null));
       if (Object.keys(patch).length) await updateItem(agent.ctx, agent.book, item.id, patch);
-      if (plan !== null) await setBudget(agent.ctx, agent.book, item.id, currentMonth(agent.book.timezone), plan);
+      if (plan !== null) await setPlan(agent.ctx, agent.book, item.id, plan);
       agent.done.push(...facts);
       agent.parts.push(part);
       if (patch.name) item.name = patch.name;
@@ -2321,7 +2311,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const count = used?.count ?? 0;
       const archive = count > 0 || item.opening !== 0 || rest !== 0;
       const sum = money(agent, Math.abs(rest), item.currency ?? undefined);
-      const plan = item.kind === "account" ? 0 : await planOf(agent, item.id, currentMonth(agent.book.timezone));
+      const plan = item.kind === "account" ? 0 : await planOf(agent, item.id);
       const sub =
         item.kind === "account"
           ? rest
@@ -2672,11 +2662,11 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     spec: {
       name: "suggest_plans",
       description:
-        "Предложить планы расходов на месяц по средним тратам трех прошлых месяцев. Сервер считает сам и показывает карточку с кнопкой «Поставить»: решает человек. Возвращает предложенные суммы для одной фразы",
+        "Предложить планы расходов в месяц по средним тратам трех прошлых месяцев; план статьи один для всех месяцев. Сервер считает сам и показывает карточку с кнопкой «Поставить»: решает человек. Возвращает предложенные суммы для одной фразы",
       parameters: {
         type: "object",
         properties: {
-          month: { type: "string", description: "ГГГГ-ММ: текущий или будущий, по умолчанию текущий" },
+          month: { type: "string", description: "ГГГГ-ММ: средние — за три месяца до него; текущий или будущий, по умолчанию текущий" },
           items: { type: "array", items: { type: "string" }, description: "Расходы e…; по умолчанию все" },
         },
       },
@@ -2686,7 +2676,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const current = monthStart(agent.today);
       const asked = typeof args.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month) ? `${args.month}-01` : current;
       const month = asked >= current ? asked : current;
-      // Три полных месяца до месяца плана
+      // Три месяца до выбранного
       const from = shiftMonths(month, -3);
       const to = addDays(month, -1);
       const refs = Array.isArray(args.items) ? args.items.map(String) : [];
@@ -2704,7 +2694,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         // Круглые суммы: до 10 000 ₽ — по 100 ₽, больше — по 500 ₽
         const step = average >= 1_000_000 ? 50_000 : 10_000;
         const suggested = Math.ceil(average / step) * step;
-        const plan = await planOf(agent, item.id, month);
+        const plan = await planOf(agent, item.id);
         if (suggested === plan) continue;
         rows.push({ item, plan, suggested, average, last: spentIn(last.categories, item.id) });
       }
@@ -2712,7 +2702,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const range = `${monthYear(agent, from, false)}–${monthYear(agent, to, false)}`;
       if (!rows.length) return { month: month.slice(0, 7), items: [], note: `предлагать нечего: трат за ${range} нет или планы уже такие` };
       const n = rows.length;
-      const title = say.plansFor(monthYear(agent, month, month.slice(0, 4) !== agent.today.slice(0, 4)), n);
+      const title = say.plansFor(n);
       const part: Part = {
         kind: "plans",
         title,
@@ -2728,7 +2718,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         button: say.btnPlan(n),
         count: n,
       };
-      const plan: Plan = { tool: "set_plans", month, plans: rows.map((row) => ({ id: row.item.id, amount: row.suggested })) };
+      const plan: Plan = { tool: "set_plans", plans: rows.map((row) => ({ id: row.item.id, amount: row.suggested })) };
       hold(agent, plan, part, [[say.action, title], ...rows.slice(0, 8).map((row): Fact => [row.item.name, money(agent, row.suggested)])]);
       const sumOfRows = (pick: (row: (typeof rows)[number]) => number) => money(agent, rows.reduce((total, row) => total + pick(row), 0));
       return {
@@ -2988,11 +2978,11 @@ async function executePlan(agent: Agent, plan: Plan): Promise<{ count: number; f
         failed += 1;
         continue;
       }
-      agent.steps.push(await snapshotItem(agent, item, true, plan.month));
-      await setBudget(agent.ctx, agent.book, item.id, plan.month, row.amount);
+      agent.steps.push(await snapshotItem(agent, item, true));
+      await setPlan(agent.ctx, agent.book, item.id, row.amount);
       count += 1;
     }
-    agent.done.push([say.done, say.plansFor(monthYear(agent, plan.month, plan.month.slice(0, 4) !== agent.today.slice(0, 4)), count)]);
+    agent.done.push([say.done, say.plansFor(count)]);
   } else if (plan.tool === "create_operations") {
     const account = plan.accountId ? itemById(agent, plan.accountId) : undefined;
     if (!account || account.kind !== "account" || account.archived) throw new ToolError("нет счета");
@@ -3157,15 +3147,7 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
         .update(items)
         .set({ ...row, deletedAt: null, rev, updatedAt: now })
         .where(and(eq(items.id, id), eq(items.bookId, book.id)));
-      if (step.budget) {
-        if (step.budget.amount === null)
-          await tx.delete(budgets).where(and(eq(budgets.itemId, id), eq(budgets.month, step.budget.month)));
-        else
-          await tx
-            .insert(budgets)
-            .values({ itemId: id, bookId: book.id, month: step.budget.month, amount: step.budget.amount })
-            .onConflictDoUpdate({ target: [budgets.itemId, budgets.month], set: { amount: step.budget.amount, updatedAt: now } });
-      }
+      if (step.budget) await writePlan(tx, { id, bookId: book.id }, currentMonth(book.timezone), step.budget.amount ?? 0);
     } else if (step.t === "memory.before") {
       await tx
         .update(memories)

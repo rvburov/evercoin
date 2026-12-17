@@ -9,7 +9,6 @@ import {
   altRound,
   amountIn,
   money,
-  monthlyBudget,
   totalBalance,
   totals,
   type FinanceItem,
@@ -147,7 +146,7 @@ export default function Home({
   // Строка свернутой папки: сколько статей и сумма — у доходов и расходов
   // с планом за период, у счетов — баланс
   const planOf = (list: FinanceItem[]) =>
-    list.reduce((sum, item) => sum + prorate((month) => monthlyBudget(item, month), range), 0);
+    list.reduce((sum, item) => sum + prorate(item.budget, range), 0);
   const foldLine = (kind: ItemKind) => {
     const list = fields[kind];
     return (
@@ -187,7 +186,7 @@ export default function Home({
       item.kind === "account"
         ? balanceOf(state, item, to)
         : (sums.get(item.kind === "income" ? "from:" + item.id : item.id) ?? 0);
-    const budget = prorate((month) => monthlyBudget(item, month), range);
+    const budget = prorate(item.budget, range);
     const isOver =
       state.preferences.colorOverspend &&
       item.kind === "expense" &&

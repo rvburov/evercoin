@@ -8,7 +8,7 @@ import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { accrualDates, addDays, altRound, convert, daysBetween, monthStart, ratesOn, shiftMonths } from "@evercoin/domain";
 import { operations, type Item, type Operation } from "../../db/schema.js";
 import { summary } from "../ledger/summary.js";
-import { plansAt } from "../ledger/plans.js";
+import { plansOf } from "../ledger/plans.js";
 import { dayText, findOps, inMain, itemById, monthEndOf, monthYear, nameOf, planOf, type Agent } from "./agent.js";
 import type { Card, CardRow, ReportName } from "./card.js";
 import { accountSub, cash, plural, rateText, signed } from "./rows.js";
@@ -330,7 +330,7 @@ async function spendableCard(agent: Agent): Promise<ViewCard> {
   const end = monthEndOf(month);
   const name = monthOf(agent, month);
   const data = await summary(agent.ctx, agent.book, month, end, agent.currency);
-  const plans = await plansAt(agent.ctx.db, agent.items.map((item) => item.id), month);
+  const plans = await plansOf(agent.ctx.db, agent.items.map((item) => item.id));
   const list = agent.items
     .filter((item) => item.kind === "expense" && !item.archived && (plans.get(item.id) ?? 0) > 0)
     .map((item) => {
@@ -403,7 +403,7 @@ async function averageCard(agent: Agent, input: ReportInput): Promise<ViewCard> 
   }
   const total = [...sums.values()].reduce((sum, cents) => sum + cents, 0);
   const top = Math.max(1, ...sums.values());
-  const plan = item && item.kind !== "account" ? await planOf(agent, item.id, end) : 0;
+  const plan = item && item.kind !== "account" ? await planOf(agent, item.id) : 0;
   const subject = [...(item ? [item.name] : []), ...(input.tag ? [`#${input.tag.name}`] : [])].join(", ") || say.all[kind];
   const label = say.average(subject);
   const value = cash(whole(total / months.length), agent.currency, agent.lang);
@@ -428,7 +428,7 @@ async function itemsCard(agent: Agent, kind: "expense" | "income"): Promise<View
   const say = SAY[agent.lang];
   const month = monthStart(agent.today);
   const data = await summary(agent.ctx, agent.book, month, agent.today, agent.currency);
-  const plans = await plansAt(agent.ctx.db, agent.items.map((item) => item.id), month);
+  const plans = await plansOf(agent.ctx.db, agent.items.map((item) => item.id));
   const list = agent.items
     .filter((item) => item.kind === kind && !item.archived)
     .map((item) => {

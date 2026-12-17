@@ -38,7 +38,6 @@ export interface ApiItem {
   archived: boolean;
   position: number;
   budget: number;
-  budgets?: { month: string; amount: number }[];
   // Только у счета; null — текущий
   accountType: AccountType | null;
   interest: ApiInterest | null;

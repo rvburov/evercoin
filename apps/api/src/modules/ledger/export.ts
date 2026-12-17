@@ -3,7 +3,8 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import { items, operations, repeatRules, tags } from "../../db/schema.js";
 import { publicBook, type BookAccess } from "./books.js";
-import { budgetsFor, currentMonth, publicItem } from "./items.js";
+import { publicItem } from "./items.js";
+import { plansOf } from "./plans.js";
 import { listMemories, publicMemory } from "./memories.js";
 import { operationsOut } from "./operations.js";
 import { publicRepeat } from "./repeats.js";
@@ -37,7 +38,7 @@ const amount = (kopeks: number, point: string) => {
 
 export async function exportJson(ctx: Ctx, book: BookAccess) {
   const allItems = await ctx.db.select().from(items).where(and(eq(items.bookId, book.id), isNull(items.deletedAt)));
-  const history = await budgetsFor(ctx.db, allItems.map((item) => item.id));
+  const plans = await plansOf(ctx.db, allItems.map((item) => item.id));
   const allTags = await ctx.db.select().from(tags).where(and(eq(tags.bookId, book.id), isNull(tags.deletedAt)));
   const ops = await ctx.db
     .select()
@@ -49,13 +50,12 @@ export async function exportJson(ctx: Ctx, book: BookAccess) {
     .from(repeatRules)
     .where(and(eq(repeatRules.bookId, book.id), isNull(repeatRules.deletedAt)));
   const kinds = new Map(allItems.map((item) => [item.id, item.kind]));
-  const month = currentMonth(book.timezone);
   return {
     format: "evercoin-export",
     version: 1,
     exportedAt: new Date().toISOString(),
     book: publicBook(book),
-    items: allItems.map((item) => publicItem(item, history, month)),
+    items: allItems.map((item) => publicItem(item, plans)),
     tags: allTags.map(publicTag),
     operations: await operationsOut(ctx.db, ops),
     repeats: rules.map((rule) =>

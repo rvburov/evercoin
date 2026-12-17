@@ -1,20 +1,18 @@
-// План статьи на месяц: правила — packages/domain/src/plan.ts, одни для
-// экрана, помощника и уведомлений о перерасходе
-import { asc, inArray } from "drizzle-orm";
-import { planAt, type MonthPlan } from "@evercoin/domain";
+// План статьи: одна сумма в месяц для всех месяцев. В budgets у статьи одна
+// строка; month в ней — месяц, когда план задали
+import { asc, eq, inArray } from "drizzle-orm";
 import type { Exec } from "../../db/client.js";
-import { budgets } from "../../db/schema.js";
+import { budgets, type Item } from "../../db/schema.js";
 
-// Планы статей по месяцам, по порядку
-export async function plansOf(db: Exec, itemIds: string[]): Promise<Map<string, MonthPlan[]>> {
-  const plans = new Map<string, MonthPlan[]>();
-  if (!itemIds.length) return plans;
-  for (const row of await db.select().from(budgets).where(inArray(budgets.itemId, itemIds)).orderBy(asc(budgets.month)))
-    plans.set(row.itemId, [...(plans.get(row.itemId) ?? []), { month: row.month.slice(0, 7), amount: row.amount }]);
-  return plans;
+// Планы статей; статьи без плана в ответе нет
+export async function plansOf(db: Exec, itemIds: string[]): Promise<Map<string, number>> {
+  if (!itemIds.length) return new Map();
+  const rows = await db.select().from(budgets).where(inArray(budgets.itemId, itemIds)).orderBy(asc(budgets.month));
+  return new Map(rows.map((row) => [row.itemId, row.amount]));
 }
 
-// Сколько в плане у каждой статьи в этом месяце; month — любая его дата
-export async function plansAt(db: Exec, itemIds: string[], month: string): Promise<Map<string, number>> {
-  return new Map([...(await plansOf(db, itemIds))].map(([id, plans]) => [id, planAt(plans, month.slice(0, 7))]));
+// Новый план вместо прежнего
+export async function writePlan(db: Exec, item: Pick<Item, "id" | "bookId">, month: string, amount: number) {
+  await db.delete(budgets).where(eq(budgets.itemId, item.id));
+  await db.insert(budgets).values({ itemId: item.id, bookId: item.bookId, month, amount });
 }
