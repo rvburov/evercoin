@@ -2018,14 +2018,18 @@ test("выписка PDF: обрыв связи не теряет разбор, 
 test("помощник-агент: «Подтвердить», «Отменить», файл, список и «Что умеет помощник»", async ({ page }) => {
   test.skip(!stand || !login || !password, "нужны стенд и EVERCOIN_E2E_LOGIN/PASSWORD");
   const errors = watchErrors(page);
-  // Тесты импорта и фото работают параллельно в том же аккаунте. Их сообщения
-  // не входят в сценарий карточки, а обычная переписка сохраняется на сервере.
+  // Тесты импорта и фото работают параллельно в том же аккаунте: с сервера
+  // берем только сообщения, которые отправила эта страница
+  const own = new Set<string>();
   await page.route(/\/api\/v1\/me\/chat(?:\/changes)?(?:\?|$)/, async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
+    if (route.request().method() !== "GET") {
+      for (const row of (route.request().postDataJSON() as { messages: { id: string }[] }).messages) own.add(row.id);
+      return route.fallback();
+    }
     const response = await route.fetch();
     if (!response.ok()) return route.fulfill({ response });
-    const history = (await response.json()) as { messages: { smsId: number | null; body: { file?: unknown; card?: { skip?: boolean } } }[] };
-    await route.fulfill({ response, json: { ...history, messages: history.messages.filter((row) => row.smsId === null && !row.body.file && !row.body.card?.skip) } });
+    const history = (await response.json()) as { messages: { id: string }[] };
+    await route.fulfill({ response, json: { ...history, messages: history.messages.filter((row) => own.has(row.id)) } });
   });
   // Ключа ИИ на стенде нет: статус и ответы агента подменяем, остальное — настоящий сервер
   await page.route(/\/api\/v1\/ai$/, async (route) => {
