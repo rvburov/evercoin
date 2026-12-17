@@ -13,13 +13,16 @@ import {
   arrowLabels,
   calCells,
   capital,
+  currentSpan,
   dots,
   fromRange,
+  isCurrent,
   maskDate,
   parseDots,
   rangeLabel,
   shiftMonth,
   shiftSpan,
+  shortMonth,
   spanRange,
   spanTitle,
   steps,
@@ -224,23 +227,44 @@ export function PeriodSheet({
             }}
           />
         ) : (
-          <div className="period-steps" role="radiogroup" aria-label={title}>
-            {options.map((option) => (
+          <>
+            {!isCurrent(span) && (
               <button
-                key={option.id}
-                role="radio"
-                aria-checked={option.on}
-                className={option.on ? "is-on" : ""}
-                onClick={option.pick}
+                className="period-today"
+                onClick={() => {
+                  onSpan(currentSpan(span));
+                  onKind("none");
+                }}
               >
-                <span className="period-step-radio" />
-                <span>
-                  <strong>{option.label}</strong>
-                  <small>{option.hint}</small>
+                <span className="period-today-leaf" aria-hidden="true">
+                  <i>{shortMonth(today)}</i>
+                  <b>{Number(today.slice(8))}</b>
                 </span>
+                <span>
+                  <strong>{t("plate.today")}</strong>
+                  <small>{spanTitle(currentSpan(span))}</small>
+                </span>
+                <ChevronRight aria-hidden="true" />
               </button>
-            ))}
-          </div>
+            )}
+            <div className="period-steps" role="radiogroup" aria-label={title}>
+              {options.map((option) => (
+                <button
+                  key={option.id}
+                  role="radio"
+                  aria-checked={option.on}
+                  className={option.on ? "is-on" : ""}
+                  onClick={option.pick}
+                >
+                  <span className="period-step-radio" />
+                  <span>
+                    <strong>{option.label}</strong>
+                    <small>{option.hint}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
         )}
       </div>
     </div>

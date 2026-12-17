@@ -379,6 +379,7 @@
     "total": "Net",
     "period": "Period",
     "browseBy": "Browse by",
+    "today": "Today",
     "customHint": "Dates in the calendar",
     "showRange": "Show {{range}}",
     "pickEnd": "Choose the period end"

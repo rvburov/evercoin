@@ -2479,3 +2479,52 @@ test("демо: план один для всех месяцев, год дел�
   await expect(plan("Кошка")).toHaveText("24 000 ₽");
   expect(errors).toEqual([]);
 });
+
+test("демо: «Сегодня» в окне «Листать по» возвращает в текущий период", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Основное меню" });
+  const title = page.locator(".period-plate-title");
+  const sheet = page.locator(".period-sheet");
+  const today = sheet.locator(".period-today");
+  const back = async (text: string) => {
+    await title.click();
+    await expect(today).toContainText(text);
+    await today.click();
+    await expect(sheet).toHaveCount(0);
+  };
+
+  // Текущий месяц — строки нет
+  await title.click();
+  await expect(sheet.getByRole("radio")).toHaveCount(5);
+  await expect(today).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  for (let step = 0; step < 3; step++) await page.getByRole("button", { name: "Предыдущий месяц" }).click();
+  await expect(title).toHaveText("Август 2026");
+  await back("Ноябрь 2026");
+  await expect(title).toHaveText("Ноябрь 2026");
+
+  // Тот же шаг: год остается годом, в ленте так же
+  await title.click();
+  await sheet.getByRole("radio", { name: /^Год/ }).click();
+  await nav.getByRole("button", { name: "Лента" }).click();
+  await page.getByRole("button", { name: "Предыдущий год" }).click();
+  await back("2026 год");
+  await expect(title).toHaveText("2026 год");
+  await nav.getByRole("button", { name: "Главная" }).click();
+
+  // Свой период с сегодняшним днем внутри: шаги ведут на сегодня, не в 2019-й
+  await title.click();
+  await sheet.getByRole("radio", { name: /^Свой период/ }).click();
+  await sheet.getByLabel("Начало периода").fill("01.01.2019");
+  await sheet.getByLabel("Конец периода").fill("31.12.2026");
+  await sheet.locator(".period-sheet-primary").click();
+  await title.click();
+  await expect(today).toContainText("Ноябрь 2026");
+  await expect(sheet.getByRole("radio", { name: /^Месяц/ })).toContainText("Ноябрь 2026");
+  await today.click();
+  await expect(title).toHaveText("Ноябрь 2026");
+  expect(errors).toEqual([]);
+});

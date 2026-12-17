@@ -46,7 +46,22 @@ export function shiftSpan(span: Span, direction: 1 | -1): Span {
 
 // Новый шаг строится от той же даты: из «Ноябрь 2026» с датой 25 ноября
 // получаются день 25 ноября, неделя 23 – 29 ноября и 2026 год
-export const withStep = (span: Span, step: Step): Span => ({ step, anchor: span.custom ? span.custom[0] : span.anchor, custom: null });
+// Другой шаг на том же месте. После своего периода — сегодня, если оно
+// внутри, иначе начало периода
+export function withStep(span: Span, step: Step, today: string): Span {
+  if (!span.custom) return { step, anchor: span.anchor, custom: null };
+  const [start, end] = span.custom;
+  return { step, anchor: start <= today && today <= end ? today : start, custom: null };
+}
+
+// Текущий день, неделя, месяц или год; свой период текущим не бывает
+export function isCurrent(span: Span, today: string): boolean {
+  const [start, end] = spanRange(span);
+  return !span.custom && start <= today && today <= end;
+}
+
+// Тот же шаг на сегодня; после своего периода — текущий месяц
+export const currentSpan = (span: Span, today: string): Span => ({ step: span.custom ? "month" : span.step, anchor: today, custom: null });
 
 export function withMonth(span: Span, month: string): Span {
   const day = Math.min(Number(span.anchor.slice(8)), monthDays(month));

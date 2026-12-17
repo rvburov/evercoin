@@ -1,9 +1,12 @@
 import {
   addDays,
+  currentSpan as currentSpanAt,
   fromRange as fromRangeAt,
+  isCurrent as isCurrentAt,
   monthRange,
   spanRange,
   weekRange,
+  withStep as withStepAt,
   type Span,
   type Step,
 } from "@evercoin/domain";
@@ -24,7 +27,6 @@ export {
   spanRange,
   weekRange,
   withMonth,
-  withStep,
   type Span,
   type Step,
 } from "@evercoin/domain";
@@ -144,6 +146,12 @@ export function arrowLabels(span: Span): [string, string] {
 // Отрезок из календаря: целый день, неделя, месяц или год становится шагом.
 export const fromRange = (span: Span, start: string, end: string): Span =>
   fromRangeAt(span, start, end, today);
+export const withStep = (span: Span, step: Step): Span => withStepAt(span, step, today);
+export const isCurrent = (span: Span): boolean => isCurrentAt(span, today);
+export const currentSpan = (span: Span): Span => currentSpanAt(span, today);
+// «ноя», «Nov» — листок календаря
+export const shortMonth = (date: string): string =>
+  new Intl.DateTimeFormat(locale(), { month: "short" }).format(new Date(date + "T12:00:00")).slice(0, 3);
 export const dateTemplate = () => t("format.dateTemplate");
 export const dots = (date: string) =>
   `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`;
