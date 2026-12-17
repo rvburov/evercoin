@@ -39,7 +39,7 @@ import {
   boundItem,
 } from "./data";
 import { saveBook, type SavedBook } from "./offline";
-import { ratesFrom, type Rates } from "@evercoin/domain";
+import { ratesFrom, type Rates, type Terms } from "@evercoin/domain";
 import { t } from "./i18n";
 
 export interface Snapshot {
@@ -177,6 +177,7 @@ function itemOf(item: ApiItem): FinanceItem {
           },
         }
       : {}),
+    ...(item.terms ? { terms: item.terms } : {}),
     ...(item.system ? { system: item.system } : {}),
     ...(item.hint ? { hint: item.hint } : {}),
   };
@@ -210,6 +211,8 @@ function memoriesOf(snap: Snapshot): Memory[] {
   }
   return made;
 }
+const whoOf = (row: { who?: string | null; whoKind?: "org" | null }) =>
+  row.who ? { who: row.who, ...(row.whoKind ? { whoKind: row.whoKind } : {}) } : {};
 type Made = { tags: Snapshot["tags"]; repeats: Snapshot["repeats"] };
 const entriesMade = new WeakMap<Snapshot["operations"], Made & { entries: Entry[] }>();
 const entryMade = new WeakMap<ApiOperation, Made & { entry: Entry }>();
@@ -256,6 +259,8 @@ function entriesOf(snap: Snapshot): Entry[] {
         : {}),
       ...(op.place ? { place: op.place } : {}),
       ...(op.card ? { card: op.card } : {}),
+      ...whoOf(op),
+      ...(op.forId ? { forId: op.forId } : {}),
     };
     entryMade.set(op, { tags: snap.tags, repeats: snap.repeats, entry });
     return entry;
@@ -310,6 +315,7 @@ function plansOfSnap(snap: Snapshot, planned: Entry[]): Plan[] {
         const tag = snap.tags.get(id);
         return tag && !tag.deleted ? [tag.name] : [];
       }),
+      ...whoOf(rule),
       repeat,
       date,
       time: rule.time,
@@ -317,10 +323,10 @@ function plansOfSnap(snap: Snapshot, planned: Entry[]): Plan[] {
     });
   }
   // Разовая операция на потом, записанная до «Запланировано» или помощником
-  for (const { id, sourceId, targetId, amount, targetAmount, note, tags, date, planId } of planned)
+  for (const { id, sourceId, targetId, amount, targetAmount, note, tags, date, planId, who, whoKind } of planned)
     if (!planId)
       plans.push({
-        id, op: id, mode: "operation", before: 0, sourceId, targetId, amount, note, tags, repeat: null, date,
+        id, op: id, mode: "operation", before: 0, sourceId, targetId, amount, note, tags, repeat: null, date, ...whoOf({ who, whoKind }),
         ...(targetAmount === undefined ? {} : { targetAmount }),
       });
   plansMade.set(planned, { repeats: snap.repeats, tags: snap.tags, plans });
@@ -390,6 +396,11 @@ const interestIn = (interest?: InterestSettings) =>
         itemId: interest.itemId ?? null,
       }
     : null;
+// Условия без пустых полей: порядок полей от сервера может быть другим
+const termsIn = (terms?: Terms): Terms | null => {
+  const rows = Object.entries(terms ?? {}).filter(([, value]) => value !== undefined);
+  return rows.length ? (Object.fromEntries(rows.sort(([left], [right]) => (left < right ? -1 : 1))) as Terms) : null;
+};
 const sameRepeat = (left: RepeatRule | null, right: RepeatRule | null) =>
   same(left && repeatIn(left), right && repeatIn(right));
 // Записей памяти в одном запросе
@@ -484,6 +495,7 @@ export function planChanges(
           ...(item.kind === "account" && item.currency ? { currency: item.currency } : {}),
           ...(item.kind === "account" && item.accountType ? { accountType: item.accountType } : {}),
           ...(item.kind === "account" && item.interest ? { interest: interestIn(item.interest) } : {}),
+          ...(item.kind === "account" && termsIn(item.terms) ? { terms: termsIn(item.terms) } : {}),
           ...(item.system ? { system: item.system } : {}),
           position: positions[item.kind],
           budget: item.budget,
@@ -505,6 +517,8 @@ export function planChanges(
     // Напоминание о платеже записали или пропустили
     else if (item.interest?.last && old.interest && item.interest.last !== old.interest.last)
       done.push({ method: "POST", path: `${path}/interest/done`, body: { date: item.interest.last } });
+    if (item.kind === "account" && item.terms !== old.terms && !same(termsIn(item.terms), termsIn(old.terms)))
+      patch.terms = termsIn(item.terms);
     if ((item.hint ?? "") !== (old.hint ?? "")) patch.hint = item.hint ?? "";
     if (!item.archived && old.archived) patch.archived = false;
     const position = moved.get(item.id);
@@ -557,6 +571,8 @@ export function planChanges(
           origin: entry.origin === "assistant" ? "assistant" : "manual",
           ...(entry.place ? { place: entry.place } : {}),
           ...(entry.card ? { card: entry.card } : {}),
+          ...whoOf(entry),
+          ...(entry.forId ? { forId: entry.forId } : {}),
           ...(entry.repeat ? { repeat: repeatIn(entry.repeat) } : {}),
           ...(entry.settled ? { keepReminders: true } : {}),
         },
@@ -568,6 +584,8 @@ export function planChanges(
       if (entry[key] !== old[key]) patch[key] = entry[key];
     if (entry.targetAmount !== old.targetAmount) patch.targetAmount = entry.targetAmount ?? null;
     if (!same(entry.tags, old.tags)) patch.tagIds = idsOf(entry.tags);
+    if (entry.who !== old.who || entry.whoKind !== old.whoKind) Object.assign(patch, { who: entry.who ?? null, whoKind: entry.whoKind ?? null });
+    if (entry.forId !== old.forId) patch.forId = entry.forId ?? null;
     // Повтор меняли в «Запланировано» — уйдет с ним
     const plan = old.planId ? oldPlans.get(old.planId) : undefined;
     const viaPlan = plan !== undefined && !(next.plans ?? []).includes(plan);
@@ -603,7 +621,7 @@ export function planChanges(
       steps.push({
         method: "POST",
         path,
-        body: { id: plan.id, ...body, tagIds: idsOf(plan.tags), ...scheduleIn(plan.repeat), date: plan.date },
+        body: { id: plan.id, ...body, ...whoOf(plan), tagIds: idsOf(plan.tags), ...scheduleIn(plan.repeat), date: plan.date },
       });
       continue;
     }
@@ -617,6 +635,7 @@ export function planChanges(
     // Сменили сумму или счет — «Зачислено» уже не прежнее
     if (body.targetAmount !== null && Object.keys(patch).length) patch.targetAmount = body.targetAmount;
     if (!same(plan.tags, old.tags)) patch.tagIds = idsOf(plan.tags);
+    if (plan.who !== old.who || plan.whoKind !== old.whoKind) Object.assign(patch, { who: plan.who ?? null, whoKind: plan.whoKind ?? null });
     const moved = plan.date !== old.date || !same(scheduleIn(plan.repeat), scheduleIn(old.repeat));
     if (moved) Object.assign(patch, scheduleIn(plan.repeat));
     // С датой сервер убирает и будущую операцию, с которой повтор начинался

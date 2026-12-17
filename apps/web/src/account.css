@@ -1,0 +1,740 @@
+/* Условия счета: карточка, экран счета, график платежей, долги по именам */
+/* Карточка счета */
+.fx-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.fx-pair .item-editor-sign {
+  width: auto;
+}
+.item-editor-row b.amt {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  line-height: 1.2;
+}
+.item-editor-row b em {
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-style: normal;
+  font-weight: 500;
+  color: var(--soft);
+}
+.item-editor-card.is-muted b {
+  color: color-mix(in srgb, var(--kfg) 55%, transparent);
+}
+.fx {
+  display: grid;
+  gap: 0;
+  padding: 14px 16px 4px;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--fg);
+}
+.fx-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.fx-row small {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.fx-row b {
+  flex: none;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+.fx-row.is-main {
+  font-size: var(--fs-md);
+  color: var(--fg);
+}
+.fx-row.is-main b {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+}
+.fx-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--accent-ink);
+  text-align: left;
+}
+.fx-link svg {
+  width: 22px;
+  height: 22px;
+}
+.fx .mt {
+  margin: 8px 0 12px;
+}
+.fx-head {
+  margin-top: 4px;
+}
+.fx-head .item-editor-group {
+  margin-bottom: 2px;
+  font-size: var(--fs-md);
+  color: var(--kfg);
+}
+
+/* Экран счета */
+
+.hr {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.hr > small {
+  display: block;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
+}
+.hr > strong {
+  display: block;
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.hr-sub {
+  margin: 4px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.hr-sub b {
+  font-weight: 600;
+}
+.hr-sub .up {
+  color: var(--positive-ink);
+}
+.hr-ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.mt {
+  display: block;
+  height: 8px;
+  margin: 12px 0 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+.mt em {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.mt.is-debt {
+  background: color-mix(in srgb, var(--account) 26%, var(--surface));
+}
+.mt.is-debt em {
+  background: var(--account);
+}
+.nx {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+}
+.nx .st-icon {
+  background: var(--surface);
+}
+.nx .st-label {
+  font-weight: 600;
+}
+.nx small {
+  color: var(--fg-2);
+}
+.nx > b {
+  flex: none;
+  align-self: flex-start;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ac .ar-facts {
+  margin: 12px 0;
+  background: var(--surface);
+}
+.ac .ar-facts div {
+  padding: 10px 14px;
+}
+.db-val {
+  flex: none;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.db-val.m {
+  color: var(--bad-ink);
+}
+.db-btns {
+  position: absolute;
+  z-index: 4;
+  left: 12px;
+  right: 12px;
+  bottom: 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.db-btns button,
+.db-two button {
+  height: 50px;
+  border-radius: 14px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.db-btns button + button,
+.db-two button + button {
+  background: var(--surface);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.db-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+/* Окна */
+.ch em {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg);
+}
+.ch small {
+  display: block;
+  line-height: 1.35;
+}
+.period-sheet .period-steps > button {
+  width: 100%;
+}
+.period-sheet .period-steps > button > .ch {
+  flex: 1;
+  min-width: 0;
+}
+.vd h4 {
+  margin: 8px 2px 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+.vd h4:first-child {
+  margin-top: 0;
+}
+.vd.period-steps {
+  gap: 6px;
+}
+.period-sheet .vd.period-steps > button {
+  padding: 9px 14px;
+}
+.vd .st-cur {
+  color: var(--fg-2);
+}
+.vd .st-cur svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.6;
+}
+.aq {
+  padding: 4px 0 14px;
+}
+.aq p {
+  margin: 0 2px 8px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.aq small {
+  display: block;
+  margin: 7px 2px 0;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+.bx {
+  margin: 0 0 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.bx b {
+  font-weight: 600;
+  color: var(--fg);
+}
+.in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  margin-bottom: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.in span {
+  display: grid;
+  gap: 1px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.in small {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--fg-3);
+}
+.in b {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.in.is-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* График платежей */
+.gp-top {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1.2fr;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.gp-top span {
+  display: grid;
+  gap: 2px;
+  padding: 11px 12px;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.gp-top span + span {
+  border-left: 1px solid var(--line);
+}
+.gp-top b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.gp-chart {
+  margin: 12px 0;
+  padding: 12px 12px 8px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.gp-chart p {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+}
+.gp-chart p b {
+  flex: 1;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.gp-chart p i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+}
+.gp-chart text {
+  font-family: var(--font-body);
+  font-size: 11px;
+  fill: var(--fg-3);
+}
+.gp-chart text.is-strong {
+  font-weight: 600;
+  fill: var(--fg);
+}
+.gp-tb {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.gp-tr {
+  display: grid;
+  grid-template-columns: 62px 1fr 1fr 1fr 1.1fr;
+  gap: 4px;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: var(--fs-sm);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.gp-tr + .gp-tr {
+  border-top: 1px solid var(--line);
+}
+.gp-tr > :first-child {
+  text-align: left;
+}
+.gp-tr.is-head {
+  min-height: 34px;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.gp-tr.is-paid {
+  color: var(--fg-3);
+}
+.gp-tr.is-next {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.gp-tr b {
+  font-weight: 600;
+}
+.gp-year {
+  margin: 0;
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--fg-2);
+  background: var(--surface-2);
+}
+
+/* Люди и организации */
+.pp {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--account) 24%, var(--surface));
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 600;
+}
+.pp svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.7;
+}
+.ar-head .pp {
+  width: 48px;
+  height: 48px;
+  font-size: 19px;
+}
+
+/* Кредитка на главной: круг залит на занятую долю лимита */
+.as-bar.is-limit em,
+.as-row-bar.is-limit em {
+  background: var(--account);
+}
+
+/* Вклад и вложения */
+.gp-tr.is-3 {
+  grid-template-columns: 1.1fr 1fr 1.1fr;
+}
+.db-val.is-two {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+}
+.db-val.is-two small {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--positive-ink);
+}
+.in span small {
+  display: block;
+}
+
+/* Мелкие долги */
+.op-tags .pp {
+  width: 28px;
+  height: 28px;
+  margin: 0 6px;
+  font-size: 13px;
+}
+.op-tags.is-who {
+  height: 54px;
+}
+.who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.who strong {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.who small {
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.db-sum {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 4px 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.db-sum span {
+  display: grid;
+  gap: 3px;
+  padding: 13px 16px;
+  font-size: var(--fs-sm);
+  color: var(--fg-3);
+}
+.db-sum span + span {
+  border-left: 1px solid var(--line);
+}
+.db-sum b {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.db-sum .m {
+  color: var(--bad-ink);
+}
+.db-hist {
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.db-hist p {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 10px 14px;
+  font-size: var(--fs-md);
+}
+.db-hist small {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--fg-3);
+}
+.db-hist b {
+  font-weight: 600;
+}
+.wh {
+  display: grid;
+}
+.wh button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  text-align: left;
+}
+.wh .new {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Поля со значением и единицей: ставка и срок рядом */
+.fx-pair > .item-editor-card {
+  min-width: 0;
+}
+.item-editor-unit {
+  flex: none;
+  padding: 8px 0 8px 8px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--soft);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 4px;
+}
+.item-editor-card b.is-none {
+  color: color-mix(in srgb, var(--kfg) 55%, transparent);
+}
+.item-editor-mode.is-off {
+  opacity: 0.6;
+}
+.period-sheet.ac-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ac-sheet > * {
+  flex: none;
+}
+.ac-sheet > .ac-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  margin: 0 -16px;
+  padding: 2px 16px;
+}
+.ac-choices > button > .ch {
+  flex: 1;
+  min-width: 0;
+}
+.ac-choices .st-cur svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.6;
+}
+.st-scroll.ac {
+  padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+}
+.st-scroll.ac.is-page {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.gp-gap {
+  height: 12px;
+}
+.gp-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.gp-chart .is-interest {
+  fill: var(--expense);
+  background: var(--expense);
+}
+.gp-chart .is-debt {
+  fill: var(--income);
+  background: var(--income);
+}
+.gp-chart .is-put {
+  background: var(--chart-muted);
+}
+.gp-chart .is-axis {
+  stroke: var(--chart-axis);
+}
+.gp-chart .is-grid {
+  stroke: var(--chart-grid);
+}
+.in input {
+  width: auto;
+  max-width: 190px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  text-align: right;
+  color: inherit;
+  field-sizing: content;
+}
+.in:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--halo);
+}
+
+/* Кредитка на главной: круг залит на занятую долю лимита */
+.circle-icon.limit-fill {
+  --orb: var(--account);
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--account) 34%, var(--surface));
+  color: var(--account-ink);
+}
+.circle-icon.limit-fill .wave-fill path {
+  fill: var(--account);
+}
+.gp-chart .is-put-line,
+.gp-chart .is-value-line {
+  fill: none;
+  stroke: var(--chart-muted);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.gp-chart .is-value-line {
+  stroke: var(--income);
+}
+.gp-chart .is-put-dot,
+.gp-chart .is-value-dot {
+  fill: var(--chart-muted);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.gp-chart .is-value-dot {
+  fill: var(--income);
+}
+.db-btns.is-one {
+  grid-template-columns: 1fr;
+}
+.db-val small.m {
+  color: var(--bad-ink);
+}
+.db-val.is-big {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+}
+.ar-head.is-person > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.ac-gap {
+  margin-top: 12px;
+}
+button.in {
+  width: 100%;
+  text-align: left;
+}
+.ac-paper p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 2px;
+}
+.ac-paper strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.ac-paper button {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+}
+.ac-paper svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.7;
+}

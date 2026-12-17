@@ -17,7 +17,9 @@ import {
   type OperationDraft,
   type ReportKind,
 } from "./data";
+import "./account.css";
 import { FolderTab, Icon } from "./ui";
+import { hasLimit, hasScreen, usedShare } from "./accounts";
 import { archivedOf } from "./Archive";
 import { PeriodPlate, PeriodSheet, type SheetKind } from "./PeriodPlate";
 import { prorate, spanRange, type Span } from "./period";
@@ -33,6 +35,8 @@ interface HomeProps {
   onSpan: (span: Span) => void;
   editing: boolean;
   onFeed: (filter?: string) => void;
+  // Кредит, карта с лимитом, вклад, вложения и долги — свой экран
+  onAccount: (id: string) => void;
   onStats: (report: ReportKind) => void;
   onEditor: (item: FinanceItem) => void;
   onAdd: (kind: ItemKind) => void;
@@ -56,6 +60,7 @@ export default function Home({
   onSpan,
   editing,
   onFeed,
+  onAccount,
   onStats,
   onEditor,
   onAdd,
@@ -140,7 +145,8 @@ export default function Home({
   const accounts = field("account");
   // Счет в другой валюте — серой строкой сумма в основной; поле счетов
   // выше на эту строку
-  const hasAlt = accounts.some((item) => currencyOf(item) !== main);
+  // Под кредитной картой там же серым — ее лимит
+  const hasAlt = accounts.some((item) => currencyOf(item) !== main || hasLimit(item));
   const expenses = field("expense");
   const fields = { income: incomes, account: accounts, expense: expenses };
   // Строка свернутой папки: сколько статей и сумма — у доходов и расходов
@@ -196,9 +202,11 @@ export default function Home({
     // Волна — доля плана: у расхода в пределах бюджета, у дохода до плана.
     // Доход без поступлений серый, как пустой расход
     const wave = item.kind !== "account" && amount > 0 && !isOver && fill < 97;
+    // Круг кредитки залит на занятую долю лимита
+    const used = item.kind === "account" && hasLimit(item) ? usedShare(item.terms!.limit!, amount) : undefined;
     const circleClass =
       item.kind === "account"
-        ? "account"
+        ? used === undefined ? "account" : "limit-fill"
         : item.kind === "income"
           ? amount === 0
             ? "idle"
@@ -248,12 +256,14 @@ export default function Home({
           onClick={() => {
             if (!allowClick() || !reorder.allowClick()) return;
             if (editing) onEditor(item);
+            else if (hasScreen(item)) onAccount(item.id);
             else onFeed(item.id);
           }}
         >
           <span className="tile-name">{item.name}</span>
           <span className={`circle-icon ${circleClass} ${item.kind === "expense" && amount > 0 && !isOver && fill >= 97 ? "is-full" : ""}`}>
             {wave && <WaveFill level={fill} />}
+            {used !== undefined && used > 0 && <WaveFill level={used * 100} />}
             <Icon name={item.icon} size={30} />
           </span>
           <span
@@ -265,7 +275,9 @@ export default function Home({
               : compactMoney(amount, item.kind === "account" ? currencyOf(item) : main)}
           </span>
           {item.kind === "account" && hasAlt && (
-            <span className="tile-budget">{altMoney(state, amount, currencyOf(item), to) ?? " "}</span>
+            <span className="tile-budget">
+              {used !== undefined ? compactMoney(item.terms!.limit!, currencyOf(item)) : (altMoney(state, amount, currencyOf(item), to) ?? " ")}
+            </span>
           )}
           {item.kind !== "account" && (
             <span className="tile-budget">

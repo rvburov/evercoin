@@ -48,7 +48,8 @@ export const TermsIn = z.strictObject({
   cardRate: z.number().int().min(0).max(MAX_RATE).optional(),
   monthStart: DayOfMonth.optional(),
   minShare: z.number().int().min(1).max(10_000).optional(),
-  put: Sum.optional(),
+  // Меньше нуля, если со счета уже вывели больше, чем вложили
+  put: Balance.optional(),
   papers: z.array(z.strictObject({ id: Uuid, name: z.string().trim().min(1).max(60), icon: Icon, put: Sum, now: Sum })).max(50).optional(),
   remindDay: DayOfMonth.optional(),
   valued: Day.optional(),

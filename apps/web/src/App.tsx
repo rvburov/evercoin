@@ -1,4 +1,4 @@
-import { scheduleAt } from "@evercoin/domain";
+import { addDays, isScheduled, scheduleAt } from "@evercoin/domain";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
@@ -28,15 +28,18 @@ import { bindNewTags, cleanTag, withTagItem } from "./Tags";
 import Settings, { centsOf, initialTeam, personOf, usd, type Account, type Page, type Team } from "./Settings";
 import Assistant, { type AssistantServer } from "./Assistant";
 import ItemEditor from "./ItemEditor";
+import AccountScreen, { type AccountActions } from "./AccountScreen";
+import { lastAccount } from "./accounts";
 import { withEdit, withLesson, type Lesson, type MemoryEdit } from "./memory";
 import OperationComposer, { DeleteSheet, type Intent, type PlanMode } from "./OperationComposer";
 import { onOpenFrom } from "./openFrom";
 import { RemainderSheet } from "./OperationSheets";
 import { repeatSummary } from "./RepeatSheet";
 import { PaymentSheet, planWhen, type ReminderActions } from "./PlanSheets";
-import { withDone, withInterestDone, withPlan, withoutPlan, type InterestPlan } from "./plans";
+import { interestEntries, withDone, withInterestDone, withPlan, withoutPlan, type InterestPlan } from "./plans";
 import {
   balanceOf,
+  currencyOf,
   applyTemplate,
   createInitialState,
   relabelDemo,
@@ -139,7 +142,7 @@ const ADD_KINDS: { id: Intent; icon: ReactNode }[] = [
   { id: "transfer", icon: <ArrowLeftRight /> },
 ];
 
-type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help" | "archive";
+type Screen = "home" | "feed" | "stats" | "settings" | "assistant" | "help" | "archive" | "account";
 const clockOf = (date: Date) =>
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 // «20:15» сегодня, «28.11, 20:15» в другой день
@@ -238,6 +241,10 @@ export default function App({
     }
   }
   const [editor, setEditor] = useState<FinanceItem | null>(null);
+  // Счет «Долги», из которого выносят долг: с него уйдут деньги нового счета
+  const [splitFrom, setSplitFrom] = useState<string | undefined>();
+  // Экран счета
+  const [accountId, setAccountId] = useState("");
   // Код-пароль этого устройства: свой у демо и у каждого вошедшего
   const lockScope = store ? `u${store.user.id}` : "demo";
   const lockOn = () => stateRef.current.preferences.password && hasPin(lockScope);
@@ -519,6 +526,58 @@ export default function App({
     setFeedMemory(newFeedMemory());
     navigate("feed");
   }
+  // Счет с главной: кредит, карта с лимитом, вклад, вложения, долги
+  function openAccount(id: string) {
+    setAccountId(id);
+    navigate("account");
+  }
+  const openedAccount = screen === "account" ? state.items.find((item) => item.id === accountId && !item.archived) : undefined;
+  const accountActions: AccountActions = {
+    onBack: () => navigate("home"),
+    onEdit: setEditor,
+    onFeed: openFeed,
+    onDraft: (draft, row) => {
+      openOperation(draft);
+      if (row) setSettle({ interest: row });
+    },
+    onPay: setPayment,
+    onRemind: (draft) => {
+      const { sourceId = "", targetId = "", who, whoKind } = draft;
+      if (!sourceId || !targetId) return notify(t("app.addAccountFirst"));
+      const date = addDays(today, 7);
+      openOperation({ ...draft, date });
+      setPlanEdit({ isNew: true, plan: { id: newId(), mode: "reminder", before: 0, sourceId, targetId, amount: 0, note: "", tags: [], repeat: null, date, who, whoKind } });
+    },
+    onSplit: (debts, one) => {
+      addItem("account");
+      const org = one.org ? "org" : "person";
+      setSplitFrom(debts.id);
+      setEditor((made) => made && {
+        ...made,
+        name: t("acc.splitName", { name: one.name }),
+        icon: one.org ? "building" : "person",
+        accountType: "loan",
+        currency: currencyOf(debts),
+        included: debts.included,
+        terms: { view: `${org}-${one.sum > 0 ? "lent" : "loan"}`, who: one.name, sum: Math.abs(one.sum) },
+      });
+    },
+    onChange: async (change, message) => {
+      if (store?.offline) {
+        warn(t("app.noServer"));
+        return false;
+      }
+      const ok = await updateWith(change);
+      if (ok && message) notify(message);
+      return ok;
+    },
+    onMove: moveRest,
+    onError: warn,
+  };
+  // Счет ушел в архив или удален на другом устройстве
+  useEffect(() => {
+    if (screen === "account" && !openedAccount) setScreen("home");
+  }, [screen, openedAccount]);
   // Лента — операции по дням, Статистика — категории, график и таблица.
   function openFeed(id?: string) {
     setReport(undefined);
@@ -701,6 +760,7 @@ export default function App({
     openOperation({
       sourceId: plan.sourceId,
       targetId: plan.targetId,
+      ...(plan.who ? { who: plan.who, ...(plan.whoKind ? { whoKind: plan.whoKind } : {}) } : {}),
       amount: plan.amount ? String(plan.amount / 100) : "",
       ...(plan.targetAmount ? { targetAmount: String(plan.targetAmount / 100) } : {}),
       date: plan.date,
@@ -718,6 +778,8 @@ export default function App({
     ...(draft.targetAmount ? { targetAmount: centsFrom(draft.targetAmount) } : {}),
     note: draft.note,
     tags: draft.tags,
+    who: draft.who,
+    whoKind: draft.whoKind,
   });
   // Будущая операция без повтора хранится в книге операцией: на ее месте —
   // новая строка «Запланировано»
@@ -801,8 +863,9 @@ export default function App({
       });
     },
     onRecordInterest: (row) => {
-      if (row.payer) return setPayment(row);
       const { account } = row;
+      const payer = row.payer ?? (isScheduled(account.terms) ? lastAccount(stateRef.current, currencyOf(account), account.id) : undefined);
+      if (payer) return setPayment({ ...row, payer });
       openOperation({
         sourceId: row.side === "debt" ? account.id : (row.item?.id ?? ""),
         targetId: row.side === "debt" ? (row.item?.id ?? "") : (row.payout ?? account).id,
@@ -823,20 +886,20 @@ export default function App({
   // Платеж по кредиту: проценты — расход, остальное — перевод на кредит
   async function savePayment(row: InterestPlan, interest: number, principal: number) {
     if (store?.offline) return warn(t("app.noServer"));
-    if (saveLock.current || !row.payer || !row.item) return;
+    if (saveLock.current || !row.payer || (interest > 0 && !row.item)) return;
     saveLock.current = true;
-    const base = { sourceId: row.payer.id, date: today, note: "", tags: [], repeat: null, settled: true as const };
-    const made: Entry[] = [
-      { ...base, id: newId(), targetId: row.item.id, amount: interest },
-      { ...base, id: newId(), targetId: row.account.id, amount: principal },
-    ].filter((entry) => entry.amount > 0);
-    const ok = await updateWith((current) =>
-      withInterestDone({ ...current, entries: [...made, ...current.entries] }, row.account.id, row.date),
-    );
+    const { account } = row;
+    const made: Entry[] = interestEntries({ ...row, interest, principal }, today).map(({ origin: _origin, ...entry }) => ({ ...entry, id: newId(), settled: true }));
+    // Один платеж в конце срока: вернули часть — напоминание остается до остатка
+    const closes = account.terms?.method !== "end" || row.date <= today;
+    const ok = await updateWith((current) => {
+      const next = { ...current, entries: [...made, ...current.entries] };
+      return closes ? withInterestDone(next, account.id, row.date) : next;
+    });
     saveLock.current = false;
     if (!ok) return;
     setPayment(null);
-    notify(t("plans.paymentSaved"));
+    notify(t(isScheduled(account.terms) ? "acc.pay.saved" : "plans.paymentSaved"));
   }
   // Повтор операции — строка «Запланировано»: уходит вместе с ней
   const dropRepeat = (current: FinanceState, id: string): FinanceState => ({
@@ -969,6 +1032,7 @@ export default function App({
     );
   }
   function addItem(kind: ItemKind) {
+    setSplitFrom(undefined);
     setEditor({
       id: newId(),
       kind,
@@ -1001,18 +1065,21 @@ export default function App({
       return items.every((item, index) => item === current.items[index]) ? current : { ...current, items };
     });
   }
-  async function saveItem(item: FinanceItem, desiredBalance?: number, edit?: MemoryEdit) {
+  async function saveItem(item: FinanceItem, desiredBalance?: number, edit?: MemoryEdit, moves: Omit<Entry, "id">[] = []) {
     if (store?.offline) return warn(t("app.noServer"));
     if (itemSaveLock.current) return;
     itemSaveLock.current = true;
     const original = state.items.find((previous) => previous.id === item.id);
     const saved = { ...item };
+    // Операция открытия: деньги пришли на карту или ушли с нее, остаток — из нее
+    const entries = moves.length ? [...moves.map((move) => ({ ...move, id: newId() })), ...state.entries] : state.entries;
     if (item.kind === "account" && desiredBalance !== undefined)
       saved.opening =
-        item.opening + desiredBalance - balanceOf(state, item, today);
+        item.opening + desiredBalance - balanceOf({ ...state, entries }, item, today);
     // Счет со ставкой: статьи «Проценты» и «Проценты по кредиту» появляются сами
     const ok = await updateState({
       ...state,
+      entries,
       items: ensureInterestItems(
         original
           ? state.items.map((previous) => (previous.id === item.id ? saved : previous))
@@ -1066,6 +1133,8 @@ export default function App({
   function moveRest(account: FinanceItem, other: FinanceItem) {
     if (store?.offline) return warn(t("app.noServer"));
     if (itemSaveLock.current) return;
+    // Перед переносом могли записать потерю вклада — нужна свежая книга
+    const state = stateRef.current;
     const rest = balanceOf(state, account, today);
     const doneText = t(account.archived ? "archive.zeroed" : rest > 0 ? "remainder.done" : "remainder.doneDebt");
     const previous = closeAttempt.current;
@@ -1279,6 +1348,7 @@ export default function App({
       )}
       state={state}
       notify={notify}
+      moneyId={splitFrom}
       onSave={saveItem}
       onDelete={() => deleteItem(editor)}
       onCancel={() => setEditor(null)}
@@ -1293,6 +1363,7 @@ export default function App({
           onSpan={setSpan}
           editing={editing}
           onFeed={openFeed}
+          onAccount={openAccount}
           onStats={openStats}
           onEditor={setEditor}
           onAdd={addItem}
@@ -1307,6 +1378,7 @@ export default function App({
           onArchive={openArchive}
         />
       )}
+      {openedAccount && <AccountScreen key={openedAccount.id} state={state} account={openedAccount} {...accountActions} />}
       {screen === "stats" && (
         <Stats
           key={report || "default"}
@@ -1684,7 +1756,8 @@ export default function App({
       {payment && (
         <PaymentSheet
           row={payment}
-          onSave={(interest, principal) => void savePayment(payment, interest, principal)}
+          state={state}
+          onSave={(interest, principal, payer) => void savePayment({ ...payment, payer: payer ?? payment.payer }, interest, principal)}
           onSkip={() => skipInterest(payment)}
           onClose={() => setPayment(null)}
           onError={warn}

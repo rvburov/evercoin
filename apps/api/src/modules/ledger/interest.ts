@@ -159,7 +159,8 @@ export async function doneInterest(ctx: Ctx, book: BookAccess, itemId: string, d
       .limit(1);
     if (!account) throw new AppError(404, "common.not_found");
     if (account.interestRate === null || date <= afterOf(account)) return;
-    if (date > addDays(localNow(book.timezone).date, 1)) throw new AppError(400, "common.validation", { field: "date" });
+    // Платеж внесли заранее: ближайшая дата — до двух месяцев вперед
+    if (date > addDays(localNow(book.timezone).date, 62)) throw new AppError(400, "common.validation", { field: "date" });
     await tx.update(items).set({ interestLast: date, rev, updatedAt: new Date() }).where(eq(items.id, account.id));
   });
 }

@@ -1,11 +1,11 @@
 // «Запланировано»: карточки напоминаний над лентой и окно «Платеж по кредиту»
 import { useState } from "react";
 import { Bell } from "lucide-react";
-import { addDays, isAmount } from "@evercoin/domain";
-import { currencyOf, money, signOf, today, type FinanceItem, type FinanceState, type Plan } from "./data";
-import { amountText, formatAmount, parseAmount } from "./ItemEditor";
+import { addDays, isAmount, isScheduled } from "@evercoin/domain";
+import { accountTypeOf, currencyOf, money, signOf, today, type FinanceItem, type FinanceState, type Plan } from "./data";
+import { PickSheet, amountText, formatAmount, parseAmount } from "./fields";
 import { ItemCircle, dayMonth } from "./OperationSheets";
-import { interestPlans, isDue, type InterestPlan } from "./plans";
+import { interestDue, interestPlans, isDue, type InterestPlan } from "./plans";
 import { BottomSheet } from "./ui";
 import { t } from "./i18n";
 import "./plans.css";
@@ -28,7 +28,17 @@ export function planItem(state: FinanceState, plan: Pick<Plan, "sourceId" | "tar
   return source?.kind === "income" ? source : state.items.find((item) => item.id === plan.targetId);
 }
 export const interestName = (row: InterestPlan) =>
-  t(row.payer ? "plans.payment" : row.side === "debt" ? "plans.interestLoan" : "plans.interestDeposit");
+  t(
+    row.account.terms?.view === "credit-card"
+      ? "acc.pay.card"
+      : row.side === "asset" && isScheduled(row.account.terms)
+        ? "acc.pay.lent"
+        : row.payer || isScheduled(row.account.terms)
+          ? "plans.payment"
+          : row.side === "debt"
+            ? "plans.interestLoan"
+            : "plans.interestDeposit",
+  );
 
 export interface ReminderActions {
   onRecord: (plan: Plan) => void;
@@ -52,7 +62,7 @@ export function ReminderCards({ state, onRecord, onSkip, onRecordInterest, onSki
       };
     }),
     ...interestPlans(state)
-      .filter((row) => row.mode === "reminder" && row.date <= today)
+      .filter(interestDue)
       .map((row) => ({
         key: `interest-${row.account.id}`,
         date: row.date,
@@ -88,20 +98,31 @@ export function ReminderCards({ state, onRecord, onSkip, onRecordInterest, onSki
 
 // Один платеж — две части: проценты в расход, остальное гасит долг.
 // Правка одной суммы пересчитывает другую, правка платежа — долг
+// Выданный займ — наоборот: деньги приходят на счет, проценты — доход
 export function PaymentSheet({
   row,
+  state,
   onSave,
   onSkip,
   onClose,
   onError,
 }: {
   row: InterestPlan;
-  onSave: (interest: number, principal: number) => void;
+  // Книга: другой счет оплаты — нажатием на его строку
+  state?: FinanceState;
+  onSave: (interest: number, principal: number, payer?: FinanceItem) => void;
   onSkip: () => void;
   onClose: () => void;
   onError: (message: string) => void;
 }) {
-  const { account, payer, item } = row;
+  const { account } = row;
+  const item = row.interest > 0 || !isScheduled(account.terms) ? row.item : undefined;
+  const [payer, setPayer] = useState(row.payer);
+  const [picking, setPicking] = useState(false);
+  const lent = row.side === "asset";
+  const payers = state?.items.filter(
+    (other) => other.kind === "account" && !other.archived && other.id !== account.id && accountTypeOf(other) !== "loan" && currencyOf(other) === currencyOf(account),
+  );
   const total = row.interest + row.principal || row.payment || 0;
   const show = (sum: number) => amountText(sum, false);
   const [sums, setSums] = useState({ total: show(total), interest: show(row.interest), principal: show(row.principal) });
@@ -119,7 +140,7 @@ export function PaymentSheet({
     const interest = value(sums.interest);
     const principal = value(sums.principal);
     if (!isAmount(interest + principal) || interest + principal !== value(sums.total)) return onError(t("plans.paymentError"));
-    onSave(interest, principal);
+    onSave(interest, principal, payer);
   }
   const line = (field: Field, who: FinanceItem | undefined, sub: string) =>
     who && (
@@ -143,12 +164,28 @@ export function PaymentSheet({
         </span>
       </label>
     );
+  if (picking && payers)
+    return (
+      <PickSheet
+        title={t(lent ? "acc.payTo" : "acc.payFrom")}
+        options={payers}
+        value={payer?.id ?? ""}
+        onPick={(id) => {
+          setPayer(payers.find((other) => other.id === id));
+          setPicking(false);
+        }}
+        onClose={() => setPicking(false)}
+      />
+    );
   return (
-    <BottomSheet title={t("plans.payment")} className="op-sheet pay" onClose={onClose}>
-      <div className="pay-group">{line("total", payer, t("plans.payFrom"))}</div>
+    <BottomSheet title={interestName(row)} className="op-sheet pay" onClose={onClose}>
+      <div className="pay-group">{line("total", payer, t(lent ? "acc.pay.into" : "plans.payFrom"))}</div>
+      {payers && payers.length > 1 && (
+        <button type="button" className="op-text-button" onClick={() => setPicking(true)}>{t("acc.pay.other")}</button>
+      )}
       <div className="pay-group">
-        {line("interest", item, t("plans.payInterest"))}
-        {line("principal", account, t("plans.payDebt"))}
+        {line("interest", item, t(lent ? "acc.pay.gain" : "plans.payInterest"))}
+        {line("principal", account, t(lent ? "acc.pay.back" : "plans.payDebt"))}
       </div>
       <p className="op-hint">{t("plans.payHint")}</p>
       <div className="op-sheet-actions">

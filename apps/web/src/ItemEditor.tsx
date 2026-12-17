@@ -1,4 +1,4 @@
-import { NAME_MAX, addDays, cleanName, isAmount, isBalance, MAX_RATE, monthOfYear, nameIssue, splitPayment, yearPlan } from "@evercoin/domain";
+import { MAX_AMOUNT, NAME_MAX, addDays, cleanName, isAmount, monthOfYear, nameIssue, splitPayment, yearPlan, type LoanView } from "@evercoin/domain";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import {
@@ -6,34 +6,38 @@ import {
   CATEGORY_COLORS,
   CURRENCIES,
   accountTypeOf,
+  balanceOf,
   currencyName,
   colorCss,
   currencyOf,
-  hasInterest,
   iconMap,
   interestItemOf,
-  interestSide,
   money,
   signOf,
   today,
   type AccountType,
   type Currency,
+  type Entry,
   type FinanceItem,
   type FinanceState,
   type InterestSettings,
   type ItemKind,
   type Memory,
 } from "./data";
+import { accountFrom, formOf, isCredit, lastAccount, putOf, viewOf, type AccountForm, type Plan, type View } from "./accounts";
+import { AccountFields, Row, ViewSheet } from "./AccountFields";
+import { SchedulePage } from "./accountParts";
 import { MemoryList, MemorySection } from "./Memory";
 import type { MemoryEdit } from "./memory";
 import type { Span } from "./period";
 import { scrollScreen } from "./zoom";
 import { DateSheet, dayMonth } from "./OperationSheets";
 import { ModeSeg } from "./RepeatSheet";
+import { PickSheet, amountText, formatAmount, formatRate, parseAmount, parseRate, rateText } from "./fields";
 import { BottomSheet, Icon } from "./ui";
 import "./item-editor.css";
 import "./plans.css";
-import { language, t } from "./i18n";
+import { t } from "./i18n";
 
 // Карточка дохода, счета или расхода: цветной экран в цвете вида,
 // значок в белом кольце, поля-карточки и внизу Отмена | Добавить.
@@ -64,58 +68,7 @@ function iconGroups(kind: ItemKind): Array<[string, string[]]> {
 }
 
 type IconGroup = "money" | "shopping" | "home" | "travel" | "health" | "leisure";
-// Разделители по языку: «1 200,50» и «1,200.50»
-const decimalMark = () => (language() === "en" ? "." : ",");
-const groupDigits = (value: string) =>
-  value.replace(/\B(?=(\d{3})+(?!\d))/g, language() === "en" ? "," : " ");
-// Сумма в поле: группы по три цифры, копейки после запятой,
-// минус только у баланса счета (кредитки и долги).
-export function formatAmount(text: string, allowNegative: boolean): string {
-  const negative = allowNegative && /^\s*[-−]/.test(text);
-  const mark = decimalMark();
-  const cleaned =
-    mark === "." ? text.replace(/[^\d.]/g, "") : text.replace(/[^\d,.]/g, "").replace(".", ",");
-  const [whole, ...rest] = cleaned.split(mark);
-  const digits = whole.replace(/^0+(?=\d)/, "").slice(0, 11);
-  const cents = rest.length ? mark + rest.join("").slice(0, 2) : "";
-  return (negative ? "−" : "") + groupDigits(digits) + (digits || !cents ? "" : "0") + cents;
-}
-export function parseAmount(text: string): number | null {
-  const compact = text.replace(/\s/g, "").replace("−", "-");
-  const normalized = decimalMark() === "." ? compact.replace(/,/g, "") : compact.replace(",", ".");
-  if (!normalized || normalized === "-") return 0;
-  if (!/^-?\d+(\.\d{0,2})?$/.test(normalized)) return null;
-  const amount = Math.round(Number(normalized) * 100);
-  return isBalance(amount) ? amount : null;
-}
-export const amountText = (kopeks: number, allowNegative: boolean) =>
-  kopeks
-    ? formatAmount(
-        (kopeks < 0 ? "-" : "") +
-          (Math.abs(kopeks) / 100).toFixed(kopeks % 100 ? 2 : 0).replace(".", decimalMark()),
-        allowNegative,
-      )
-    : "";
-
-// Ставка в поле: «14» или «12,75»; в данных — сотые доли процента (1275)
-function rateText(rate: number): string {
-  if (!rate) return "";
-  const whole = Math.floor(rate / 100);
-  const part = rate % 100;
-  return part ? `${whole}${decimalMark()}${String(part).padStart(2, "0").replace(/0$/, "")}` : `${whole}`;
-}
-// Набор ставки: до трех цифр, запятая и две цифры после нее
-function formatRate(text: string): string {
-  const [whole, ...rest] = text.replace(/[^\d.,]/g, "").split(/[.,]/);
-  const digits = whole.replace(/^0+(?=\d)/, "").slice(0, 3);
-  return rest.length ? `${digits || "0"}${decimalMark()}${rest.join("").slice(0, 2)}` : digits;
-}
-function parseRate(text: string): number | null {
-  if (!text.trim()) return 0;
-  const value = Math.round(Number(text.replace(",", ".")) * 100);
-  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_RATE ? value : null;
-}
-type Sheet = "" | "type" | "day" | "payout" | "payer" | "tile" | "until";
+type Sheet = "" | "type" | "view" | "day" | "payer" | "tile" | "until";
 
 interface ItemEditorProps {
   item: FinanceItem;
@@ -132,7 +85,10 @@ interface ItemEditorProps {
   // Книга: раздел «Для помощника» — магазины, карты и подсказка
   state?: FinanceState;
   notify?: (message: string, undo?: () => void) => void;
-  onSave: (item: FinanceItem, desiredBalance?: number, memories?: MemoryEdit) => void;
+  // moves — операции открытия: деньги пришли на карту, покупка в рассрочку
+  onSave: (item: FinanceItem, desiredBalance?: number, memories?: MemoryEdit, moves?: Omit<Entry, "id">[]) => void;
+  // Деньги для нового счета уже выбраны: долг выносят из счета «Долги»
+  moneyId?: string;
   onDelete: () => void;
   onCancel: () => void;
   // Ошибка ввода — общим сообщением снизу, как на главной
@@ -150,6 +106,7 @@ export default function ItemEditor({
   state,
   notify = () => undefined,
   onSave,
+  moneyId,
   onDelete,
   onCancel,
   onError,
@@ -173,11 +130,33 @@ export default function ItemEditor({
   const [type, setType] = useState<AccountType>(accountTypeOf(item));
   const [rate, setRate] = useState(rateText(item.interest?.rate ?? 0));
   const [day, setDay] = useState(item.interest?.day ?? Number(today.slice(8)));
-  const [payoutId, setPayoutId] = useState(item.interest?.payoutId ?? "");
   const [until, setUntil] = useState(item.interest?.until ?? "");
   const [sheet, setSheet] = useState<Sheet>("");
-  const withInterest = isAccount && hasInterest(type);
-  const side = interestSide(type);
+  // Условия счета: вид кредита или займа, вклад, вложения. Прежний кредит
+  // без вида — с полями процентов, пока вид не выбрали
+  const book = state ?? EMPTY_BOOK;
+  const invested = item.accountType === "investment" ? putOf(book, item) - (item.terms?.put ?? 0) : 0;
+  const startForm = (view: View, old?: AccountForm): AccountForm => {
+    const spare = lastAccount({ ...book, items }, currency, item.id)?.id;
+    const made = formOf(item, view, balance, { payFromId: spare, moneyId: isNew && view !== "deposit" && view !== "org-loan" ? (moneyId ?? spare) : moneyId });
+    const own = old && isCredit(old.view) === isCredit(view);
+    return {
+      ...made,
+      start: made.start || (isCredit(view) ? today : ""),
+      ...(old ? { sum: old.sum, who: old.who } : {}),
+      ...(own ? { rate: old.rate, rateUnit: old.rateUnit, count: old.count, unit: old.unit, until: old.until, start: old.start } : {}),
+      ...(made.put !== undefined ? { put: made.put + invested } : {}),
+    };
+  };
+  const [form, setForm] = useState<AccountForm | undefined>(() => {
+    const view = isAccount ? (viewOf(accountTypeOf(item), item.terms) ?? (isNew && item.accountType === "loan" ? "bank-loan" : undefined)) : undefined;
+    return view && startForm(view);
+  });
+  const [schedule, setSchedule] = useState<Plan | null>(null);
+  const opened = form && accountFrom({ ...form, ...(form.put === undefined ? {} : { put: form.put - invested }) }, item, { isNew, balance, currency, items });
+  const draftAccount: FinanceItem = { ...item, name: cleanName(name) || item.name, icon, currency, accountType: type, interest: opened?.interest, terms: opened?.terms };
+  const sketch = opened && draftBook(book, items, draftAccount, opened, isNew);
+  const withInterest = isAccount && type === "loan" && !form;
   const rateValue = parseRate(rate) ?? 0;
   // Счета для процентов вклада: свои, той же валюты, не кредиты
   const payouts = items.filter(
@@ -188,20 +167,19 @@ export default function ItemEditor({
       accountTypeOf(other) !== "loan" &&
       currencyOf(other) === currency,
   );
-  const payout = payouts.find((other) => other.id === payoutId);
   // Откуда платить кредит — те же счета; платеж делится на проценты и долг
   const [payerId, setPayerId] = useState(item.interest?.payFromId ?? "");
-  const payer = side === "debt" ? payouts.find((other) => other.id === payerId) : undefined;
+  const payer = payouts.find((other) => other.id === payerId);
   const [payment, setPayment] = useState(amountText(item.interest?.payment ?? 0, false));
   const [mode, setMode] = useState<"operation" | "reminder">(item.interest?.mode ?? "operation");
   // Статья процентов: общая или своя
   const [tileId, setTileId] = useState(item.interest?.itemId ?? "");
-  const tiles = items.filter((other) => other.kind === (side === "debt" ? "expense" : "income") && !other.archived && !other.system);
+  const tiles = items.filter((other) => other.kind === "expense" && !other.archived && !other.system);
   const ownTile = tiles.find((other) => other.id === tileId);
-  const tile = interestItemOf(items, { ...item, accountType: type, interest: undefined });
-  const tileName = tile && !tile.archived ? tile.name : t(side === "debt" ? "interest.expense" : "interest.income");
+  const tile = interestItemOf(items, { ...item, accountType: type, interest: undefined, terms: undefined });
+  const tileName = tile && !tile.archived ? tile.name : t("interest.expense");
   // Примерно за месяц, до рубля: остаток × ставка / 12
-  const base = Math.max((side === "debt" ? -1 : 1) * (parseAmount(amount) ?? 0), 0);
+  const base = Math.max(-(parseAmount(amount) ?? 0), 0);
   const estimate = Math.round((base * rateValue) / 10000 / 12 / 100) * 100;
   const paid = payer ? (parseAmount(payment) ?? 0) : 0;
   const parts = splitPayment(paid, estimate, base);
@@ -215,7 +193,7 @@ export default function ItemEditor({
         debt: money(parts.principal, currency),
       });
     if (mode === "reminder") return t("item.interest.summaryReminder", { sum, day });
-    return `${t(side === "debt" ? "item.interest.summaryExpense" : "item.interest.summaryIncome", {
+    return `${t("item.interest.summaryExpense", {
       sum,
       name: ownTile?.name ?? tileName,
     })}. ${t("item.interest.auto")}`;
@@ -268,6 +246,18 @@ export default function ItemEditor({
         return;
       }
     }
+    if (form && opened) {
+      const wrong = formError(form, currency);
+      if (wrong) return onError(wrong);
+      const { interest, terms } = opened;
+      onSave(
+        { ...item, name: cleanName(name), icon, included, currency, accountType: type, interest, terms, hint: hint.trim() || undefined },
+        opened.balance,
+        memories !== known ? { before: known, after: memories } : undefined,
+        opened.moves,
+      );
+      return;
+    }
     const parsed = parseAmount(amount);
     if (parsed === null || (!isAccount && parsed < 0)) {
       onError(t("item.amountMax", { max: money(99999999999, isAccount ? currency : main) }));
@@ -288,7 +278,6 @@ export default function ItemEditor({
         ? {
             rate: rateValue,
             day,
-            ...(side === "asset" && payout ? { payoutId: payout.id } : {}),
             ...(until ? { until } : {}),
             since: before?.since ?? today,
             ...(before?.last ? { last: before.last } : {}),
@@ -308,7 +297,7 @@ export default function ItemEditor({
         icon,
         color: isAccount ? item.color : color,
         included,
-        ...(isAccount ? { currency, accountType: type, interest } : {}),
+        ...(isAccount ? { currency, accountType: type, interest, terms: undefined } : {}),
         hint: hint.trim() || undefined,
       },
       isAccount ? parsed : undefined,
@@ -325,6 +314,8 @@ export default function ItemEditor({
   function pickType(next: AccountType) {
     setType(next);
     setSheet("");
+    const view = viewOf(next, item.terms) ?? (next === "loan" && isNew ? "bank-loan" : undefined);
+    setForm((old) => (view ? (old?.view === view ? old : startForm(view, old)) : undefined));
     // Новый счет: иконка типа. Кредит в общем балансе, как все счета, — минусом
     if (isNew) setIcon(ACCOUNT_TYPES.find((entry) => entry.id === next)!.icon);
   }
@@ -339,6 +330,23 @@ export default function ItemEditor({
         notify={notify}
       />
     );
+  if (schedule) return <SchedulePage plan={schedule} saving={type !== "loan"} currency={currency} onBack={() => setSchedule(null)} />;
+  const currencyRow = (
+    <button
+      type="button"
+      className="item-editor-card item-editor-row item-editor-currency"
+      aria-disabled={used}
+      onClick={() => (used ? onError(t("item.currencyLocked")) : setCurrencySheet(true))}
+    >
+      <span>
+        <small>{t("item.currency")}</small>
+        <b>{currencyName(currency)}</b>
+      </span>
+      <em className="item-editor-sign" aria-hidden="true">
+        {signOf(currency)}
+      </em>
+    </button>
+  );
   return (
     <div className={`item-editor kind-${kind}`} style={vars}>
       <form className="item-editor-form" onSubmit={save} noValidate>
@@ -384,6 +392,34 @@ export default function ItemEditor({
               </em>
             </button>
           )}
+          {type === "loan" && isAccount && (
+            <Row
+              label={t("acc.view.label")}
+              value={form ? t(`acc.view.${form.view as LoanView}`) : t("acc.view.none")}
+              none={!form}
+              onClick={() => setSheet("view")}
+            />
+          )}
+          {form && (
+            <AccountFields
+              key={form.view}
+              form={form}
+              onChange={(patch) => setForm((old) => old && { ...old, ...patch })}
+              item={item}
+              draft={sketch!}
+              draftItem={sketch!.items.find((other) => other.id === item.id)!}
+              isNew={isNew}
+              balance={balance}
+              currency={currency}
+              onSchedule={(plan) => {
+                setSchedule(plan);
+                scrollScreen(0);
+              }}
+            >
+              {currencyRow}
+            </AccountFields>
+          )}
+          {!form && (
           <label className="item-editor-card item-editor-row">
             <span>
               <small>
@@ -404,25 +440,9 @@ export default function ItemEditor({
             </span>
             <em className="item-editor-sign">{signOf(isAccount ? currency : main)}</em>
           </label>
-          {!isAccount && <p className="item-editor-note item-editor-plan">{planNote()}</p>}
-          {isAccount && (
-            <button
-              type="button"
-              className="item-editor-card item-editor-row item-editor-currency"
-              aria-disabled={used}
-              onClick={() =>
-                used ? onError(t("item.currencyLocked")) : setCurrencySheet(true)
-              }
-            >
-              <span>
-                <small>{t("item.currency")}</small>
-                <b>{currencyName(currency)}</b>
-              </span>
-              <em className="item-editor-sign" aria-hidden="true">
-                {signOf(currency)}
-              </em>
-            </button>
           )}
+          {!isAccount && <p className="item-editor-note item-editor-plan">{planNote()}</p>}
+          {isAccount && !form && currencyRow}
           {withInterest && (
             <>
               <h2 className="item-editor-group">{t("item.interest.title")}</h2>
@@ -452,14 +472,12 @@ export default function ItemEditor({
                       <b>{t("item.interest.dayValue", { day })}</b>
                     </span>
                   </button>
-                  {side === "debt" && (
-                    <button type="button" className="item-editor-card item-editor-row" onClick={() => setSheet("payer")}>
-                      <span>
-                        <small>{t("item.interest.payFrom")}</small>
-                        <b>{payer ? payer.name : t("item.interest.payFromNone")}</b>
-                      </span>
-                    </button>
-                  )}
+                  <button type="button" className="item-editor-card item-editor-row" onClick={() => setSheet("payer")}>
+                    <span>
+                      <small>{t("item.interest.payFrom")}</small>
+                      <b>{payer ? payer.name : t("item.interest.payFromNone")}</b>
+                    </span>
+                  </button>
                   {payer && (
                     <label className="item-editor-card item-editor-row">
                       <span>
@@ -478,22 +496,10 @@ export default function ItemEditor({
                   )}
                   <button type="button" className="item-editor-card item-editor-row" onClick={() => setSheet("tile")}>
                     <span>
-                      <small>{t(side === "debt" ? "item.interest.tileExpense" : "item.interest.tileIncome")}</small>
+                      <small>{t("item.interest.tileExpense")}</small>
                       <b>{ownTile?.name ?? tileName}</b>
                     </span>
                   </button>
-                  {side === "asset" && (
-                    <button
-                      type="button"
-                      className="item-editor-card item-editor-row"
-                      onClick={() => setSheet("payout")}
-                    >
-                      <span>
-                        <small>{t("item.interest.payout")}</small>
-                        <b>{payout ? payout.name : t("item.interest.payoutSame")}</b>
-                      </span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="item-editor-card item-editor-row"
@@ -527,7 +533,7 @@ export default function ItemEditor({
             >
               <span>
                 <b>{t("item.includeInTotal")}</b>
-                <small>{t("item.includeHint")}</small>
+                <small>{t(`acc.include.${includeKey(type, form)}`)}</small>
               </span>
               <span
                 className={`item-editor-switch ${included ? "is-on" : ""}`}
@@ -637,37 +643,19 @@ export default function ItemEditor({
           <p className="st-sheet-note">{t("item.interest.dayNote")}</p>
         </BottomSheet>
       )}
-      {sheet === "payout" && (
-        <BottomSheet title={t("item.interest.payout")} className="st-sheet" onClose={() => setSheet("")}>
-          <div className="period-steps" role="radiogroup" aria-label={t("item.interest.payout")}>
-            {[undefined, ...payouts].map((option) => (
-              <button
-                type="button"
-                key={option?.id ?? "same"}
-                role="radio"
-                aria-checked={(option?.id ?? "") === (payout?.id ?? "")}
-                className={(option?.id ?? "") === (payout?.id ?? "") ? "is-on" : ""}
-                onClick={() => {
-                  setPayoutId(option?.id ?? "");
-                  setSheet("");
-                }}
-              >
-                <span className="period-step-radio" />
-                <span>
-                  <strong>{option ? option.name : t("item.interest.payoutSame")}</strong>
-                </span>
-                <b className="st-cur">
-                  <Icon name={option ? option.icon : icon} size={22} />
-                </b>
-              </button>
-            ))}
-          </div>
-          <p className="st-sheet-note">{t("item.interest.payoutNote")}</p>
-        </BottomSheet>
+      {sheet === "view" && (
+        <ViewSheet
+          value={form?.view}
+          onPick={(view) => {
+            setForm((old) => (old?.view === view ? old : startForm(view, old)));
+            setSheet("");
+          }}
+          onClose={() => setSheet("")}
+        />
       )}
       {(sheet === "payer" || sheet === "tile") && (
         <PickSheet
-          title={t(sheet === "payer" ? "item.interest.payFrom" : side === "debt" ? "item.interest.tileExpense" : "item.interest.tileIncome")}
+          title={t(sheet === "payer" ? "item.interest.payFrom" : "item.interest.tileExpense")}
           none={sheet === "payer" ? t("item.interest.payFromNone") : tileName}
           noneIcon={sheet === "payer" ? icon : (tile?.icon ?? "percent")}
           note={t(sheet === "payer" ? "item.interest.payFromNote" : "item.interest.tileNote")}
@@ -765,49 +753,18 @@ export default function ItemEditor({
   );
 }
 
-// Счет оплаты или статья процентов: первая строка — без своего выбора
-function PickSheet({
-  title,
-  none,
-  noneIcon,
-  note,
-  options,
-  value,
-  onPick,
-  onClose,
-}: {
-  title: string;
-  none: string;
-  noneIcon: string;
-  note: string;
-  options: FinanceItem[];
-  value: string;
-  onPick: (id: string) => void;
-  onClose: () => void;
-}) {
-  return (
-    <BottomSheet title={title} className="st-sheet item-editor-pick" onClose={onClose}>
-      <div className="period-steps" role="radiogroup" aria-label={title} data-scroll>
-        {[{ id: "", name: none, icon: noneIcon }, ...options].map((option) => (
-          <button
-            type="button"
-            key={option.id}
-            role="radio"
-            aria-checked={option.id === value}
-            className={option.id === value ? "is-on" : ""}
-            onClick={() => onPick(option.id)}
-          >
-            <span className="period-step-radio" />
-            <span>
-              <strong>{option.name}</strong>
-            </span>
-            <b className="st-cur">
-              <Icon name={option.icon} size={22} />
-            </b>
-          </button>
-        ))}
-      </div>
-      <p className="st-sheet-note">{note}</p>
-    </BottomSheet>
-  );
+const EMPTY_BOOK = { items: [], entries: [], memories: [] } as unknown as FinanceState;
+const includeKey = (type: AccountType, form?: AccountForm) =>
+  !form ? (type === "loan" ? "loan" : "plain") : form.view === "credit-card" || form.view === "debts" || form.view === "deposit" || form.view === "invest" ? form.view : form.view.endsWith("lent") ? "lent" : "loan";
+function formError(form: AccountForm, currency: Currency): string | undefined {
+  if (isCredit(form.view) && !isAmount(form.sum)) return t("acc.error.sum", { max: money(MAX_AMOUNT, currency) });
+  if (form.view === "credit-card" && !isAmount(form.limit)) return t("acc.error.limit");
+  return undefined;
+}
+// Книга, какой она станет после «Сохранить»: по ней считается график в карточке
+function draftBook(book: FinanceState, items: FinanceItem[], account: FinanceItem, opened: ReturnType<typeof accountFrom>, isNew: boolean): FinanceState {
+  const entries = opened.moves.length ? [...book.entries, ...opened.moves.map((move, index) => ({ ...move, id: `new-${index}` }))] : book.entries;
+  const next = { ...book, entries };
+  const saved = { ...account, opening: account.opening + opened.balance - balanceOf(next, account, today) };
+  return { ...next, items: isNew ? [...items, saved] : items.map((other) => (other.id === account.id ? saved : other)) };
 }

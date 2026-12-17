@@ -302,7 +302,7 @@ function Screens() {
           span={span}
           onSpan={setSpan}
           editing={false}
-          onFeed={noop}
+          onAccount={noop} onFeed={noop}
           onStats={noop}
           onEditor={noop}
           onAdd={noop}

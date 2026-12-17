@@ -1,5 +1,6 @@
 // Запросы к серверу /api/v1: сессия в httpOnly-cookie, ответы и ошибки в JSON.
 // Типы повторяют shared/openapi.json.
+import type { Terms } from "@evercoin/domain";
 import type { AccountType, ChatCard, ConfirmKey, InterestSystem } from "./data";
 import { hasText, t, textOf } from "./i18n";
 
@@ -41,6 +42,8 @@ export interface ApiItem {
   // Только у счета; null — текущий
   accountType: AccountType | null;
   interest: ApiInterest | null;
+  // В копии, сохраненной до условий счета, их нет
+  terms?: Terms | null;
   system: InterestSystem | null;
   hint?: string;
   rev: number;
@@ -109,6 +112,8 @@ export interface ApiRepeat {
   nextDate: string | null;
   // Метки шаблона повтора: по ним «Отменить» возвращает удаленную метку
   tagIds?: string[];
+  who?: string | null;
+  whoKind?: "org" | null;
   deleted: boolean;
 }
 export interface ApiOperation {
@@ -125,6 +130,9 @@ export interface ApiOperation {
   repeatRuleId: string | null;
   place?: string | null;
   card?: string | null;
+  who?: string | null;
+  whoKind?: "org" | null;
+  forId?: string | null;
   createdAt: string;
   rev: number;
   deleted: boolean;

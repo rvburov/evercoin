@@ -2,22 +2,25 @@
 // из карточек кредитов и вкладов. Здесь — даты, суммы и отметки; окна —
 // PlanSheets.tsx, список — страница настроек, карточки ленты — Feed.tsx
 import {
-  accrualDates,
   accountBalance,
   addDays,
+  afterOf,
   dateAfter,
-  interestFor,
+  dueDates,
+  isScheduled,
   nextDates,
+  payOn,
   splitPayment,
   type InterestSide,
 } from "@evercoin/domain";
 import {
   accountTypeOf,
   currencyOf,
-  hasRate,
+  hasRule,
   inMain,
   interestItemOf,
-  interestSide,
+  payRule,
+  sideOfItem,
   today,
   type Entry,
   type FinanceItem,
@@ -110,15 +113,18 @@ export interface InterestPlan {
 }
 
 export function interestPlan(state: FinanceState, account: FinanceItem): InterestPlan | undefined {
-  const rule = account.interest;
-  if (!rule || !hasRate(account)) return undefined;
-  const after = rule.last ?? rule.since;
-  const dates = accrualDates(rule.day, after, addDays(today > after ? today : after, 62), rule.until);
+  const own = account.interest;
+  if (!own || !hasRule(account)) return undefined;
+  const { terms } = account;
+  const rule = payRule(own);
+  const after = afterOf(rule);
+  const ahead = (to: string) => dueDates(rule, terms, after, to);
+  const near = ahead(addDays(today > after ? today : after, 62));
+  // Квартал, год и «все в конце» — дальше двух месяцев
+  const dates = near.length ? near : ahead(rule.until ?? addDays(after, 400));
   const date = dates.filter((day) => day <= today).at(-1) ?? dates[0];
   if (!date) return undefined;
-  const side = interestSide(accountTypeOf(account));
-  const exact = interestFor(account, state.entries, rule.rate, side, after, date);
-  const interest = Math.round(exact / 100) * 100;
+  const side = sideOfItem(account);
   const live = (id?: string) =>
     state.items.find(
       (item) =>
@@ -128,23 +134,24 @@ export function interestPlan(state: FinanceState, account: FinanceItem): Interes
         accountTypeOf(item) !== "loan" &&
         currencyOf(item) === currencyOf(account),
     );
-  const payer = side === "debt" ? live(rule.payFromId) : undefined;
-  const payment = payer ? rule.payment : undefined;
+  const payer = side === "debt" || isScheduled(terms) ? live(own.payFromId) : undefined;
+  // Платить не с чего — приложение только напомнит, как и сервер
+  const mode: InterestPlan["mode"] = own.mode ?? (isScheduled(terms) && !payer ? "reminder" : "operation");
+  const due = payOn(account, state.entries, rule, terms, side, after, date);
+  const base = { account, mode, side, date, payer, item: interestItemOf(state.items, account) };
+  if (isScheduled(terms)) {
+    if (!due.interest && !due.principal) return undefined;
+    return { ...base, interest: due.interest, principal: due.principal, payment: due.interest + due.principal };
+  }
+  const interest = Math.round(due.interest / 100) * 100;
+  const payment = payer ? own.payment : undefined;
   const debt = Math.max(-accountBalance(account, state.entries), 0);
   const parts = payment ? splitPayment(payment, interest, debt) : { interest, principal: 0 };
-  return {
-    account,
-    mode: rule.mode ?? "operation",
-    side,
-    date,
-    interest: parts.interest,
-    payer,
-    payment,
-    principal: parts.principal,
-    item: interestItemOf(state.items, account),
-    payout: side === "asset" ? (live(rule.payoutId) ?? account) : undefined,
-  };
+  return { ...base, interest: parts.interest, payment, principal: parts.principal, payout: side === "asset" ? (live(own.payoutId) ?? account) : undefined };
 }
+// Напоминание приходит за столько дней до платежа
+export const interestDue = (row: InterestPlan) =>
+  row.mode === "reminder" && addDays(row.date, -(row.account.terms?.before ?? 0)) <= today;
 export const interestPlans = (state: FinanceState): InterestPlan[] =>
   state.items.flatMap((item) => interestPlan(state, item) ?? []);
 
@@ -179,15 +186,16 @@ export function planRows(state: FinanceState, mode: Plan["mode"]): PlanRow[] {
 export function interestEntries(row: InterestPlan, date = row.date): Omit<Entry, "id">[] {
   const base = { date, note: "", tags: [], repeat: null, origin: "interest" as const };
   const { account, item, payer } = row;
+  const debt = row.side === "debt";
   const made: Omit<Entry, "id">[] = [];
   if (item && row.interest > 0)
     made.push(
-      row.side === "debt"
-        ? { ...base, sourceId: (payer ?? account).id, targetId: item.id, amount: row.interest }
-        : { ...base, sourceId: item.id, targetId: (row.payout ?? account).id, amount: row.interest },
+      debt
+        ? { ...base, sourceId: (payer ?? account).id, targetId: item.id, amount: row.interest, forId: account.id }
+        : { ...base, sourceId: item.id, targetId: (payer ?? row.payout ?? account).id, amount: row.interest, forId: account.id },
     );
   if (payer && row.principal > 0)
-    made.push({ ...base, sourceId: payer.id, targetId: account.id, amount: row.principal });
+    made.push({ ...base, sourceId: debt ? payer.id : account.id, targetId: debt ? account.id : payer.id, amount: row.principal });
   return made;
 }
 
@@ -213,6 +221,7 @@ export function plannedEntries(state: FinanceState, from: string, to: string): E
       ...(plan.targetAmount === undefined ? {} : { targetAmount: plan.targetAmount }),
       note: plan.note,
       tags: plan.tags,
+      ...(plan.who ? { who: plan.who, ...(plan.whoKind ? { whoKind: plan.whoKind } : {}) } : {}),
       repeat: null,
       date,
     }));
@@ -236,7 +245,7 @@ export function plannedTotals(state: FinanceState, from: string, to: string) {
   };
   for (const row of planRows(state, "operation"))
     if (row.plan) add(row.plan, datesOf(row.plan, from, to).length);
-    else if (accrualDates(row.interest.account.interest!.day, addDays(from, -1), to, row.interest.account.interest!.until).length)
+    else if (dueDates(payRule(row.interest.account.interest!), row.interest.account.terms, addDays(from, -1), to).length)
       for (const entry of interestEntries(row.interest)) add(entry);
   return sums;
 }

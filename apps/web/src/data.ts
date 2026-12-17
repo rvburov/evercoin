@@ -128,8 +128,10 @@ export interface FinanceItem {
   // Только у счета: тип и проценты
   accountType?: AccountType;
   interest?: InterestSettings;
-  // Статья процентов, которую завело приложение: одна на все вклады
-  // и вложения, одна на все кредиты
+  // Вид, срок, способ расчета, лимит карты, бумаги вложений
+  terms?: domain.Terms;
+  // Статья, которую завело приложение: проценты (одна на все вклады
+  // и вложения, одна на все кредиты), рост и падение вложений
   system?: InterestSystem;
   // Подсказка помощнику своими словами, до 200 знаков
   hint?: string;
@@ -155,10 +157,12 @@ export const accountTypeOf = (item: Pick<FinanceItem, "accountType">): AccountTy
 // Проценты бывают у вклада, вложений и кредита
 export const hasInterest = (type: AccountType) =>
   type === "deposit" || type === "investment" || type === "loan";
-// Вклад и вложения — проценты на плюс, доход; кредит — на долг, расход
-export const interestSide = (type: AccountType): domain.InterestSide =>
-  type === "loan" ? "debt" : "asset";
-export type InterestSystem = "interest" | "loan-interest";
+// Вклад, вложения и выданный займ — проценты на плюс, доход; взяли — на долг, расход
+export const sideOfItem = (item: Pick<FinanceItem, "accountType" | "terms">): domain.InterestSide =>
+  domain.sideOf(accountTypeOf(item), item.terms);
+export type InterestSystem = "interest" | "loan-interest" | "growth" | "loss";
+const incomeSystem = (system: InterestSystem) => system === "interest" || system === "growth";
+const SYSTEM_NAMES = { interest: "interest.income", "loan-interest": "interest.expense", growth: "interest.growth", loss: "interest.growth" } as const;
 const systemOf = (side: domain.InterestSide): InterestSystem =>
   side === "debt" ? "loan-interest" : "interest";
 // Проценты счета. Ставка — годовых в сотых долях процента (16,5 % = 1650)
@@ -166,6 +170,7 @@ export interface InterestSettings {
   rate: number;
   // Число месяца 1–31; в коротком месяце — последний день
   day: number;
+  // 0 — расписание без процентов: рассрочка, день возврата, платеж по карте
   // Вклад и вложения: счет для процентов той же валюты; нет — этот же
   payoutId?: string;
   // Последний день начислений; нет — без срока
@@ -187,7 +192,7 @@ export interface InterestSettings {
 // по кредиту» среди расходов
 export const interestItemOf = (items: readonly FinanceItem[], account: FinanceItem) =>
   ownInterestItem(items, account) ??
-  items.find((item) => item.system === systemOf(interestSide(accountTypeOf(account))));
+  items.find((item) => item.system === systemOf(sideOfItem(account)));
 const ownInterestItem = (items: readonly FinanceItem[], account: FinanceItem) =>
   account.interest?.itemId
     ? items.find((item) => item.id === account.interest!.itemId && !item.archived)
@@ -197,11 +202,24 @@ export const hasRate = (item: FinanceItem) =>
   !item.archived &&
   hasInterest(accountTypeOf(item)) &&
   domain.isRate(item.interest?.rate ?? 0);
+// Есть расписание начислений или платежей, хотя бы и без процентов
+export const hasRule = (item: FinanceItem) =>
+  item.kind === "account" && !item.archived && hasInterest(accountTypeOf(item)) && item.interest !== undefined;
+export const payRule = (interest: InterestSettings): domain.PayRule => ({
+  rate: interest.rate,
+  day: interest.day,
+  since: interest.since,
+  last: interest.last,
+  until: interest.until,
+  payment: interest.payment,
+});
 // Статьи процентов появляются сами у первого счета со ставкой; удаленная
 // возвращается на главную. Без изменений — тот же массив
 export function ensureInterestItems(items: FinanceItem[]): FinanceItem[] {
+  return ensureSystem(items, new Set(items.filter((item) => hasRate(item) && !ownInterestItem(items, item)).map((item) => systemOf(sideOfItem(item)))));
+}
+export function ensureSystem(items: FinanceItem[], need: Iterable<InterestSystem>): FinanceItem[] {
   let result = items;
-  const need = new Set(items.filter((item) => hasRate(item) && !ownInterestItem(items, item)).map((item) => systemOf(interestSide(accountTypeOf(item)))));
   for (const system of need) {
     const found = result.find((item) => item.system === system);
     if (found && !found.archived) continue;
@@ -209,14 +227,14 @@ export function ensureInterestItems(items: FinanceItem[]): FinanceItem[] {
       result = result.map((item) => (item === found ? { ...item, archived: false, included: true } : item));
       continue;
     }
-    const kind = system === "interest" ? "income" : "expense";
+    const kind = incomeSystem(system) ? "income" : "expense";
     result = [
       ...result,
       {
         id: newId(),
         kind,
-        name: t(system === "interest" ? "interest.income" : "interest.expense"),
-        icon: "percent",
+        name: t(SYSTEM_NAMES[system]),
+        icon: system === "growth" || system === "loss" ? "chart" : "percent",
         budget: 0,
         opening: 0,
         included: true,
@@ -239,9 +257,9 @@ export function accrueInterest(state: FinanceState, upTo: string): FinanceState 
     const rule = account.interest;
     if (!rule || !hasRate(account) || rule.mode === "reminder") return account;
     const after = rule.last ?? rule.since;
-    const dates = domain.accrualDates(rule.day, after, upTo, rule.until);
+    const dates = domain.dueDates(payRule(rule), account.terms, after, upTo);
     if (!dates.length) return account;
-    const side = interestSide(accountTypeOf(account));
+    const side = sideOfItem(account);
     const tile = interestItemOf(items, account)!;
     const payout = items.find(
       (item) =>
@@ -253,7 +271,7 @@ export function accrueInterest(state: FinanceState, upTo: string): FinanceState 
     );
     let from = after;
     for (const date of dates) {
-      const amount = domain.interestFor(account, entries, rule.rate, side, from, date);
+      const amount = domain.payOn(account, entries, payRule(rule), account.terms, side, from, date).interest;
       from = date;
       if (!amount) continue;
       entries.push({
@@ -299,6 +317,9 @@ export interface Plan {
   targetAmount?: number;
   note: string;
   tags: string[];
+  // Счет «Долги»: о чьем возврате
+  who?: string;
+  whoKind?: "org";
   // null — один раз
   repeat: RepeatRule | null;
   // Ближайшая дата
@@ -329,6 +350,11 @@ export interface Entry {
   // Магазин или отправитель и карта из SMS или фразы
   place?: string;
   card?: string;
+  // Счет «Долги»: имя человека или организации
+  who?: string;
+  whoKind?: "org";
+  // За какой счет: проценты займа, дивиденды вложений, потеря вклада
+  forId?: string;
   // Правка операции повтора: только эта или эта и следующие. Уходит на сервер
   // с правкой, после ответа сервера пропадает
   scope?: EditScope;
@@ -349,6 +375,9 @@ export interface OperationDraft {
   tags: string[];
   repeat: RepeatRule | null;
   origin?: "assistant";
+  who?: string;
+  whoKind?: "org";
+  forId?: string;
 }
 export type AlertKey =
   | "all"
@@ -906,11 +935,11 @@ const accountItems: Array<[string, string, number]> = [
 // Типы демосчетов и проценты с июня: накопления — на них же, вклад —
 // на карту, кредит — расход «Проценты по кредиту». Кредитку гасят целиком
 // в льготный период — ставки нет
-const demoAccounts: Record<string, Partial<Pick<FinanceItem, "accountType" | "interest">>> = {
+const demoAccounts: Record<string, Partial<Pick<FinanceItem, "accountType" | "interest" | "terms">>> = {
   card: { accountType: "current" },
   cash: { accountType: "cash" },
   savings: { accountType: "deposit", interest: { rate: 1200, day: 31, since: "2026-06-01" } },
-  "credit-card": { accountType: "loan" },
+  "credit-card": { accountType: "loan", terms: { view: "credit-card", limit: 10_000_000, grace: 55, cardRate: 2990, minShare: 500 } },
   deposit: { accountType: "deposit", interest: { rate: 1400, day: 25, payoutId: "card", since: "2026-06-01" } },
   loan: { accountType: "loan", interest: { rate: 1800, day: 15, since: "2026-06-01" } },
 };
@@ -1334,7 +1363,11 @@ export function createInitialState(): FinanceState {
   const finalItems = accrued.items.map((item) =>
     // Кредит: платеж с карты, в день платежа — напоминание
     item.id === "loan" && item.interest
-      ? { ...item, interest: { ...item.interest, mode: "reminder" as const, payFromId: "card", payment: LOAN_PAYMENT * 100 } }
+      ? {
+          ...item,
+          terms: { view: "bank-loan" as const, sum: 25_000_000, method: "annuity" as const },
+          interest: { ...item.interest, mode: "reminder" as const, payFromId: "card", payment: LOAN_PAYMENT * 100 },
+        }
       : item.kind === "account" && !item.interest && target.has(item.id)
       ? {
           ...item,
@@ -1388,6 +1421,7 @@ export function planFrom(entry: Entry, id: string): Plan | undefined {
     ...(entry.targetAmount === undefined ? {} : { targetAmount: entry.targetAmount }),
     note: entry.note,
     tags: entry.tags,
+    ...(entry.who ? { who: entry.who, ...(entry.whoKind ? { whoKind: entry.whoKind } : {}) } : {}),
     repeat,
     date,
   };
@@ -1415,8 +1449,8 @@ export function applyTemplate(
     (item) => item.archived || used.has(item.id) || item.opening !== 0,
   );
   // Статья процентов остается, пока у оставшегося счета есть ставка
-  const needed = new Set(
-    kept.filter(hasRate).map((item) => systemOf(interestSide(accountTypeOf(item)))),
+  const needed = new Set<InterestSystem>(
+    kept.filter(hasRate).map((item) => systemOf(sideOfItem(item))),
   );
   const linked = new Set([
     ...kept.flatMap((item) => [item.interest?.payFromId, item.interest?.itemId]),

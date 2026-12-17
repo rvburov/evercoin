@@ -182,6 +182,7 @@ export default function Feed({
         itemsById.get(entry.sourceId)?.name,
         itemsById.get(entry.targetId)?.name,
         entry.note,
+        ...(entry.who ? [entry.who] : []),
         ...entry.tags,
         money(entry.amount, entryCurrency(itemsById, entry)),
         String(entry.amount / 100),
@@ -667,6 +668,7 @@ const FeedDay = memo(function FeedDay({
             cross ? "" : context.altOf(entry),
             entry.origin === "interest" ? t("feed.interestAuto") : "",
             second,
+            transfer ? "" : (entry.who ?? ""),
             ...entry.tags.map((value) => "#" + value),
           ]
             .filter(Boolean)
@@ -680,7 +682,7 @@ const FeedDay = memo(function FeedDay({
                 <Icon name={main.icon} size={20} />
               </span>
               <div className="feed-operation-names">
-                <strong>{transfer ? t("feed.transfer") : main.name}</strong>
+                <strong>{transfer ? (entry.who ?? t("feed.transfer")) : main.name}</strong>
                 {transfer ? (
                   <small className="feed-route">
                     <span>{source.name}</span>

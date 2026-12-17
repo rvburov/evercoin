@@ -41,6 +41,10 @@ import { ModeSeg, RepeatSheet, planDate, planRule, planSummary, repeatLabel, rep
 import { planWhen } from "./PlanSheets";
 import { BottomSheet, Icon } from "./ui";
 import { categoryOf } from "./Tags";
+import { debtsOf, freeOn, hasLimit, peopleOf } from "./accounts";
+import { WhoSheet } from "./AccountScreen";
+import { Face, whole } from "./accountParts";
+import { whoKey } from "@evercoin/domain";
 import { corrections, type Correction, type Lesson } from "./memory";
 import "./operation.css";
 import { language, locale, t } from "./i18n";
@@ -90,6 +94,7 @@ export type Panel =
   | "note"
   | "repeat"
   | "tags"
+  | "who"
   | "delete"
   | "scope"
   | "lesson"
@@ -216,6 +221,19 @@ export default function OperationComposer({
   const targetKopeks = toKopeks(targetAmount);
   const { listRef, hidden } = useHiddenCount(draft.tags);
 
+  // Счет «Долги»: вместо меток — чей долг и каким он станет
+  const debts = debtsOf(source, target);
+  const intoDebts = debts !== undefined && target?.id === debts.id;
+  const debtor = debts && draft.who ? peopleOf(state, debts).find((one) => whoKey(one.name) === whoKey(draft.who!)) : undefined;
+  function whoNote() {
+    const old = entryId ? state.entries.find((entry) => entry.id === entryId) : undefined;
+    const same = old?.who !== undefined && draft.who !== undefined && whoKey(old.who) === whoKey(draft.who);
+    const was = (debtor?.sum ?? 0) - (same ? (old!.targetId === debts!.id ? old!.amount : -old!.amount) : 0);
+    const next = was + (intoDebts ? 1 : -1) * kopeks;
+    if (!next) return t("acc.whoSheet.willEven");
+    return t(next > 0 ? "acc.whoSheet.willOwe" : "acc.whoSheet.youWillOwe", { sum: rub(Math.abs(next), currencyOf(debts)) });
+  }
+
   function update(values: Partial<OperationDraft>) {
     setDraft((previous) => ({ ...previous, ...values }));
   }
@@ -269,6 +287,7 @@ export default function OperationComposer({
     return () => window.removeEventListener("keydown", onKey);
   }, [panel]);
 
+  const owner = debts ? {} : { who: undefined, whoKind: undefined };
   function save(now = false) {
     // У напоминания суммы может не быть
     const noAmount = reminder && !now && kopeks === 0;
@@ -299,6 +318,7 @@ export default function OperationComposer({
     }
     const final = {
       ...draft,
+      ...owner,
       amount: (kopeks / 100).toString(),
       targetAmount: cross && !noAmount ? (targetKopeks / 100).toString() : undefined,
     };
@@ -352,6 +372,7 @@ export default function OperationComposer({
     onSave(
       {
         ...draft,
+        ...owner,
         amount: (kopeks / 100).toString(),
         targetAmount: cross ? (targetKopeks / 100).toString() : undefined,
       },
@@ -361,6 +382,16 @@ export default function OperationComposer({
   }
 
   function partyNote(item: FinanceItem, role: "source" | "target") {
+    // Кредитка: сколько лимита свободно, а не минус на счете
+    if (hasLimit(item)) {
+      const old = entryId ? state.entries.find((entry) => entry.id === entryId) : undefined;
+      const free = freeOn(item, balanceOf(state, item)) + (old?.sourceId === item.id ? old.amount : 0);
+      const sums = { free: whole(free, currencyOf(item)), limit: whole(item.terms!.limit!, currencyOf(item)) };
+      const lack = role === "source" ? kopeks - free : 0;
+      return lack > 0
+        ? { text: t("acc.card.lack", { ...sums, lack: whole(lack, currencyOf(item)) }), over: true }
+        : { text: t("acc.card.available", sums), over: false };
+    }
     if (item.kind === "account")
       return {
         text: t("composer.accountNote", {
@@ -500,6 +531,21 @@ export default function OperationComposer({
             <ArrowDown />
           </span>
         </div>
+        {debts ? (
+          <button
+            type="button"
+            className="op-tags is-who"
+            aria-label={draft.who ? `${t("acc.whoSheet.label", { name: draft.who })}. ${whoNote()}` : t("acc.whoSheet.pick")}
+            onClick={() => setPanel("who")}
+          >
+            <Face name={draft.who ?? "?"} org={draft.whoKind === "org"} />
+            <span className="who">
+              <strong>{draft.who ?? t(intoDebts ? "acc.whoSheet.title" : "acc.whoSheet.titleFrom")}</strong>
+              <small>{draft.who ? whoNote() : t("acc.whoSheet.pick")}</small>
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        ) : (
         <button
           type="button"
           className="op-tags"
@@ -523,6 +569,7 @@ export default function OperationComposer({
           <b className="op-tags-more">{hidden ? `+${hidden}` : ""}</b>
           <ChevronRight aria-hidden="true" />
         </button>
+        )}
       </div>
       {cross ? (
         <div className="op-amount op-fx">
@@ -716,6 +763,19 @@ export default function OperationComposer({
             // Расписание поменяли — ближайшая дата по нему, с сегодня
             const moved = plan && repeat && (!draft.repeat || JSON.stringify(repeat) !== JSON.stringify({ ...planRule(draft.repeat, draft.date), until: draft.repeat.until }));
             update(moved ? { repeat, date: planDate(repeat, draft.date) } : { repeat });
+            setPanel(null);
+          }}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === "who" && debts && (
+        <WhoSheet
+          state={state}
+          account={debts}
+          value={draft.who}
+          into={intoDebts}
+          onPick={(who) => {
+            update({ who: who?.who, whoKind: who?.whoKind });
             setPanel(null);
           }}
           onClose={() => setPanel(null)}

@@ -251,7 +251,8 @@ async function interestColumns(
   const debt = sideOf(account.accountType, account.terms) === "debt";
   const kept = running && debt === (sideOf(before.accountType, before.terms) === "debt") ? before : undefined;
   const payFromId = input.payFromId === undefined ? (kept?.interestPayFromId ?? null) : input.payFromId;
-  const payment = payFromId === null ? null : input.payment === undefined ? (kept?.interestPayment ?? null) : input.payment;
+  // Прежнему кредиту платеж нужен только со счетом оплаты, графику — всегда
+  const payment = payFromId === null && !isScheduled(account.terms) ? null : input.payment === undefined ? (kept?.interestPayment ?? null) : input.payment;
   const ownItemId = input.itemId === undefined ? (kept?.interestItemId ?? null) : input.itemId;
   if (input.payFromId) {
     const payer = loan && input.payFromId !== account.id ? await openItem(db, book.id, input.payFromId) : undefined;
