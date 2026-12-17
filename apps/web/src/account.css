@@ -738,3 +738,20 @@ button.in {
   height: 20px;
   stroke-width: 1.7;
 }
+/* Сообщение снизу не закрывает кнопки экрана счета */
+.app-shell:has(.db-btns) .toast {
+  bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+}
+.item-editor-row > label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.item-editor-row > label small {
+  white-space: nowrap;
+}
+.item-editor-unit.is-plain {
+  text-decoration: none;
+}

@@ -133,6 +133,19 @@ describe("экран счета", () => {
     expect(next.entries[0]).toMatchObject({ sourceId: "card", targetId: "new", amount: 10_000_000, settled: true });
   });
 
+  it("прошлые платежи — из операций, даже внесенные раньше дня; остаток сходится", () => {
+    const [opened, account] = open(base(), "bank-loan", { ...LOAN, payFromId: "card", moneyId: "card" });
+    const paid = { ...opened, entries: [
+      { id: "i", sourceId: "card", targetId: "tile", amount: 700_000, date: T, note: "", tags: [], repeat: null, forId: "new" },
+      { id: "p", sourceId: "card", targetId: "new", amount: 1_100_000, date: T, note: "", tags: [], repeat: null },
+      ...opened.entries,
+    ] };
+    const done = { ...account, interest: { ...account.interest!, last: "2026-12-25" } };
+    const plan = planOf(paid, done)!;
+    expect(plan.rows[0]).toEqual({ date: "2026-12-25", interest: 700_000, principal: 1_100_000, pay: 1_800_000, left: 48_900_000 });
+    expect(plan.passed).toBe(1);
+  });
+
   it("стоимость вложений: разница — доход или расход «Вложения», вложенное не меняется", () => {
     const account = blank({ accountType: "investment", opening: 24_000_000, terms: { put: 24_000_000 } });
     const state = { ...base(), items: [...base().items, account] };
@@ -149,6 +162,16 @@ describe("экран счета", () => {
     expect(putOf(more, account)).toBe(25_000_000);
     expect(valueYear(more, account).at(-1)).toEqual({ month: "2026-11", now: 21_000_000, put: 25_000_000 });
     expect(withValue(state, account, 24_000_000).entries).toHaveLength(0);
+  });
+
+  it("новые вложения и кредитка с долгом денег с карты не берут: только остаток", () => {
+    const [state, account] = open(base(), "invest", { sum: 26_190_000, put: 24_000_000, moneyId: "card" }, blank({ accountType: "investment" }));
+    expect(state.entries).toEqual([]);
+    expect(balanceOf(state, account)).toBe(26_190_000);
+    expect(putOf(state, account)).toBe(24_000_000);
+    const [card, owed] = open(base(), "credit-card", { sum: 1_840_000, limit: 10_000_000, moneyId: "card" }, blank({ accountType: "current" }));
+    expect(card.entries).toEqual([]);
+    expect(balanceOf(card, owed)).toBe(-1_840_000);
   });
 
   it("долги: остаток по каждому имени и то, что без имени", () => {

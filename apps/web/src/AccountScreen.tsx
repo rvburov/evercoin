@@ -215,9 +215,9 @@ const Actions = ({ onClose, onSave, label, cancel }: { onClose: () => void; onSa
   </div>
 );
 
-// Статья расхода для потери: «Прочее», если она есть
+// Статья расхода для потери: «Прочее», если она есть; иначе выберет человек
 const lossTiles = (state: FinanceState) => state.items.filter((item) => item.kind === "expense" && !item.archived && item.system !== "loan-interest");
-const spareTile = (tiles: FinanceItem[]) => tiles.find((item) => /проч|друг|other|misc/i.test(item.name)) ?? tiles[0];
+const spareTile = (tiles: FinanceItem[]) => tiles.find((item) => /проч|друг|other|misc/i.test(item.name)) ;
 function TileRow({ label, item, onClick }: { label: string; item?: FinanceItem; onClick: () => void }) {
   return (
     <button type="button" className="in" onClick={onClick}>
@@ -235,7 +235,7 @@ function LostSheet({ state, account, sum, onChange, onBack, onClose }: Props & {
   const [picking, setPicking] = useState(false);
   if (picking) return <PickSheet title={t("acc.lostSheet.tile")} options={tiles} value={tile?.id ?? ""} onPick={(id) => { setTile(tiles.find((item) => item.id === id) ?? tile); setPicking(false); }} onClose={() => setPicking(false)} />;
   const save = async () => {
-    if (!tile) return;
+    if (!tile) return setPicking(true);
     // Сначала расход: в архив уходит уже пустой счет
     if (!(await onChange((current) => withLoss(current, account, tile.id, sum), t("acc.screen.done")))) return;
     if (await onChange((current) => withArchived(current, account.id), t("acc.screen.done"))) onBack();
@@ -430,6 +430,7 @@ function CloseSheet({ state, account, balance, wallet, onChange, onMove, onError
   const save = async () => {
     if (lost < 0) return onError(t("acc.close.over"));
     if (!isAmount(back)) return onError(t("acc.error.sum", { max: whole(balance, currency) }));
+    if (lost > 0 && !tile) return setPicking(true);
     if (lost > 0 && tile && !(await onChange((current) => withLoss(current, account, tile.id, lost), ""))) return;
     onClose();
     onMove(account, wallet);
@@ -504,11 +505,13 @@ function InvestScreen(props: Props) {
   const put = putOf(state, account, today);
   const profit = now - put;
   const { papers = [], valued, dividendsId } = account.terms!;
+  const cash = papers.length ? now - papersSum(papers) : 0;
   const wallet = lastAccount(state, currency, account.id);
   const pays = usable(state, account).find((other) => other.id === dividendsId) ?? account;
   const got = dividendsOf(state, account);
   const row = interestPlan(state, account);
-  const source = state.items.find((item) => item.kind === "income" && !item.archived && /дивид|купон|divid|coupon/i.test(item.name));
+  const incomes = state.items.filter((item) => item.kind === "income" && !item.archived && item.system !== "growth");
+  const source = incomes.find((item) => /дивид|купон|divid|coupon/i.test(item.name)) ?? incomes.find((item) => item.system === "interest") ?? incomes[0];
   return (
     <>
       <Shell {...props} buttons={[[t("acc.invest.update"), () => setOpen("value")], [t("acc.screen.topUp"), () => onDraft({ sourceId: wallet?.id ?? "", targetId: account.id })]]}>
@@ -529,6 +532,7 @@ function InvestScreen(props: Props) {
                 value={<span className="db-val is-two">{sum(paper.now)}{paper.put > 0 && <small className={paper.now < paper.put ? "m" : ""}>{share(paper.now - paper.put, paper.put)}</small>}</span>}
               />
             ))}
+            {cash > 0 && <Line icon={<Sign><Coins /></Sign>} label={t("acc.invest.cash")} sub={t("acc.invest.cashSub")} value={<span className="db-val">{sum(cash)}</span>} />}
           </div>
         )}
         {row && row.interest > 0 && (
@@ -540,7 +544,7 @@ function InvestScreen(props: Props) {
             icon={<Sign><Coins /></Sign>}
             label={t("acc.invest.addDividends")}
             sub={t("acc.invest.addDividendsSub", { name: pays.name })}
-            onClick={() => onDraft({ sourceId: source?.id ?? state.items.find((item) => item.kind === "income" && !item.archived && !item.system)?.id ?? "", targetId: pays.id, forId: account.id })}
+            onClick={() => onDraft({ sourceId: source?.id ?? "", targetId: pays.id, forId: account.id })}
           />
           <AllOps {...props} />
         </div>
@@ -549,14 +553,17 @@ function InvestScreen(props: Props) {
     </>
   );
 }
+const papersSum = (papers: readonly { now: number }[]) => papers.reduce((sum, paper) => sum + paper.now, 0);
 // Сумма из приложения брокера: по каждой бумаге или одна на весь счет
 function ValueSheet({ account, now, onChange, onError, onClose }: Props & { now: number; onClose: () => void }) {
   const currency = currencyOf(account);
   const sign = signOf(currency);
   const old = account.terms?.papers ?? [];
   const [papers, setPapers] = useState(old);
-  const [total, setTotal] = useState(now);
-  const value = papers.length ? papers.reduce((sum, paper) => sum + paper.now, 0) : total;
+  // Пополнили, а бумаг еще не купили: остаток сверх бумаг — деньги на счете
+  const cash = Math.max(now - papersSum(old), 0);
+  const [total, setTotal] = useState(old.length ? cash : now);
+  const value = papersSum(papers) + total;
   const diff = value - now;
   const save = async () => {
     if (value !== 0 && !isAmount(value)) return onError(t("acc.error.sum", { max: whole(99_999_999_999, currency) }));
@@ -575,6 +582,7 @@ function ValueSheet({ account, now, onChange, onError, onClose }: Props & { now:
             onChange={(next) => setPapers((list) => list.map((row) => (row.id === paper.id ? { ...row, now: next } : row)))}
           />
         ))}
+        {papers.length > 0 && cash > 0 && <SumRow label={t("acc.invest.cash")} sub={t("acc.invest.was", { sum: whole(cash, currency) })} value={total} sign={sign} onChange={setTotal} />}
         {!papers.length && <SumRow label={t("acc.invest.updateSum")} sub={t("acc.invest.was", { sum: whole(now, currency) })} value={total} sign={sign} onChange={setTotal} autoFocus />}
         <p className="bx">{t(diff > 0 ? "acc.invest.up" : diff < 0 ? "acc.invest.down" : "acc.invest.same", { sum: whole(value, currency), diff: whole(Math.abs(diff), currency) })}</p>
       </div>

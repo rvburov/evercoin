@@ -135,7 +135,7 @@ export function SumRow({ label, sub, value, sign, onChange, autoFocus }: { label
             setText(next);
             onChange(parseAmount(next) ?? 0);
           }}
-        />
+        />{" "}
         {sign}
       </b>
     </label>

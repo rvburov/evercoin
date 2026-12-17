@@ -1,7 +1,7 @@
 // Условия счета: что ввели в карточке → что сохранить, платежи графика,
 // карта, вклад, вложения и долги для экрана счета. Формулы — packages/domain
 import {
-  MAX_RATE, accrualStart, addDays, afterOf, cardFree, debtors, dueDates, investedIn, isRate, isScheduled,
+  MAX_RATE, accrualStart, addDays, afterOf, cardFree, daysBetween, debtors, dueDates, investedIn, isRate, isScheduled,
   monthLater, monthlyPayment, payRows, startOf, termEnd, totalOf,
   type Debtor, type LoanView, type Method, type Paper, type PayRow, type PayRule, type TermUnit, type Terms,
 } from "@evercoin/domain";
@@ -225,7 +225,9 @@ export function accountFrom(
   if (form.view === "debts") return { ...own, balance, moves: [] };
   const left = balanceFrom(form, { isNew, balance }, done);
   const signed = side === "debt" ? -left : left;
-  const money = items.find((other) => other.id === form.moneyId && !other.archived && other.id !== item.id);
+  // У вложений и кредитной карты строки с деньгами нет: только остаток
+  const asks = isCredit(form.view) || form.view === "deposit";
+  const money = asks && items.find((other) => other.id === form.moneyId && !other.archived && other.id !== item.id);
   if (!isNew || !done.isFresh || !money || !form.sum) return { ...own, balance: signed, moves: [] };
   const who = isDebts(money) && form.who.trim() ? { who: form.who.trim(), ...(form.view.startsWith("org") ? { whoKind: "org" as const } : {}) } : {};
   const pair = side === "debt" ? { sourceId: item.id, targetId: money.id } : { sourceId: money.id, targetId: item.id };
@@ -275,26 +277,44 @@ export function planOf(state: FinanceState, account: FinanceItem): Plan | undefi
   if (start === undefined || rule.last === undefined) return { rows: coming, passed: 0, sum, left };
   const full: PayRule = { ...rule, since: accrualStart({ start, fromStart: terms?.fromStart })!, last: undefined };
   const theory = rowsOf(sum, side, full, terms!, growing, last);
-  const own = state.entries.filter((entry) => entry.sourceId === account.id || entry.targetId === account.id || entry.forId === account.id);
+  const dates = dueDates(full, terms, full.since, last);
   const byId = new Map(state.items.map((item) => [item.id, item]));
-  const past = dueDates(full, terms, full.since, last).map((date, index, dates): PayRow => {
-    const from = index ? dates[index - 1]! : start;
-    const planned = theory[index] ?? { date, interest: 0, principal: 0, pay: 0, left: 0 };
-    const mine = own.filter((entry) => entry.date > from && entry.date <= date);
-    if (!mine.length) return { ...planned, date };
-    const paid = mine.filter((entry) => entry.forId === account.id).reduce((all, entry) => all + entry.amount, 0);
-    const back = mine
-      .filter((entry) => (side === "debt" ? entry.targetId : entry.sourceId) === account.id)
-      .filter((entry) => byId.get(side === "debt" ? entry.sourceId : entry.targetId)?.kind === "account")
-      .reduce((all, entry) => all + entry.amount, 0);
-    return { date, interest: paid, principal: isScheduled(terms) ? back : 0, pay: paid + (isScheduled(terms) ? back : 0), left: 0 };
+  const scheduled = isScheduled(terms);
+  // Платеж вносят и на день раньше, и на день позже: он — у ближайшей даты
+  const near = [...dates, coming[0]?.date ?? monthLater(last, 1)];
+  const closest = (date: string) => near.reduce((best, _, index) => (Math.abs(daysBetween(near[index]!, date)) < Math.abs(daysBetween(near[best]!, date)) ? index : best), 0);
+  const made = near.map(() => ({ interest: 0, principal: 0, change: 0, real: false }));
+  for (const entry of state.entries) {
+    const into = entry.targetId === account.id;
+    const ours = into || entry.sourceId === account.id;
+    if ((!ours && entry.forId !== account.id) || entry.date < start || entry.date > today) continue;
+    const other = byId.get(into ? entry.sourceId : entry.targetId);
+    const isInterest = entry.forId === account.id && other?.system !== "growth" && other?.system !== "loss";
+    const back = scheduled && ours && other?.kind === "account" && into === (side === "debt");
+    // Деньги при выдаче — начало счета, а не движение в графике
+    if (!isInterest && !back && entry.date === start) continue;
+    const row = made[closest(entry.date)]!;
+    if (isInterest) row.interest += entry.amount;
+    if (back) row.principal += entry.amount;
+    if (ours) row.change += (into ? 1 : -1) * sign * entry.amount;
+    row.real ||= isInterest || back;
+  }
+  // Счет завели с остатком: до первой операции — платежи по договору
+  const firstReal = made.findIndex((row) => row.real);
+  const past = dates.map((date, index): PayRow => {
+    const row = made[index]!;
+    const planned = theory[index];
+    if (account.opening !== 0 && planned && (firstReal < 0 || index < firstReal)) {
+      row.change += (growing ? planned.interest : 0) - planned.principal;
+      return { ...planned, date };
+    }
+    return { date, interest: row.interest, principal: row.principal, pay: row.interest + row.principal, left: 0 };
   });
-  // Остаток назад от последнего платежа: сходится с книгой
-  let rest = Math.max(sign * balanceOf(state, account, last), 0);
+  // Остаток назад от сегодняшнего: сходится с книгой
+  let rest = left - made.at(-1)!.change;
   for (let index = past.length - 1; index >= 0; index--) {
-    const row = past[index]!;
-    row.left = rest;
-    rest += row.principal - (growing ? row.interest : 0);
+    past[index]!.left = Math.max(rest, 0);
+    rest -= made[index]!.change;
   }
   return { rows: [...past, ...coming], passed: past.length, sum, left };
 }
