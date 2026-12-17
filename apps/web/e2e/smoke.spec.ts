@@ -2218,7 +2218,7 @@ test("депозитный счет со ставкой: сервер храни
   await page.getByPlaceholder("Введите название").fill(name);
   await page.getByRole("button", { name: /Тип счета/ }).click();
   await page.getByRole("radio", { name: /Депозитный счет/ }).click();
-  await page.getByLabel(/Ставка/).fill("14,5");
+  await page.getByLabel("Ставка", { exact: true }).fill("14,5");
   await expect(page.getByRole("button", { name: /День выплаты/ })).toBeVisible();
   await page.getByRole("button", { name: "Добавить", exact: true }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
