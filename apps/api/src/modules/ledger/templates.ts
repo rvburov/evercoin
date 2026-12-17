@@ -258,10 +258,10 @@ export async function applyTemplate(ctx: Ctx, book: BookAccess, userId: number, 
     const used = await usedItemIds(tx, book.id);
     const kept = all.filter((item) => item.archived || used.has(item.id) || item.opening !== 0);
     // Статья процентов остается, пока у оставшегося счета есть ставка
-    const needed = new Set(
+    const needed = new Set<string>(
       kept
-        .filter((item) => !item.archived && item.interestRate !== null && hasInterest(item.accountType))
-        .map((item) => systemOf(item.accountType)),
+        .filter((item) => !item.archived && (item.interestRate ?? 0) > 0 && hasInterest(item.accountType))
+        .map((item) => systemOf(item.accountType, item.terms)),
     );
     const keep = all.filter((item) => kept.includes(item) || (item.system !== null && needed.has(item.system)));
     const drop = all.filter((item) => !keep.includes(item));

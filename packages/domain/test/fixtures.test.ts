@@ -11,6 +11,7 @@ interface Case {
 const fixtures = JSON.parse(readFileSync(new URL("../../../shared/fixtures/domain.json", import.meta.url), "utf8")) as {
   ledger: { items: LedgerItem[]; entries: LedgerEntry[]; rates: { date: string; values: Record<string, number> }[] };
   interest: { ledger: { items: LedgerItem[]; entries: LedgerEntry[] } } & Record<"accrualDates" | "interestFor", Case[]>;
+  terms: Record<"payRows" | "monthlyPayment" | "termEnd", Case[]>;
 } & Record<"dates" | "repeat" | "period" | "money" | "balance" | "rates" | "memory", Record<string, Case[]>>;
 
 const { items, entries } = fixtures.ledger;
@@ -59,5 +60,21 @@ describe("interest", () => {
       const fn = interest[name] as (...args: unknown[]) => unknown;
       for (const { args, expected } of fixtures.interest[name])
         expect(fn(...args), `${name}(${JSON.stringify(args)})`).toEqual(expected);
+    });
+});
+
+describe("terms", () => {
+  const terms: Record<"payRows" | "monthlyPayment" | "termEnd", (...args: never[]) => unknown> = {
+    payRows: (opening: number, rule: domain.PayRule, own: domain.Terms, side: domain.InterestSide, grows: boolean) => {
+      const rows = domain.payRows({ id: "a", opening }, [], rule, own, side, { grows });
+      return [rows.length, rows[0]!.pay, rows.at(-1)!.date, rows.at(-1)!.pay, domain.totalOf(rows, "interest")];
+    },
+    monthlyPayment: domain.monthlyPayment,
+    termEnd: (start: string, term: { count: number; unit: domain.TermUnit }, day: number | null) => domain.termEnd(start, term, day ?? undefined),
+  };
+  for (const name of ["payRows", "monthlyPayment", "termEnd"] as const)
+    it(name, () => {
+      const fn = terms[name] as (...args: unknown[]) => unknown;
+      for (const { args, expected } of fixtures.terms[name]) expect(fn(...args), `${name}(${JSON.stringify(args)})`).toEqual(expected);
     });
 });

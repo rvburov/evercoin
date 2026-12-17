@@ -138,6 +138,29 @@ export async function noteReminder(
   });
 }
 
+// Срок вклада заканчивается
+export async function noteDepositEnd(db: Exec, book: BookRef, account: Pick<Item, "id" | "name">, until: string) {
+  const lang = await languageOf(db, book.ownerId);
+  await queueNotification(db, book.ownerId, {
+    kind: "repeat",
+    key: `deposit:${account.id}:${until}`,
+    title: PUSH[lang].reminderTitle(account.name),
+    body: PUSH[lang].depositEnd(whenText(until, book.timezone, lang)),
+    tag: `interest-${account.id}`,
+  });
+}
+// Пора обновить стоимость вложений
+export async function noteValue(db: Exec, book: BookRef, account: Pick<Item, "id" | "name">, date: string) {
+  const lang = await languageOf(db, book.ownerId);
+  await queueNotification(db, book.ownerId, {
+    kind: "repeat",
+    key: `value:${account.id}:${date}`,
+    title: PUSH[lang].reminderTitle(account.name),
+    body: PUSH[lang].updateValue,
+    tag: `value-${account.id}`,
+  });
+}
+
 // День платежа по кредиту или процентов по вкладу
 export async function noteInterest(
   db: Exec,

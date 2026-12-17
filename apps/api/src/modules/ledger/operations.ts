@@ -30,6 +30,11 @@ export interface OperationInput {
   // Магазин и карта, как в SMS или фразе
   place?: string | null;
   card?: string | null;
+  // Счет «Долги»: имя человека или организации
+  who?: string | null;
+  whoKind?: "org" | null;
+  // За какой счет: проценты займа, дивиденды, потеря вклада
+  forId?: string | null;
   // Повтор с этой операции. При правке null — остановить повтор
   repeat?: RepeatInput | null;
 }
@@ -51,6 +56,9 @@ export function publicOperation(op: Operation, tagIds: string[]) {
     repeatRuleId: op.repeatRuleId,
     place: op.place,
     card: op.card,
+    who: op.who,
+    whoKind: op.whoKind,
+    forId: op.forId,
     createdAt: op.createdAt.toISOString(),
     rev: op.rev,
     deleted: op.deletedAt !== null,
@@ -75,6 +83,17 @@ async function opOut(db: Exec, op: Operation, rule?: RepeatRule | null) {
   if (!out) throw new Error("операция не найдена");
   return { ...out, repeat: rule && rule.deletedAt === null ? await repeatOut(db, rule) : null };
 }
+
+// Счет, за который операция, — из той же книги
+async function checkFor(tx: Exec, bookId: string, forId: string | null | undefined) {
+  if (!forId) return;
+  const [item] = await tx.select({ kind: items.kind }).from(items).where(and(eq(items.id, forId), eq(items.bookId, bookId), isNull(items.deletedAt))).limit(1);
+  if (item?.kind !== "account") throw new AppError(400, "common.validation", { field: "forId" });
+}
+const whoOf = (input: { who?: string | null; whoKind?: "org" | null }) => {
+  const who = input.who?.trim() || null;
+  return { who, whoKind: who ? (input.whoKind ?? null) : null };
+};
 
 async function setTags(tx: Exec, opId: string, tagIds: string[]) {
   await tx.delete(operationTags).where(eq(operationTags.operationId, opId));
@@ -115,6 +134,7 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
     const flow = await resolveFlow(tx, book.id, input);
     checkOpenAccounts(flow);
     const tagIds = await checkTags(tx, book.id, input.tagIds ?? []);
+    await checkFor(tx, book.id, input.forId);
     const note = input.note ?? "";
     let rule: RepeatRule | null = null;
     if (input.repeat) {
@@ -123,7 +143,7 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
         book,
         userId,
         rev,
-        { sourceId: input.sourceId, targetId: input.targetId, amount: input.amount, targetAmount: flow.targetAmount, note, tagIds },
+        { sourceId: input.sourceId, targetId: input.targetId, amount: input.amount, targetAmount: flow.targetAmount, note, tagIds, ...whoOf(input) },
         input.repeat,
         input.date,
         defaultTime,
@@ -144,6 +164,8 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
         origin: input.origin ?? "manual",
         place: input.place?.trim() || null,
         card: input.card?.trim() || null,
+        ...whoOf(input),
+        forId: input.forId ?? null,
         repeatRuleId: rule?.id ?? null,
         createdBy: userId,
         rev,
@@ -189,13 +211,15 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
     }
     const flow = await resolveFlow(tx, book.id, next);
     checkOpenAccounts(flow, op);
+    await checkFor(tx, book.id, patch.forId);
+    const named = patch.who === undefined ? { who: op.who, whoKind: op.whoKind } : whoOf(patch);
     const tagIds =
       patch.tagIds === undefined
         ? ((await tagsOf(tx, [op.id])).get(op.id) ?? [])
         : await checkTags(tx, book.id, patch.tagIds);
 
     let rule = await ownRule(tx, op);
-    const template = { ...next, targetAmount: flow.targetAmount, tagIds };
+    const template = { ...next, targetAmount: flow.targetAmount, tagIds, ...named };
     // В шаблон повтора — только то, что поменяли сейчас. Операция могла раньше
     // разойтись с повтором («Только эту»): ее прочие поля в шаблон не попадают
     const ruleChanges = async (base: RepeatRule) => {
@@ -203,6 +227,7 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
       if (patch.amount !== undefined) changes.amount = next.amount;
       if (patch.note !== undefined) changes.note = next.note;
       if (patch.tagIds !== undefined) changes.tagIds = tagIds;
+      if (patch.who !== undefined) Object.assign(changes, named);
       if (patch.sourceId !== undefined || patch.targetId !== undefined || patch.targetAmount !== undefined) {
         const merged = {
           sourceId: patch.sourceId ?? base.sourceId,
@@ -242,6 +267,8 @@ export async function updateOperation(ctx: Ctx, book: BookAccess, userId: number
       .update(operations)
       .set({
         ...next,
+        ...named,
+        ...(patch.forId === undefined ? {} : { forId: patch.forId }),
         kind: flow.kind,
         targetAmount: flow.targetAmount,
         ...(rule && op.origin !== "repeat" ? { repeatRuleId: rule.id } : {}),
@@ -322,7 +349,7 @@ export async function listOperations(ctx: Ctx, book: BookAccess, filter: Operati
           ? sql`exists (select 1 from operation_tags ot where ot.operation_id = "operations"."id" and ot.tag_id = ${filter.tagId})`
           : undefined,
         pattern
-          ? sql`("operations"."note" ilike ${pattern} or "source"."name" ilike ${pattern} or "target"."name" ilike ${pattern}
+          ? sql`("operations"."note" ilike ${pattern} or "operations"."who" ilike ${pattern} or "source"."name" ilike ${pattern} or "target"."name" ilike ${pattern}
               or exists (select 1 from operation_tags ot join tags t on t.id = ot.tag_id
                          where ot.operation_id = "operations"."id" and t.deleted_at is null and t.name ilike ${pattern}))`
           : undefined,

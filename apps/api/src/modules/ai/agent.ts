@@ -1373,6 +1373,7 @@ function accountDraft(agent: Agent, name: string, account: AccountParams): Item 
     interestPayment: null,
     interestItemId: null,
     interestReminded: null,
+    terms: null,
     closeUndo: null,
     system: null,
     hint: "",

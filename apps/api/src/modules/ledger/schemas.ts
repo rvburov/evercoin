@@ -1,7 +1,7 @@
 // Схемы запросов и ответов учета. Суммы — целые копейки (центы) в пределах
 // безопасного целого JavaScript, даты — «ГГГГ-ММ-ДД».
 import { z } from "zod";
-import { HINT_MAX, isDate, MAX_RATE, MEMORY_NAME_MAX, MEMORY_NAMES_MAX } from "@evercoin/domain";
+import { HINT_MAX, isDate, LOAN_VIEWS, MAX_RATE, MEMORY_NAME_MAX, MEMORY_NAMES_MAX, METHODS, PAYOUTS, TERM_UNITS } from "@evercoin/domain";
 import { TIME_RE } from "../me/settings.js";
 
 const MAX = Number.MAX_SAFE_INTEGER;
@@ -21,7 +21,39 @@ const Note = z.string().max(200);
 const TagIds = z.array(Uuid).max(20);
 export const ACCOUNT_TYPES = ["cash", "current", "deposit", "investment", "loan"] as const;
 const AccountType = z.enum(ACCOUNT_TYPES);
-const System = z.enum(["interest", "loan-interest"]);
+const System = z.enum(["interest", "loan-interest", "growth", "loss"]);
+const DayOfMonth = z.number().int().min(1).max(31);
+const Sum = z.number().int().min(0).max(MAX);
+export const WHO_MAX = 60;
+const Who = z.string().trim().min(1).max(WHO_MAX);
+
+// Условия счета (packages/domain, terms.ts): вид кредита или займа, срок и способ
+// расчета, лимит карты, порядок процентов вклада, бумаги вложений
+export const TermsIn = z.strictObject({
+  view: z.enum(LOAN_VIEWS).optional(),
+  who: Who.optional(),
+  sum: Sum.optional(),
+  start: Day.optional(),
+  term: z.strictObject({ count: z.number().int().min(1).max(20_000), unit: z.enum(TERM_UNITS) }).optional(),
+  rateUnit: z.enum(["month", "day"]).optional(),
+  method: z.enum(METHODS).optional(),
+  basis: z.literal("month").optional(),
+  base: z.literal("min").optional(),
+  fromStart: z.boolean().optional(),
+  accrualDay: DayOfMonth.optional(),
+  every: z.enum(PAYOUTS).optional(),
+  before: z.number().int().min(0).max(30).optional(),
+  limit: Amount.optional(),
+  grace: z.number().int().min(1).max(400).optional(),
+  cardRate: z.number().int().min(0).max(MAX_RATE).optional(),
+  monthStart: DayOfMonth.optional(),
+  minShare: z.number().int().min(1).max(10_000).optional(),
+  put: Sum.optional(),
+  papers: z.array(z.strictObject({ id: Uuid, name: z.string().trim().min(1).max(60), icon: Icon, put: Sum, now: Sum })).max(50).optional(),
+  remindDay: DayOfMonth.optional(),
+  valued: Day.optional(),
+  dividendsId: Uuid.optional(),
+});
 
 export const BookOut = z.object({
   id: Uuid,
@@ -64,7 +96,8 @@ export const ItemOut = z.object({
       itemId: Uuid.nullable(),
     })
     .nullable(),
-  // Статья процентов, которую завело приложение
+  terms: TermsIn.nullable(),
+  // Статья процентов или «Вложения», которую завело приложение
   system: System.nullable(),
   // Подсказка помощнику своими словами
   hint: z.string(),
@@ -139,6 +172,8 @@ export const RepeatOut = z.object({
   time: z.string(),
   nextDate: z.string().nullable(),
   next: z.array(z.string()),
+  who: z.string().nullable(),
+  whoKind: z.enum(["org"]).nullable(),
   rev: z.number().int(),
   deleted: z.boolean(),
 });
@@ -159,6 +194,10 @@ export const OperationOut = z.object({
   // Магазин или отправитель и карта из SMS или фразы
   place: z.string().nullable(),
   card: z.string().nullable(),
+  // Счет «Долги»: имя; forId — за какой счет проценты или дивиденды
+  who: z.string().nullable(),
+  whoKind: z.enum(["org"]).nullable(),
+  forId: Uuid.nullable(),
   createdAt: z.string(),
   rev: z.number().int(),
   deleted: z.boolean(),
@@ -184,7 +223,8 @@ export const ItemCreate = z.object({
   // payoutId — только у вклада и вложений
   interest: z
     .object({
-      rate: z.number().int().min(1).max(MAX_RATE),
+      // 0 — расписание без процентов: рассрочка, день возврата, платеж по карте
+      rate: z.number().int().min(0).max(MAX_RATE),
       day: z.number().int().min(1).max(31),
       payoutId: Uuid.nullable().optional(),
       until: Day.nullable().optional(),
@@ -195,7 +235,9 @@ export const ItemCreate = z.object({
     })
     .nullable()
     .optional(),
-  // Статья процентов: «interest» — доход, «loan-interest» — расход
+  // Прислали — заменяет прежние целиком
+  terms: TermsIn.nullable().optional(),
+  // Статья приложения: «interest», «growth» — доход, «loan-interest», «loss» — расход
   system: System.optional(),
   hint: z.string().max(HINT_MAX).optional(),
 });
@@ -227,6 +269,9 @@ export const OperationCreate = z.object({
   origin: z.enum(["manual", "assistant"]).optional(),
   place: z.string().max(MEMORY_NAME_MAX).nullable().optional(),
   card: z.string().max(MEMORY_NAME_MAX).nullable().optional(),
+  who: Who.nullable().optional(),
+  whoKind: z.enum(["org"]).nullable().optional(),
+  forId: Uuid.nullable().optional(),
   repeat: RepeatIn.nullable().optional(),
   // Записана по напоминанию: его дату отметит запрос done, сервер сам ничего не закрывает
   keepReminders: z.boolean().optional(),
@@ -252,6 +297,8 @@ export const RepeatCreate = RepeatIn.extend({
   targetAmount: Amount.nullable().optional(),
   note: Note.optional(),
   tagIds: TagIds.optional(),
+  who: Who.nullable().optional(),
+  whoKind: z.enum(["org"]).nullable().optional(),
   date: Day,
 });
 

@@ -1,5 +1,6 @@
 // Схема базы. Миграции генерирует drizzle-kit (pnpm db:generate) в папку drizzle/.
 // Миграции только добавляют: при откате выкладки прежний код работает с новой схемой.
+import type { Terms } from "@evercoin/domain";
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -219,7 +220,8 @@ export const items = pgTable(
     // Только у счета: тип; null — текущий, так открываются счета до типов
     accountType: text("account_type", { enum: ["cash", "current", "deposit", "investment", "loan"] }),
     // Проценты вклада, вложений и кредита, раз в месяц только вперед (worker).
-    // Ставка годовых в сотых долях процента (16,5 % = 1650); null — без процентов
+    // Ставка годовых в сотых долях процента (16,5 % = 1650); null — без процентов,
+    // 0 — расписание без процентов: рассрочка, день возврата, платеж по карте
     interestRate: integer("interest_rate"),
     // Число месяца 1–31, в коротком месяце — последний день
     interestDay: integer("interest_day"),
@@ -241,11 +243,15 @@ export const items = pgTable(
     interestItemId: uuid("interest_item_id").references((): AnyPgColumn => items.id, { onDelete: "set null" }),
     // О какой дате уже напомнили: служебное, в книгу не уходит
     interestReminded: day("interest_reminded"),
+    // Условия: вид, у кого или кому, сумма, срок, способ расчета, лимит карты,
+    // бумаги вложений (packages/domain, terms.ts). Только у счета
+    terms: jsonb("terms").$type<Terms>(),
     // Ставка до закрытия и операция, которую отменяют вместе с архивом
     closeUndo: jsonb("close_undo").$type<CloseUndo>(),
     // Статья процентов, которую заводит приложение: одна «Проценты» среди
-    // доходов на все вклады и вложения, одна «Проценты по кредиту» среди расходов
-    system: text("system", { enum: ["interest", "loan-interest"] }),
+    // доходов на все вклады и вложения, одна «Проценты по кредиту» среди расходов,
+    // две «Вложения» — рост (доход) и падение (расход) стоимости
+    system: text("system", { enum: ["interest", "loan-interest", "growth", "loss"] }),
     // Подсказка помощнику своими словами, до 200 знаков
     hint: text("hint").notNull().default(""),
     rev: rev(),
@@ -258,7 +264,7 @@ export const items = pgTable(
     check("items_currency", sql`(${table.kind} = 'account') = (${table.currency} is not null)`),
     check(
       "items_interest",
-      sql`${table.interestRate} is null or (${table.kind} = 'account' and ${table.interestRate} between 1 and 99999 and ${table.interestDay} between 1 and 31 and ${table.interestSince} is not null)`,
+      sql`${table.interestRate} is null or (${table.kind} = 'account' and ${table.interestRate} between 0 and 99999 and ${table.interestDay} between 1 and 31 and ${table.interestSince} is not null)`,
     ),
     uniqueIndex("items_book_system_key")
       .on(table.bookId, table.system)
@@ -361,6 +367,9 @@ export const repeatRules = pgTable(
     targetAmount: money("target_amount"),
     note: text("note").notNull().default(""),
     tagIds: uuid("tag_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    // Счет «Долги»: о чьем возврате напоминание
+    who: text("who"),
+    whoKind: text("who_kind", { enum: ["org"] }),
     mode: text("mode", { enum: ["operation", "reminder"] }).notNull().default("operation"),
     // Напоминание: за сколько дней до даты
     before: integer("before").notNull().default(0),
@@ -420,6 +429,11 @@ export const operations = pgTable(
     // запоминает статью и счет, а экран считает «24 раза»
     place: text("place"),
     card: text("card"),
+    // Счет «Долги»: имя человека или организации (who_kind = org)
+    who: text("who"),
+    whoKind: text("who_kind", { enum: ["org"] }),
+    // За какой счет: проценты займа, дивиденды вложений, потеря вклада
+    forId: uuid("for_id").references(() => items.id, { onDelete: "set null" }),
     repeatRuleId: uuid("repeat_rule_id").references(() => repeatRules.id, { onDelete: "set null" }),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     rev: rev(),

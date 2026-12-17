@@ -5,7 +5,7 @@ import { and, asc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { books, items, operations, repeatRules, type Item } from "../../db/schema.js";
-import { cleanName as tidyName, localNow, monthStart, nameIssue } from "@evercoin/domain";
+import { cleanName as tidyName, isScheduled, localNow, monthStart, nameIssue, sideOf, startOf, type Terms } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { noteOverspend } from "../push/queue.js";
@@ -34,8 +34,12 @@ export interface InterestInput {
 
 // Проценты бывают у вклада, вложений и кредита
 export const hasInterest = (type: AccountType | null) => type === "deposit" || type === "investment" || type === "loan";
-// Вклад и вложения — проценты на плюс, доход «Проценты»; кредит — на долг, расход
-export const systemOf = (type: AccountType | null): ItemSystem => (type === "loan" ? "loan-interest" : "interest");
+// Вклад, вложения и выданный займ — проценты на плюс, доход «Проценты»;
+// кредит и взятый займ — на долг, расход
+export const systemOf = (type: AccountType | null, terms?: Terms | null): "interest" | "loan-interest" =>
+  sideOf(type, terms) === "debt" ? "loan-interest" : "interest";
+// Статья, которую заводит приложение: доход или расход
+export const systemKind = (system: ItemSystem) => (system === "interest" || system === "growth" ? ("income" as const) : ("expense" as const));
 
 export const NO_INTEREST = {
   interestRate: null,
@@ -65,6 +69,8 @@ export interface ItemInput {
   budget?: number;
   accountType?: AccountType;
   interest?: InterestInput | null;
+  // Условия счета: вид, срок, лимит карты, бумаги вложений
+  terms?: Terms | null;
   system?: ItemSystem;
   // Подсказка помощнику
   hint?: string;
@@ -132,6 +138,7 @@ export function publicItem(item: Item, plans: Map<string, number>) {
             payment: item.interestPayment,
             itemId: item.interestItemId,
           },
+    terms: item.terms ?? null,
     system: item.system,
     hint: item.hint,
     rev: item.rev,
@@ -201,24 +208,27 @@ async function openItem(db: Exec, bookId: string, id: string): Promise<Item | un
 async function interestColumns(
   db: Exec,
   book: BookAccess,
-  account: { id: string; accountType: AccountType | null; currency: string | null },
+  account: { id: string; accountType: AccountType | null; currency: string | null; terms: Terms | null },
   input: InterestInput | null | undefined,
   before?: Item,
 ) {
   const running = before !== undefined && before.interestRate !== null;
   if (input === undefined) {
     if (!running) return {};
-    if (!hasInterest(account.accountType)) return NO_INTEREST;
+    if (!hasInterest(account.accountType) || account.terms?.view === "debts") return NO_INTEREST;
     return {
       ...(account.accountType === "loan" || before.interestPayoutId === account.id ? { interestPayoutId: null } : {}),
       // Тип сменился на другую сторону: счет оплаты и статья были не про нее
-      ...((account.accountType === "loan") !== (before.accountType === "loan")
+      ...(sideOf(account.accountType, account.terms) !== sideOf(before.accountType, before.terms)
         ? { interestPayFromId: null, interestPayment: null, interestItemId: null }
         : {}),
     };
   }
   if (input === null) return NO_INTEREST;
-  if (!hasInterest(account.accountType)) throw invalid("interest");
+  if (!hasInterest(account.accountType) || account.terms?.view === "debts") throw invalid("interest");
+  // Без ставки — только расписание: рассрочка, день возврата, платеж по карте
+  if (input.rate === 0 && !isScheduled(account.terms)) throw invalid("rate");
+  if (account.terms?.method === "end" && !input.until) throw invalid("until");
   const payoutId = input.payoutId ?? null;
   if (payoutId !== null) {
     if (account.accountType === "loan" || payoutId === account.id) throw invalid("payoutId");
@@ -238,7 +248,8 @@ async function interestColumns(
   }
   const loan = account.accountType === "loan";
   // Не прислали — остается прежнее: помощник меняет только ставку и срок
-  const kept = running && (before.accountType === "loan") === loan ? before : undefined;
+  const debt = sideOf(account.accountType, account.terms) === "debt";
+  const kept = running && debt === (sideOf(before.accountType, before.terms) === "debt") ? before : undefined;
   const payFromId = input.payFromId === undefined ? (kept?.interestPayFromId ?? null) : input.payFromId;
   const payment = payFromId === null ? null : input.payment === undefined ? (kept?.interestPayment ?? null) : input.payment;
   const ownItemId = input.itemId === undefined ? (kept?.interestItemId ?? null) : input.itemId;
@@ -247,9 +258,17 @@ async function interestColumns(
     if (payer?.kind !== "account" || payer.accountType === "loan" || payer.currency !== account.currency)
       throw invalid("payFromId");
   }
-  if (input.itemId && (await openItem(db, book.id, input.itemId))?.kind !== (loan ? "expense" : "income"))
+  if (input.itemId && (await openItem(db, book.id, input.itemId))?.kind !== (debt ? "expense" : "income"))
     throw invalid("itemId");
   const mode = input.mode ?? (running ? before.interestMode : "operation");
+  // День выдачи поставили или поменяли — считаем от него: прошлые платежи
+  // уже в остатке счета
+  const today = localNow(book.timezone).date;
+  const begun =
+    running && (account.terms?.start === undefined || account.terms.start === before.terms?.start)
+      ? { since: before.interestSince ?? today, last: before.interestLast }
+      : startOf({ rate: input.rate, day: input.day, until: input.until ?? undefined }, account.terms, today);
+  const lastDone = running && before.interestLast !== null && before.interestLast > (begun.last ?? "") ? before.interestLast : (begun.last ?? null);
   return {
     interestMode: mode,
     interestPayFromId: payFromId,
@@ -260,16 +279,25 @@ async function interestColumns(
     interestDay: input.day,
     interestPayoutId: payoutId,
     interestUntil: input.until ?? null,
-    interestSince: running ? before.interestSince : localNow(book.timezone).date,
-    interestLast: running ? before.interestLast : null,
+    interestSince: begun.since,
+    interestLast: lastDone,
   };
+}
+
+// Условия после правки. Сменили тип, а условий не прислали — прежние не подходят
+async function termsColumn(db: Exec, book: BookAccess, accountType: AccountType | null, input: Terms | null | undefined, before?: Item) {
+  if (input === undefined) return before && accountType === before.accountType ? (before.terms ?? null) : null;
+  if (input === null) return null;
+  if (input.view !== undefined && accountType !== "loan") throw invalid("view");
+  if (input.dividendsId !== undefined && (await openItem(db, book.id, input.dividendsId))?.kind !== "account") throw invalid("dividendsId");
+  return input;
 }
 
 // Статья процентов нужна, пока у счета ее стороны есть ставка
 async function checkInterestLink(db: Exec, item: Item) {
-  if (item.system === null) return;
+  if (item.system !== "interest" && item.system !== "loan-interest") return;
   const accounts = await db
-    .select({ accountType: items.accountType })
+    .select({ accountType: items.accountType, terms: items.terms })
     .from(items)
     .where(
       and(
@@ -277,12 +305,12 @@ async function checkInterestLink(db: Exec, item: Item) {
         eq(items.kind, "account"),
         eq(items.archived, false),
         isNull(items.deletedAt),
-        isNotNull(items.interestRate),
+        gt(items.interestRate, 0),
         // Со своей статьей общая не нужна
         isNull(items.interestItemId),
       ),
     );
-  if (accounts.some((account) => hasInterest(account.accountType) && systemOf(account.accountType) === item.system))
+  if (accounts.some((account) => hasInterest(account.accountType) && systemOf(account.accountType, account.terms) === item.system))
     throw new AppError(409, "ledger.interest_linked");
 }
 
@@ -290,8 +318,8 @@ export async function createItem(ctx: Ctx, book: BookAccess, userId: number, inp
   const isAccount = input.kind === "account";
   if (!isAccount && input.currency !== undefined) throw new AppError(400, "ledger.currency_kind");
   if (!isAccount && input.accountType !== undefined) throw invalid("accountType");
-  if (!isAccount && input.interest) throw invalid("interest");
-  if (input.system !== undefined && input.kind !== (input.system === "interest" ? "income" : "expense"))
+  if (!isAccount && (input.interest || input.terms)) throw invalid("interest");
+  if (input.system !== undefined && input.kind !== systemKind(input.system))
     throw invalid("system");
   const currency = isAccount ? (input.currency ?? (await getSettings(ctx, userId)).currency) : null;
   const name = cleanName(input.name);
@@ -313,7 +341,8 @@ export async function createItem(ctx: Ctx, book: BookAccess, userId: number, inp
       if (taken) throw new AppError(409, "ledger.system_taken");
     }
     const accountType = isAccount ? (input.accountType ?? null) : null;
-    const interest = isAccount ? await interestColumns(tx, book, { id, accountType, currency }, input.interest) : {};
+    const terms = isAccount ? await termsColumn(tx, book, accountType, input.terms) : null;
+    const interest = isAccount ? await interestColumns(tx, book, { id, accountType, currency, terms }, input.interest) : {};
     const [item] = await tx
       .insert(items)
       .values({
@@ -328,6 +357,7 @@ export async function createItem(ctx: Ctx, book: BookAccess, userId: number, inp
         included: isAccount ? (input.included ?? true) : true,
         position: input.position ?? 0,
         accountType,
+        terms,
         ...interest,
         system: input.system ?? null,
         hint: input.hint?.trim() ?? "",
@@ -352,13 +382,14 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
       }
     }
     if (!isAccount && patch.accountType !== undefined) throw invalid("accountType");
-    if (!isAccount && patch.interest) throw invalid("interest");
+    if (!isAccount && (patch.interest || patch.terms)) throw invalid("interest");
     const archiving = patch.archived === true && !item.archived;
     if (archiving) {
       await checkInterestLink(tx, item);
       await checkEmpty(tx, { ...item, opening: patch.opening ?? item.opening }, localNow(book.timezone).date);
     }
     const accountType = patch.accountType ?? item.accountType;
+    const terms = isAccount ? await termsColumn(tx, book, accountType, patch.terms, item) : null;
     // Счет в архиве процентов не получает; вернули — ставку задают заново
     const interest = !isAccount
       ? {}
@@ -367,7 +398,7 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
         : await interestColumns(
             tx,
             book,
-            { id: item.id, accountType, currency: patch.currency ?? item.currency },
+            { id: item.id, accountType, currency: patch.currency ?? item.currency, terms },
             patch.interest,
             item,
           );
@@ -385,6 +416,7 @@ export async function updateItem(ctx: Ctx, book: BookAccess, itemId: string, pat
         ...(patch.position === undefined ? {} : { position: patch.position }),
         ...(patch.accountType === undefined ? {} : { accountType: patch.accountType }),
         ...(patch.hint === undefined ? {} : { hint: patch.hint.trim() }),
+        terms,
         ...interest,
         rev,
         updatedAt: new Date(),

@@ -7,35 +7,52 @@
 // Только вперед: с дня, когда задали ставку.
 // Сумма — interestFor из packages/domain, та же, что в макете.
 import { randomUUID } from "node:crypto";
-import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
-import { accountBalance, accrualDates, addDays, interestFor, localNow, splitPayment, type LedgerEntry } from "@evercoin/domain";
+import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  accountBalance, addDays, afterOf as lastPaid, daysIn, dueDates, isScheduled, localNow, payOn, sideOf, splitPayment,
+  type LedgerEntry, type PayRule,
+} from "@evercoin/domain";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { books, items, operations, type Item, type Operation } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { languageOf, settingsOf } from "../me/settings.js";
-import { noteInterest, noteOverspend } from "../push/queue.js";
+import { noteDepositEnd, noteInterest, noteOverspend, noteValue } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
-import { hasInterest, systemOf, type ItemSystem } from "./items.js";
+import { hasInterest, systemKind, systemOf, type ItemSystem } from "./items.js";
 import { colorFor } from "./templates.js";
 
 const NAMES: Record<ItemSystem, Record<"ru" | "en", string>> = {
   interest: { ru: "Проценты", en: "Interest" },
   "loan-interest": { ru: "Проценты по кредиту", en: "Loan interest" },
+  growth: { ru: "Вложения", en: "Investments" },
+  loss: { ru: "Вложения", en: "Investments" },
 };
 
+// Расписание счета для общих расчетов: те же поля, что у устройств
+const ruleOf = (account: Item): PayRule => ({
+  rate: account.interestRate ?? 0,
+  day: account.interestDay ?? 1,
+  since: account.interestSince ?? "",
+  ...(account.interestLast === null ? {} : { last: account.interestLast }),
+  ...(account.interestUntil === null ? {} : { until: account.interestUntil }),
+  ...(account.interestPayment === null ? {} : { payment: account.interestPayment }),
+});
 // После какого дня считать: прошлое начисление или день, когда задали ставку
-const afterOf = (account: Item) =>
-  account.interestLast !== null && account.interestLast > (account.interestSince ?? "")
-    ? account.interestLast
-    : (account.interestSince ?? "");
+const afterOf = (account: Item) => lastPaid(ruleOf(account));
+const sideFor = (account: Item) => sideOf(account.accountType, account.terms);
+const dueOn = (account: Item, entries: readonly LedgerEntry[], after: string, date: string) =>
+  payOn(account, entries, ruleOf(account), account.terms, sideFor(account), after, date);
+// Прежние кредиты без условий: платеж со счета оплаты делится на проценты и долг
+const isLegacy = (account: Item) => account.terms?.method === undefined && account.terms?.view !== "credit-card";
 
 // Платеж со счета и напоминание — в сам день, во время повторов из настроек.
 // Проценты на остаток — когда известен остаток на конец дня, после полуночи
 const sameDay = (account: Item) => account.interestMode === "reminder" || account.interestPayFromId !== null;
 
-// Дни начисления, которые уже пора записать или о которых пора напомнить
-function datesOf(account: Item, timezone: string, now: Date, time: string): string[] {
+// Дни начисления, которые уже пора записать или о которых пора напомнить:
+// напоминание приходит за terms.before дней
+function datesOf(account: Item, timezone: string, now: Date, time: string, remind = account.interestMode === "reminder"): string[] {
   if (
     account.interestRate === null ||
     account.interestDay === null ||
@@ -46,8 +63,8 @@ function datesOf(account: Item, timezone: string, now: Date, time: string): stri
   )
     return [];
   const local = localNow(timezone, now);
-  const lastDay = sameDay(account) && local.time >= time ? local.date : addDays(local.date, -1);
-  return accrualDates(account.interestDay, afterOf(account), lastDay, account.interestUntil ?? undefined);
+  const lastDay = (remind || sameDay(account)) && local.time >= time ? local.date : addDays(local.date, -1);
+  return dueDates(ruleOf(account), account.terms, afterOf(account), remind ? addDays(lastDay, account.terms?.before ?? 0) : lastDay);
 }
 
 // Счета со ставкой, у которых пришел день начисления
@@ -57,43 +74,62 @@ export async function runDueInterest(ctx: Ctx, now = new Date()): Promise<number
     .from(items)
     .innerJoin(books, eq(books.id, items.bookId))
     .where(
-      and(eq(items.kind, "account"), isNotNull(items.interestRate), eq(items.archived, false), isNull(items.deletedAt)),
+      and(
+        eq(items.kind, "account"),
+        or(isNotNull(items.interestRate), sql`${items.terms} ? 'remindDay'`),
+        eq(items.archived, false),
+        isNull(items.deletedAt),
+      ),
     );
   let created = 0;
   const times = new Map<number, string>();
   for (const { account, timezone, ownerId } of rows) {
     if (!times.has(ownerId)) times.set(ownerId, (await settingsOf(ctx.db, ownerId)).repeatTime);
     const time = times.get(ownerId)!;
-    const date = datesOf(account, timezone, now, time).at(-1);
+    const book = { id: account.bookId, ownerId, timezone };
+    await remindTerms(ctx, book, account, localNow(timezone, now), time);
+    if (account.interestRate === null) continue;
+    // Платить не с чего — только напомнить
+    const manual = account.interestMode === "reminder" || (isScheduled(account.terms) && (await payerOf(ctx.db, account)) === null);
+    const date = datesOf(account, timezone, now, time, manual).at(-1);
     if (date === undefined) continue;
-    if (account.interestMode === "operation") created += await accrue(ctx, account.id, now, time);
-    else if (account.interestReminded !== date) await remind(ctx, { id: account.bookId, ownerId, timezone }, account, date);
+    if (!manual) created += await accrue(ctx, account.id, now, time);
+    else if (account.interestReminded !== date) await remind(ctx, book, account, date);
   }
   return created;
+}
+
+// Срок вклада заканчивается; пора обновить стоимость вложений. Одно уведомление
+// на дату: ключ очереди не дает второго
+async function remindTerms(ctx: Ctx, book: { id: string; ownerId: number; timezone: string }, account: Item, local: { date: string; time: string }, time: string) {
+  if (local.time < time) return;
+  const { terms, accountType, interestUntil } = account;
+  if (accountType === "deposit" && interestUntil !== null && terms && local.date === addDays(interestUntil, -(terms.before ?? 3)))
+    await noteDepositEnd(ctx.db, book, account, interestUntil);
+  if (accountType === "investment" && terms?.remindDay !== undefined && terms.valued !== local.date) {
+    const last = daysIn(Number(local.date.slice(0, 4)), Number(local.date.slice(5, 7)));
+    if (Number(local.date.slice(8)) === Math.min(terms.remindDay, last)) await noteValue(ctx.db, book, account, local.date);
+  }
 }
 
 // Уведомление о платеже или процентах: одно на дату. rev не трогаем —
 // устройство видит дату само, по дню начисления
 async function remind(ctx: Ctx, book: { id: string; ownerId: number; timezone: string }, account: Item, date: string) {
   await ctx.db.transaction(async (tx) => {
-    const debt = systemOf(account.accountType) === "loan-interest";
-    const interest = interestFor(
-      account,
-      await entriesOf(tx, account.id, date),
-      account.interestRate ?? 0,
-      debt ? "debt" : "asset",
-      afterOf(account),
-      date,
-    );
-    await noteInterest(tx, book, account, { debt, interest, payment: account.interestPayment, date });
+    const due = dueOn(account, await entriesOf(tx, account.id, date), afterOf(account), date);
+    const payment = isLegacy(account) ? account.interestPayment : due.interest + due.principal || null;
+    // Долг уже погашен — напоминать не о чем
+    if (!isScheduled(account.terms) || payment)
+      await noteInterest(tx, book, account, { debt: sideFor(account) === "debt" || isScheduled(account.terms), interest: due.interest, payment, date });
     await tx.update(items).set({ interestReminded: date }).where(eq(items.id, account.id));
   });
 }
 
 // Движения счета до дня включительно
-async function entriesOf(db: Exec, accountId: string, upTo: string): Promise<LedgerEntry[]> {
+async function entriesOf(db: Exec, accountId: string, upTo: string): Promise<(LedgerEntry & { id?: string })[]> {
   const rows = await db
     .select({
+      id: operations.id,
       sourceId: operations.sourceId,
       targetId: operations.targetId,
       amount: operations.amount,
@@ -131,10 +167,9 @@ export async function doneInterest(ctx: Ctx, book: BookAccess, itemId: string, d
 // За сколько дней до даты операция уже считается этим платежом
 const EARLY = 3;
 
-// Платеж по кредиту уже записан — человеком или помощником из SMS банка:
-// перевод на кредит или расход в статью процентов с похожей суммой
+// Платеж уже записан — человеком или помощником из SMS банка: перевод на кредит
+// (у выданного займа — с него) или расход в статью процентов с похожей суммой
 export async function closeInterestReminder(tx: Exec, book: BookAccess, op: Operation, rev: number) {
-  if (op.kind === "income") return;
   const accounts = await tx
     .select()
     .from(items)
@@ -151,16 +186,29 @@ export async function closeInterestReminder(tx: Exec, book: BookAccess, op: Oper
   if (!accounts.length) return;
   const today = localNow(book.timezone).date;
   const [target] = await tx.select({ system: items.system }).from(items).where(eq(items.id, op.targetId)).limit(1);
+  const close = (sum: number, want: number) => Math.abs(sum - want) * 5 <= want;
   for (const account of accounts) {
+    const debt = sideFor(account) === "debt";
+    if (op.kind === "income" && debt) continue;
+    const early = Math.max(EARLY, account.terms?.before ?? 0);
     const after = afterOf(account);
-    const date = accrualDates(account.interestDay ?? 1, after, addDays(today, EARLY), account.interestUntil ?? undefined).at(-1);
-    if (date === undefined || op.date < addDays(date, -EARLY) || op.date <= after) continue;
-    const payment = account.interestPayment;
-    const close = (sum: number, want: number) => Math.abs(sum - want) * 5 <= want;
-    let mine = op.kind === "transfer" && op.targetId === account.id && (payment === null || op.amount * 5 <= payment * 6);
-    if (op.kind === "expense" && (account.interestItemId ?? "") === (target?.system === "loan-interest" ? "" : op.targetId)) {
-      const entries = await entriesOf(tx, account.id, date);
-      mine = close(op.amount, interestFor(account, entries, account.interestRate ?? 0, "debt", after, date));
+    const date = dueDates(ruleOf(account), account.terms, after, addDays(today, early)).at(-1);
+    if (date === undefined || op.date < addDays(date, -early) || op.date <= after) continue;
+    const entries = await entriesOf(tx, account.id, date);
+    const moved = op.kind === "transfer" && (debt ? op.targetId : op.sourceId) === account.id;
+    let mine = false;
+    if (isScheduled(account.terms)) {
+      // Сколько ждали до этой операции. Платеж по карте закрыт, когда внесли все
+      const before = entries.filter((entry) => entry.id !== op.id);
+      const due = dueOn(account, before, after, date);
+      const card = account.terms?.view === "credit-card";
+      mine = moved && (card ? dueOn(account, entries, after, date).principal === 0 : close(op.amount, due.principal) || close(op.amount, due.interest + due.principal));
+      mine ||= op.forId === account.id && due.principal === 0 && close(op.amount, due.interest);
+    } else {
+      const payment = account.interestPayment;
+      mine = debt && moved && (payment === null || op.amount * 5 <= payment * 6);
+      if (op.kind === "expense" && (account.interestItemId ?? "") === (target?.system === "loan-interest" ? "" : op.targetId))
+        mine = close(op.amount, dueOn(account, entries, after, date).interest);
     }
     if (!mine) continue;
     await tx.update(items).set({ interestLast: date, rev, updatedAt: new Date() }).where(eq(items.id, account.id));
@@ -170,7 +218,7 @@ export async function closeInterestReminder(tx: Exec, book: BookAccess, op: Oper
 
 // Статья процентов книги: архивная возвращается на главную, удаленную
 // заводим заново на языке владельца книги
-async function systemItem(tx: Exec, bookId: string, ownerId: number, system: ItemSystem, rev: number) {
+export async function systemItem(tx: Exec, bookId: string, ownerId: number, system: ItemSystem, rev: number) {
   const [found] = await tx
     .select()
     .from(items)
@@ -184,7 +232,7 @@ async function systemItem(tx: Exec, bookId: string, ownerId: number, system: Ite
         .where(eq(items.id, found.id));
     return found.id;
   }
-  const kind = system === "interest" ? ("income" as const) : ("expense" as const);
+  const kind = systemKind(system);
   const siblings = await tx
     .select({ position: items.position })
     .from(items)
@@ -195,7 +243,7 @@ async function systemItem(tx: Exec, bookId: string, ownerId: number, system: Ite
     bookId,
     kind,
     name: NAMES[system][await languageOf(tx, ownerId)],
-    icon: "percent",
+    icon: system === "growth" || system === "loss" ? "chart" : "percent",
     color: colorFor(kind, siblings.length),
     position: Math.max(-1, ...siblings.map((row) => row.position)) + 1,
     system,
@@ -264,29 +312,33 @@ async function accrue(ctx: Ctx, accountId: string, now: Date, time: string): Pro
     const lastDate = dates.at(-1);
     if (lastDate === undefined) return 0;
 
-    const system = systemOf(account.accountType);
+    const system = systemOf(account.accountType, account.terms);
     const debt = system === "loan-interest";
-    const tile = await tileOf(tx, account, ownerId, system, rev);
-    const payout = debt ? tile : await payoutOf(tx, account);
-    const payer = debt ? await payerOf(tx, account) : null;
+    const scheduled = isScheduled(account.terms);
+    const payer = debt || scheduled ? await payerOf(tx, account) : null;
+    if (scheduled && payer === null) return 0;
+    const tile = rate > 0 ? await tileOf(tx, account, ownerId, system, rev) : "";
+    const payout = debt ? tile : scheduled ? payer! : await payoutOf(tx, account);
     const entries = await entriesOf(tx, account.id, lastDate);
 
     let from = afterOf(account);
     let created = 0;
     let lastOp: string | null = null;
     for (const date of dates) {
-      const amount = interestFor(account, entries, rate, debt ? "debt" : "asset", from, date);
+      const due = dueOn(account, entries, from, date);
       from = date;
-      if (amount < 0 || !Number.isSafeInteger(amount)) continue;
+      if (due.interest < 0 || !Number.isSafeInteger(due.interest)) continue;
       const owed = -accountBalance(account, entries.filter((entry) => entry.date <= date));
-      // Кредит со счетом оплаты: платеж с него, проценты — расход, остальное гасит долг
-      const parts = payer && account.interestPayment ? splitPayment(account.interestPayment, amount, owed) : { interest: amount, principal: 0 };
+      // Прежний кредит со счетом оплаты: платеж с него, проценты — расход, остальное гасит долг
+      const parts = !scheduled && payer && account.interestPayment ? splitPayment(account.interestPayment, due.interest, owed) : due;
       const made = [
         { kind: debt ? ("expense" as const) : ("income" as const), sourceId: debt ? (payer ?? account.id) : tile, targetId: payout, amount: parts.interest, date },
-        ...(payer ? [{ kind: "transfer" as const, sourceId: payer, targetId: account.id, amount: parts.principal, date }] : []),
+        ...(payer
+          ? [{ kind: "transfer" as const, sourceId: debt ? payer : account.id, targetId: debt ? account.id : payer, amount: parts.principal, date }]
+          : []),
       ].filter((entry) => entry.amount > 0);
       for (const entry of made) {
-        await tx.insert(operations).values({ id: randomUUID(), bookId: account.bookId, ...entry, note: "", origin: "interest", rev });
+        await tx.insert(operations).values({ id: randomUUID(), bookId: account.bookId, ...entry, note: "", origin: "interest", forId: account.id, rev });
         // Проценты с процентов: начисление этого месяца — остаток следующего
         entries.push(entry);
         created += 1;
@@ -294,7 +346,7 @@ async function accrue(ctx: Ctx, accountId: string, now: Date, time: string): Pro
       }
     }
     await tx.update(items).set({ interestLast: lastDate, rev, updatedAt: new Date() }).where(eq(items.id, account.id));
-    if (debt && lastOp) await noteOverspend(tx, { id: account.bookId, ownerId, timezone }, tile, lastOp);
+    if (debt && tile && lastOp) await noteOverspend(tx, { id: account.bookId, ownerId, timezone }, tile, lastOp);
     return created;
   });
 }

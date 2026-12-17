@@ -34,6 +34,9 @@ export interface RuleTemplate {
   targetAmount: number | null;
   note: string;
   tagIds: string[];
+  // Счет «Долги»: имя
+  who?: string | null;
+  whoKind?: "org" | null;
 }
 
 // Расписание из ввода: у недели дни (по умолчанию — день первой операции),
@@ -77,6 +80,8 @@ export function publicRepeat(rule: RepeatRule, kind: "income" | "expense" | "tra
     nextDate: rule.nextDate,
     // Три ближайшие даты: «Следующие: …»
     next,
+    who: rule.who,
+    whoKind: rule.whoKind,
     rev: rule.rev,
     deleted: rule.deletedAt !== null,
   };
@@ -219,6 +224,8 @@ export interface PlanInput extends RepeatInput {
   targetAmount?: number | null;
   note?: string;
   tagIds?: string[];
+  who?: string | null;
+  whoKind?: "org" | null;
   // Первая дата
   date: string;
 }
@@ -259,6 +266,8 @@ export async function createPlan(ctx: Ctx, book: BookAccess, userId: number, inp
         targetAmount: flow.targetAmount,
         note: input.note ?? "",
         tagIds: await checkTags(tx, book.id, input.tagIds ?? []),
+        who: input.who ?? null,
+        whoKind: input.who ? (input.whoKind ?? null) : null,
         mode,
         before: input.before ?? 0,
         ...scheduleFrom(scheduleAt(input, input.date), input.date),
@@ -283,6 +292,8 @@ export interface RepeatPatch extends Partial<RepeatInput> {
   targetAmount?: number | null;
   note?: string;
   tagIds?: string[];
+  who?: string | null;
+  whoKind?: "org" | null;
 }
 
 export async function updateRepeat(ctx: Ctx, book: BookAccess, ruleId: string, patch: RepeatPatch) {
@@ -305,6 +316,7 @@ export async function updateRepeat(ctx: Ctx, book: BookAccess, ruleId: string, p
       Object.assign(template, sides, { amount, targetAmount: flow.targetAmount });
     }
     if (patch.note !== undefined) template.note = patch.note;
+    if (patch.who !== undefined) Object.assign(template, { who: patch.who, whoKind: patch.who ? (patch.whoKind ?? null) : null });
     if (patch.tagIds !== undefined) template.tagIds = await checkTags(tx, book.id, patch.tagIds);
     const scheduleChanged = (["unit", "every", "days", "anchor", "until", "time"] as const).some(
       (key) => patch[key] !== undefined,
@@ -416,6 +428,7 @@ export async function closeReminders(tx: Exec, book: BookAccess, op: Operation, 
     .orderBy(asc(repeatRules.nextDate));
   const rule = rules.find(
     (row) =>
+      (row.who ?? "").toLowerCase() === (op.who ?? "").toLowerCase() &&
       op.date >= addDays(row.nextDate!, -EARLY[row.unit]) && Math.abs(op.amount - row.amount) * 5 <= row.amount,
   );
   if (rule) await advance(tx, book, rule, rule.nextDate!, rev);
@@ -557,6 +570,8 @@ async function runRule(ctx: Ctx, ruleId: string, now: Date): Promise<number> {
           targetAmount: rule.targetAmount,
           date: next,
           note: rule.note,
+          who: rule.who,
+          whoKind: rule.whoKind,
           // Разовая запись — обычная операция: повтора у нее нет
           origin: once ? "manual" : "repeat",
           repeatRuleId: once ? null : rule.id,
