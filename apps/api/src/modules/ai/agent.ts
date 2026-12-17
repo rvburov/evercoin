@@ -29,7 +29,7 @@ import {
 } from "../../db/schema.js";
 import {
   HINT_MAX, MAX_RATE, addDays, altRound, cardIn, cleanMemoryName, cleanName, convert, exactMemory, findMemory, learnMemory, matchMemories, memoryKey,
-  daysIn, isDate, monthStart, nameIssue, shiftMonths, toCents as centsOf, type MemoryEntry, type Rates,
+  cardFree, investedIn, daysIn, isDate, LOAN_VIEWS, monthStart, monthlyPayment, dueDates, nameIssue, shiftMonths, termEnd, toCents as centsOf, type MemoryEntry, type Rates, type Terms,
 } from "@evercoin/domain";
 import { AppError } from "../../lib/errors.js";
 import { changeSettings, getSettings, type ConfirmKey, type Settings } from "../me/settings.js";
@@ -41,13 +41,15 @@ import { plansOf, writePlan } from "../ledger/plans.js";
 import { listMemories, writeMemories } from "../ledger/memories.js";
 import { createOperation, deleteOperation, tagsOf, updateOperation } from "../ledger/operations.js";
 import { type RepeatInput } from "../ledger/repeats.js";
+import { systemItem } from "../ledger/interest.js";
 import { summary } from "../ledger/summary.js";
 import { loadRates } from "../rates/service.js";
 import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templatesIn } from "../ledger/templates.js";
-import { Draft, SmsRecord, fits, isCredit, questionOf } from "./draft.js";
+import { debtOf, isDebtsItem, isPerson, openDebts, sameWho, type OpenDebt } from "./debts.js";
+import { Draft, SmsRecord, fits, isCredit, questionOf, type DebtChoice } from "./draft.js";
 import { REPORT_NAMES, type CardChoose, type CardDiff, type CardOption, type CardRow, type Part } from "./card.js";
-import { ACCOUNT_TYPES, TYPE_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName } from "./rows.js";
+import { ACCOUNT_TYPES, TYPE_ICONS, VIEW_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName, viewName } from "./rows.js";
 import { reportCard, reportText } from "./reports.js";
 import type { View } from "./views.js";
 import type { ToolSpec } from "./providers.js";
@@ -122,6 +124,9 @@ export const Step = z.discriminatedUnion("t", [
       archived: z.boolean(),
       included: z.boolean(),
       hint: z.string().optional(),
+      opening: z.number().optional(),
+      accountType: z.enum(["cash", "current", "deposit", "investment", "loan"]).nullable().optional(),
+      terms: z.custom<Terms | null>().optional(),
     }),
     // План в месяц до правки; null остался в старых записях — плана не было
     budget: z.object({ amount: z.number().nullable() }).optional(),
@@ -348,6 +353,38 @@ const T = {
     askEvery: "Спрошу статью каждый раз",
     forgotten: "больше не помню",
     wasItem: (now: string, before: string) => `${now}, было: ${before}`,
+    debt: {
+      back: "Вернули долг",
+      took: "Взяли в долг",
+      paid: "Отдали долг",
+      gave: "Дали в долг",
+      mine: (sum: string) => `Вам теперь должны ${sum}.`,
+      theirs: (sum: string) => `Вы теперь должны ${sum}.`,
+      even: "Долга больше нет.",
+    },
+    askView: "Что это?",
+    askLimit: "Какой лимит у карты?",
+    noLimit: "Без лимита",
+    askLent: "Сколько вам должны сейчас?",
+    askLoan: "Сколько вы должны сейчас?",
+    askCard: "Какой долг по карте сейчас?",
+    pView: "Вид",
+    pLent: "Вам должны",
+    pLimit: "Лимит",
+    pWho: { took: "У кого", gave: "Кому" },
+    pPayment: "Платеж в месяц",
+    pPut: "Вложено",
+    valueTitle: (name: string) => `Обновить стоимость «${name}»`,
+    valueDone: "Обновил стоимость",
+    valueUp: "Доход «Вложения»",
+    valueDown: "Расход «Вложения»",
+    valueSame: "Стоимость не изменилась",
+    valueText: (sum: string, profit: string) => `Теперь ${sum}${profit ? `, ${profit}` : ""}.`,
+    profit: (sum: string) => `прибыль ${sum}`,
+    lossOf: (sum: string) => `убыток ${sum}`,
+    valuePapers: "Суммы по бумагам обновите на экране счета.",
+    fixed: (name: string) => `Поправил долг · ${name}`,
+    free: (sum: string) => `доступно ${sum}`,
   },
   en: {
     confirmTitle: "What I'll do",
@@ -490,6 +527,38 @@ const T = {
     askEvery: "I'll ask for the category every time",
     forgotten: "no longer remembered",
     wasItem: (now: string, before: string) => `${now}, was: ${before}`,
+    debt: {
+      back: "Debt repaid",
+      took: "Borrowed",
+      paid: "Debt paid back",
+      gave: "Lent",
+      mine: (sum: string) => `You are now owed ${sum}.`,
+      theirs: (sum: string) => `You owe ${sum}.`,
+      even: "No debt left.",
+    },
+    askView: "What is it?",
+    askLimit: "What is the card limit?",
+    noLimit: "No limit",
+    askLent: "How much are you owed now?",
+    askLoan: "How much do you owe now?",
+    askCard: "How much is owed on the card now?",
+    pView: "Kind",
+    pLent: "Owed to you",
+    pLimit: "Limit",
+    pWho: { took: "From", gave: "To" },
+    pPayment: "Monthly payment",
+    pPut: "Invested",
+    valueTitle: (name: string) => `Update the value of “${name}”`,
+    valueDone: "Updated the value",
+    valueUp: "Income “Investments”",
+    valueDown: "Expense “Investments”",
+    valueSame: "The value has not changed",
+    valueText: (sum: string, profit: string) => `Now ${sum}${profit ? `, ${profit}` : ""}.`,
+    profit: (sum: string) => `profit ${sum}`,
+    lossOf: (sum: string) => `loss ${sum}`,
+    valuePapers: "Update each holding on the account screen.",
+    fixed: (name: string) => `Corrected the debt · ${name}`,
+    free: (sum: string) => `${sum} available`,
   },
 };
 
@@ -551,6 +620,8 @@ export interface Agent {
   // Вопрос, который задал сам сервер: тип счета, имя с повтором
   // draft — операция, которой не хватает только этого ответа
   asking?: { text: string; options: CardOption[]; draft?: Draft };
+  // Кто должен человеку и кому должен он — на начало запроса
+  debts: OpenDebt[];
   // Память: магазины, отправители и карты, чья статья или счет в деле
   memory: Memory[];
   // Фраза человека или текст SMS: в ней ищем запомненные названия
@@ -583,6 +654,7 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
   const confirmOn = settings.confirm;
   const agent: Agent = {
     views: [],
+    debts: await openDebts(ctx.db, rows, today),
     memory: await listMemories(ctx.db, book.id, true),
     text: "",
     learned: [],
@@ -640,6 +712,23 @@ const opRef = (agent: Agent, id: string) => {
   return ref;
 };
 
+// Чем счет отличается от обычного: кредитка с лимитом, займ, долги по именам
+function termsNote(agent: Agent, item: Item): string {
+  const view = item.terms?.view;
+  if (item.accountType === "investment") return "вложения";
+  if (!view) return "";
+  if (view === "debts") {
+    const names = agent.debts
+      .filter((one) => one.accountId === item.id)
+      .slice(0, 30)
+      .map((one) => `${one.name} ${one.sum > 0 ? "должен человеку" : "— человек должен"} ${cash(one.sum, one.currency, "ru")}`);
+    return `счет для долгов по именам${names.length ? `: ${names.join(", ")}` : ""}`;
+  }
+  const who = item.terms?.who ? `, ${item.terms.who}` : "";
+  if (view === "credit-card") return `кредитная карта${item.terms?.limit ? `, лимит ${cash(item.terms.limit, item.currency ?? "RUB", "ru")}` : ""}`;
+  return `${view.endsWith("-lent") ? "человек дал в долг" : "человек взял"}${who}`;
+}
+
 // Списки для системной подсказки: метки вместо UUID
 // У статьи — подсказка человека, у счета — его карты и названия. SMS не
 // записать в архив, поэтому для нее архивных статей в списке нет
@@ -655,6 +744,7 @@ export function bookLines(agent: Agent): string {
         .map((item) => {
           const extra = [
             cards.get(item.id)?.join(", ") ?? "",
+            kind === "account" ? termsNote(agent, item) : "",
             item.hint ? `подсказка: ${item.hint}` : "",
             item.currency && item.currency !== "RUB" ? item.currency : "",
             item.archived ? "архив" : "",
@@ -744,7 +834,7 @@ const FILTER_SCHEMA = {
     items: { type: "array", items: { type: "string" }, description: "Метки статей i…/a…/e…: операция идет из или в любую из них" },
     tags: { type: "array", items: { type: "string" }, description: "Метки t…: есть любая из них" },
     no_tags: { type: "boolean", description: "Только операции без меток" },
-    text: { type: "string", description: "Поиск по заметке, названиям статей и меток" },
+    text: { type: "string", description: "Поиск по заметке, названиям статей и меток, имени в долгах" },
     min: { type: "number", description: "Сумма от, в рублях (единицах валюты)" },
     max: { type: "number", description: "Сумма до" },
     repeat: { type: "boolean", description: "true — только операции с повтором или созданные повтором" },
@@ -805,7 +895,7 @@ export async function findOps(agent: Agent, raw: unknown, limit = EXPORT_LIMIT):
   if (filter.text?.trim()) {
     const pattern = `%${filter.text.trim().replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
     conds.push(
-      sql`(${operations.note} ilike ${pattern} or ${source.name} ilike ${pattern} or ${target.name} ilike ${pattern}
+      sql`(${operations.note} ilike ${pattern} or ${operations.who} ilike ${pattern} or ${source.name} ilike ${pattern} or ${target.name} ilike ${pattern}
         or exists (select 1 from operation_tags ot join tags t on t.id = ot.tag_id
                    where ot.operation_id = ${operations.id} and t.deleted_at is null and t.name ilike ${pattern}))`,
     );
@@ -852,6 +942,7 @@ async function opLines(agent: Agent, rows: Operation[]) {
     amount: `${op.kind === "income" ? "+" : op.kind === "expense" ? "−" : ""}${money(agent, op.amount, currencyOf(agent, op))}`,
     from: nameOf(agent, op.sourceId),
     to: nameOf(agent, op.targetId),
+    ...(op.who ? { who: op.who } : {}),
     ...(op.note ? { note: op.note } : {}),
     ...(tagMap.get(op.id)?.length ? { tags: tagMap.get(op.id)!.map((id) => tagName.get(id) ?? "") } : {}),
     ...(op.repeatRuleId ? { repeat: true } : {}),
@@ -904,7 +995,7 @@ export function opCardRow(agent: Agent, op: Operation): CardRow {
   return {
     op: op.id,
     item: transfer ? via : main,
-    name: transfer ? say.transfer : nameOf(agent, main),
+    name: transfer ? (op.who ?? say.transfer) : nameOf(agent, main),
     sub: [transfer ? `${nameOf(agent, via)} → ${nameOf(agent, main)}` : nameOf(agent, via), dayText(agent, op.date)].join(" · "),
     sum: `${op.kind === "income" ? "+" : op.kind === "expense" ? "−" : ""}${money(agent, op.amount, currencyOf(agent, op))}`,
     ...(op.kind === "income" ? { tone: "plus" as const } : op.kind === "expense" ? { tone: "minus" as const } : {}),
@@ -1058,7 +1149,7 @@ async function snapshotItem(agent: Agent, item: Item, withBudget: boolean): Prom
   if (!current) throw new AppError(404, "common.not_found");
   return {
     t: "item.before",
-    row: { id: current.id, name: current.name, icon: current.icon, color: current.color, archived: current.archived, included: current.included, hint: current.hint },
+    row: { id: current.id, name: current.name, icon: current.icon, color: current.color, archived: current.archived, included: current.included, hint: current.hint, opening: current.opening, accountType: current.accountType, terms: current.terms },
     previousRev: current.rev,
     ...(withBudget ? { budget: { amount: await planOf(agent, item.id) } } : {}),
   };
@@ -1083,8 +1174,9 @@ async function tagIdFor(agent: Agent, name: string): Promise<string> {
 
 // Счет и статью решает память: карта и магазин, про которые человек уже
 // ответил, важнее догадки модели. Незнакомая карта и ненайденная статья —
-// вопрос человеку, сначала про карту. named — человек назвал статью сам
-function resolveDraft(agent: Agent, draft: Draft, named: boolean) {
+// вопрос человеку, сначала про карту. named — человек назвал статью сам,
+// own — где свой счет, когда другая сторона — долг
+function resolveDraft(agent: Agent, draft: Draft, named: boolean, own?: "source" | "target") {
   const accounts = agent.items.filter((item) => item.kind === "account" && !item.archived);
   if (!accounts.length) throw new ToolError("нет ни одного счета: сначала заведите счет");
   const only = (entries: Memory[]) => (new Set(entries.map((entry) => entry.itemId)).size === 1 ? entries[0] : undefined);
@@ -1093,7 +1185,7 @@ function resolveDraft(agent: Agent, draft: Draft, named: boolean) {
     else draft.targetId = id;
   };
   // Карта: у расхода — откуда, у дохода — куда, у перевода — по словам SMS
-  const main = draft.kind === "expense" ? "source" : draft.kind === "income" ? "target" : isCredit(agent.text) ? "target" : "source";
+  const main = own ?? (draft.kind === "expense" ? "source" : draft.kind === "income" ? "target" : isCredit(agent.text) ? "target" : "source");
   const card = draft.card ? findMemory(draft.card, "account", agent.memory) : only(matchMemories(agent.text, "account", agent.memory));
   const digits = draft.card?.match(/\d{4}$/)?.[0];
   // Счет назван по цифрам карты: «Сбер *1234» — вопрос не нужен
@@ -1118,6 +1210,11 @@ function resolveDraft(agent: Agent, draft: Draft, named: boolean) {
   if (draft.kind === "transfer") return;
   // Магазин или отправитель
   const side = draft.kind === "expense" ? "target" : "source";
+  if (!named && askDebt(agent, draft, side)) {
+    set(side, null);
+    draft.asks.push({ side, about: "debt", learn: true });
+    return;
+  }
   const found = matchMemories(agent.text, draft.kind, agent.memory);
   const place = draft.place ? findMemory(draft.place, draft.kind, agent.memory) : found.length === 1 ? found[0] : undefined;
   if (place) draft.place ??= place.name;
@@ -1127,6 +1224,90 @@ function resolveDraft(agent: Agent, draft: Draft, named: boolean) {
   } else if (!(side === "source" ? draft.sourceId : draft.targetId)) {
     draft.asks.push({ side, about: draft.place ? "place" : null, learn: Boolean(draft.place) });
   }
+}
+
+// Деньги от человека, который должен вам, или тому, кому должны вы, — спросить
+// про долг. По SMS спрашиваем и про незнакомого человека: дать в долг, вернуть
+// за обед или доход — по самой SMS не понять
+function askDebt(agent: Agent, draft: Draft, side: "source" | "target"): boolean {
+  if (!draft.place || draft.kind === "transfer") return false;
+  const known = debtOf(agent.debts, draft.place, side === "source" ? "in" : "out");
+  if (known) {
+    draft.debt = { accountId: known.accountId, name: known.name, org: known.org, sum: money(agent, known.sum, known.currency), inside: known.inside };
+    return true;
+  }
+  if (!agent.sms || !isPerson(draft.place) || findMemory(draft.place, draft.kind, agent.memory)) return false;
+  draft.debt = { accountId: null, name: draft.place, org: false, sum: "", inside: true };
+  return true;
+}
+
+// Счет «Долги» для нового долга: свой той же валюты, нет — заводим
+async function debtsAccount(agent: Agent, currency: string): Promise<Item> {
+  const own = agent.items.find((item) => isDebtsItem(item) && !item.archived && (item.currency ?? "RUB") === currency);
+  if (own) return own;
+  const base = agent.lang === "en" ? "Debts" : "Долги";
+  const taken = new Set(agent.items.filter((item) => item.kind === "account").map((item) => item.name.toLowerCase()));
+  const name = [base, ...Array.from({ length: 20 }, (_, index) => `${base} ${index + 2}`)].find((one) => !taken.has(one.toLowerCase())) ?? base;
+  return newItem(agent, { kind: "account", name, icon: "bank", currency, accountType: "loan", terms: { view: "debts" } });
+}
+async function newItem(agent: Agent, input: Parameters<typeof createItem>[3]): Promise<Item> {
+  const position = agent.items.filter((item) => item.kind === input.kind).length;
+  const { item } = await createItem(agent.ctx, agent.book, agent.user.id, { position, ...input });
+  agent.steps.push({ t: "item.created", id: item.id });
+  const [row] = await agent.ctx.db.select().from(items).where(eq(items.id, item.id)).limit(1);
+  addItem(agent, row!);
+  return row!;
+}
+
+// Ответ на вопрос о долге: куда и откуда на самом деле идут деньги
+export async function answerDebt(agent: Agent, draft: Draft, choice: DebtChoice): Promise<void> {
+  const ask = draft.asks[0];
+  const { debt } = draft;
+  if (ask?.about !== "debt" || !debt || draft.kind === "transfer") throw new AppError(400, "common.validation", { field: "choice" });
+  const next: Draft = { ...draft, asks: draft.asks.slice(1), question: null };
+  delete next.debt;
+  const put = (id: string) => {
+    if (ask.side === "source") next.sourceId = id;
+    else next.targetId = id;
+  };
+  if (choice === "income" || choice === "expense") {
+    next.asks = [{ side: ask.side, about: "place", learn: true }, ...next.asks];
+    const known = draft.place ? findMemory(draft.place, draft.kind, agent.memory) : undefined;
+    if (!known?.itemId) return askDraft(agent, next);
+    next.asks.shift();
+    put(known.itemId);
+  }
+  await tracked(agent, async () => {
+    const own = itemById(agent, (ask.side === "source" ? next.targetId : next.sourceId) ?? "");
+    if (choice === "refund") {
+      const name = agent.lang === "en" ? "Refunds" : "Возвраты";
+      const found = agent.items.find((item) => item.kind === "income" && !item.archived && /возврат|refund/i.test(item.name));
+      put((found ?? (await newItem(agent, { kind: "income", name, icon: "money" }))).id);
+    } else if (choice !== "income" && choice !== "expense") {
+      const counter = (choice === "back" || choice === "paid") && debt.accountId ? itemById(agent, debt.accountId) : await debtsAccount(agent, own?.currency ?? "RUB");
+      if (!counter) throw new AppError(404, "common.not_found");
+      next.kind = "transfer";
+      if (isDebtsItem(counter)) next.who = { name: debt.name, org: debt.org };
+      put(counter.id);
+    }
+    if (next.asks.length) askDraft(agent, next);
+    else await writeDraft(agent, next);
+  }).catch((error: unknown) => {
+    throw error instanceof ToolError ? new AppError(400, "ledger.direction") : error;
+  });
+}
+
+// Что стало с долгом после операции: «Вернули долг · Антон», остаток
+export async function debtNote(agent: Agent, op: Pick<Operation, "kind" | "sourceId" | "targetId" | "amount" | "targetAmount" | "who">): Promise<{ title: string; text: string } | null> {
+  if (op.kind !== "transfer" || !op.who) return null;
+  const say = T[agent.lang].debt;
+  const into = isDebtsItem(itemById(agent, op.targetId) ?? ({ kind: "income" } as Item));
+  const accountId = into ? op.targetId : op.sourceId;
+  const now = (await openDebts(agent.ctx.db, agent.items, agent.today)).find((one) => one.accountId === accountId && one.inside && sameWho(one.name, op.who!))?.sum ?? 0;
+  const before = now - (into ? (op.targetAmount ?? op.amount) : -op.amount);
+  const way = into ? (before < 0 ? "paid" : "gave") : before > 0 ? "back" : "took";
+  const sum = money(agent, now, itemById(agent, accountId)?.currency ?? "RUB");
+  return { title: `${say[way]} · ${op.who}`, text: now > 0 ? say.mine(sum) : now < 0 ? say.theirs(sum) : say.even };
 }
 
 function askDraft(agent: Agent, draft: Draft) {
@@ -1169,17 +1350,19 @@ async function writeDraft(agent: Agent, draft: Draft) {
     [say.from, source.name],
     [say.to, target.name],
     [say.date, dayText(agent, date)],
+    ...(draft.who ? [[say.name, draft.who.name] as Fact] : []),
     ...(note ? [[say.note, note] as Fact] : []),
     ...(draft.tags.length ? [[say.tags, draft.tags.join(", ")] as Fact] : []),
   ];
   const stable = {
     kind, amount: amount / 100, source: `@${source.id}`, target: `@${target.id}`, date, note, tags: draft.tags,
     ...(draft.place ? { place: draft.place } : {}), ...(draft.card ? { card: draft.card } : {}),
+    ...(draft.who ? { who: draft.who.name, org: draft.who.org } : {}),
   };
   const sign = kind === "income" ? "+" : kind === "expense" ? "−" : "";
   const row: CardRow = {
     item: kind === "income" ? source.id : target.id,
-    name: kind === "transfer" ? say.transfer : kind === "income" ? source.name : target.name,
+    name: kind === "transfer" ? (draft.who?.name ?? say.transfer) : kind === "income" ? source.name : target.name,
     sub: [kind === "transfer" ? `${source.name} → ${target.name}` : kind === "income" ? target.name : source.name, dayText(agent, date)].join(" · "),
     sum: `${sign}${facts[0]![1]}`,
     ...(kind === "income" ? { tone: "plus" as const } : kind === "expense" ? { tone: "minus" as const } : {}),
@@ -1209,14 +1392,36 @@ async function writeDraft(agent: Agent, draft: Draft) {
     origin: "assistant",
     place: draft.place,
     card: draft.card,
+    ...(draft.who ? { who: draft.who.name, whoKind: draft.who.org ? "org" as const : null } : {}),
   });
   if (created) agent.steps.push({ t: "op.created", id: operation.id, after: CreatedOp.parse(operation) });
   if (agent.sms?.claimAt) {
     await agent.ctx.db.update(smsMessages).set({ operationId: operation.id }).where(eq(smsMessages.id, agent.sms.id));
   }
   agent.recorded.push(operation.id);
-  agent.parts.push({ ...part, rows: [{ ...row, op: operation.id }] });
-  return { done: true, op: opRef(agent, operation.id) };
+  const debt = await debtNote(agent, { kind, sourceId: source.id, targetId: target.id, amount, targetAmount: null, who: draft.who?.name ?? null });
+  agent.parts.push({ ...part, ...(debt ? { doneTitle: debt.title } : {}), rows: [{ ...row, op: operation.id }] });
+  return { done: true, op: opRef(agent, operation.id), ...(debt ? { debt: debt.text } : {}) };
+}
+
+// Стороны долга из фразы «Дал Антону 5000 в долг»: свой счет — из source или
+// target, другой — займ или «Долги» с этим именем, нет его — «Долги»
+async function debtSides(agent: Agent, debt: "gave" | "back" | "took" | "paid", who: string, args: Record<string, unknown>) {
+  const named = [args.source, args.target]
+    .filter((value) => typeof value === "string" && value !== "" && value !== "null")
+    .map((value) => itemArg(agent, value))
+    .find((item) => item.kind === "account" && !isDebtsItem(item) && !agent.debts.some((one) => one.accountId === item.id));
+  const incoming = debt === "back" || debt === "took";
+  const known = debt === "back" || debt === "paid" ? debtOf(agent.debts, who, debt === "back" ? "in" : "out", named?.currency ?? undefined) : undefined;
+  if (!known && (debt === "back" || debt === "paid"))
+    throw new ToolError(`долга с именем «${who}» нет${agent.debts.length ? `; есть: ${agent.debts.map((one) => one.name).slice(0, 20).join(", ")}` : ""}. Спроси, что это за деньги`);
+  const same = agent.debts.find((one) => one.inside && sameWho(one.name, who));
+  const counter = known ? itemById(agent, known.accountId)! : await debtsAccount(agent, named?.currency ?? agent.currency);
+  return {
+    sourceId: incoming ? counter.id : (named?.id ?? null),
+    targetId: incoming ? (named?.id ?? null) : counter.id,
+    ...(isDebtsItem(counter) ? { who: { name: known?.name ?? same?.name ?? who, org: known?.org ?? same?.org ?? args.org === true } } : {}),
+  };
 }
 
 // Магазин — к расходу, отправитель — к доходу, карта — к счету
@@ -1249,12 +1454,116 @@ export async function answerDraft(agent: Agent, draft: Draft, item: Item): Promi
   const target = next.targetId ? itemById(agent, next.targetId) : undefined;
   if (source?.kind === "income" && target?.kind === "expense") throw new AppError(400, "ledger.direction");
   if (kind === "transfer" && source && target && source.currency !== target.currency) throw new AppError(400, "ledger.target_amount");
-  const name = ask.about === "card" ? draft.card : ask.about === "place" ? draft.place : null;
+  delete next.debt;
+  if (isDebtsItem(item) && draft.place) next.who = { name: draft.debt?.name ?? draft.place, org: draft.debt?.org ?? false };
+  const name = ask.about === "card" ? draft.card : ask.about === "place" || (ask.about === "debt" && item.kind !== "account") ? draft.place : null;
   if (ask.learn && name && (ask.about === "card") === (item.kind === "account")) await learnName(agent, item, name);
   if (next.asks.length) return askDraft(agent, next);
   await tracked(agent, () => writeDraft(agent, next)).catch((error: unknown) => {
     throw error instanceof ToolError ? new AppError(400, "ledger.direction") : error;
   });
+}
+
+// ---------- стоимость вложений и остаток карты ----------
+
+// Разница с записанным — доход или расход «Вложения», как в окне «Обновить
+// стоимость». Бумага одна — ее сумма меняется вместе со счетом
+async function applyValue(agent: Agent, item: Item, value: number) {
+  const say = T[agent.lang];
+  const own = item.currency ?? "RUB";
+  const rest = await accountRest(agent.ctx.db, item, agent.today);
+  const diff = value - rest;
+  const signed = `${diff > 0 ? "+" : diff < 0 ? "−" : ""}${money(agent, diff, own)}`;
+  const row: CardRow = {
+    item: item.id,
+    name: item.name,
+    sub: diff > 0 ? say.valueUp : diff < 0 ? say.valueDown : say.valueSame,
+    sum: diff ? signed : money(agent, value, own),
+    ...(diff ? { tone: diff > 0 ? ("plus" as const) : ("minus" as const) } : {}),
+  };
+  const part: Part = { kind: "other", title: say.valueTitle(item.name), doneTitle: diff ? say.valueDone : say.valueSame, status: "recorded", rows: [row], button: say.btnSet, count: 1 };
+  const facts: Fact[] = [[item.name, money(agent, value, own)]];
+  if (deferred(agent, "record", "update_value", { item: `@${item.id}`, value: value / 100 }, part, facts)) return { needs_confirmation: true };
+  agent.steps.push(await snapshotItem(agent, item, false));
+  const papers = item.terms?.papers;
+  const terms: Terms = { ...item.terms, valued: agent.today, ...(papers?.length === 1 ? { papers: [{ ...papers[0]!, now: Math.max(papers[0]!.now + diff, 0) }] } : {}) };
+  await updateItem(agent.ctx, agent.book, item.id, { terms });
+  item.terms = terms;
+  if (diff) {
+    const system = diff > 0 ? "growth" : "loss";
+    const known = agent.items.some((other) => other.system === system);
+    const tile = await systemItem(agent.ctx.db, agent.book.id, agent.user.id, system, await bumpRev(agent.ctx.db, agent.book.id));
+    if (!known) agent.steps.push({ t: "item.created", id: tile });
+    const [tileRow] = await agent.ctx.db.select().from(items).where(eq(items.id, tile)).limit(1);
+    if (!known && tileRow) addItem(agent, tileRow);
+    const { operation } = await createOperation(agent.ctx, agent.book, agent.user.id, {
+      sourceId: diff > 0 ? tile : item.id,
+      targetId: diff > 0 ? item.id : tile,
+      amount: Math.abs(diff),
+      date: agent.today,
+      origin: "assistant",
+      forId: item.id,
+    });
+    agent.steps.push({ t: "op.created", id: operation.id, after: CreatedOp.parse(operation) });
+    row.op = operation.id;
+  }
+  agent.done.push([part.doneTitle, item.name]);
+  agent.parts.push(part);
+  return { done: true, text: await valueText(agent, item, value) };
+}
+// «Теперь 268 400 ₽, прибыль 28 400 ₽.»
+async function valueText(agent: Agent, item: Item, value: number): Promise<string> {
+  const say = T[agent.lang];
+  const own = item.currency ?? "RUB";
+  let profit = "";
+  if (item.terms?.put !== undefined) {
+    const rows = await agent.ctx.db
+      .select()
+      .from(operations)
+      .where(and(eq(operations.bookId, agent.book.id), eq(operations.kind, "transfer"), isNull(operations.deletedAt), lte(operations.date, agent.today), or(eq(operations.sourceId, item.id), eq(operations.targetId, item.id))));
+    const entries = rows.map(({ targetAmount, sourceId, targetId, amount, date }) => ({ sourceId, targetId, amount, date, ...(targetAmount === null ? {} : { targetAmount }) }));
+    const won = value - investedIn(item, entries, item.terms.put, () => true);
+    if (won) profit = (won > 0 ? say.profit : say.lossOf)(money(agent, won, own));
+  }
+  return [say.valueText(money(agent, value, own), profit), ...((item.terms?.papers?.length ?? 0) > 1 ? [say.valuePapers] : [])].join(" ");
+}
+// Ответ на напоминание обновить стоимость: сумма или «Не изменилась»
+export async function answerValue(agent: Agent, itemId: string, value: number | null): Promise<string> {
+  const item = itemById(agent, itemId);
+  if (!item || item.archived || item.accountType !== "investment") throw new AppError(404, "common.not_found");
+  // Человек уже ответил — «Подтвердить» не нужно
+  agent.confirmed = true;
+  let said = "";
+  await tracked(agent, async () => {
+    const rest = value ?? (await accountRest(agent.ctx.db, item, agent.today));
+    said = String((await applyValue(agent, item, rest)).text ?? "");
+  });
+  return said;
+}
+
+// Остаток карты по SMS банка: долг поправляется начальным остатком,
+// как поле «Долг сейчас» в карточке счета
+export async function fixCard(agent: Agent, itemId: string, free: number): Promise<string> {
+  const item = itemById(agent, itemId);
+  const limit = item?.terms?.limit;
+  if (!item || item.archived || limit === undefined) throw new AppError(404, "common.not_found");
+  const say = T[agent.lang];
+  const own = item.currency ?? "RUB";
+  await tracked(agent, async () => {
+    const rest = await accountRest(agent.ctx.db, item, agent.today);
+    const next = free - limit;
+    agent.steps.push(await snapshotItem(agent, item, false));
+    await updateItem(agent.ctx, agent.book, item.id, { opening: item.opening + next - rest });
+    item.opening += next - rest;
+    const text = (cents: number) => `${cents < 0 ? "−" : ""}${money(agent, cents, own)}`;
+    agent.done.push([say.fixed(item.name), text(next)]);
+    agent.parts.push({
+      kind: "item.edit", title: say.fixed(item.name), doneTitle: say.fixed(item.name), status: "edited",
+      rows: [{ item: item.id, name: item.name, sub: say.free(money(agent, cardFree(limit, next), own)), was: text(rest), now: text(next) }],
+      button: say.btnChange(1), count: 1, accounts: true,
+    });
+  });
+  return "";
 }
 
 // ---------- инструменты ----------
@@ -1344,7 +1653,44 @@ interface AccountParams {
   opening: number;
   currency: string;
   included: boolean;
-  interest: { rate: number; day: number; until: string | null } | null;
+  interest: { rate: number; day: number; until: string | null; payment?: number; mode?: "reminder" } | null;
+  terms: Terms | null;
+}
+
+// Условия нового счета из слов человека: вид, с кем, лимит, срок. Срок —
+// график платежей с напоминанием; остальное поправят в карточке счета
+interface MadeTerms {
+  terms: Terms | null;
+  until?: string;
+  payment?: number;
+  mode?: "reminder";
+  scheduled?: boolean;
+  day?: number;
+}
+function accountTerms(agent: Agent, type: AccountParams["type"], args: Record<string, unknown>, sum: number, rate: number, day: number, until: string | null): MadeTerms {
+  const start = agent.today;
+  const who = text(args.who, 60) || undefined;
+  if (type === "deposit") return { terms: rate ? ({ start, sum, ...(until ? { before: 3 } : {}) } satisfies Terms) : null };
+  if (type === "investment") {
+    const put = toCents(args.invested) ?? sum;
+    return { terms: put ? ({ put } satisfies Terms) : null };
+  }
+  const view = LOAN_VIEWS.find((value) => value === args.view);
+  if (type !== "loan" || !view) return { terms: null };
+  if (view === "debts") return { terms: { view } satisfies Terms };
+  if (view === "credit-card") {
+    const limit = toCents(args.limit) ?? undefined;
+    return { terms: { view, ...(limit ? { limit } : {}), ...(rate ? { cardRate: rate } : {}) } satisfies Terms };
+  }
+  const months = Math.floor(Number(args.term_months));
+  const term = months >= 1 && months <= 600 ? { count: months, unit: "month" as const } : undefined;
+  const people = view !== "bank-loan" && view !== "org-loan";
+  const end = term ? termEnd(start, term, day) : (until ?? undefined);
+  const method = !end ? ("free" as const) : people && !rate ? ("end" as const) : ("annuity" as const);
+  const terms: Terms = { view, ...(who ? { who } : {}), ...(sum ? { sum } : {}), start, ...(term ? { term } : {}), method, ...(people ? { before: 3 } : {}) };
+  if (!end) return { terms, ...(rate && people ? { mode: "reminder" as const } : {}) };
+  const payment = method === "annuity" ? monthlyPayment(method, sum, rate, dueDates({ rate, day, since: start, until: end }, terms, start, end).length) : undefined;
+  return { terms, until: end, mode: "reminder" as const, ...(payment ? { payment } : {}), scheduled: true, ...(method === "end" ? { day: Number(end.slice(8)) } : {}) };
 }
 
 // Счет до записи — для строки карточки «Подтвердить»
@@ -1368,12 +1714,12 @@ function accountDraft(agent: Agent, name: string, account: AccountParams): Item 
     interestUntil: account.interest?.until ?? null,
     interestSince: null,
     interestLast: null,
-    interestMode: "operation",
+    interestMode: account.interest?.mode ?? "operation",
     interestPayFromId: null,
-    interestPayment: null,
+    interestPayment: account.interest?.payment ?? null,
     interestItemId: null,
     interestReminded: null,
-    terms: null,
+    terms: account.terms,
     closeUndo: null,
     system: null,
     hint: "",
@@ -1394,14 +1740,23 @@ function accountParams(agent: Agent, account: AccountParams): CardDiff[] {
       return account.currency;
     }
   })();
+  const view = account.terms?.view;
+  const lent = Boolean(view?.endsWith("-lent"));
+  const limit = account.terms?.limit;
+  const put = account.terms?.put;
   return [
     { label: say.pType, now: typeName(agent.lang, account.type) },
+    ...(view ? [{ label: say.pView, now: viewName(agent.lang, view) }] : []),
+    ...(account.terms?.who ? [{ label: say.pWho[lent ? "gave" : "took"], now: account.terms.who }] : []),
     { label: say.pCurrency, now: currencyName },
-    {
-      label: account.type === "loan" ? say.pDebt : say.pBalance,
+    ...(view === "debts" ? [] : [{
+      label: lent ? say.pLent : account.type === "loan" ? say.pDebt : say.pBalance,
       now: account.type === "loan" ? money(agent, Math.abs(account.opening), account.currency) : `${account.opening < 0 ? "−" : ""}${money(agent, account.opening, account.currency)}`,
-    },
-    ...(account.interest ? [{ label: say.pRate, now: say.rateDay(rateText(agent.lang, account.interest.rate), account.interest.day) }] : []),
+    }]),
+    ...(limit ? [{ label: say.pLimit, now: money(agent, limit, account.currency) }] : []),
+    ...(put !== undefined ? [{ label: say.pPut, now: money(agent, put, account.currency) }] : []),
+    ...(account.interest?.payment ? [{ label: say.pPayment, now: money(agent, Math.round(account.interest.payment / 100) * 100, account.currency) }] : []),
+    ...(account.interest?.rate ? [{ label: say.pRate, now: say.rateDay(rateText(agent.lang, account.interest.rate), account.interest.day) }] : []),
     ...(account.interest?.until ? [{ label: say.pUntil, now: dayText(agent, account.interest.until) }] : []),
     { label: say.pIncluded, now: account.included ? say.yes : say.no },
   ];
@@ -1736,7 +2091,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     spec: {
       name: "report",
       description:
-        "Готовые ответы: archive — что в архиве (счета, с kind — расходы или доходы); account — один счет: остаток, пришло и ушло за месяц, последние операции (нужен item); debts — сколько должен, кредиты и платежи; spendable — сколько можно тратить до конца месяца по планам; average — сколько в среднем за месяц (item, tag или kind); items — какие есть расходы или доходы (kind); rates — курсы валют; memory — какие магазины, карты и слова запомнены (kind или item)",
+        "Готовые ответы: archive — что в архиве (счета, с kind — расходы или доходы); account — один счет: остаток, у кредитки — сколько доступно, у долгов — по именам, у вложений — прибыль, пришло и ушло за месяц, последние операции (нужен item); debts — сколько должен человек: кредиты, карты, долги людям и платежи; owed — кто должен ему; spendable — сколько можно тратить до конца месяца по планам; average — сколько в среднем за месяц (item, tag или kind); items — какие есть расходы или доходы (kind); rates — курсы валют; memory — какие магазины, карты и слова запомнены (kind или item)",
       parameters: {
         type: "object",
         properties: {
@@ -1790,13 +2145,23 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
           card: { type: "string", description: "Карта или счет, как в тексте: «MIR-0001», «*1234»" },
           options: { type: "array", items: { type: "string" }, description: "Если source или target не указан: до 5 подходящих меток из списков, самая вероятная первой" },
           question: { type: "string", description: "Свой вопрос, если обычный не подходит: «Внесли 5 000 ₽ через банкомат. Откуда деньги?»" },
+          debt: {
+            type: "string",
+            enum: ["gave", "back", "took", "paid"],
+            description: "Долг между людьми: gave — человек дал в долг, back — ему вернули долг, took — он взял в долг, paid — он отдал свой долг. Нужен who; из source и target — только свой счет, счет долгов сервер найдет или заведет сам",
+          },
+          who: { type: "string", description: "Имя человека или организации в долге, в именительном падеже: «Антон»" },
+          org: { type: "boolean", description: "true — в who организация" },
           named: { type: "boolean", description: "true — человек сам назвал статью и счет в этой фразе" },
         },
         required: ["kind", "amount"],
       },
     },
     async run(agent, args) {
-      const kind = args.kind === "income" || args.kind === "transfer" ? args.kind : "expense";
+      const who = text(args.who, 60);
+      const debt = (["gave", "back", "took", "paid"] as const).find((value) => value === args.debt);
+      if (debt && !who) throw new ToolError("нет имени: передай who, а если человек его не назвал — спроси");
+      const kind = debt || args.kind === "transfer" ? "transfer" : args.kind === "income" ? "income" : "expense";
       if (agent.sms && (agent.recorded.length || agent.pending.some(({ part }) => part.kind === "op.new"))) {
         throw new ToolError("по одной SMS записывается одна операция");
       }
@@ -1811,8 +2176,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       const draft: Draft = {
         kind,
         amount,
-        sourceId: side(args.source, kind === "income" ? "income" : "account"),
-        targetId: side(args.target, kind === "expense" ? "expense" : "account"),
+        ...(debt
+          ? await debtSides(agent, debt, who, args)
+          : { sourceId: side(args.source, kind === "income" ? "income" : "account"), targetId: side(args.target, kind === "expense" ? "expense" : "account"), ...(who ? { who: { name: who, org: args.org === true } } : {}) }),
         date: agent.sms?.date ?? dateArg(agent, args.date),
         note: text(args.note, 200),
         tags: (!agent.sms && Array.isArray(args.tags) ? args.tags.slice(0, 10) : []).map((tag) => String(tag)),
@@ -1825,13 +2191,39 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         ...(agent.sms ? { sms: agent.sms } : {}),
         ...(agent.file === "photo" ? { file: agent.file } : {}),
       };
+      const box = [draft.sourceId, draft.targetId].some((id) => id && isDebtsItem(itemById(agent, id)!));
+      if (!box) delete draft.who;
+      else if (!draft.who) throw new ToolError("на счете долгов у операции есть имя: передай who и debt");
       // После «Подтвердить» все уже решено
-      if (!agent.confirmed) resolveDraft(agent, draft, args.named === true && !agent.sms && !(agent.file && !agent.text));
+      if (!agent.confirmed) resolveDraft(agent, draft, args.named === true && !agent.sms && !(agent.file && !agent.text), debt && (debt === "back" || debt === "took" ? "target" : "source"));
       if (draft.asks.length) {
         askDraft(agent, draft);
         return { asked_user: agent.asking!.text, note: "Сервер сам задал человеку этот вопрос. Больше ничего не вызывай, ответь reply с пустым text" };
       }
       return writeDraft(agent, draft);
+    },
+  },
+
+  update_value: {
+    spec: {
+      name: "update_value",
+      description:
+        "Новая стоимость вложений, депозита с акциями, ИИС, металлов: «Инвестиции теперь стоят 268 400». Разницу сервер запишет доходом или расходом «Вложения». Пополнение счета — не сюда, а переводом create_operation",
+      parameters: {
+        type: "object",
+        properties: {
+          item: { type: "string", description: "Метка счета a… с вложениями" },
+          value: { type: "number", description: "Сколько стоит весь счет сейчас" },
+        },
+        required: ["item", "value"],
+      },
+    },
+    async run(agent, args) {
+      const item = itemArg(agent, args.item, ["account"]);
+      if (item.accountType !== "investment" || item.archived) throw new ToolError("стоимость обновляют только у счета вложений");
+      const value = args.value === 0 || args.value === "0" ? 0 : toCents(args.value);
+      if (value === null) throw new ToolError("нет стоимости: спросите, сколько стоит счет сейчас");
+      return applyValue(agent, item, value);
     },
   },
 
@@ -2062,6 +2454,16 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
           },
           balance: { type: "number", description: "Сколько на счете сейчас; у кредита — долг положительным числом. Не сказали — не указывай" },
           currency: { type: "string", description: "Валюта счета ISO: USD, EUR…; не сказали — основная" },
+          view: {
+            type: "string",
+            enum: [...LOAN_VIEWS],
+            description:
+              "Вид счета loan: bank-loan — кредит в банке, credit-card — кредитка, org-loan — займ у организации, person-loan — взял у человека, org-lent — дал организации, person-lent — дал человеку, debts — один счет для мелких долгов по именам",
+          },
+          who: { type: "string", description: "У кого взял или кому дал: имя или организация" },
+          limit: { type: "number", description: "Лимит кредитной карты; 0 — без лимита" },
+          term_months: { type: "integer", description: "Срок кредита или займа в месяцах" },
+          invested: { type: "number", description: "Сколько вложил в эти вложения; balance — сколько они стоят сейчас" },
           rate: { type: "number", description: "Ставка годовых в процентах, 25.9; 0 — без процентов. Только вклад, вложения и кредит" },
           interest_day: { type: "integer", description: "День начисления процентов 1–31, по умолчанию сегодняшнее число" },
           until: { type: "string", description: "Проценты до даты ГГГГ-ММ-ДД: срок вклада" },
@@ -2094,24 +2496,36 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
         // Чего нет — вопрос по одному: тип, остаток или долг, у вклада и кредита ставка
         const type = ACCOUNT_TYPES.find((value) => value === args.account_type);
         if (!type) return serverAsks(agent, say.askType, ACCOUNT_TYPES.map((value) => ({ label: typeName(agent.lang, value), icon: TYPE_ICONS[value] })));
+        const view = LOAN_VIEWS.find((value) => value === args.view);
+        if (type === "loan" && !view) return serverAsks(agent, say.askView, LOAN_VIEWS.map((value) => ({ label: viewName(agent.lang, value), icon: VIEW_ICONS[value] })));
+        if (type === "loan" && view === "debts") args = { ...args, balance: 0, rate: 0 };
+        const lent = Boolean(view?.endsWith("-lent"));
         const balance = args.balance === undefined || args.balance === null || args.balance === "" ? null : Number(String(args.balance).replace(",", "."));
         if (balance === null || !Number.isFinite(balance))
-          return serverAsks(agent, type === "loan" ? say.askDebt : say.askBalance, [{ label: type === "loan" ? say.noDebt : money(agent, 0) }, { label: say.other }]);
+          return serverAsks(agent, lent ? say.askLent : view === "credit-card" ? say.askCard : view === "bank-loan" ? say.askDebt : type === "loan" ? say.askLoan : say.askBalance, [{ label: type === "loan" ? say.noDebt : money(agent, 0) }, { label: say.other }]);
+        if (view === "credit-card" && (args.limit === undefined || args.limit === null || args.limit === ""))
+          return serverAsks(agent, say.askLimit, [{ label: say.noLimit }, { label: say.other }]);
         const rate = args.rate === undefined || args.rate === null || args.rate === "" ? null : Number(String(args.rate).replace(",", "."));
-        if (hasInterest(type) && (rate === null || !Number.isFinite(rate))) return serverAsks(agent, say.askRate, [{ label: say.noRate }, { label: say.other }]);
-        const opening = Math.round((type === "loan" ? -Math.abs(balance) : balance) * 100);
+        if (hasInterest(type) && view !== "credit-card" && (rate === null || !Number.isFinite(rate))) return serverAsks(agent, say.askRate, [{ label: say.noRate }, { label: say.other }]);
+        const opening = Math.round((type === "loan" ? (lent ? Math.abs(balance) : -Math.abs(balance)) : balance) * 100);
         if (!Number.isSafeInteger(opening)) throw new ToolError("неверный остаток");
         const currency = typeof args.currency === "string" && /^[A-Z]{3}$/.test(args.currency.trim().toUpperCase()) ? args.currency.trim().toUpperCase() : agent.currency;
         const hundredths = hasInterest(type) && rate ? Math.round(Math.abs(rate) * 100) : 0;
         if (hundredths > MAX_RATE) throw new ToolError("слишком большая ставка");
         const day = Number(args.interest_day);
         const until = typeof args.until === "string" && isDate(args.until) && args.until > agent.today ? args.until : null;
+        const own = Number.isInteger(day) && day >= 1 && day <= 31 ? day : Number(agent.today.slice(8, 10));
+        const made = accountTerms(agent, type, args, Math.abs(opening), hundredths, own, until);
         account = {
           type,
+          terms: made.terms,
           opening,
           currency,
           included: args.in_total !== false,
-          interest: hundredths ? { rate: hundredths, day: Number.isInteger(day) && day >= 1 && day <= 31 ? day : Number(agent.today.slice(8, 10)), until } : null,
+          interest:
+            (hundredths && view !== "credit-card") || made.scheduled
+              ? { rate: hundredths, day: made.day ?? own, until: made.until ?? until, ...(made.payment ? { payment: made.payment } : {}), ...(made.mode ? { mode: made.mode } : {}) }
+              : null,
         };
       }
       const icon =
@@ -2150,7 +2564,8 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
               currency: account.currency,
               included: account.included,
               accountType: account.type,
-              ...(account.interest ? { interest: { rate: account.interest.rate, day: account.interest.day, until: account.interest.until } } : {}),
+              ...(account.terms ? { terms: account.terms } : {}),
+              ...(account.interest ? { interest: account.interest } : {}),
             }
           : {}),
         ...(plan ? { budget: plan } : {}),
@@ -2182,6 +2597,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
           icon: { type: "string", description: ICON_HINT },
           color: { type: "string", enum: COLORS },
           archived: { type: "boolean" },
+          limit: { type: "number", description: "Лимит кредитной карты; счет станет кредитной картой" },
           hint: { type: "string", description: "Подсказка тебе своими словами человека, что сюда записывать, до 200 знаков; пустая строка — убрать" },
         },
         required: ["item"],
@@ -2208,20 +2624,28 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       if (typeof args.color === "string" && COLORS.includes(args.color)) patch.color = args.color;
       if (typeof args.archived === "boolean") patch.archived = args.archived;
       if (typeof args.hint === "string") patch.hint = text(args.hint, HINT_MAX);
+      const limit = args.limit === undefined || args.limit === null ? null : toCents(args.limit);
+      if (limit !== null) {
+        if (item.kind !== "account" || !limit || (item.terms?.view !== undefined && item.terms.view !== "credit-card") || !["current", "loan"].includes(item.accountType ?? "current"))
+          throw new ToolError("лимит бывает только у кредитной карты");
+        patch.accountType = "loan";
+        patch.terms = { ...item.terms, view: "credit-card", limit };
+      }
       if (patch.archived && !item.archived) await checkEmpty(agent, item);
       const facts: Fact[] = [[say.itemChanged, patch.name && patch.name !== item.name ? `${item.name} → ${patch.name}` : item.name]];
       if (plan !== null) facts.push([say.plan, plan ? money(agent, plan) : "—"]);
       if (patch.archived !== undefined) facts.push([say.archived, patch.archived ? say.yes : say.no]);
       if (patch.hint !== undefined) facts.push([say.hint, patch.hint || say.none]);
+      if (limit) facts.push([say.pLimit, money(agent, limit, item.currency ?? "RUB")]);
       // Карточка: переименование — новое имя крупно, прежнее мелко; план — было → стало
       const renamed = patch.name && patch.name !== item.name ? patch.name : undefined;
-      const other = Boolean(patch.icon || patch.color || patch.archived !== undefined || patch.hint !== undefined);
+      const other = Boolean(patch.icon || patch.color || patch.archived !== undefined || patch.hint !== undefined || limit);
       const planText = (cents: number) => (cents ? money(agent, cents) : say.none);
       const before = plan !== null ? await planOf(agent, item.id) : 0;
       // Счет — его строкой (тип, ставка, остаток), имя — «было → стало»
       const row: CardRow =
         item.kind === "account" && plan === null
-          ? accountRow(agent, { ...item, name: renamed ?? item.name }, await accountRest(agent.ctx.db, item, agent.today), agent.currency)
+          ? accountRow(agent, { ...item, ...(patch.terms ? { terms: patch.terms, accountType: "loan" as const } : {}), name: renamed ?? item.name }, await accountRest(agent.ctx.db, item, agent.today), agent.currency)
           : {
               item: item.id,
               name: renamed ?? item.name,
@@ -2263,6 +2687,9 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
                 diff: [
                   ...nameDiff,
                   ...(patch.hint !== undefined ? [{ label: say.hint, ...(item.hint ? { was: item.hint } : {}), now: patch.hint || say.none }] : []),
+                  ...(limit
+                    ? [{ label: say.pLimit, ...(item.terms?.limit ? { was: money(agent, item.terms.limit, item.currency ?? "RUB") } : {}), now: money(agent, limit, item.currency ?? "RUB") }]
+                    : []),
                   ...(patch.archived !== undefined ? [{ label: say.archived, now: patch.archived ? say.yes : say.no }] : []),
                 ],
                 button: say.btnChange(1),
@@ -2276,6 +2703,7 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
       agent.done.push(...facts);
       agent.parts.push(part);
       if (patch.name) item.name = patch.name;
+      if (patch.terms) Object.assign(item, { terms: patch.terms, accountType: "loan" });
       return { done: true };
     },
   },
@@ -2752,7 +3180,7 @@ export const TOOL_SPECS: ToolSpec[] = Object.values(TOOLS).map((tool) => tool.sp
 // Вызов инструмента: ошибка уходит модели текстом — она поправит аргументы или спросит
 const WRITE_TOOLS = new Set([
   "create_operation", "change_operations", "delete_operations", "create_item", "change_item", "delete_item",
-  "create_tag", "rename_tag", "merge_tags", "delete_tag", "set_repeat", "change_settings", "apply_template", "remember",
+  "create_tag", "rename_tag", "merge_tags", "delete_tag", "set_repeat", "change_settings", "apply_template", "remember", "update_value",
 ]);
 
 function stepRow(step: Step): { table: "operations" | "items" | "tags" | "memories"; id: string } | undefined {
@@ -3191,13 +3619,16 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - plans — как с планами: plans;
 - repeats — какие повторы: list_repeats;
 - last — когда последний раз («когда платил за спорт»): find_operations с условием и без периода;
-- archive, account, debts, spendable, average, items, rates, memory — report с таким же what: что в архиве; «что по карте»; «сколько я должен»; «сколько можно тратить»; «сколько в среднем»; «какие у меня расходы»; «какой курс доллара»; «куда ты записываешь магазины».
+- archive, account, debts, owed, spendable, average, items, rates, memory — report с таким же what: что в архиве; «что по карте», «сколько доступно на кредитке», «что с вкладом», «сколько должен Антон» — account с его счетом; «сколько я должен»; «кто мне должен»; «сколько можно тратить»; «сколько в среднем»; «какие у меня расходы»; «какой курс доллара»; «куда ты записываешь магазины».
 Список счетов, статей или названий — всегда карточкой через инструмент, а не перечислением в тексте, даже если он есть в подсказке.
 Как работать:
 - Записать одну операцию — create_operation. Чего не хватает (суммы, счета, статьи) и не угадать — спроси одним вопросом (ask), по одному за раз, с вариантами ответа options: названия статей или счетов из списков, до 6.
 - Магазин или отправителя передавай в place, карту — в card, как в тексте. «Запомнено из ответов человека» — его прошлые ответы: бери статью и счет оттуда. Сомневаешься в статье — вызови create_operation без нее, с options: сервер спросит сам. Статью назвал сам человек — named: true.
 - «KEBAB — это кафе», «MIR-0001 — моя кредитка», «спрашивай про Ozon каждый раз», «забудь про KEBAB» — remember. Человек исправил статью магазина и говорит, что так всегда, — change_operations и remember. Подсказка к статье своими словами («сюда — все для дачи») — change_item с hint.
 - Завести счет — create_item с тем, что сказал человек: тип, остаток или долг, ставка, валюта. Чего нет — не выдумывай: сервер спросит сам (asked_user), тогда ответь reply с пустым text. Название — как сказал человек, сервер его проверит.
+- Долги между людьми: «дал Антону 5000 в долг», «Антон вернул 2000», «занял у Ольги 1500», «отдал долг автосервису» — create_operation с debt и who (имя в именительном падеже), kind transfer; из source и target укажи только свой счет, если он назван. Это не доход и не расход. Вернули за общий обед или покупку, а долга не было, — доход «Возвраты». Счет на каждого человека не заводи.
+- Крупный займ со сроком или процентами — отдельный счет: create_item с account_type loan, view и who. Кредитка — view credit-card и limit. Лимит уже заведенной карты — change_item с limit.
+- «Инвестиции теперь стоят 268 400» — update_value. «Пополнил инвестиции» — перевод.
 - Что можно спланировать, какие поставить планы — suggest_plans: средние считает сервер, человек нажмет «Поставить».
 - Изменения инструменты делают сразу или откладывают до «Подтвердить» — так решают настройки человека. needs_confirmation — действие ждет: не пиши, что записал или сделал, и не вызывай его второй раз; можно продолжать: следующие изменения встанут в ту же карточку по порядку, одна кнопка и одно «Отменить» на все. Когда все вызвано — ответ reply с одной фразой или пустым text.
 - «Отмена», «не надо», «не записывай» в ответ на твой вопрос — человек отказался отвечать: ничего не вызывай, не удаляй и не меняй, ответь reply «Хорошо, ничего не записываю». Удалить или отменить уже сделанное — только когда человек прямо назвал операцию.
@@ -3208,7 +3639,7 @@ export const AGENT_RULES = `Ты можешь вызывать инструме�
 - Нельзя: пароль, вход, доступ участников, коды приглашения, ключи ИИ, удаление аккаунта — refuse: это делается в настройках вручную.
 - Вопрос не подходит ни к одному шаблону («хватит ли до зарплаты») — answer: до 3 коротких фраз с выводом, числа только из инструментов; что использовал, сервер покажет сам.
 Ответ после инструментов — один JSON-объект:
-{"action":"show","view":"list|total|period|top|groups|compare|balances|plans|repeats|last|archive|account|debts|spendable|average|items|rates|memory","text":"одна фраза или пустая строка"};
+{"action":"show","view":"list|total|period|top|groups|compare|balances|plans|repeats|last|archive|account|debts|owed|spendable|average|items|rates|memory","text":"одна фраза или пустая строка"};
 {"action":"answer","text":"свободный ответ до 3 фраз"};
 {"action":"ask","text":"один вопрос","options":["вариант",...]};
 {"action":"refuse","text":"почему нельзя и что можно","options":["подсказка",...]};

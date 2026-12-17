@@ -974,6 +974,7 @@
       "skippedSms": "OK, not recording this SMS. Nothing changed.",
       "understood": "How I understood",
       "barLabel": "{{name}}, {{month}}",
+      "limitLabel": "Available on the card",
       "barValue": "{{spent}} of {{plan}}",
       "feedFailed": "Couldn't open the feed — please try again",
       "feedGone": "These operations are no longer in the books",

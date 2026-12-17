@@ -2,7 +2,7 @@
 // (docs/ASSISTANT.md, «Стандарт ответа»): сумма с валютой счета, дата
 // «3 декабря», счет — тип, ставка и остаток, статья — потрачено из плана,
 // повтор — как часто и когда следующий
-import { altRound } from "@evercoin/domain";
+import { altRound, type LoanView } from "@evercoin/domain";
 import type { Item, RepeatRule } from "../../db/schema.js";
 import type { Lang } from "../push/format.js";
 import type { CardRow } from "./card.js";
@@ -61,6 +61,11 @@ const SAY = {
       investment: "Финансовые вложения",
       loan: "Кредиты и займы",
     },
+    views: {
+      "bank-loan": "Кредит в банке", "credit-card": "Кредитная карта", "org-loan": "Займ у организации", "person-loan": "Займ у человека",
+      "org-lent": "Займ организации", "person-lent": "Займ человеку", debts: "Долги",
+    },
+    limit: (sum: string) => `лимит ${sum}`,
     day: (day: number) => `${day}-го`,
     until: (date: string) => `до ${date}`,
     archived: "в архиве",
@@ -93,6 +98,11 @@ const SAY = {
       investment: "Investments",
       loan: "Loans",
     },
+    views: {
+      "bank-loan": "Bank loan", "credit-card": "Credit card", "org-loan": "Loan from a company", "person-loan": "Loan from a person",
+      "org-lent": "Lent to a company", "person-lent": "Lent to a person", debts: "Debts",
+    },
+    limit: (sum: string) => `limit ${sum}`,
     day: (day: number) => `on the ${day}${day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"}`,
     until: (date: string) => `until ${date}`,
     archived: "archived",
@@ -112,13 +122,22 @@ export const ACCOUNT_TYPES: AccountType[] = ["cash", "current", "deposit", "inve
 export const TYPE_ICONS: Record<AccountType, string> = { cash: "wallet", current: "card", deposit: "piggy", investment: "chart", loan: "bank" };
 export const typeName = (lang: Lang, type: AccountType, short = false) => (short ? SAY[lang].types : SAY[lang].typeNames)[type];
 
+// Виды кредитов и займов — как в карточке счета (shared/strings, acc.view)
+export const VIEW_ICONS: Record<LoanView, string> = {
+  "bank-loan": "bank", "credit-card": "card", "org-loan": "building", "person-loan": "person", "org-lent": "building", "person-lent": "person", debts: "notebook",
+};
+export const viewName = (lang: Lang, view: LoanView) => SAY[lang].views[view];
+
 // Счет мелко: «Кредит · 25,9% · 25-го», «Депозитный · 16% · до 1 марта»,
 // другая валюта — ее код, «вне баланса», архив
 export function accountSub(fmt: Fmt, item: Item, main: string): string {
   const say = SAY[fmt.lang];
   if (item.archived) return say.archived;
   const type = item.accountType ?? "current";
-  const parts: string[] = [say.types[type]];
+  const { view, limit, who } = item.terms ?? {};
+  const parts: string[] = [view && type === "loan" ? (view === "bank-loan" ? say.types.loan : say.views[view]) : say.types[type]];
+  if (who) parts.push(who);
+  if (limit) parts.push(say.limit(cash(limit, item.currency ?? "RUB", fmt.lang)));
   if (item.interestRate) {
     parts.push(rateText(fmt.lang, item.interestRate));
     if (type === "loan" && item.interestDay) parts.push(say.day(item.interestDay));

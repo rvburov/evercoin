@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { Lang } from "../push/format.js";
 
 // Ответы инструмента report (reports.ts)
-export const REPORT_NAMES = ["archive", "account", "debts", "spendable", "average", "items", "rates", "memory"] as const;
+export const REPORT_NAMES = ["archive", "account", "debts", "owed", "spendable", "average", "items", "rates", "memory"] as const;
 export type ReportName = (typeof REPORT_NAMES)[number];
 
 const Tone = z.enum(["plus", "minus"]);
@@ -39,6 +39,8 @@ export const CardRow = z.object({
   // Полоса под строкой во всю ширину: доля плана или от большего (0–1), over — перерасход
   bar: z.number().optional(),
   over: z.boolean().optional(),
+  // Полоса — занятая часть лимита карты
+  limit: z.boolean().optional(),
   // Счет в архиве — серым
   muted: z.boolean().optional(),
   // Строка — метка: вместо круга статьи значок #; ask — магазин, о котором

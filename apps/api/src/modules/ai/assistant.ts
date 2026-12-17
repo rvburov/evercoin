@@ -6,19 +6,21 @@
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import { aiActions, operations, smsMessages, type AiAction, type Item, type User } from "../../db/schema.js";
+import { aiActions, books, items, operations, smsMessages, type AiAction, type Item, type SmsMessage, type User } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
-import { smsToChat } from "../me/chat.js";
+import { askInChat, smsToChat } from "../me/chat.js";
 import { fileData } from "../me/files.js";
+import { accountRest } from "../ledger/items.js";
+import { reportCard } from "./reports.js";
 import { smsState } from "../import/state.js";
-import { addDays, cardIn, daysIn, isDate, localNow, monthStart } from "@evercoin/domain";
+import { addDays, cardFree, cardIn, daysIn, isDate, localNow, monthStart } from "@evercoin/domain";
 import { dayLabel, type Lang } from "../push/format.js";
 import { getSettings } from "../me/settings.js";
 import type { BookAccess } from "../ledger/books.js";
 import { summary } from "../ledger/summary.js";
-import { AGENT_RULES, TOOL_SPECS, answerDraft, bookLines, cash, dayText, loadAgent, nameOf, memoryNote, runTool, toCents, type Agent, type Fact, type SmsRecord } from "./agent.js";
+import { AGENT_RULES, TOOL_SPECS, answerDebt, answerDraft, answerValue, bookLines, debtNote, fixCard, cash, dayText, loadAgent, nameOf, memoryNote, runTool, toCents, type Agent, type Fact, type SmsRecord } from "./agent.js";
 import { actionFor, agentFor, saveAction } from "./actions.js";
-import { Draft, amountIn, draftSay, fits, isCredit, otherOf, pickOf, questionOf } from "./draft.js";
+import { DEBT_CHOICES, Draft, amountIn, balanceIn, debtChoices, draftSay, type DebtChoice, fits, isCredit, otherOf, pickOf, questionOf } from "./draft.js";
 import { cardOf, type Card, type CardOption } from "./card.js";
 import { accountRow, signed } from "./rows.js";
 import { basisOf, pickView, totalView, viewCard, type View } from "./views.js";
@@ -125,6 +127,12 @@ const SAY = {
     nothing: "Ничего не нашлось.",
     other: "Другое…",
     skip: "Не записывать",
+    tomorrow: "Хорошо, спрошу завтра.",
+    cardDiffers: (name: string, bank: string, own: string) => `${name}: банк пишет, что доступно ${bank}, а в приложении ${own}. Поправить долг по карте?`,
+    cardFix: "Поправить",
+    cardKeep: "Оставить как есть",
+    cardKept: "Хорошо, ничего не меняю.",
+    cardFixed: "Теперь сходится с банком.",
     again: (name: string, date: string) => `Похожая операция уже есть: ${name}, ${date}. Записать еще раз?`,
     recordAsk: { income: "Записать доход?", transfer: "Записать перевод?", expense: "Записать расход?" },
     total: "Всего",
@@ -182,6 +190,12 @@ const SAY = {
     nothing: "Nothing found.",
     other: "Other…",
     skip: "Don't record",
+    tomorrow: "OK, I'll ask tomorrow.",
+    cardDiffers: (name: string, bank: string, own: string) => `${name}: the bank says ${bank} is available, the app has ${own}. Correct the card debt?`,
+    cardFix: "Correct it",
+    cardKeep: "Leave as is",
+    cardKept: "OK, nothing changed.",
+    cardFixed: "It now matches the bank.",
     again: (name: string, date: string) => `A similar operation already exists: ${name}, ${date}. Record it again?`,
     recordAsk: { income: "Record this income?", transfer: "Record this transfer?", expense: "Record this expense?" },
     total: "Total",
@@ -320,7 +334,17 @@ export async function ask(
   const open = input.answerTo && !input.file ? await openDraft(ctx, user, input.answerTo) : null;
   if (open) {
     const named = await namedItem(ctx, user, book, open.draft, input.text);
-    if (named) return { ...(await spoken(ctx, user, open, await answerAction(ctx, user, open.action.id, named.id), named)), answered: true };
+    if (named) return { ...(await spoken(ctx, user, open, await answerAction(ctx, user, open.action.id, { itemId: named.id }), named)), answered: true };
+    const { language } = await getSettings(ctx, user.id);
+    const said = plainName(input.text);
+    const choice = open.draft.asks[0]?.about === "debt" ? debtChoices(open.draft).find((value) => plainName(draftSay(language).choices[value]) === said) : undefined;
+    if (choice) return { ...(await spoken(ctx, user, open, await answerAction(ctx, user, open.action.id, { choice }))), answered: true };
+  }
+  // Ответ на «Сколько стоит счет?» — сумма: ИИ не нужен
+  if (input.answerTo && !input.file && !open) {
+    const value = await openValue(ctx, user, input.answerTo);
+    const cents = value && sumAlone(input.text);
+    if (value && cents !== null && cents !== undefined) return { ...(await answerAction(ctx, user, input.answerTo, { value: cents })), answered: true };
   }
   // Ответ на «Не расслышал число»: верное встает во фразу, дальше — как обычно
   const spokenAnswer = input.answerTo && !input.file && !open ? await answeredVoice(ctx, user, input.answerTo, input) : null;
@@ -330,7 +354,7 @@ export async function ask(
     return { ...reply, answered: true };
   }
   const allowed = input.file ? PHOTO_TOOLS : options.tools;
-  const specs = [...(allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS), ...(open ? [ANSWER_SPEC] : [])];
+  const specs = [...(allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS), ...(open ? [answerSpec(open.draft)] : [])];
   const used = await resolveKey(ctx, user, "chat");
   const file = input.file ? await fileData(ctx, user, input.file, "data") : null;
   if (file?.kind === "pdf")
@@ -373,7 +397,7 @@ export async function ask(
     },
   ];
   let final: string | null = null;
-  let answered: Item | undefined;
+  let answered: Item | DebtChoice | undefined;
   for (let round = 0; round < MAX_ROUNDS && final === null; round++) {
     // SMS: на последние шаги — только запись, чтобы поиск не съел все попытки
     const narrow = options.sms && round >= MAX_ROUNDS - 2;
@@ -399,9 +423,9 @@ export async function ask(
     const soon = options.sms && round === MAX_ROUNDS - 3 ? "Поиск закончен: вызови create_operation (не уверен в статье или счете — без них) или ответь reply" : "";
     for (const call of result.toolCalls) {
       let output: unknown;
-      if (open && call.name === ANSWER_SPEC.name) {
+      if (open && call.name === ANSWER_TOOL) {
         answered = answerOf(agent, open.draft, call.arguments);
-        output = answered ? { done: true } : { error: "нужна метка счета или статьи из списка" };
+        output = answered ? { done: true } : { error: "нужна метка счета или статьи из списка либо choice, если он есть" };
       } else output = tools.some((spec) => spec.name === call.name)
         ? await runTool(agent, call.name, call.arguments)
         : { error: `нет инструмента ${call.name}` };
@@ -411,8 +435,11 @@ export async function ask(
     // Вопрос с черновиком задан или ответ понят: модель больше не нужна
     if (answered || agent.asking?.draft) break;
   }
-  if (open && answered)
-    return { ...(await spoken(ctx, user, open, await answerAction(ctx, user, open.action.id, answered.id), answered)), answered: true };
+  if (open && answered) {
+    const item = typeof answered === "string" ? undefined : answered;
+    const done = await answerAction(ctx, user, open.action.id, item ? { itemId: item.id } : { choice: answered as DebtChoice });
+    return { ...(await spoken(ctx, user, open, done, item)), answered: true };
+  }
   // Помощник искал и не успел: сумма и карта есть в самой SMS — спрашиваем статью
   if (options.sms && !final?.trim() && !agent.asking && !agent.pending.length && !agent.recorded.length) await askAnyway(agent);
   const reply = await finish(agent, final ?? "");
@@ -476,15 +503,27 @@ async function openDraft(ctx: Ctx, user: User, id: string): Promise<OpenDraft | 
   return draft.success ? { action, draft: draft.data } : null;
 }
 
-const ANSWER_SPEC: ToolSpec = {
-  name: "answer_question",
-  description: "Человек ответил на твой вопрос об операции: какой это счет или статья. Операция запишется, ответ запомнится. Новую статью сначала заведи create_item",
-  parameters: { type: "object", properties: { item: { type: "string", description: "Метка a…, e… или i…" } }, required: ["item"] },
-};
+const ANSWER_TOOL = "answer_question";
+function answerSpec(draft: Draft): ToolSpec {
+  const item = { type: "string", description: "Метка a…, e… или i…" };
+  const debt = draft.asks[0]?.about === "debt";
+  const choice = {
+    type: "string",
+    enum: debtChoices(draft),
+    description: "Вместо item: back — вернули долг человеку, refund — вернули его трату, took — он взял в долг, income — доход, paid — он отдал свой долг, gave — дал в долг, expense — расход",
+  };
+  return {
+    name: ANSWER_TOOL,
+    description: "Человек ответил на твой вопрос об операции: какой это счет или статья. Операция запишется, ответ запомнится. Новую статью сначала заведи create_item",
+    parameters: debt ? { type: "object", properties: { choice, item } } : { type: "object", properties: { item }, required: ["item"] },
+  };
+}
 
-function answerOf(agent: Agent, draft: Draft, raw: string): Item | undefined {
+function answerOf(agent: Agent, draft: Draft, raw: string): Item | DebtChoice | undefined {
   try {
-    const ref = (JSON.parse(raw || "{}") as { item?: unknown }).item;
+    const { item: ref, choice } = JSON.parse(raw || "{}") as { item?: unknown; choice?: unknown };
+    const said = draft.asks[0]?.about === "debt" ? debtChoices(draft).find((value) => value === choice) : undefined;
+    if (said) return said;
     const item = typeof ref === "string" ? agent.aliases.get(ref.trim()) : undefined;
     return item && !item.archived && fits(draft, item) ? item : undefined;
   } catch {
@@ -495,7 +534,7 @@ function answerOf(agent: Agent, draft: Draft, raw: string): Item | undefined {
 function draftNote(agent: Agent, draft: Draft): string {
   const sum = cash(draft.amount, "RUB", agent.lang);
   const what = { expense: "расход", income: "доход", transfer: "перевод" }[draft.kind];
-  return `Это ответ на вопрос «${questionOf(draft, sum, agent.lang)}» об операции: ${[what, sum, draft.place, draft.card, draft.date].filter(Boolean).join(", ")}. Назван счет или статья — answer_question. Сказал, что это другая операция, — create_operation. Не хочет записывать — reply`;
+  return `Это ответ на вопрос «${questionOf(draft, sum, agent.lang)}» об операции: ${[what, sum, draft.place, draft.card, draft.date].filter(Boolean).join(", ")}. Назван счет или статья${draft.asks[0]?.about === "debt" ? " либо сказано, долг это или нет," : ""} — answer_question. Сказал, что это другая операция, — create_operation. Не хочет записывать — reply`;
 }
 
 async function namedItem(ctx: Ctx, user: User, book: BookAccess, draft: Draft, text: string): Promise<Item | undefined> {
@@ -506,8 +545,9 @@ async function namedItem(ctx: Ctx, user: User, book: BookAccess, draft: Draft, t
 
 // Ответили словами, а вопрос был карточкой SMS: в ней и остается запись,
 // в переписку — одна строка
-async function spoken(ctx: Ctx, user: User, open: OpenDraft, reply: AssistantReply, item: Item): Promise<AssistantReply> {
+async function spoken(ctx: Ctx, user: User, open: OpenDraft, reply: AssistantReply, item?: Item): Promise<AssistantReply> {
   if (!open.draft.sms || reply.kind !== "record") return reply;
+  if (!item) return { kind: "text", text: [reply.title, reply.text].filter(Boolean).join(". ") };
   const lang = (await getSettings(ctx, user.id)).language;
   return {
     kind: "text",
@@ -527,22 +567,114 @@ async function saveSms(ctx: Ctx, user: User, actionId: string, reply: AssistantR
     .set({ ...smsState(reply, lang), updatedAt: new Date() })
     .where(and(eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"), sql`${smsMessages.reply}->>'actionId' = ${actionId}`))
     .returning();
-  if (sms) await smsToChat(ctx.db, sms, false);
+  if (!sms) return;
+  await smsToChat(ctx.db, sms, false);
+  await checkCard(ctx, sms, lang);
 }
 
-// Кнопка в вопросе: счет или статья выбраны. Без ИИ: запомнить, записать или
+// ---------- остаток кредитной карты ----------
+
+// Банк пишет в SMS доступный остаток. Не сошлось с лимитом и долгом в учете —
+// вопрос отдельным сообщением: «Поправить» меняет долг карты без ИИ
+export async function checkCard(ctx: Ctx, sms: SmsMessage, lang: Lang) {
+  if (sms.status !== "recorded" || !sms.operationId) return;
+  const bank = balanceIn(sms.text);
+  if (bank === null) return;
+  const [op] = await ctx.db.select().from(operations).where(eq(operations.id, sms.operationId)).limit(1);
+  if (!op) return;
+  // Остаток — счета, от которого SMS: у перевода это не обязательно кредитка
+  const own = op.kind === "expense" || (op.kind === "transfer" && !isCredit(sms.text)) ? op.sourceId : op.targetId;
+  const [card] = await ctx.db.select().from(items).where(eq(items.id, own)).limit(1);
+  if (card?.terms?.view !== "credit-card" || card.terms.limit === undefined || card.archived) return;
+  const [book] = await ctx.db.select({ timezone: books.timezone }).from(books).where(eq(books.id, sms.bookId)).limit(1);
+  const today = localNow(book?.timezone ?? "UTC").date;
+  // Старая SMS про нынешний остаток не скажет
+  if (op.date !== today) return;
+  const free = cardFree(card.terms.limit, await accountRest(ctx.db, card, today));
+  if (Math.abs(free - bank) < 100) return;
+  const say = SAY[lang];
+  const currency = card.currency ?? "RUB";
+  await askInChat(ctx.db, {
+    userId: sms.userId,
+    bookId: sms.bookId,
+    id: `card-${sms.id}`,
+    text: say.cardDiffers(card.name, cash(bank, currency, lang), signed(free, currency, lang)),
+    options: [{ label: say.cardFix, value: "fix" }, { label: say.cardKeep, value: "keep" }],
+    payload: { card: { accountId: card.id, free: bank } },
+  });
+}
+
+// ---------- стоимость вложений ----------
+
+const ValueAsk = z.object({ accountId: z.string(), again: z.string().optional() });
+const CardAsk = z.object({ accountId: z.string(), free: z.number().int() });
+async function openValue(ctx: Ctx, user: User, id: string) {
+  const action = await actionFor(ctx, user, id).catch(() => null);
+  if (!action || action.kind !== "ask" || action.status !== "pending" || Date.now() - action.createdAt.getTime() > ASK_MS) return null;
+  return ValueAsk.safeParse(action.payload.value).data ?? null;
+}
+// Одна сумма и больше ничего, кроме валюты: «268 400», «268400,50 ₽»
+function sumAlone(text: string): number | null {
+  const found = /^(\d[\d\s]*(?:[.,]\d{1,2})?)\s*(?:р|р\.|руб\.?|рублей|₽|rub|\$|€)?[.!]?$/iu.exec(text.trim());
+  return found ? Math.round(Number(found[1]!.replace(/\s/g, "").replace(",", ".")) * 100) : null;
+}
+
+// Ответ кнопкой или суммой на вопрос, который помощник задал сам
+async function answerOwn(ctx: Ctx, action: AiAction, agent: Agent, answer: Answer): Promise<AssistantReply | null> {
+  const say = SAY[agent.lang];
+  const close = (payload?: Record<string, unknown>) =>
+    ctx.db.update(aiActions).set({ status: "done", updatedAt: new Date(), ...(payload ? { payload } : {}) }).where(eq(aiActions.id, action.id));
+  const value = ValueAsk.safeParse(action.payload.value).data;
+  if (value) {
+    if (answer.choice === "tomorrow") {
+      await close({ value: { ...value, again: addDays(agent.today, 1) } });
+      return { kind: "text", text: say.tomorrow };
+    }
+    if (answer.choice !== "same" && answer.value === undefined) throw new AppError(400, "common.validation", { field: "choice" });
+    const text = await answerValue(agent, value.accountId, answer.value ?? null);
+    await close();
+    return finish(agent, JSON.stringify({ action: "reply", text }));
+  }
+  const card = CardAsk.safeParse(action.payload.card).data;
+  if (card) {
+    if (answer.choice !== "fix" && answer.choice !== "keep") throw new AppError(400, "common.validation", { field: "choice" });
+    await close();
+    if (answer.choice === "keep") return { kind: "text", text: say.cardKept };
+    await fixCard(agent, card.accountId, card.free);
+    return finish(agent, JSON.stringify({ action: "reply", text: say.cardFixed }));
+  }
+  return null;
+}
+
+export interface Answer {
+  // Счет или статья
+  itemId?: string;
+  // Вариант вопроса: долг, стоимость, остаток карты
+  choice?: string;
+  // Новая стоимость вложений
+  value?: number;
+}
+
+// Кнопка в вопросе: счет, статья или вариант. Без ИИ: запомнить, записать или
 // задать следующий вопрос. Ошибка откатывает все — вопрос остается открытым
-export async function answerAction(ctx: Ctx, user: User, id: string, itemId: string): Promise<AssistantReply> {
+export async function answerAction(ctx: Ctx, user: User, id: string, answer: Answer): Promise<AssistantReply> {
   return ctx.db.transaction(async (tx) => {
     const inner = { ...ctx, db: tx };
     const action = await actionFor(inner, user, id);
     const agent = await agentFor(inner, user, action);
     const gone: AssistantReply = { kind: "text", text: SAY[agent.lang].gone, card: { status: "cancelled", note: SAY[agent.lang].gone } };
     // Книга уже занята этой транзакцией: второе нажатие увидит новый статус
+    const fresh = await actionFor(inner, user, id);
+    if (fresh.kind === "ask" && fresh.status === "pending" && Date.now() - fresh.createdAt.getTime() <= ASK_MS) {
+      const own = await answerOwn(inner, fresh, agent, answer);
+      if (own) return own;
+    }
     const open = await openDraft(inner, user, id);
     if (!open) return gone;
-    const item = agent.items.find((row) => row.id === itemId);
-    if (!item) throw new AppError(404, "common.not_found");
+    const choice = DEBT_CHOICES.find((value) => value === answer.choice);
+    const item = agent.items.find((row) => row.id === answer.itemId);
+    if (choice ? !debtChoices(open.draft).includes(choice) : answer.choice) throw new AppError(400, "common.validation", { field: "choice" });
+    if (!item && !choice) throw new AppError(404, "common.not_found");
     if (open.draft.sms) {
       const [sms] = await tx.select({ id: smsMessages.id }).from(smsMessages).where(and(
         eq(smsMessages.id, open.draft.sms.id), eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"),
@@ -552,7 +684,8 @@ export async function answerAction(ctx: Ctx, user: User, id: string, itemId: str
       agent.sms = { ...open.draft.sms, claimAt: undefined };
     }
     agent.file = open.draft.file;
-    await answerDraft(agent, open.draft, item);
+    if (choice) await answerDebt(agent, open.draft, choice);
+    else await answerDraft(agent, open.draft, item!);
     await tx.update(aiActions).set({ status: "done", updatedAt: new Date() }).where(eq(aiActions.id, id));
     const reply = await finish(agent, "");
     if (open.draft.sms) await saveSms(inner, user, id, reply, agent.lang);
@@ -622,6 +755,11 @@ async function bookOptions(agent: Agent, kinds: Item["kind"] | Item["kind"][]): 
 // Варианты вопроса с черновиком: сначала предложенные моделью, затем частые
 // и «Другая статья…» — весь список с поиском
 async function draftOptions(agent: Agent, draft: Draft): Promise<CardOption[]> {
+  if (draft.asks[0]?.about === "debt") {
+    const say = draftSay(agent.lang);
+    // У расхода «Это расход» сразу ведет к выбору статьи — «Другое…» лишнее
+    return [...debtChoices(draft).map((value) => ({ label: say.choices[value], value })), ...(draft.kind === "income" ? [otherOf(draft, agent.lang)] : [])];
+  }
   const pick = pickOf(draft);
   const kinds: Item["kind"][] = pick === "source" ? ["account", "income"] : [pick];
   const taken = new Set([draft.sourceId, draft.targetId]);
@@ -796,12 +934,15 @@ async function recordCard(agent: Agent, opId: string): Promise<AssistantReply | 
   const source = agent.items.find((item) => item.id === op.sourceId);
   const target = agent.items.find((item) => item.id === op.targetId);
   if (!source || !target) return null;
+  // Долг: «Вернули долг · Антон» и сколько осталось
+  const debt = await debtNote(agent, op);
   return {
     kind: "record",
-    title: SAY[agent.lang].recorded[op.kind],
+    title: debt?.title ?? SAY[agent.lang].recorded[op.kind],
+    ...(debt ? { text: debt.text } : {}),
     facts: opFacts(agent, op.kind, op.amount, source, target, op.date, op.note),
     operationId: op.id,
-    card: { status: "recorded", op: op.id },
+    card: { status: "recorded", op: op.id, ...(debt ? { title: debt.title } : {}) },
   };
 }
 
@@ -888,6 +1029,11 @@ async function answer(agent: Agent, intent: Extract<Intent, { action: "query" }>
   const item = alias ? agent.aliases.get(alias) : undefined;
 
   if (intent.metric === "balance") {
+    // Кредитка и долги по именам — своей карточкой: доступно, кто сколько должен
+    if (item?.kind === "account" && to === today && (item.terms?.limit !== undefined || item.terms?.view === "debts")) {
+      const view = await reportCard(agent, "account", { item });
+      return { kind: "answer", title: view.title, card: view.card };
+    }
     if (item?.kind === "account") {
       const data = await summary(ctx, book, to, to, agent.currency);
       const found = data.accounts.find((account) => account.itemId === item.id);

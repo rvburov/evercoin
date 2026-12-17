@@ -27,10 +27,12 @@ import {
   colorCss,
   entryById,
   altMoney,
+  balanceOf,
   currencyOf,
   money,
   plainAmount,
   sharePercent,
+  today,
   type ChatCard,
   type ChatCardRow,
   type ChatMessage,
@@ -41,6 +43,7 @@ import {
 } from "./data";
 import { ItemCircle, dayMonth, monthTotal } from "./OperationSheets";
 import { shiftDays } from "./period";
+import { debtsOf, freeOn, usedShare } from "./accounts";
 import { Icon } from "./ui";
 import { LearnedLine } from "./Memory";
 import "./assistant-card.css";
@@ -108,7 +111,8 @@ function opLine(entry: Entry, state: FinanceState, day?: string) {
   const source = byId(entry.sourceId);
   const target = byId(entry.targetId);
   const kind: "income" | "expense" | "transfer" = source?.kind === "income" ? "income" : target?.kind === "expense" ? "expense" : "transfer";
-  const main = kind === "income" ? source : kind === "expense" ? target : source;
+  // Долг — кругом счета «Долги» и именем
+  const main = kind === "income" ? source : kind === "expense" ? target : ((entry.who && debtsOf(source, target)) || source);
   const via = kind === "income" ? target : source;
   const account = kind === "income" ? target : source;
   const sum = money(entry.amount, account ? currencyOf(account) : undefined);
@@ -118,7 +122,7 @@ function opLine(entry: Entry, state: FinanceState, day?: string) {
     alt,
     kind,
     main,
-    name: kind === "transfer" ? t("feed.transfer") : (main?.name ?? ""),
+    name: kind === "transfer" ? (entry.who ?? t("feed.transfer")) : (main?.name ?? ""),
     sub: [kind === "transfer" ? `${source?.name ?? ""} → ${target?.name ?? ""}` : (via?.name ?? ""), ...(entry.date === day ? [] : [dayMonth(entry.date)])].join(" · "),
     sum: kind === "income" ? `+${sum}` : kind === "expense" ? `−${sum}` : sum,
     tone: kind === "income" ? "is-plus" : kind === "expense" ? "is-minus" : "",
@@ -151,7 +155,7 @@ function Row({ row, state, onOpen }: { row: ChatCardRow; state: FinanceState; on
       {right}
       {/* Полоса — отдельной строкой во всю ширину, под названием и суммой */}
       {row.bar !== undefined && (
-        <i className={`as-row-bar ${row.over ? "is-over" : ""}`} aria-hidden="true">
+        <i className={`as-row-bar ${row.limit ? "is-limit" : ""} ${row.over ? "is-over" : ""}`} aria-hidden="true">
           <em style={{ width: `${Math.max(row.bar ? 2 : 0, Math.round(row.bar * 100))}%` }} />
         </i>
       )}
@@ -183,6 +187,25 @@ function PlanBar({ item, month, state }: { item: FinanceItem; month: string; sta
       </p>
       <i>
         <em style={{ width: `${Math.min(100, Math.round((spent / plan) * 100))}%` }} />
+      </i>
+    </div>
+  );
+}
+
+// Операция по кредитке: сколько осталось от лимита
+function LimitBar({ item, state }: { item: FinanceItem; state: FinanceState }) {
+  const limit = item.terms?.limit;
+  if (!limit || item.archived) return null;
+  const balance = balanceOf(state, item, today);
+  const currency = currencyOf(item);
+  return (
+    <div className="as-bar is-limit">
+      <p>
+        <span>{t("assistant.card.limitLabel")}</span>
+        <b>{t("assistant.card.barValue", { spent: plainAmount(freeOn(item, balance)), plan: money(limit, currency) })}</b>
+      </p>
+      <i>
+        <em style={{ width: `${Math.round(usedShare(limit, balance) * 100)}%` }} />
       </i>
     </div>
   );
@@ -233,7 +256,7 @@ export function CardBody({
   const single =
     status !== "wait" && status !== "idea" && (Boolean(line) || (card.rows?.length === 1 && Boolean(card.rows[0]?.op) && !card.feed && !card.steps));
   const statusText =
-    status === "recorded" && line
+    status === "recorded" && line && !(entry?.who && card.title)
       ? recordTitle(msg, line.kind)
       : single && card.title
         ? card.title
@@ -255,6 +278,7 @@ export function CardBody({
   const rank = card.rank;
   const top = rank ? Math.max(...rank.rows.map((row) => row.share), 0.0001) : 1;
   const barItem = card.bar ? state.items.find((item) => item.id === card.bar!.item) : undefined;
+  const limited = entry && [entry.sourceId, entry.targetId].map((id) => state.items.find((item) => item.id === id)).find((item) => item?.terms?.limit);
   const entryItem = entry && line?.kind !== "transfer" ? line?.main : undefined;
   return (
     <>
@@ -317,6 +341,7 @@ export function CardBody({
         </button>
       )}
       {entryItem && !faded && <PlanBar item={entryItem} month={entry!.date.slice(0, 7)} state={state} />}
+      {limited && !faded && <LimitBar item={limited} state={state} />}
       {barItem && <PlanBar item={barItem} month={card.bar!.month} state={state} />}
       {/* Запись уже не найти в книге — прежние строки «ключ: значение» */}
       {msg.facts && status === "recorded" && !line && !rows.length && (

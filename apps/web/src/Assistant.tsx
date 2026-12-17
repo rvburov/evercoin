@@ -18,7 +18,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { ApiError, type AssistantAnswer, type Heard } from "./api";
+import { ApiError, type AssistantAnswer, type Heard, type QuestionAnswer } from "./api";
 import {
   balanceOf,
   entryById,
@@ -490,7 +490,7 @@ export interface AssistantServer {
   ask: (text: string, history: History, answerTo?: string, file?: string, second?: string) => Promise<AssistantAnswer>;
   upload: (chosen: Attachment & { thumb?: string }) => Promise<void>;
   // Ответ кнопкой: счет или статья. Запись без ИИ
-  answer: (actionId: string, itemId: string) => Promise<AssistantAnswer>;
+  answer: (actionId: string, answer: QuestionAnswer) => Promise<AssistantAnswer>;
   // Переписка в аккаунте: страница раньше before или поиск
   page: (search: ChatSearch, before?: ChatMessage) => Promise<{ messages: ChatMessage[]; more: boolean }>;
   // Чат открыт: новые SMS и ответы с сервера
@@ -729,7 +729,7 @@ export default function Assistant({
   const [memoryId, setMemoryId] = useState("");
   const memory = memoryId ? state.memories?.find((entry) => entry.id === memoryId) : undefined;
   function chooseItem(question: ChatMessage, item: FinanceItem) {
-    if (question.action?.kind === "ask") void answerQuestion(question, (api, id) => api.answer(id, item.id));
+    if (question.action?.kind === "ask") void answerQuestion(question, (api, id) => api.answer(id, { itemId: item.id }));
     else send(item.name);
   }
 
@@ -739,6 +739,9 @@ export default function Assistant({
     if (option.pick) return setPicking({ question, option });
     const item = option.item ? state.items.find((row) => row.id === option.item) : undefined;
     if (item && question.action?.kind === "ask") return chooseItem(question, item);
+    // Долг, стоимость вложений, остаток карты: сервер отвечает без ИИ
+    const choice = option.value;
+    if (choice && !option.item && question.action?.kind === "ask") return void answerQuestion(question, (api, id) => api.answer(id, { choice }));
     if (option.label.endsWith("…")) {
       setText(option.label === t("assistant.card.other") ? "" : option.label.slice(0, -1).trimEnd() + " ");
       field.current?.focus();

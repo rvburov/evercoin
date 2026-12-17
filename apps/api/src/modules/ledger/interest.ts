@@ -16,10 +16,12 @@ import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
 import { books, items, operations, type Item, type Operation } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
+import { askInChat, askedLater } from "../me/chat.js";
 import { languageOf, settingsOf } from "../me/settings.js";
+import { money, PUSH } from "../push/format.js";
 import { noteDepositEnd, noteInterest, noteOverspend, noteValue } from "../push/queue.js";
 import { bumpRev, type BookAccess } from "./books.js";
-import { hasInterest, systemKind, systemOf, type ItemSystem } from "./items.js";
+import { accountRest, hasInterest, systemKind, systemOf, type ItemSystem } from "./items.js";
 import { colorFor } from "./templates.js";
 
 const NAMES: Record<ItemSystem, Record<"ru" | "en", string>> = {
@@ -108,8 +110,27 @@ async function remindTerms(ctx: Ctx, book: { id: string; ownerId: number; timezo
     await noteDepositEnd(ctx.db, book, account, interestUntil);
   if (accountType === "investment" && terms?.remindDay !== undefined && terms.valued !== local.date) {
     const last = daysIn(Number(local.date.slice(0, 4)), Number(local.date.slice(5, 7)));
-    if (Number(local.date.slice(8)) === Math.min(terms.remindDay, last)) await noteValue(ctx.db, book, account, local.date);
+    const due = Number(local.date.slice(8)) === Math.min(terms.remindDay, last);
+    if (due || (await askedLater(ctx.db, book.ownerId, account.id, local.date))) await askValue(ctx, book, account, local.date);
   }
+}
+
+// Уведомление и вопрос в переписке: в ответ достаточно суммы. Одно на дату
+async function askValue(ctx: Ctx, book: { id: string; ownerId: number; timezone: string }, account: Item, date: string) {
+  const lang = await languageOf(ctx.db, book.ownerId);
+  const words = PUSH[lang];
+  await ctx.db.transaction(async (tx) => {
+    const rest = await accountRest(tx, account, date);
+    const asked = await askInChat(tx, {
+      userId: book.ownerId,
+      bookId: book.id,
+      id: `value-${account.id}-${date}`,
+      text: words.askValue(account.name, money(rest, account.currency ?? "RUB", false, lang)),
+      options: [{ label: words.valueSame, value: "same" }, { label: words.valueLater, value: "tomorrow" }],
+      payload: { value: { accountId: account.id } },
+    });
+    if (asked) await noteValue(tx, book, account, date);
+  });
 }
 
 // Уведомление о платеже или процентах: одно на дату. rev не трогаем —
@@ -123,6 +144,17 @@ async function remind(ctx: Ctx, book: { id: string; ownerId: number; timezone: s
       await noteInterest(tx, book, account, { debt: sideFor(account) === "debt" || isScheduled(account.terms), interest: due.interest, payment, date });
     await tx.update(items).set({ interestReminded: date }).where(eq(items.id, account.id));
   });
+}
+
+// Ближайший платеж или начисление — для ответа помощника; null — платить нечего
+export async function nextPayment(db: Exec, account: Item, today: string): Promise<{ date: string; interest: number; principal: number } | null> {
+  if (account.archived || account.interestRate === null || account.interestSince === null) return null;
+  const after = afterOf(account);
+  const date = dueDates(ruleOf(account), account.terms, after, addDays(today, 400))[0];
+  if (date === undefined) return null;
+  const due = dueOn(account, await entriesOf(db, account.id, date), after, date);
+  if (isLegacy(account) && account.interestPayment) return { date, interest: due.interest, principal: Math.max(account.interestPayment - due.interest, 0) };
+  return { date, ...due };
 }
 
 // Движения счета до дня включительно

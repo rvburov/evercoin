@@ -333,7 +333,7 @@ describe("платеж по кредиту", () => {
     expect(pushes[0]!.title).toBe("Напоминание: Ипотека");
     expect((await last(created.id)).last).toBeNull();
     // Дата еще далеко — отмечать рано
-    expect((await m({ url: url(`/items/${created.id}/interest/done`), body: { date } })).statusCode).toBe(400);
+    expect((await m({ url: url(`/items/${created.id}/interest/done`), body: { date: addDays(date, 92) } })).statusCode).toBe(400);
   });
 
   it("перевод на кредит рядом с днем платежа закрывает напоминание", async () => {

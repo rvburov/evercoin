@@ -5,12 +5,14 @@
 // Порядок у всех один: главное число → как понял → строки → остальное
 // одной строкой → одна кнопка
 import { and, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
-import { accrualDates, addDays, altRound, convert, daysBetween, monthStart, ratesOn, shiftMonths } from "@evercoin/domain";
+import { addDays, altRound, cardDue, cardFree, convert, daysBetween, graceEnd, investedIn, isLent, monthStart, ratesOn, shiftMonths } from "@evercoin/domain";
 import { operations, type Item, type Operation } from "../../db/schema.js";
+import { nextPayment } from "../ledger/interest.js";
 import { summary } from "../ledger/summary.js";
 import { plansOf } from "../ledger/plans.js";
 import { dayText, findOps, inMain, itemById, monthEndOf, monthYear, nameOf, planOf, type Agent } from "./agent.js";
 import type { Card, CardRow, ReportName } from "./card.js";
+import { isDebtsItem, openDebts, type OpenDebt } from "./debts.js";
 import { accountSub, cash, plural, rateText, signed } from "./rows.js";
 
 export interface ViewCard {
@@ -54,12 +56,27 @@ const SAY = {
     lastOp: (date: string) => `последняя операция ${date}`,
     today: (name: string) => `${name} · сегодня`,
     moreRows: (n: number) => `И еще ${n}`,
+    free: (name: string) => `${name} · доступно`,
+    busy: "Занято",
+    limit: (sum: string) => `лимит ${sum}`,
+    noFees: (sum: string, date: string) => `Чтобы не платить проценты, внесите ${sum} до ${date}`,
+    owesYou: "вам должны",
+    youOwe: "вы должны",
+    people: (n: number) => items(n, ["имя", "имени", "имен"]),
+    put: "Вложено",
+    won: "Прибыль",
+    lost: "Убыток",
+    nextPay: (sum: string, date: string) => `Ближайший платеж — ${sum}, ${date}`,
+    nextGet: (sum: string, date: string) => `Ближайшее поступление — ${sum}, ${date}`,
+    owed: "Вам должны · сегодня",
+    noOwed: "Вам никто не должен",
     came: (month: string) => `Пришло за ${month}`,
     went: (month: string) => `Ушло за ${month}`,
     transfer: "перевод",
     debts: "Долги · сегодня",
     noDebts: "Долгов нет",
     loans: (n: number) => items(n, ["кредит", "кредита", "кредитов"]),
+    debtsCount: (n: number) => items(n, ["долг", "долга", "долгов"]),
     noRate: "без ставки",
     payment: (sum: string) => `платеж ${sum}`,
     payments: (month: string, sum: string) => (month ? `Платежи в ${month} — ${sum}` : `Ближайшие платежи — ${sum}`),
@@ -101,12 +118,27 @@ const SAY = {
     lastOp: (date: string) => `last operation ${date}`,
     today: (name: string) => `${name} · today`,
     moreRows: (n: number) => `And ${n} more`,
+    free: (name: string) => `${name} · available`,
+    busy: "Used",
+    limit: (sum: string) => `limit ${sum}`,
+    noFees: (sum: string, date: string) => `To pay no interest, pay ${sum} by ${date}`,
+    owesYou: "owed to you",
+    youOwe: "you owe",
+    people: (n: number) => `${n} ${n === 1 ? "name" : "names"}`,
+    put: "Invested",
+    won: "Profit",
+    lost: "Loss",
+    nextPay: (sum: string, date: string) => `Next payment — ${sum}, ${date}`,
+    nextGet: (sum: string, date: string) => `Next repayment — ${sum}, ${date}`,
+    owed: "Owed to you · today",
+    noOwed: "Nobody owes you",
     came: (month: string) => `In, ${month}`,
     went: (month: string) => `Out, ${month}`,
     transfer: "transfer",
     debts: "Debts · today",
     noDebts: "No debts",
     loans: (n: number) => `${n} ${n === 1 ? "loan" : "loans"}`,
+    debtsCount: (n: number) => `${n} ${n === 1 ? "debt" : "debts"}`,
     noRate: "no interest",
     payment: (sum: string) => `payment ${sum}`,
     payments: (month: string, sum: string) => (month ? `Payments in ${month} — ${sum}` : `Next payments — ${sum}`),
@@ -240,17 +272,28 @@ async function accountCard(agent: Agent, item: Item): Promise<ViewCard> {
   const month = ops.filter((op) => op.date >= since).map(flow);
   const came = month.filter((sum) => sum > 0).reduce((total, sum) => total + sum, 0);
   const went = month.filter((sum) => sum < 0).reduce((total, sum) => total - sum, 0);
+  const entries = ops.map(({ sourceId, targetId, amount, targetAmount, date }) => ({ sourceId, targetId, amount, date, ...(targetAmount === null ? {} : { targetAmount }) }));
+  const feed = ops.length ? { feed: ops.slice(0, FEED_MAX).map((op) => op.id) } : {};
+  const { limit, put } = item.terms ?? {};
+  if (limit !== undefined && !item.archived) return { ...(await limitCard(agent, item, rest.balance, entries)), ...feed };
+  if (isDebtsItem(item) && !item.archived) return { ...(await namesCard(agent, item, rest)), ...feed };
   const name = monthOf(agent, agent.today);
   const label = say.today(item.name);
   const value = signed(rest.balance, own, agent.lang);
   const alt = own !== agent.currency && rest.main !== undefined && rest.balance ? [signed(altRound(rest.main), agent.currency, agent.lang)] : [];
+  // Вложения: сколько вложили и сколько заработали
+  const won = put === undefined ? 0 : rest.balance - investedIn(item, entries, put, (id) => itemById(agent, id)?.kind === "account");
+  const next = await nextPayment(agent.ctx.db, item, agent.today);
+  const pay = next && item.accountType === "loan" ? next.interest + next.principal : 0;
   return {
     card: {
       total: { label, value, ...(rest.balance < 0 ? { tone: "minus" as const } : {}) },
+      ...(pay ? { rest: (isLent(item.terms) ? say.nextGet : say.nextPay)(cash(pay, own, agent.lang), dayText(agent, next!.date)) } : {}),
       note: [accountSub(agent, item, agent.currency), ...alt, say.ops(ops.length)].join(" · "),
+      ...(put === undefined || ops.length ? {} : { plate: profitPlate(agent, own, rest.balance - won, won) }),
       ...(ops.length
         ? {
-            plate: [
+            plate: put !== undefined ? profitPlate(agent, own, rest.balance - won, won) : [
               { label: say.came(name), value: `${came ? "+" : ""}${cash(came, own, agent.lang)}`, ...(came ? { tone: "plus" as const } : {}) },
               { label: say.went(name), value: `${went ? "−" : ""}${cash(went, own, agent.lang)}`, ...(went ? { tone: "minus" as const } : {}) },
             ],
@@ -273,48 +316,148 @@ async function accountCard(agent: Agent, item: Item): Promise<ViewCard> {
         : {}),
     },
     title: `${label}: ${value}`,
-    ...(ops.length ? { feed: ops.slice(0, FEED_MAX).map((op) => op.id) } : {}),
+    ...feed,
   };
 }
 
-// Долги: все счета с минусом, у кредита — ставка и ближайший платеж
+const profitPlate = (agent: Agent, own: string, put: number, won: number) => {
+  const say = SAY[agent.lang];
+  return [
+    { label: say.put, value: cash(put, own, agent.lang) },
+    { label: won < 0 ? say.lost : say.won, value: `${won > 0 ? "+" : won < 0 ? "−" : ""}${cash(won, own, agent.lang)}`, ...(won ? { tone: won > 0 ? ("plus" as const) : ("minus" as const) } : {}) },
+  ];
+};
+
+// Кредитка с лимитом: доступно крупно, занятая часть лимита полосой и сколько
+// внести, чтобы не было процентов
+async function limitCard(agent: Agent, item: Item, balance: number, entries: Parameters<typeof cardDue>[1]): Promise<ViewCard> {
+  const say = SAY[agent.lang];
+  const own = item.currency ?? "RUB";
+  const terms = item.terms!;
+  const limit = terms.limit!;
+  const debt = Math.max(-balance, 0);
+  const free = cardFree(limit, balance);
+  // Как на экране карты: день платежа из напоминаний, нет его — конец льготного
+  const until = (await nextPayment(agent.ctx.db, item, agent.today))?.date ?? graceEnd(terms, agent.today);
+  const due = until && terms.grace ? cardDue(item, entries, terms, until, agent.today) : 0;
+  const label = say.free(item.name);
+  const value = signed(free, own, agent.lang);
+  return {
+    card: {
+      total: { label, value, ...(free < 0 ? { tone: "minus" as const } : {}) },
+      rows: [{ item: item.id, name: say.busy, sub: say.limit(cash(limit, own, agent.lang)), sum: cash(debt, own, agent.lang), bar: limit ? Math.min(1, Math.round((debt / limit) * 1000) / 1000) : 1, limit: true }],
+      ...(due && until ? { rest: say.noFees(cash(due, own, agent.lang), dayText(agent, until)) } : {}),
+      ...(entries.length ? { feed: entries.length } : {}),
+    },
+    title: `${label}: ${value}`,
+  };
+}
+
+const debtRow = (agent: Agent, one: OpenDebt, sub: string): CardRow => ({
+  item: one.accountId,
+  name: one.name,
+  sub,
+  sum: signed(one.sum, one.currency, agent.lang),
+  ...(one.sum < 0 ? { tone: "minus" as const } : {}),
+});
+
+// Счет «Долги»: остаток и имена
+async function namesCard(agent: Agent, item: Item, rest: Rest): Promise<ViewCard> {
+  const say = SAY[agent.lang];
+  const list = (await openDebts(agent.ctx.db, [item], agent.today)).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+  const label = say.today(item.name);
+  const value = signed(rest.balance, item.currency ?? "RUB", agent.lang);
+  return {
+    card: {
+      total: { label, value, ...(rest.balance < 0 ? { tone: "minus" as const } : {}) },
+      note: list.length ? say.people(list.length) : say.noDebts,
+      ...(list.length ? { rows: list.slice(0, ROWS_MAX).map((one) => debtRow(agent, one, one.sum > 0 ? say.owesYou : say.youOwe)) } : {}),
+    },
+    title: `${label}: ${value}`,
+  };
+}
+
+// Кто должен вам: выданные займы и имена из «Долгов»
+async function owedCard(agent: Agent): Promise<ViewCard> {
+  const say = SAY[agent.lang];
+  const rests = (await restsOf(agent)).filter((row) => !row.item.archived && isLent(row.item.terms) && row.balance > 0);
+  const names = (await openDebts(agent.ctx.db, agent.items.filter(isDebtsItem), agent.today)).filter((one) => one.sum > 0);
+  const list = [
+    ...(await Promise.all(
+      rests.map(async (row) => {
+        const next = await nextPayment(agent.ctx.db, row.item, agent.today);
+        const sub = [...(row.item.terms?.who ? [row.item.terms.who] : []), ...(row.item.interestRate ? [rateText(agent.lang, row.item.interestRate)] : []), ...(next ? [dayText(agent, next.date)] : [])].join(" · ");
+        return { main: row.main, own: signed(row.balance, row.item.currency ?? "RUB", agent.lang), row: restRow(agent, row, sub) };
+      }),
+    )),
+    ...names.map((one) => ({ main: convert(one.sum, one.currency, agent.currency, agent.rates), own: signed(one.sum, one.currency, agent.lang), row: debtRow(agent, one, itemById(agent, one.accountId)?.name ?? "") })),
+  ].sort((a, b) => (b.main ?? 0) - (a.main ?? 0));
+  if (!list.length) return simple(say.noOwed);
+  const lost = list.filter((one) => one.main === undefined);
+  const value = signed(list.reduce((sum, one) => sum + (one.main ?? 0), 0), agent.currency, agent.lang);
+  return {
+    card: {
+      total: { label: say.owed, value },
+      rows: list.slice(0, ROWS_MAX).map((one) => one.row),
+      ...(lost.length ? { rest: say.noConvert(lost.map((one) => `${one.own} · ${one.row.name}`).join("; ")) } : {}),
+    },
+    title: `${say.owed}: ${value}`,
+  };
+}
+
+// Долги: счета с минусом и имена из «Долгов», которым должны вы.
+// У кредита — ставка и ближайший платеж
 async function debtsCard(agent: Agent): Promise<ViewCard> {
   const say = SAY[agent.lang];
-  const list = (await restsOf(agent)).filter((row) => row.balance < 0).sort((a, b) => (a.main ?? a.balance) - (b.main ?? b.balance));
-  if (!list.length) return simple(say.noDebts);
-  const known = list.filter((row) => row.main !== undefined);
-  const total = known.reduce((sum, row) => sum + row.main!, 0);
+  const boxes = agent.items.filter((item) => isDebtsItem(item) && !item.archived);
+  const names = (await openDebts(agent.ctx.db, boxes, agent.today)).filter((one) => one.sum < 0);
+  // «Долги» раскладываем по именам; минус без имен остается строкой счета
+  const named = new Set(boxes.filter((item) => names.some((one) => one.accountId === item.id)).map((item) => item.id));
   const payments: { date: string; cents: number }[] = [];
-  const rows = list.map((row) => {
+  const rests = (await restsOf(agent)).filter((row) => row.balance < 0 && !named.has(row.item.id));
+  const list: { main: number | undefined; loan: boolean; own: string; row: CardRow }[] = names.map((one) => ({
+    main: convert(one.sum, one.currency, agent.currency, agent.rates),
+    loan: false,
+    own: signed(one.sum, one.currency, agent.lang),
+    row: debtRow(agent, one, itemById(agent, one.accountId)?.name ?? ""),
+  }));
+  for (const row of rests) {
     const { item } = row;
-    if (item.archived || item.accountType !== "loan") return restRow(agent, row, accountSub(agent, item, agent.currency));
-    if (!item.interestRate) return restRow(agent, row, say.noRate);
-    const next = item.interestDay ? accrualDates(item.interestDay, agent.today, addDays(agent.today, 40), item.interestUntil ?? undefined)[0] : undefined;
     const own = item.currency ?? "RUB";
-    if (item.interestPayment && next) {
-      const cents = convert(item.interestPayment, own, agent.currency, agent.rates);
-      if (cents !== undefined) payments.push({ date: next, cents });
+    const { view, limit } = item.terms ?? {};
+    let sub = accountSub(agent, item, agent.currency);
+    if (!item.archived && item.accountType === "loan" && view !== "debts" && limit === undefined) {
+      const next = await nextPayment(agent.ctx.db, item, agent.today);
+      // Прежний кредит без платежа: дата начисления, а не сумма
+      const pay = next && (item.terms || item.interestPayment) ? next.interest + next.principal : 0;
+      const cents = pay && next!.date <= addDays(agent.today, 40) ? convert(pay, own, agent.currency, agent.rates) : undefined;
+      if (cents !== undefined) payments.push({ date: next!.date, cents });
+      const parts = [
+        ...(item.terms?.who ? [item.terms.who] : []),
+        ...(item.interestRate ? [rateText(agent.lang, item.interestRate)] : view === "credit-card" ? [] : [say.noRate]),
+        ...(pay ? [say.payment(cash(pay, own, agent.lang))] : []),
+        ...(next ? [dayText(agent, next.date)] : []),
+      ];
+      if (parts.length) sub = parts.join(" · ");
     }
-    return restRow(
-      agent,
-      row,
-      [rateText(agent.lang, item.interestRate), ...(item.interestPayment ? [say.payment(cash(item.interestPayment, own, agent.lang))] : []), ...(next ? [dayText(agent, next)] : [])].join(" · "),
-    );
-  });
+    list.push({ main: row.main, loan: item.accountType === "loan" && !item.archived, own: signed(row.balance, own, agent.lang), row: restRow(agent, row, sub) });
+  }
+  if (!list.length) return simple(say.noDebts);
+  list.sort((a, b) => (a.main ?? 0) - (b.main ?? 0));
+  const lost = list.filter((one) => one.main === undefined);
+  const total = list.reduce((sum, one) => sum + (one.main ?? 0), 0);
   const months = [...new Set(payments.map((row) => row.date.slice(0, 7)))];
   const month = months.length === 1 ? (agent.lang === "en" ? monthYear(agent, `${months[0]}-01`, false) : MONTHS_IN[Number(months[0]!.slice(5, 7)) - 1]!) : "";
   const rest = [
     ...(payments.length ? [say.payments(month, cash(payments.reduce((sum, row) => sum + row.cents, 0), agent.currency, agent.lang))] : []),
-    ...(known.length < list.length
-      ? [say.noConvert(list.filter((row) => row.main === undefined).map((row) => `${signed(row.balance, row.item.currency ?? "RUB", agent.lang)} · ${row.item.name}`).join("; "))]
-      : []),
+    ...(lost.length ? [say.noConvert(lost.map((one) => `${one.own} · ${one.row.name}`).join("; "))] : []),
   ].join(". ");
   const value = signed(total, agent.currency, agent.lang);
   return {
     card: {
       total: { label: say.debts, value, tone: "minus" },
-      note: list.every((row) => row.item.accountType === "loan") ? say.loans(list.length) : say.accounts(list.length),
-      rows,
+      note: names.length ? say.debtsCount(list.length) : list.every((one) => one.loan) ? say.loans(list.length) : say.accounts(list.length),
+      rows: list.slice(0, ROWS_MAX).map((one) => one.row),
       ...(rest ? { rest } : {}),
     },
     title: `${say.debts}: ${value}`,
@@ -520,6 +663,8 @@ export async function reportCard(agent: Agent, what: ReportName, input: ReportIn
       return accountCard(agent, input.item!);
     case "debts":
       return debtsCard(agent);
+    case "owed":
+      return owedCard(agent);
     case "spendable":
       return spendableCard(agent);
     case "average":

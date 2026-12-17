@@ -117,7 +117,7 @@ describe("условия счета", () => {
     const until = addDays(today(), 3);
     const loan = await add({
       name: "Займ у Ольги", accountType: "loan", opening: -10_000_000,
-      terms: { view: "person-loan", who: "Ольга", start: today(), method: "end", before: 3 },
+      terms: { view: "person-loan", who: "Ольга", start: addDays(today(), -10), method: "end", before: 3 },
       interest: { rate: 0, day: dayOf(until), until, mode: "reminder", payFromId: ids.card },
     });
     const notes = async () => (await env.ctx.db.select().from(notifications)).filter((row) => row.key.includes(loan));

@@ -4,10 +4,11 @@
 // SMS банка и ответы по ним пишет сервер сам: они видны, даже если
 // в момент SMS ни одно устройство не было открыто.
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, sql, type SQL } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
 import type { Exec } from "../../db/client.js";
-import { chatMessages, type ChatRow, type SmsMessage, type User } from "../../db/schema.js";
+import { aiActions, chatMessages, type ChatRow, type SmsMessage, type User } from "../../db/schema.js";
 
 // Одно сообщение — не больше 32 КБ: список найденных операций помещается
 export const BODY_MAX = 32 * 1024;
@@ -180,6 +181,33 @@ export async function listChat(ctx: Ctx, user: User, query: z.infer<typeof ChatQ
     rows.sort((a, b) => b.at.getTime() - a.at.getTime() || b.n - a.n);
   }
   return { messages: rows.reverse().map(publicRow), more, rev };
+}
+
+// Вопрос, который помощник задает сам: стоимость вложений, остаток карты
+// из SMS. Кнопки отвечают без ИИ (ai_actions, ask). id — один вопрос на повод
+export async function askInChat(
+  db: Exec,
+  input: { userId: number; bookId: string; id: string; text: string; options: { label: string; value: string }[]; payload: Record<string, unknown> },
+): Promise<boolean> {
+  const actionId = randomUUID();
+  const body = { text: input.text, card: { status: "ask", options: input.options }, action: { id: actionId, kind: "ask" } };
+  const [row] = await db
+    .insert(chatMessages)
+    .values({ userId: input.userId, id: input.id, who: "bot", at: new Date(), body, search: searchText(body) })
+    .onConflictDoNothing()
+    .returning({ id: chatMessages.id });
+  if (!row) return false;
+  await db.insert(aiActions).values({ id: actionId, userId: input.userId, bookId: input.bookId, kind: "ask", status: "pending", payload: input.payload });
+  return true;
+}
+// «Напомнить завтра»: пора ли спросить о стоимости снова
+export async function askedLater(db: Exec, userId: number, accountId: string, date: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: aiActions.id })
+    .from(aiActions)
+    .where(and(eq(aiActions.userId, userId), eq(aiActions.kind, "ask"), sql`${aiActions.payload}->'value'->>'accountId' = ${accountId}`, sql`${aiActions.payload}->'value'->>'again' = ${date}`))
+    .limit(1);
+  return row !== undefined;
 }
 
 // SMS в переписке: сама SMS сразу, ответ — когда помощник ее разобрал.

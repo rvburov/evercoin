@@ -207,14 +207,15 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
     "/ai/actions/:id/answer",
     {
       schema: {
-        summary: "Ответ на вопрос помощника об операции: счет или статья. Операция записывается без ИИ, ответ запоминается",
+        summary:
+          "Ответ на вопрос помощника: счет или статья (itemId) либо вариант (choice) — долг, возврат, доход, стоимость вложений, остаток карты. Без ИИ, счет и статья запоминаются",
         tags: ["ai"],
         params: ActionParams,
-        body: z.object({ itemId: z.uuid() }),
+        body: z.object({ itemId: z.uuid().optional(), choice: z.string().min(1).max(20).optional() }).refine((body) => Boolean(body.itemId) !== Boolean(body.choice), "нужен itemId или choice"),
         response: { 200: AssistantOut, ...errors },
       },
     },
-    async (req) => answerAction(ctx, currentUser(req).user, req.params.id, req.body.itemId),
+    async (req) => answerAction(ctx, currentUser(req).user, req.params.id, req.body),
   );
 
   app.get(

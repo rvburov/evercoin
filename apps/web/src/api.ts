@@ -461,6 +461,7 @@ export interface Heard {
   second?: string;
 }
 
+export type QuestionAnswer = { itemId: string } | { choice: string };
 export const ai = {
   status: () => api.get<AiStatus>("/ai"),
   check: (provider: AiProvider, key: string) =>
@@ -473,9 +474,9 @@ export const ai = {
   // file — id сохраненного файла. answerTo — вопрос помощника с черновиком операции, на который отвечают словами
   ask: (bookId: string, text: string, history: { role: "user" | "assistant"; text: string }[], answerTo?: string, file?: string, second?: string) =>
     api.post<AssistantAnswer>(`/books/${bookId}/assistant`, { text, history, ...(answerTo ? { answerTo } : {}), ...(file ? { file } : {}), ...(second ? { second } : {}) }),
-  // Кнопка в вопросе об операции: счет или статья
-  answer: (actionId: string, itemId: string) =>
-    api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/answer`, { itemId }),
+  // Кнопка в вопросе помощника: счет, статья или вариант (долг, стоимость, остаток карты)
+  answer: (actionId: string, answer: QuestionAnswer) =>
+    api.post<AssistantAnswer>(`/ai/actions/${encodeURIComponent(actionId)}/answer`, answer),
   // Кнопки под ответом: «Подтвердить», «Отмена», «Отменить»
   // choices — выбор в карточке: куда остаток счета
   act: (actionId: string, what: "confirm" | "cancel" | "undo", choices?: Record<string, string>) =>

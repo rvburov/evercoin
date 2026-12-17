@@ -523,20 +523,31 @@ describe("агент", () => {
       },
     });
     expect(toolResults()[0]).toMatchObject({ asked_user: "Какой это счет?" });
-    expect(await create({ name: "Кредитка Озон", account_type: "loan" })).toMatchObject({
+    const view = await create({ name: "Кредитка Озон", account_type: "loan" });
+    expect(view.text).toBe("Что это?");
+    expect(view.card.options.map((option: { label: string }) => option.label)).toEqual([
+      "Кредит в банке", "Кредитная карта", "Займ у организации", "Займ у человека", "Займ организации", "Займ человеку", "Долги",
+    ]);
+    // Кредитке вместо ставки нужен лимит
+    expect(await create({ name: "Кредитка Озон", account_type: "loan", view: "credit-card", balance: 5800 })).toMatchObject({ text: "Какой лимит у карты?", card: { options: [{ label: "Без лимита" }, { label: "Другое…" }] } });
+    const limited = await create({ name: "Кредитка Озон", account_type: "loan", view: "credit-card", balance: 5800, limit: 100_000 });
+    expect(limited.card.rows).toMatchObject([{ name: "Кредитка Озон", sub: "Кредитная карта · лимит 100 000 ₽", sum: "−5 800 ₽" }]);
+    expect((await undo(limited.actionId)).json().card).toEqual({ status: "undone" });
+    expect(await create({ name: "Кредитка Озон", account_type: "loan", view: "bank-loan" })).toMatchObject({
       kind: "ask",
       text: "Какой долг по кредиту?",
       card: { options: [{ label: "Долга нет" }, { label: "Другое…" }] },
     });
-    expect(await create({ name: "Кредитка Озон", account_type: "loan", balance: 5800 })).toMatchObject({ text: "Какая ставка?" });
+    expect(await create({ name: "Кредитка Озон", account_type: "loan", view: "bank-loan", balance: 5800 })).toMatchObject({ text: "Какая ставка?" });
     const day = Number(today.slice(8, 10));
-    const done = await create({ name: "Кредитка Озон", account_type: "loan", balance: 5800, rate: 29.9 });
+    const done = await create({ name: "Кредитка Озон", account_type: "loan", view: "bank-loan", balance: 5800, rate: 29.9 });
     expect(done.card).toMatchObject({
       status: "done",
       title: "Новый счет «Кредитка Озон»",
       rows: [{ name: "Кредитка Озон", sub: `Кредит · 29,9% · ${day}-го`, sum: "−5 800 ₽", tone: "minus" }],
       diff: [
         { label: "Тип", now: "Кредиты и займы" },
+        { label: "Вид", now: "Кредит в банке" },
         { label: "Валюта", now: expect.stringMatching(/рубль/) },
         { label: "Долг", now: "5 800 ₽" },
         { label: "Ставка", now: `29,9% · начисление ${day}-го` },
@@ -552,7 +563,7 @@ describe("агент", () => {
     }[];
     expect(items.find((item) => item.id === done.card.item)).toMatchObject({ accountType: "loan", opening: -580_000, interest: { rate: 2990, day } });
     // Такой счет уже есть — ошибка модели, второй не появится
-    replies.push({ tools: [["create_item", { kind: "account", name: "кредитка озон", account_type: "loan", balance: 0, rate: 0 }]] }, '{"action":"reply","text":"Такой счет уже есть"}');
+    replies.push({ tools: [["create_item", { kind: "account", name: "кредитка озон", account_type: "loan", view: "bank-loan", balance: 0, rate: 0 }]] }, '{"action":"reply","text":"Такой счет уже есть"}');
     await say(admin.cookie, "заведи кредитку озон");
     expect(toolResults()[0].error).toContain("уже есть");
     expect((await undo(done.actionId)).json().card).toEqual({ status: "undone" });
