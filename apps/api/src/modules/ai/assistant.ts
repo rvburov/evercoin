@@ -355,7 +355,7 @@ export async function ask(
   }
   const allowed = input.file ? PHOTO_TOOLS : options.tools;
   const specs = [...(allowed ? TOOL_SPECS.filter((spec) => allowed.includes(spec.name)) : TOOL_SPECS), ...(open ? [answerSpec(open.draft)] : [])];
-  const used = await resolveKey(ctx, user, "chat");
+  const used = await resolveKey(ctx, user);
   const file = input.file ? await fileData(ctx, user, input.file, "data") : null;
   if (file?.kind === "pdf")
     return readOnce(`${user.id}:${book.id}:${input.file}`, async () => {

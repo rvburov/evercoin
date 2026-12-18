@@ -207,6 +207,7 @@ export default function App({
   // Операция записывается по напоминанию: вместе с ней отмечается его дата
   const [settle, setSettle] = useState<{ plan?: Plan; interest?: InterestPlan } | null>(null);
   const [payment, setPayment] = useState<InterestPlan | null>(null);
+  const paymentIds = useRef<{ row: InterestPlan | null; ids: string[] }>({ row: null, ids: [] });
   // Вкладка «Запланировано»; только что сохраненная строка подсвечивается
   const [planTab, setPlanTab] = useState<Plan["mode"]>("operation");
   const [freshPlan, setFreshPlan] = useState("");
@@ -247,8 +248,8 @@ export default function App({
   const [accountId, setAccountId] = useState("");
   // Код-пароль этого устройства: свой у демо и у каждого вошедшего
   const lockScope = store ? `u${store.user.id}` : "demo";
-  const lockOn = () => stateRef.current.preferences.password && hasPin(lockScope);
-  const [locked, setLocked] = useState(() => state.preferences.password && hasPin(lockScope));
+  const lockOn = () => hasPin(lockScope);
+  const [locked, setLocked] = useState(() => hasPin(lockScope));
   // Ушли из приложения: без «3 минуты без кода» — блокировка сразу,
   // с ней — если не было дольше трех минут
   useEffect(() => {
@@ -262,7 +263,7 @@ export default function App({
     }
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-    // lockOn читает свежее состояние через stateRef
+    // lockOn проверяет сохраненный код этого устройства
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lockScope]);
   const [operation, setOperation] = useState<OperationDraft | null>(null);
@@ -811,14 +812,17 @@ export default function App({
     notify(t(isNew ? "plans.added" : "plans.saved", { when: planWhen(saved, planTime(saved), isLate(saved)) }));
   }
   // «Записать сейчас»: операция — сегодня, повтор — к следующей дате
+  const planTarget = (plan: Plan): NonNullable<Entry["settlement"]> => ({
+    kind: plan.op === plan.id ? "future" : "repeat", id: plan.id, date: plan.date,
+  });
   async function recordPlan(draft: OperationDraft, plan: Plan) {
     if (store?.offline) return warn(t("app.noServer"));
     if (saveLock.current) return;
     saveLock.current = true;
     const current = stateRef.current;
-    const entry: Entry = { id: (draftId.current ??= newId()), ...sidesOf(draft), date: today, repeat: null, settled: true };
+    const entry: Entry = { id: (draftId.current ??= newId()), ...sidesOf(draft), date: today, repeat: null, settled: true, settlement: planTarget(plan) };
     const ok = await updateState({
-      ...withDone({ ...current, entries: [entry, ...current.entries] }, plan),
+      ...withDone({ ...current, entries: [entry, ...current.entries.filter((row) => row.id !== entry.id)] }, plan),
       tagItems: bindNewTags(current, entry),
     });
     saveLock.current = false;
@@ -889,11 +893,17 @@ export default function App({
     if (saveLock.current || !row.payer || (interest > 0 && !row.item)) return;
     saveLock.current = true;
     const { account } = row;
-    const made: Entry[] = interestEntries({ ...row, interest, principal }, today).map(({ origin: _origin, ...entry }) => ({ ...entry, id: newId(), settled: true }));
     // Один платеж в конце срока: вернули часть — напоминание остается до остатка
     const closes = account.terms?.method !== "end" || row.date <= today;
+    // Потерялся ответ — при повторе того же платежа UUID остаются прежними.
+    if (paymentIds.current.row !== payment) paymentIds.current = { row: payment, ids: [] };
+    const { ids } = paymentIds.current;
+    const made: Entry[] = interestEntries({ ...row, interest, principal }, today).map(({ origin: _origin, ...entry }, index) => ({
+      ...entry, id: (ids[index] ??= newId()), settled: true,
+      settlement: { kind: closes ? "interest" : "partial", id: account.id, date: row.date },
+    }));
     const ok = await updateWith((current) => {
-      const next = { ...current, entries: [...made, ...current.entries] };
+      const next = { ...current, entries: [...made, ...current.entries.filter((entry) => !made.some((part) => part.id === entry.id))] };
       return closes ? withInterestDone(next, account.id, row.date) : next;
     });
     saveLock.current = false;
@@ -964,6 +974,10 @@ export default function App({
       repeat,
       ...(before?.planId ? { planId: before.planId } : {}),
       ...(settle ? { settled: true as const } : {}),
+      ...(settle?.plan ? { settlement: planTarget(settle.plan) } : {}),
+      ...(settle?.interest ? { settlement: {
+        kind: "interest" as const, id: settle.interest.account.id, date: settle.interest.date,
+      } } : {}),
       ...(interest ? { origin: "interest" as const } : {}),
       // Магазин и карта из SMS остаются у операции и после правки
       ...(before?.place ? { place: before.place } : {}),
@@ -982,7 +996,7 @@ export default function App({
         ? state.entries.filter((previous) => previous.id !== editingEntryId)
         : editingEntryId
           ? state.entries.map((previous) => (previous.id === editingEntryId ? entry : previous))
-          : [entry, ...state.entries],
+          : [entry, ...state.entries.filter((previous) => previous.id !== entry.id)],
     };
     let planned: Plan | undefined;
     if (ahead) {

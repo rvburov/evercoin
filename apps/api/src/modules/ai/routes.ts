@@ -9,20 +9,17 @@ import { currentUser, requireAdmin, requireUser } from "../session.js";
 import { actionFile, actionOperations, cancelAction, confirmAction, undoAction } from "./actions.js";
 import { AssistantIn, answerAction, ask } from "./assistant.js";
 import { Card } from "./card.js";
-import { PROVIDER_IDS, transcribe, VOICE_MODEL } from "./providers.js";
-import { costMicro, VOICE_MICRO_PER_SECOND } from "./prices.js";
+import { PROVIDER_IDS } from "./providers.js";
 import { hear } from "./speech.js";
 import {
   aiStatus,
   checkKey,
   deleteKey,
   keyModels,
-  resolveKey,
   saveKey,
   setAccess,
   setModel,
   teamUsage,
-  withUsage,
 } from "./service.js";
 
 const Provider = z.enum(PROVIDER_IDS);
@@ -275,7 +272,7 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
     "/ai/transcribe",
     {
       schema: {
-        summary: "Голос в текст (тело — запись audio/*): распознает сервер, запасной — ChatGPT по ключу",
+        summary: "Голос в текст (тело — запись audio/*): запись обрабатывает только сервер Evercoin",
         tags: ["ai"],
         // second — та же запись второй моделью: вернуть с фразой помощнику для сверки чисел
         response: { 200: z.object({ text: z.string(), second: z.string().optional() }), ...errors },
@@ -288,16 +285,8 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!Buffer.isBuffer(audio) || audio.length < 100 || !type.startsWith("audio/")) throw new AppError(400, "ai.audio");
       const { language } = await getSettings(ctx, user.id);
       const heard = await hear(ctx, audio, language === "ru");
-      if (heard) return heard;
-      const used = await resolveKey(ctx, user, "voice");
-      return withUsage(ctx, user, used, async () => {
-        const { text, input, output, seconds } = await transcribe(ctx.fetch, used.key, audio, type, language);
-        // Если сервис не прислал расход, используем верхнюю оценку по пределам модели.
-        const cost = seconds !== undefined ? seconds * VOICE_MICRO_PER_SECOND : costMicro("openai", VOICE_MODEL, {
-          input: input ?? 16_000, output: output ?? 2_000, cached: 0,
-        });
-        return { result: { text }, usage: { kind: "voice", input, output, seconds, costMicro: cost, model: VOICE_MODEL } };
-      });
+      if (!heard) throw new AppError(409, "ai.no_voice");
+      return heard;
     },
   );
 

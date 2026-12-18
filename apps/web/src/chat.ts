@@ -127,6 +127,12 @@ export function sortChat(list: ChatMessage[]): ChatMessage[] {
 
 // Сообщения сервера — в переписку устройства. Свои, еще не отправленные
 // (keep), не заменяются
+export function keepRecent(chat: ChatMessage[], pending: Set<string>): ChatMessage[] {
+  if (chat.length <= CHAT_KEEP) return chat;
+  const cut = chat.length - CHAT_KEEP;
+  return chat.filter((message, index) => index >= cut || pending.has(message.id));
+}
+
 export function mergeRows(chat: ChatMessage[], rows: ApiChatMessage[], keep: Set<string>): ChatMessage[] {
   const byId = new Map(chat.map((msg) => [msg.id, msg]));
   let changed = false;
@@ -135,7 +141,7 @@ export function mergeRows(chat: ChatMessage[], rows: ApiChatMessage[], keep: Set
     byId.set(row.id, fromRow(row));
     changed = true;
   }
-  return changed ? sortChat([...byId.values()]).slice(-CHAT_KEEP) : chat;
+  return changed ? keepRecent(sortChat([...byId.values()]), keep) : chat;
 }
 
 // Поиск не зависит от регистра, «ё» и пробелов в суммах — как на сервере

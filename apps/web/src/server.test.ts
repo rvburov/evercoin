@@ -1,10 +1,14 @@
 // Перевод изменений экрана в запросы к API и сборка состояния из ответа сервера.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { convert } from "@evercoin/domain";
+import { api, chat, type ApiUser } from "./api";
+import { keepRecent } from "./chat";
+import { checkPin, hasPin, savePin } from "./lock";
 import type { ApiBook, ApiItem, ApiOperation, ApiRepeat, ApiSettings, ApiTag } from "./api";
-import { defaultPreferences, type FinanceState } from "./data";
+import { defaultPreferences, totalBalance, type FinanceState } from "./data";
 import { prorate } from "./period";
 import { plannedEntries, plannedTotals, withDone, withInterestDone, withPlan, withoutPlan } from "./plans";
-import { emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
+import { ServerStore, emptySnapshot, mergeChanges, planChanges, toState, type Snapshot } from "./server";
 
 const BOOK: ApiBook = { id: "b1", name: "Мой учет", timezone: "Europe/Moscow", role: "owner", rev: 5 };
 const { password: _p, gracePeriod: _g, biometric: _b, ...settings } = defaultPreferences();
@@ -475,17 +479,17 @@ describe("запланировано", () => {
     expect(planChanges(from, prev, withoutPlan(prev, "r1"))).toEqual([{ method: "DELETE", path: "/books/b1/repeats/r1" }]);
   });
 
-  it("«Записать»: сначала операция, потом отметка даты; разовая строка уходит", () => {
+  it("«Записать»: операция и дата одной командой, разовая строка уходит", () => {
     const from = snap();
     const prev = state(from);
     const plan = prev.plans![0]!;
-    const entry = { id: "now", sourceId: "card", targetId: "food", amount: 900, date: "2026-11-25", note: "", tags: [], repeat: null, settled: true as const };
+    const entry = { id: "now", sourceId: "card", targetId: "food", amount: 900, date: "2026-11-25", note: "", tags: [], repeat: null, settled: true as const, settlement: { kind: "repeat" as const, id: plan.id, date: plan.date } };
     const next = withDone({ ...prev, entries: [entry, ...prev.entries] }, plan);
     expect(next.plans![0]).toMatchObject({ date: "2027-01-10", done: "2026-12-10" });
     const steps = planChanges(from, prev, next);
-    expect(steps.map((step) => `${step.method} ${step.path}`)).toEqual(["POST /books/b1/operations", "POST /books/b1/repeats/r1/done"]);
-    expect(steps[0]!.body).toMatchObject({ keepReminders: true });
-    expect(steps[1]!.body).toEqual({ date: "2026-12-10" });
+    expect(steps).toMatchObject([{ method: "POST", path: "/books/b1/settlements", body: {
+      target: { kind: "repeat", id: "r1", date: "2026-12-10" }, operations: [{ id: "now", keepReminders: true }],
+    } }]);
     expect(withDone(prev, { ...plan, repeat: null }).plans).toEqual([]);
   });
 
@@ -528,8 +532,109 @@ describe("запланировано", () => {
       }),
     );
     const prev = state(from);
-    expect(planChanges(from, prev, withInterestDone(prev, "loan", "2026-11-15"))).toEqual([
+    const settlement = { kind: "interest" as const, id: "loan", date: "2026-11-15" };
+    const base = { sourceId: "card", tags: [], note: "", date: settlement.date, repeat: null, settlement };
+    const paid = withInterestDone(prev, "loan", settlement.date);
+    const entries = [
+      { ...base, id: "interest", amount: 10000, targetId: "food", forId: "loan" },
+      { ...base, id: "principal", amount: 90000, targetId: "loan" },
+      ...prev.entries,
+    ];
+    expect(planChanges(from, prev, { ...paid, entries })).toMatchObject([{
+      method: "POST", path: "/books/b1/settlements", body: {
+        target: settlement,
+        operations: [{ id: "interest", amount: 10000, forId: "loan" }, { id: "principal", amount: 90000 }],
+      },
+    }]);
+    expect(planChanges(from, prev, paid)).toEqual([
       { method: "POST", path: "/books/b1/items/loan/interest/done", body: { date: "2026-11-15" } },
     ]);
+  });
+});
+
+describe("локальное хранилище и дозагрузка", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function storage() {
+    const values = new Map<string, string>();
+    const save = vi.fn((key: string, value: string) => { values.set(key, value); });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: save,
+      removeItem: (key: string) => values.delete(key),
+    });
+    return { values, save };
+  }
+  const full = () => { throw new DOMException("full", "QuotaExceededError"); };
+  function open(snap = snapshot()) {
+    const user = { id: 1 } as ApiUser;
+    return ServerStore.resume(user, { user, snap, savedAt: new Date(), version: 1 });
+  }
+
+  it("неудачная смена кода оставляет предыдущий код", async () => {
+    const { save } = storage();
+    await savePin("test", "1357");
+    save.mockImplementationOnce(full);
+    await expect(savePin("test", "2468")).rejects.toThrow("full");
+    expect(hasPin("test")).toBe(true);
+    expect((await checkPin("test", "1357")).ok).toBe(true);
+    expect((await checkPin("test", "2468")).ok).toBe(false);
+  });
+
+  it("отказ записи чата не продвигает курсор при повторном открытии", async () => {
+    const { values, save } = storage();
+    const page = vi.spyOn(chat, "page").mockResolvedValue({
+      messages: [{ id: "m", who: "bot", at: "2026-11-15T00:00:00Z", n: 1, rev: 1, smsId: null, body: { text: "Ответ" } }],
+      rev: 1, more: false,
+    });
+    const changes = vi.spyOn(chat, "changes").mockResolvedValue({ messages: [], rev: 1, more: false });
+    const first = open();
+    save.mockImplementationOnce(full);
+    await Promise.all([first.syncChat(), first.syncChat()]);
+    expect(values.has("evercoin-chat-rev-1")).toBe(false);
+    first.close();
+    // Старый формат мог сохранить новый номер со старым текстом.
+    values.set("evercoin-chat-1", JSON.stringify([{ id: "m", who: "bot", text: "Старый ответ" }]));
+    values.set("evercoin-chat-rev-1", "1");
+    const second = open();
+    await second.syncChat();
+    expect(second.state().chat).toMatchObject([{ id: "m", text: "Ответ" }]);
+    expect(page).toHaveBeenCalledTimes(2);
+    expect(changes).not.toHaveBeenCalled();
+    second.close();
+    const third = open();
+    await third.syncChat();
+    expect(changes).toHaveBeenCalledWith(1);
+    expect(third.state().chat).toHaveLength(1);
+    third.close();
+  });
+
+  it("ограничение размера истории сохраняет очередь отправки", () => {
+    const rows = Array.from({ length: 510 }, (_, i) => ({ id: String(i), who: "me" as const, date: "2026-11-14", time: "10:00" }));
+    const result = keepRecent(rows, new Set(["0"]));
+    expect(result).toHaveLength(501);
+    expect(result[0]?.id).toBe("0");
+    expect(result[1]?.id).toBe("10");
+  });
+
+  it("обновляет прошлую дату курса и округляет отдельно остатки двух счетов", async () => {
+    storage();
+    const from = snapshot();
+    from.operations.clear();
+    const old = { date: "2026-11-15", values: { USD: 1, RUB: 90.4 } };
+    from.rates = [old];
+    from.items.set("a", item("a", "account", 1, { opening: -1, currency: "USD" }));
+    from.items.set("b", item("b", "account", 2, { opening: -1, currency: "USD" }));
+    const store = open(from);
+    const date = "2026-11-14";
+    const get = vi.spyOn(api, "get").mockResolvedValue({ rates: [{ date, values: { USD: 1, RUB: 80 } }, old] });
+    await store.pullRates();
+    expect(get).toHaveBeenCalledWith("/rates");
+    expect(convert(100, "USD", "RUB", store.state().rates!, date)).toBe(8000);
+    expect(totalBalance(store.state(), old.date, "RUB")).toBe(-180);
+    store.close();
   });
 });

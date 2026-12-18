@@ -21,7 +21,7 @@ import {
   type ApiChatMessage,
   chat as chatApi,
 } from "./api";
-import { CHAT_KEEP, atOf, bodyOf, chatKey, chatOutKey, chatRevKey, fromRow, mergeRows, rangeIso, sortChat, type ChatSearch } from "./chat";
+import { keepRecent, atOf, bodyOf, chatKey, chatOutKey, chatRevKey, fromRow, mergeRows, rangeIso, sortChat, type ChatSearch } from "./chat";
 import {
   defaultPreferences,
   isCurrency,
@@ -465,6 +465,8 @@ export function planChanges(
   const removeItems: Step[] = [];
   // Отметки дат — после операций, которые по ним записали
   const done: Step[] = [];
+  const parts: unknown[] = [];
+  const target = next.entries.find((entry) => entry.settlement && before.get(entry.id) !== entry)?.settlement;
   const month = today.slice(0, 7);
   const positions: Record<string, number> = {};
   for (const item of snap.items.values())
@@ -515,7 +517,8 @@ export function planChanges(
     if (item.kind === "account" && !same(interestIn(item.interest), interestIn(old.interest)))
       patch.interest = interestIn(item.interest);
     // Напоминание о платеже записали или пропустили
-    else if (item.interest?.last && old.interest && item.interest.last !== old.interest.last)
+    else if (item.interest?.last && old.interest && item.interest.last !== old.interest.last &&
+      !(target?.kind === "interest" && target.id === item.id))
       done.push({ method: "POST", path: `${path}/interest/done`, body: { date: item.interest.last } });
     if (item.kind === "account" && item.terms !== old.terms && !same(termsIn(item.terms), termsIn(old.terms)))
       patch.terms = termsIn(item.terms);
@@ -555,28 +558,26 @@ export function planChanges(
   for (const entry of next.entries) {
     const old = before.get(entry.id);
     if (old === entry) continue;
-    if (!old) {
-      steps.push({
-        method: "POST",
-        path: `${book}/operations`,
-        body: {
-          id: entry.id,
-          sourceId: entry.sourceId,
-          targetId: entry.targetId,
-          amount: entry.amount,
-          ...(entry.targetAmount !== undefined ? { targetAmount: entry.targetAmount } : {}),
-          date: entry.date,
-          note: entry.note,
-          tagIds: idsOf(entry.tags),
-          origin: entry.origin === "assistant" ? "assistant" : "manual",
-          ...(entry.place ? { place: entry.place } : {}),
-          ...(entry.card ? { card: entry.card } : {}),
-          ...whoOf(entry),
-          ...(entry.forId ? { forId: entry.forId } : {}),
-          ...(entry.repeat ? { repeat: repeatIn(entry.repeat) } : {}),
-          ...(entry.settled ? { keepReminders: true } : {}),
-        },
-      });
+    if (!old || entry.settlement) {
+      const body = {
+        id: entry.id,
+        sourceId: entry.sourceId,
+        targetId: entry.targetId,
+        amount: entry.amount,
+        ...(entry.targetAmount !== undefined ? { targetAmount: entry.targetAmount } : {}),
+        date: entry.date,
+        note: entry.note,
+        tagIds: idsOf(entry.tags),
+        origin: entry.origin === "assistant" ? "assistant" : "manual",
+        ...(entry.place ? { place: entry.place } : {}),
+        ...(entry.card ? { card: entry.card } : {}),
+        ...whoOf(entry),
+        ...(entry.forId ? { forId: entry.forId } : {}),
+        ...(entry.repeat ? { repeat: repeatIn(entry.repeat) } : {}),
+        ...(entry.settled ? { keepReminders: true } : {}),
+      };
+      if (entry.settlement) parts.push(body);
+      else steps.push({ method: "POST", path: `${book}/operations`, body });
       continue;
     }
     const patch: Record<string, unknown> = {};
@@ -600,7 +601,7 @@ export function planChanges(
   // «Запланировано»: новые, измененные, отмеченные и удаленные строки
   const keptPlans = new Set((next.plans ?? []).map((plan) => plan.id));
   for (const plan of prev.plans ?? []) {
-    if (keptPlans.has(plan.id) || prev.plans === next.plans) continue;
+    if (keptPlans.has(plan.id) || prev.plans === next.plans || target?.id === plan.id) continue;
     // Разовая операция книги с датой в будущем — удаляется сама операция
     const path = plan.op === plan.id ? `operations/${plan.id}` : `repeats/${plan.id}`;
     steps.push({ method: "DELETE", path: `${book}/${path}` });
@@ -626,6 +627,7 @@ export function planChanges(
       continue;
     }
     if (plan.done && plan.done !== old.done) {
+      if (target?.kind === "repeat" && target.id === plan.id) continue;
       done.push({ method: "POST", path: `${path}/${plan.id}/done`, body: { date: plan.done } });
       continue;
     }
@@ -642,6 +644,7 @@ export function planChanges(
     if (moved || (old.op && Object.keys(patch).length)) patch.date = plan.date;
     if (Object.keys(patch).length) steps.push({ method: "PATCH", path: `${path}/${plan.id}`, body: patch });
   }
+  if (target && parts.length) steps.push({ method: "POST", path: `${book}/settlements`, body: { target, operations: parts } });
   return [...steps, ...done, ...removeItems];
 }
 
@@ -662,9 +665,16 @@ function readJson<T>(key: string, fallback: T): T {
 function writeJson(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // Память браузера заполнена: переписка останется до закрытия вкладки
+    return false;
   }
+}
+
+interface ChatCopy {
+  messages: ChatMessage[];
+  rev: number;
+  out: string[];
 }
 function readDevice(): DevicePrefs {
   const base = defaultPreferences();
@@ -724,13 +734,19 @@ export class ServerStore {
   ) {
     this.snap = snap;
     this.needsFull = cached && !snap.memories;
-    this.chat = readJson<ChatMessage[]>(chatKey(user.id), []);
-    if (!Array.isArray(this.chat)) this.chat = [];
-    this.chatRev = Number(readJson<number>(chatRevKey(user.id), 0)) || 0;
-    const out = readJson<string[]>(chatOutKey(user.id), []);
+    const saved = readJson<ChatCopy | ChatMessage[] | null>(chatKey(user.id), null);
+    // Старый номер мог сохраниться с устаревшей или пустой перепиской.
+    // Один раз сверяем последнюю страницу и переводим копию в общий формат.
+    const legacy = Array.isArray(saved);
+    const messages = legacy ? saved : saved?.messages;
+    this.chat = Array.isArray(messages) ? messages.filter((msg) => typeof msg?.id === "string") : [];
+    const rev = legacy ? readJson<number>(chatRevKey(user.id), 0) : saved?.rev;
+    const complete = !legacy && Array.isArray(messages) && this.chat.length === messages.length && this.chat.length > 0;
+    this.chatRev = complete && rev && Number.isSafeInteger(rev) && rev > 0 ? rev : 0;
+    const out = legacy ? readJson<string[]>(chatOutKey(user.id), []) : saved?.out;
     this.chatOut = new Set(Array.isArray(out) ? out : []);
-    // Переписка, сохраненная только в браузере, уходит в аккаунт
-    if (!this.chatRev) for (const message of this.chat) if (!message.id.startsWith("sms-")) this.chatOut.add(message.id);
+    if (legacy && !rev)
+      for (const message of this.chat) if (!message.id.startsWith("sms-")) this.chatOut.add(message.id);
     this.device = readDevice();
   }
 
@@ -776,35 +792,29 @@ export class ServerStore {
     return store;
   }
 
-  // Новые курсы валют: после последнего известного дня. Ошибка не мешает
-  // работе — итоги считаются по прежним курсам
+  // Старые даты появляются после свежих. Раз в час и при открытии
+  // сохраненной книги сверяем весь ряд, включая исправленные прошлые дни.
+  private checkedRates = 0;
   async pullRates() {
     if (this.closed || this.offline) return;
-    const known = this.snap.rates ?? [];
-    const last = known.length ? known[known.length - 1]!.date : undefined;
+    this.checkedRates = Date.now();
     try {
-      const { rates } = await api.get<{ rates: ApiRate[] }>(`/rates${last ? `?since=${last}` : ""}`);
-      const byDate = new Map(known.map((row) => [row.date, row]));
-      let changed = !this.snap.rates;
-      for (const row of rates) {
-        if (same(byDate.get(row.date), row)) continue;
-        byDate.set(row.date, row);
-        changed = true;
-      }
-      if (!changed || this.closed) return;
-      this.snap = { ...this.snap, rates: [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1)) };
+      const { rates } = await api.get<{ rates: ApiRate[] }>("/rates");
+      if (this.closed || !Array.isArray(rates) || same(this.snap.rates, rates)) return;
+      this.snap = { ...this.snap, rates };
       this.saved = false;
-      this.events?.onState(this.state());
+      if (!this.pending) this.events?.onState(this.state());
       this.save();
     } catch {
-      // Курсы догрузит следующая сверка
+      this.checkedRates = 0;
     }
   }
 
   // Первая сверка после открытия: изменения, переписка, курсы, а у копии
   // с устройства еще настройки и часовой пояс книги
   async refresh(): Promise<boolean> {
-    void this.pullRates();
+    if (this.resumed || !this.snap.rates) void this.pullRates();
+    else this.checkedRates = Date.now();
     if (this.resumed && !this.offline) {
       try {
         const settings = await api.get<ApiSettings>("/me/settings");
@@ -953,6 +963,7 @@ export class ServerStore {
       return false;
     }
     // Переписка: SMS и сообщения с других устройств; ошибка здесь не мешает учету
+    if (Date.now() - this.checkedRates >= 3_600_000) void this.pullRates();
     const chat = await this.syncChat().catch(() => false);
     if (!this.pending && (this.snap.rev !== rev || needsFull !== this.needsFull || chat || this.day !== today))
       this.events?.onState(this.state());
@@ -968,24 +979,30 @@ export class ServerStore {
 
   // Свои сообщения — на сервер, новое с сервера — сюда. Первый раз
   // на устройстве — последние 200 сообщений, дальше — только изменения
-  async syncChat(): Promise<boolean> {
+  private syncingChat?: Promise<boolean>;
+  syncChat(): Promise<boolean> {
+    return this.syncingChat ??= this.readChat().finally(() => { this.syncingChat = undefined; });
+  }
+
+  private async readChat(): Promise<boolean> {
     if (this.closed || this.offline) return false;
     await this.flushChat().catch(() => undefined);
     if (this.closed) return false;
     let changed = false;
+    const since = this.chatRev;
     if (!this.chatRev) {
       const page = await chatApi.page({ limit: 200 });
       changed = this.takeRows(page.messages);
       this.chatRev = page.rev;
     } else
       for (let round = 0; round < 10; round++) {
+        if (this.closed) return false;
         const page = await chatApi.changes(this.chatRev);
         if (this.takeRows(page.messages)) changed = true;
         this.chatRev = page.rev;
         if (!page.more) break;
       }
-    writeJson(chatRevKey(this.user.id), this.chatRev);
-    if (changed) writeJson(chatKey(this.user.id), this.chat);
+    if (changed || since !== this.chatRev) this.saveChat();
     return changed;
   }
 
@@ -999,6 +1016,24 @@ export class ServerStore {
       ...(before ? { beforeAt: atOf(before), beforeN: before.n ?? Number.MAX_SAFE_INTEGER } : {}),
     });
     return { messages: page.messages.map(fromRow), more: page.more };
+  }
+
+  // Сообщения, курсор и очередь заменяются одним setItem. Если не хватает
+  // места, оставляем только очередь с нулевым курсором для полной догрузки.
+  private saveChat() {
+    if (this.closed) return;
+    const key = chatKey(this.user.id);
+    const out = [...this.chatOut];
+    if (!writeJson(key, { messages: this.chat, rev: this.chatRev, out } satisfies ChatCopy)) {
+      const messages = this.chat.filter((msg) => this.chatOut.has(msg.id));
+      if (!out.length || !writeJson(key, { messages, rev: 0, out } satisfies ChatCopy)) return;
+    }
+    try {
+      localStorage.removeItem(chatRevKey(this.user.id));
+      localStorage.removeItem(chatOutKey(this.user.id));
+    } catch {
+      // В новом формате эти ключи уже не читаются.
+    }
   }
 
   private takeRows(rows: ApiChatMessage[]): boolean {
@@ -1025,9 +1060,8 @@ export class ServerStore {
       const n = message.n ?? had?.n;
       return { ...message, at, ...(n === undefined ? {} : { n }) };
     });
-    this.chat = sortChat([...list, ...arrived]).slice(-CHAT_KEEP);
-    writeJson(chatKey(this.user.id), this.chat);
-    writeJson(chatOutKey(this.user.id), [...this.chatOut]);
+    this.chat = keepRecent(sortChat([...list, ...arrived]), this.chatOut);
+    this.saveChat();
     void this.flushChat().catch(() => undefined);
   }
 
@@ -1050,7 +1084,7 @@ export class ServerStore {
         // Изменилось, пока шла отправка, — уйдет следующим заходом
         const now = new Map(this.chat.map((message) => [message.id, message]));
         for (const message of batch) if (now.get(message.id) === message) this.chatOut.delete(message.id);
-        writeJson(chatOutKey(this.user.id), [...this.chatOut]);
+        this.saveChat();
       }
     } finally {
       this.chatSending = false;

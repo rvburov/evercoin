@@ -390,8 +390,8 @@ async function advance(tx: Exec, book: Pick<BookAccess, "timezone">, rule: Repea
 }
 
 // «Записать» и «Пропустить» у напоминания, «Записать сейчас» у повтора. Операцию
-// устройство присылает отдельно. Дата уже отмечена — ничего не меняется
-export async function doneRepeat(ctx: Ctx, book: BookAccess, ruleId: string, date: string) {
+// и отметку при оплате сохраняем вместе. Повторный пропуск безопасен.
+export async function doneRepeat(ctx: Ctx, book: BookAccess, ruleId: string, date: string, payment = false) {
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const [rule] = await tx
@@ -400,7 +400,11 @@ export async function doneRepeat(ctx: Ctx, book: BookAccess, ruleId: string, dat
       .where(and(eq(repeatRules.id, ruleId), eq(repeatRules.bookId, book.id)))
       .limit(1);
     if (!rule) throw new AppError(404, "common.not_found");
-    if (rule.deletedAt || (await dropAhead(tx, book, rule.id, rev, date)) || rule.nextDate !== date) return repeatOut(tx, rule);
+    if (!rule.deletedAt && (await dropAhead(tx, book, rule.id, rev, date))) return repeatOut(tx, rule);
+    if (rule.deletedAt || rule.nextDate !== date) {
+      if (payment) throw new AppError(409, "ledger.changed");
+      return repeatOut(tx, rule);
+    }
     return repeatOut(tx, await advance(tx, book, rule, date, rev));
   });
 }
@@ -451,9 +455,10 @@ export async function runDueRepeats(ctx: Ctx, now = new Date()): Promise<number>
         isNull(repeatRules.deletedAt),
         isNotNull(repeatRules.nextDate),
         eq(repeatRules.mode, "operation"),
-        sql`${repeatRules.nextDate} <= (${now.toISOString()}::timestamptz at time zone ${books.timezone})::date`,
+        sql`${repeatRules.nextDate} + ${repeatRules.time}::time <= (${now.toISOString()}::timestamptz at time zone ${books.timezone})`,
       ),
     )
+    .orderBy(asc(repeatRules.nextDate), asc(repeatRules.time), asc(repeatRules.id))
     .limit(1000);
   let created = 0;
   for (const { id } of due) created += await runRule(ctx, id, now);
@@ -477,19 +482,19 @@ async function sidesAlive(tx: Exec, rule: RepeatRule) {
 // ближайшей, пока ее не запишут или не пропустят
 export async function runDueReminders(ctx: Ctx, now = new Date()): Promise<number> {
   const local = sql`(${now.toISOString()}::timestamptz at time zone ${books.timezone})`;
+  const ready = and(
+    isNull(repeatRules.deletedAt),
+    isNotNull(repeatRules.nextDate),
+    eq(repeatRules.mode, "reminder"),
+    sql`${repeatRules.reminded} is distinct from ${repeatRules.nextDate}`,
+    sql`${local} >= (${repeatRules.nextDate} - ${repeatRules.before}) + ${repeatRules.time}::time`,
+  );
   const due = await ctx.db
     .select({ id: repeatRules.id })
     .from(repeatRules)
     .innerJoin(books, eq(books.id, repeatRules.bookId))
-    .where(
-      and(
-        isNull(repeatRules.deletedAt),
-        isNotNull(repeatRules.nextDate),
-        eq(repeatRules.mode, "reminder"),
-        sql`${repeatRules.reminded} is distinct from ${repeatRules.nextDate}`,
-        sql`${local} >= (${repeatRules.nextDate} - ${repeatRules.before}) + ${repeatRules.time}::time`,
-      ),
-    )
+    .where(ready)
+    .orderBy(asc(repeatRules.nextDate), asc(repeatRules.time), asc(repeatRules.id))
     .limit(1000);
   let sent = 0;
   for (const { id } of due)
@@ -498,7 +503,7 @@ export async function runDueReminders(ctx: Ctx, now = new Date()): Promise<numbe
         .select({ rule: repeatRules, timezone: books.timezone, ownerId: books.ownerId })
         .from(repeatRules)
         .innerJoin(books, eq(books.id, repeatRules.bookId))
-        .where(eq(repeatRules.id, id))
+        .where(and(eq(repeatRules.id, id), ready))
         .for("update", { of: repeatRules });
       const date = row?.rule.nextDate;
       if (!row || !date || row.rule.deletedAt || row.rule.reminded === date) return 0;

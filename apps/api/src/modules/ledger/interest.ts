@@ -179,9 +179,8 @@ async function entriesOf(db: Exec, accountId: string, upTo: string): Promise<(Le
   return rows.map(({ targetAmount, ...entry }) => (targetAmount === null ? entry : { ...entry, targetAmount }));
 }
 
-// Напоминание записали или пропустили: следующее — через месяц. Операции
-// устройство присылает отдельно
-export async function doneInterest(ctx: Ctx, book: BookAccess, itemId: string, date: string) {
+// Отдельный пропуск можно повторять. При оплате устаревшая дата отменяет всю запись.
+export async function doneInterest(ctx: Ctx, book: BookAccess, itemId: string, date: string, payment?: "interest" | "partial") {
   return ctx.db.transaction(async (tx) => {
     const rev = await bumpRev(tx, book.id);
     const [account] = await tx
@@ -190,7 +189,20 @@ export async function doneInterest(ctx: Ctx, book: BookAccess, itemId: string, d
       .where(and(eq(items.id, itemId), eq(items.bookId, book.id), isNull(items.deletedAt)))
       .limit(1);
     if (!account) throw new AppError(404, "common.not_found");
-    if (account.interestRate === null || date <= afterOf(account)) return;
+    if (account.interestRate === null || date <= afterOf(account)) {
+      if (payment) throw new AppError(409, "ledger.changed");
+      return;
+    }
+    if (payment) {
+      if (account.archived || !dueDates(ruleOf(account), account.terms, addDays(date, -1), date).length)
+        throw new AppError(409, "ledger.changed");
+      // Частичный возврат до конца срока оставляет напоминание на остаток.
+      if (payment === "partial") {
+        if (account.terms?.method !== "end" || date <= localNow(book.timezone).date)
+          throw new AppError(409, "ledger.changed");
+        return;
+      }
+    }
     // Платеж внесли заранее: ближайшая дата — до двух месяцев вперед
     if (date > addDays(localNow(book.timezone).date, 62)) throw new AppError(400, "common.validation", { field: "date" });
     await tx.update(items).set({ interestLast: date, rev, updatedAt: new Date() }).where(eq(items.id, account.id));

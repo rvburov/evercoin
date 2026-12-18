@@ -75,9 +75,23 @@ export async function sendToUser(
   message: PushMessage,
   options: Parameters<typeof sendPush>[4] = {},
 ): Promise<{ sent: number; failed: number }> {
+  const { sent, failed } = await sendBatch(ctx, userId, message, options, null);
+  return { sent, failed };
+}
+
+export function temporaryPushStatus(status: number) {
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+async function sendBatch(
+  ctx: Ctx, userId: number, message: PushMessage, options: Parameters<typeof sendPush>[4],
+  pending: number[] | null,
+) {
   let sent = 0;
   let failed = 0;
+  const retry: number[] = [];
   for (const target of await liveTargets(ctx, userId)) {
+    if (pending && !pending.includes(target.id)) continue;
     let status = 0;
     try {
       status = await sendPush(ctx.fetch, ctx.vapid, target, message, options);
@@ -95,6 +109,7 @@ export async function sendToUser(
       await ctx.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, target.id));
     } else {
       failed += 1;
+      if (temporaryPushStatus(status) && target.failures + 1 < 10) retry.push(target.id);
       // Адрес подписки — секрет устройства: в журнал только сервис
       ctx.warn(`push: ${new URL(target.endpoint).hostname} ответил ${status || "без ответа"}`);
       if (target.failures + 1 >= 10) {
@@ -107,7 +122,7 @@ export async function sendToUser(
       }
     }
   }
-  return { sent, failed };
+  return { sent, failed, retry };
 }
 
 export async function sendTest(ctx: Ctx, userId: number) {
@@ -121,30 +136,47 @@ export async function sendTest(ctx: Ctx, userId: number) {
   return result;
 }
 
-// Отправка очереди. Строки помечаются отправленными до отправки: два worker'а
-// не пошлют одно и то же, а сбой посреди отправки не повторит уведомление
+// Захватываем только очередное уведомление. После остановки процесса
+// захват истечет. Повторяем временные ошибки только для нужных устройств.
 export async function deliver(ctx: Ctx, now = new Date()): Promise<number> {
-  const claimed = await ctx.db.execute<{
-    id: number;
-    user_id: number;
-    kind: keyof Settings["alerts"];
-    title: string;
-    body: string;
-    tag: string;
-    created_at: Date;
-  }>(sql`
-    update notifications set sent_at = now()
-    where id in (select id from notifications where sent_at is null order by id limit 500 for update skip locked)
-    returning id, user_id, kind, title, body, tag, created_at`);
   const settings = new Map<number, Settings>();
+  const started = Date.now();
   let sent = 0;
-  for (const row of claimed.rows.sort((a, b) => a.id - b.id)) {
-    if (now.getTime() - new Date(row.created_at).getTime() > STALE_MS) continue;
-    let own = settings.get(row.user_id);
-    if (!own) settings.set(row.user_id, (own = await getSettings(ctx, row.user_id)));
-    if (!own.alerts.all || !own.alerts[row.kind]) continue;
-    const result = await sendToUser(ctx, row.user_id, { title: row.title, body: row.body, tag: row.tag, url: urlOf(row.kind, row.tag) });
-    sent += result.sent;
+  for (let i = 0; i < 500; i++) {
+    const at = new Date(now.getTime() + Date.now() - started);
+    const claim = await ctx.db.execute<{
+      id: number; user_id: number; kind: keyof Settings["alerts"]; title: string; body: string;
+      tag: string; created_at: Date; attempts: number; pending_devices: number[] | null;
+    }>(sql`
+      update notifications set retry_at = ${at.toISOString()}::timestamptz + interval '5 minutes', attempts = attempts + 1
+      where id = (select id from notifications
+        where sent_at is null and failed_at is null and (retry_at is null or retry_at <= ${at.toISOString()}::timestamptz)
+        order by id limit 1 for update skip locked)
+      returning id, user_id, kind, title, body, tag, created_at, attempts, pending_devices`);
+    const row = claim.rows[0];
+    if (!row) break;
+    const owned = and(eq(notifications.id, row.id), eq(notifications.attempts, row.attempts));
+    let retry: number[] = [];
+    let failed = false;
+    if (at.getTime() - new Date(row.created_at).getTime() <= STALE_MS) {
+      let own = settings.get(row.user_id);
+      if (!own) settings.set(row.user_id, (own = await getSettings(ctx, row.user_id)));
+      if (own.alerts.all && own.alerts[row.kind]) {
+        const message = { title: row.title, body: row.body, tag: row.tag, url: urlOf(row.kind, row.tag) };
+        const result = await sendBatch(ctx, row.user_id, message, {}, row.pending_devices);
+        sent += result.sent;
+        retry = result.retry;
+        failed = result.failed > 0;
+      }
+    }
+    if (retry.length && row.attempts < 5) {
+      const retryAt = new Date(at.getTime() + 60_000 * 2 ** (row.attempts - 1));
+      await ctx.db.update(notifications).set({ retryAt, pendingDevices: retry }).where(owned);
+    } else {
+      await ctx.db.update(notifications)
+        .set({ retryAt: null, pendingDevices: null, ...(failed ? { failedAt: at } : { sentAt: at }) })
+        .where(owned);
+    }
   }
   return sent;
 }

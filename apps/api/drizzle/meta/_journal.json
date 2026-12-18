@@ -127,6 +127,20 @@
       "when": 1797515409043,
       "tag": "0017_account_terms",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797612264208,
+      "tag": "0018_notification_retries",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797613156235,
+      "tag": "0019_settlement_hash",
+      "breakpoints": true
     }
   ]
 }

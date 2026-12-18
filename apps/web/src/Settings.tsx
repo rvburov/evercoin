@@ -2260,7 +2260,7 @@ export default function Settings({
   const center = preferences.center;
   const active = providerOf(preferences.aiProvider).id;
   // Код включен, только если его хеш есть на этом устройстве
-  const password = preferences.password && hasPin(lockScope);
+  const password = hasPin(lockScope);
   const bioOn = password && preferences.biometric && hasBiometric(lockScope);
   const alerts = preferences.alerts;
   const time = preferences.repeatTime;
@@ -3917,7 +3917,7 @@ export default function Settings({
                   label={t("passcode.off")}
                   danger
                   onClick={() => {
-                    clearPin(lockScope);
+                    if (!clearPin(lockScope)) return notify(t("passcode.removeFailed"));
                     set({ password: false, biometric: false });
                     notify(t("passcode.turnedOff"));
                   }}
@@ -3996,7 +3996,7 @@ export default function Settings({
                       set({ password: true });
                       onPage("password");
                       notify(changed ? t("passcode.changed") : t("passcode.set"));
-                    });
+                    }, () => notify(t("passcode.saveFailed")));
                   }}
                 >
                   {key === "back" ? <Delete aria-hidden="true" /> : key}

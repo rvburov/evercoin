@@ -7,7 +7,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, sql,
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Ctx } from "../../context.js";
-import type { Exec } from "../../db/client.js";
+import type { Exec, Tx } from "../../db/client.js";
 import { aiActions, chatMessages, type ChatRow, type SmsMessage, type User } from "../../db/schema.js";
 
 // Одно сообщение — не больше 32 КБ: список найденных операций помещается
@@ -100,29 +100,40 @@ async function lastRev(db: Exec, userId: number): Promise<number> {
   return Number(row?.rev ?? 0);
 }
 
+// nextval не ждет фиксации чужой транзакции. Сначала берем блокировку
+// владельца до COMMIT, затем выдаем rev во всех путях записи переписки.
+export function writeChat<T>(db: Ctx["db"], userId: number, write: (tx: Tx) => Promise<T>) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(1163281203, ${userId})`);
+    return write(tx);
+  });
+}
+
 // Сообщения устройства. Новое — добавляется, прежнее — заменяется (нажатые
 // кнопки, «Отменить»). SMS банка устройство не меняет, новые «sms-…»
 // не заводит: их пишет только сервер
 export async function saveChat(ctx: Ctx, user: User, messages: z.infer<typeof ChatIn>[]) {
-  for (const message of messages) {
-    const search = searchText(message.body);
-    if (message.id.startsWith("sms-")) {
-      await ctx.db
-        .update(chatMessages)
-        .set({ body: message.body, search, rev: sql`nextval('chat_rev')` })
-        .where(and(eq(chatMessages.userId, user.id), eq(chatMessages.id, message.id), eq(chatMessages.who, "bot")));
-      continue;
+  return writeChat(ctx.db, user.id, async (tx) => {
+    for (const message of messages) {
+      const search = searchText(message.body);
+      if (message.id.startsWith("sms-")) {
+        await tx
+          .update(chatMessages)
+          .set({ body: message.body, search, rev: sql`nextval('chat_rev')` })
+          .where(and(eq(chatMessages.userId, user.id), eq(chatMessages.id, message.id), eq(chatMessages.who, "bot")));
+        continue;
+      }
+      await tx
+        .insert(chatMessages)
+        .values({ userId: user.id, id: message.id, who: message.who, at: new Date(message.at), body: message.body, search })
+        .onConflictDoUpdate({
+          target: [chatMessages.userId, chatMessages.id],
+          set: { body: message.body, search, rev: sql`nextval('chat_rev')` },
+          setWhere: sql`${chatMessages.who} <> 'sms'`,
+        });
     }
-    await ctx.db
-      .insert(chatMessages)
-      .values({ userId: user.id, id: message.id, who: message.who, at: new Date(message.at), body: message.body, search })
-      .onConflictDoUpdate({
-        target: [chatMessages.userId, chatMessages.id],
-        set: { body: message.body, search, rev: sql`nextval('chat_rev')` },
-        setWhere: sql`${chatMessages.who} <> 'sms'`,
-      });
-  }
-  return { rev: await lastRev(ctx.db, user.id) };
+    return { rev: await lastRev(tx, user.id) };
+  });
 }
 
 // Изменения после rev: новые сообщения с других устройств, SMS и ответы по ним
@@ -186,19 +197,21 @@ export async function listChat(ctx: Ctx, user: User, query: z.infer<typeof ChatQ
 // Вопрос, который помощник задает сам: стоимость вложений, остаток карты
 // из SMS. Кнопки отвечают без ИИ (ai_actions, ask). id — один вопрос на повод
 export async function askInChat(
-  db: Exec,
+  db: Ctx["db"],
   input: { userId: number; bookId: string; id: string; text: string; options: { label: string; value: string }[]; payload: Record<string, unknown> },
 ): Promise<boolean> {
-  const actionId = randomUUID();
-  const body = { text: input.text, card: { status: "ask", options: input.options }, action: { id: actionId, kind: "ask" } };
-  const [row] = await db
-    .insert(chatMessages)
-    .values({ userId: input.userId, id: input.id, who: "bot", at: new Date(), body, search: searchText(body) })
-    .onConflictDoNothing()
-    .returning({ id: chatMessages.id });
-  if (!row) return false;
-  await db.insert(aiActions).values({ id: actionId, userId: input.userId, bookId: input.bookId, kind: "ask", status: "pending", payload: input.payload });
-  return true;
+  return writeChat(db, input.userId, async (tx) => {
+    const actionId = randomUUID();
+    const body = { text: input.text, card: { status: "ask", options: input.options }, action: { id: actionId, kind: "ask" } };
+    const [row] = await tx
+      .insert(chatMessages)
+      .values({ userId: input.userId, id: input.id, who: "bot", at: new Date(), body, search: searchText(body) })
+      .onConflictDoNothing()
+      .returning({ id: chatMessages.id });
+    if (!row) return false;
+    await tx.insert(aiActions).values({ id: actionId, userId: input.userId, bookId: input.bookId, kind: "ask", status: "pending", payload: input.payload });
+    return true;
+  });
 }
 // «Напомнить завтра»: пора ли спросить о стоимости снова
 export async function askedLater(db: Exec, userId: number, accountId: string, date: string): Promise<boolean> {
@@ -214,45 +227,47 @@ export async function askedLater(db: Exec, userId: number, accountId: string, da
 // Одна SMS — один ответ: разобрана позже или записана после «Записать» —
 // меняется тот же ответ, его id остается от первого состояния. Ответ —
 // данными SMS: текст по состоянию пишет экран на языке человека
-export async function smsToChat(db: Exec, row: SmsMessage, parsing: boolean) {
-  await db
-    .insert(chatMessages)
-    .values({
-      userId: row.userId,
-      id: `sms-${row.id}`,
-      who: "sms",
-      at: row.receivedAt,
-      body: { sender: row.sender, text: row.text },
-      search: searchable(`${row.sender} ${row.text}`),
-      smsId: row.id,
-    })
-    .onConflictDoNothing();
-  if (parsing) return;
-  const sms = { status: row.status, reason: row.reason, reply: row.reply, operationId: row.operationId };
-  const search = searchText(row.reply ?? {});
-  const [last] = await db
-    .select({ id: chatMessages.id })
-    .from(chatMessages)
-    .where(and(eq(chatMessages.userId, row.userId), eq(chatMessages.smsId, row.id), eq(chatMessages.who, "bot")))
-    .orderBy(desc(chatMessages.n))
-    .limit(1);
-  if (last) {
-    await db
-      .update(chatMessages)
-      .set({ body: { sms }, search, rev: sql`nextval('chat_rev')` })
-      .where(and(eq(chatMessages.userId, row.userId), eq(chatMessages.id, last.id)));
-    return;
-  }
-  await db
-    .insert(chatMessages)
-    .values({
-      userId: row.userId,
-      id: `sms-${row.id}-${row.status}`,
-      who: "bot",
-      at: row.receivedAt,
-      body: { sms },
-      search,
-      smsId: row.id,
-    })
-    .onConflictDoNothing();
+export async function smsToChat(db: Ctx["db"], row: SmsMessage, parsing: boolean) {
+  return writeChat(db, row.userId, async (tx) => {
+    await tx
+      .insert(chatMessages)
+      .values({
+        userId: row.userId,
+        id: `sms-${row.id}`,
+        who: "sms",
+        at: row.receivedAt,
+        body: { sender: row.sender, text: row.text },
+        search: searchable(`${row.sender} ${row.text}`),
+        smsId: row.id,
+      })
+      .onConflictDoNothing();
+    if (parsing) return;
+    const sms = { status: row.status, reason: row.reason, reply: row.reply, operationId: row.operationId };
+    const search = searchText(row.reply ?? {});
+    const [last] = await tx
+      .select({ id: chatMessages.id })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.userId, row.userId), eq(chatMessages.smsId, row.id), eq(chatMessages.who, "bot")))
+      .orderBy(desc(chatMessages.n))
+      .limit(1);
+    if (last) {
+      await tx
+        .update(chatMessages)
+        .set({ body: { sms }, search, rev: sql`nextval('chat_rev')` })
+        .where(and(eq(chatMessages.userId, row.userId), eq(chatMessages.id, last.id)));
+      return;
+    }
+    await tx
+      .insert(chatMessages)
+      .values({
+        userId: row.userId,
+        id: `sms-${row.id}-${row.status}`,
+        who: "bot",
+        at: row.receivedAt,
+        body: { sms },
+        search,
+        smsId: row.id,
+      })
+      .onConflictDoNothing();
+  });
 }

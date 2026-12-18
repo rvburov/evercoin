@@ -37,6 +37,14 @@ interface Opening {
   store?: ServerStore;
 }
 
+function clearChat(userId: number) {
+  try {
+    for (const key of chatKeys(userId)) localStorage.removeItem(key);
+  } catch {
+    // Хранилище недоступно.
+  }
+}
+
 export default function Root() {
   const [phase, setPhase] = useState<Phase>(() =>
     MOCKUP || demoLink || demoChosen() ? { kind: "demo" } : { kind: "loading" },
@@ -54,11 +62,7 @@ export default function Root() {
     const owner = offlineUser();
     if (announce && (owner === undefined || owner === active.user.id)) setOfflineUser(null);
     void clearBook(active.user.id);
-    try {
-      for (const key of chatKeys(active.user.id)) localStorage.removeItem(key);
-    } catch {
-      // Хранилище недоступно.
-    }
+    clearChat(active.user.id);
     setPhase({ kind: "auth", notice });
   }, []);
 
@@ -95,6 +99,8 @@ export default function Root() {
   const open = useCallback(
     async (user: ApiUser) => {
       const active = startSession(user);
+      const previousOwner = offlineUser();
+      if (previousOwner && previousOwner !== user.id) clearChat(previousOwner);
       setOfflineUser(user.id);
       setPhase({ kind: "loading" });
       try {
@@ -146,6 +152,7 @@ export default function Root() {
           if (previousOwner !== offlineUser()) return verify();
           if (user) return void open(user);
           // Сессии нет — копия книги на устройстве больше не нужна
+          if (previousOwner) clearChat(previousOwner);
           setOfflineUser(null);
           savedBook.current = null;
           void clearBook();

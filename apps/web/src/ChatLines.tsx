@@ -5,12 +5,13 @@
 // не прыгает. Safari не держит строку на месте сам — это делает экран:
 // сообщение под шапкой до и после перерисовки стоит в одной точке.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bubble, type BubbleActions } from "./ChatBubble";
+import { Bubble, BubbleBoundary, type BubbleActions } from "./ChatBubble";
 import type { ChatItem } from "./chat";
 import { today, type FinanceState } from "./data";
 import { t } from "./i18n";
 import { dayMonth } from "./OperationSheets";
 import { shiftDays } from "./period";
+import { upper } from "./virtual";
 
 // Сколько сообщений добавляется за раз сверху
 const STEP = 40;
@@ -56,11 +57,15 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     const lines: Line[] = [];
     let day = "";
     for (const item of items.slice(from)) {
-      if (item.msg.date !== day) {
-        day = item.msg.date;
-        lines.push({ key: `day-${day}`, day });
+      const key = keyOf(item);
+      const date = (item.sms ?? item.msg).date;
+      if (date !== day) {
+        day = date;
+        // После смены часового пояса дата может повториться. У каждой
+        // группы свой ключ, иначе поиск границы возвращает чужую строку.
+        lines.push({ key: `day-${day}-${key}`, day });
       }
-      lines.push({ key: keyOf(item), item });
+      lines.push({ key: `msg-${key}`, item });
     }
     return lines;
   }, [items, from]);
@@ -70,14 +75,13 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
   // Где стояли строки в списке после прошлой отрисовки
   const places = useRef(new Map<string, { top: number; bottom: number }>());
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
-  const rangeRef = useRef(range);
-  rangeRef.current = range;
+  const positions = useMemo(() => new Map(lines.map((line, index) => [line.key, index])), [lines]);
+  const layout = useRef<{ lines: Line[]; tops: number[]; start: number; stop: number } | null>(null);
   const [live, setLive] = useState(true);
 
   // Что рисуем: строки у экрана и все, чью высоту еще не знаем
-  const start = range ? Math.max(0, lines.findIndex((line) => line.key === range.from)) : 0;
-  const end = range ? lines.findIndex((line) => line.key === range.to) : -1;
-  const stop = end >= 0 ? end : lines.length - 1;
+  const start = range ? positions.get(range.from) ?? -1 : -1;
+  const stop = range ? positions.get(range.to) ?? lines.length : lines.length;
   const nodes: ReactNode[] = [];
   // Ключи строк по порядку узлов списка; null — не строка
   const order: (string | null)[] = [];
@@ -109,7 +113,9 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     order.push(line.key);
     nodes.push(
       line.item ? (
-        <Bubble key={line.key} msg={line.item.msg} sms={line.item.sms} state={state} busy={busy} actions={actions} />
+        <BubbleBoundary key={line.key} msg={line.item.msg}>
+          <Bubble msg={line.item.msg} sms={line.item.sms} state={state} busy={busy} actions={actions} />
+        </BubbleBoundary>
       ) : (
         <p key={line.key} className="as-day">
           {dayName(line.day!)}
@@ -137,32 +143,28 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
   const update = useCallback(() => {
     const list = listRef.current;
     const root = document.getElementById("root");
-    if (!list || !root || !lines.length) return;
+    if (!list || !root || !layout.current) return;
+    const { lines, tops, start, stop } = layout.current;
     const screen = root.clientHeight;
+    if (!screen || !lines.length) return;
     // Верх первой строки: над ней может быть кнопка «Раньше»
     const before = list.querySelector<HTMLElement>(":scope > .as-earlier");
     const head = before ? before.offsetHeight + GAP : 0;
     const offset = root.getBoundingClientRect().top - list.getBoundingClientRect().top - parseFloat(getComputedStyle(list).paddingTop) - head;
-    const tops = [0];
-    for (const line of lines) tops.push(tops[tops.length - 1]! + (heights.current.get(line.key) ?? 0) + GAP);
+    if (!Number.isFinite(offset)) return;
     const total = tops[lines.length]!;
-    const now = rangeRef.current;
-    const a = now ? lines.findIndex((line) => line.key === now.from) : -1;
-    const b = now ? lines.findIndex((line) => line.key === now.to) : -1;
     // Запаса хватает с обеих сторон — набор тот же
     if (
-      a >= 0 &&
-      b >= a &&
-      tops[a]! <= Math.max(0, offset - screen * KEEP) &&
-      tops[b + 1]! >= Math.min(total, offset + screen * (1 + KEEP))
+      start >= 0 && stop < lines.length && stop >= start &&
+      tops[start]! <= Math.max(0, offset - screen * KEEP) &&
+      tops[stop + 1]! >= Math.min(total, offset + screen * (1 + KEEP))
     )
       return;
-    let low = 0;
-    while (low < lines.length - 1 && tops[low + 1]! <= offset - screen * SPARE) low++;
-    let high = low;
-    while (high < lines.length - 1 && tops[high + 1]! < offset + screen * (1 + SPARE)) high++;
-    setRange({ from: lines[low]!.key, to: lines[high]!.key });
-  }, [lines]);
+    const rowAt = (y: number) => Math.max(0, Math.min(lines.length - 1, upper(tops, y) - 1));
+    const from = lines[rowAt(offset - screen * SPARE)]!.key;
+    const to = lines[rowAt(offset + screen * (1 + SPARE))]!.key;
+    setRange((current) => current?.from === from && current.to === to ? current : { from, to });
+  }, []);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -171,6 +173,7 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     const listTop = list.getBoundingClientRect().top;
     const view = root.getBoundingClientRect().top - listTop;
     const next = new Map<string, { top: number; bottom: number }>();
+    let resized = false;
     order.forEach((key, index) => {
       const node = list.children[index];
       if (!key || !node) return;
@@ -182,8 +185,19 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
         const style = getComputedStyle(node);
         height += parseFloat(style.marginTop) + parseFloat(style.marginBottom);
       }
-      heights.current.set(key, height);
+      if (heights.current.get(key) !== height) {
+        heights.current.set(key, height);
+        resized = true;
+      }
     });
+    // Между замерами прокрутка находит границы двоичным поиском,
+    // без обхода всей истории на каждом кадре.
+    let tops = layout.current?.tops;
+    if (!tops || layout.current?.lines !== lines || resized) {
+      tops = [0];
+      for (const line of lines) tops.push(tops[tops.length - 1]! + (heights.current.get(line.key) ?? 0) + GAP);
+    }
+    layout.current = { lines, tops, start, stop };
     // Сообщение, которое человек видит под шапкой, остается на месте
     const top = view + (document.querySelector(".as-top")?.getBoundingClientRect().height ?? 0);
     for (const [key, place] of places.current) {

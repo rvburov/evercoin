@@ -85,14 +85,19 @@ export function takeKeys(handler: (event: KeyboardEvent) => void): () => void {
 export async function savePin(scope: string, code: string): Promise<void> {
   const old = read(scope);
   const salt = toBase64(random(16));
-  write(scope, { salt, hash: await digest(code, salt), credential: old?.credential });
+  // Один ключ содержит и признак включения, и саму проверку. При ошибке
+  // setItem предыдущий код остается действующим, ошибка доходит до экрана.
+  const value = { salt, hash: await digest(code, salt), credential: old?.credential };
+  localStorage.setItem(KEY(scope), JSON.stringify(value));
+  if (read(scope)?.hash !== value.hash) throw new Error("PIN storage failed");
 }
 
 export function clearPin(scope: string) {
   try {
     localStorage.removeItem(KEY(scope));
+    return localStorage.getItem(KEY(scope)) === null;
   } catch {
-    // нечего удалять
+    return false;
   }
 }
 

@@ -434,6 +434,8 @@ export const operations = pgTable(
     whoKind: text("who_kind", { enum: ["org"] }),
     // За какой счет: проценты займа, дивиденды вложений, потеря вклада
     forId: uuid("for_id").references(() => items.id, { onDelete: "set null" }),
+    // Общий хеш параметров платежа для повтора запроса после обрыва.
+    settlementHash: text("settlement_hash"),
     repeatRuleId: uuid("repeat_rule_id").references(() => repeatRules.id, { onDelete: "set null" }),
     createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     rev: rev(),
@@ -517,6 +519,11 @@ export const notifications = pgTable(
     tag: text("tag").notNull(),
     createdAt: at("created_at").notNull().defaultNow(),
     sentAt: at("sent_at"),
+    // Пока идет отправка, retryAt ограничивает срок захвата одной строки.
+    retryAt: at("retry_at"),
+    attempts: integer("attempts").notNull().default(0),
+    pendingDevices: integer("pending_devices").array(),
+    failedAt: at("failed_at"),
   },
   (table) => [
     uniqueIndex("notifications_user_key").on(table.userId, table.key),

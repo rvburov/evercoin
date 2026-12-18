@@ -210,27 +210,23 @@ export async function importSms(ctx: Ctx, user: User, raw: z.infer<typeof SmsIn>
     .where(and(eq(smsMessages.userId, user.id), gte(smsMessages.createdAt, sql`now() - interval '1 hour'`)));
   if ((recent?.count ?? 0) >= PER_HOUR) throw new AppError(429, "import.too_many");
   const book = await ownBook(ctx, user);
-  const date = input.date ? new Date(input.date) : null;
-  const receivedAt = date && !Number.isNaN(date.getTime()) ? date : new Date();
-  // Одна SMS — одна строка. Со временем SMS дубль — та же SMS. Без времени —
-  // та же SMS в ту же минуту (автоматизация сработала дважды) или в пределах
-  // 2 минут; две одинаковые покупки в разное время — две операции
-  if (!input.date) {
-    const [same] = await ctx.db
-      .select({ id: smsMessages.id })
-      .from(smsMessages)
-      .where(
-        and(
-          eq(smsMessages.userId, user.id),
-          eq(smsMessages.sender, input.sender),
-          eq(smsMessages.text, input.text),
-          gte(smsMessages.createdAt, sql`now() - interval '2 minutes'`),
-        ),
-      )
-      .limit(1);
-    if (same) return { status: "duplicate" as const };
-  }
-  const moment = input.date ?? String(Math.floor(Date.now() / 60_000));
+  const parsed = input.date ? Date.parse(input.date) : NaN;
+  const timed = Number.isFinite(parsed);
+  const receivedAt = timed ? new Date(parsed) : new Date();
+  // Сравнение момента покрывает и старые SMS с хешем исходной строки.
+  // Некорректное время обрабатывается так же, как отсутствующее.
+  const [same] = await ctx.db
+    .select({ id: smsMessages.id })
+    .from(smsMessages)
+    .where(and(
+      eq(smsMessages.userId, user.id),
+      eq(smsMessages.sender, input.sender),
+      eq(smsMessages.text, input.text),
+      timed ? eq(smsMessages.receivedAt, receivedAt) : gte(smsMessages.createdAt, sql`now() - interval '2 minutes'`),
+    ))
+    .limit(1);
+  if (same) return { status: "duplicate" as const };
+  const moment = timed ? receivedAt.toISOString() : String(Math.floor(receivedAt.getTime() / 60_000));
   const hash = sha256(`${input.sender}\n${input.text}\n${moment}`);
   // Без суммы, с кодом, отказ — сразу в переписку, без помощника
   const values = skip

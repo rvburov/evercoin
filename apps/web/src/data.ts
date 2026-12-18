@@ -360,8 +360,10 @@ export interface Entry {
   scope?: EditScope;
   // Повтор этой операции в «Запланировано»
   planId?: string;
-  // Записана по напоминанию: его дату отмечает отдельный запрос
+  // Связанные операции не должны закрывать другие напоминания автоматически.
   settled?: true;
+  // Только до ответа сервера. Обе части платежа и дата идут одной командой.
+  settlement?: { kind: "repeat" | "future" | "interest" | "partial"; id: string; date: string };
 }
 export type EditScope = "one" | "following";
 export interface OperationDraft {
@@ -868,8 +870,7 @@ export function newId(): string {
 }
 // Общий баланс в валюте (основной по умолчанию): счета, включенные в расчет,
 // другие валюты — по курсу дня; с датой — на конец этого дня. Считает индекс
-// ledger.ts по каждой валюте: тот же расчет, что domain.totalBalance, без
-// перебора всех операций на каждый вызов
+// ledger.ts. Округляем по каждому счету, как domain.totalBalance и API.
 export function totalBalance(
   state: FinanceState,
   date?: string,
@@ -877,8 +878,11 @@ export function totalBalance(
 ): number {
   const ledger = ledgerOf(state.items, state.entries);
   let total = 0;
-  for (const own of CURRENCIES)
-    total += domain.convert(ledger.total(own.id, date), own.id, currency, ratesOf(state), date) ?? 0;
+  const rates = ratesOf(state);
+  for (const item of state.items) {
+    if (item.kind !== "account" || !item.included) continue;
+    total += domain.convert(ledger.balance(item.id, date), currencyOf(item), currency, rates, date) ?? 0;
+  }
   return total;
 }
 // Операция по id: карточки помощника спрашивают о своей операции каждую

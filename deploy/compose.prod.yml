@@ -142,6 +142,43 @@ services:
       start_interval: 5s
     logging: *logging
 
+  # Включать только после настройки получателей age и доступа к отдельному бакету.
+  backup-offsite:
+    <<: *hardening
+    profiles: [offsite]
+    build:
+      context: ..
+      dockerfile: deploy/offsite.Dockerfile
+    restart: unless-stopped
+    user: "${EVERCOIN_BACKUP_UID:-1001}:${EVERCOIN_BACKUP_GID:-1001}"
+    networks: [egress]
+    cpus: 0.5
+    mem_limit: 1g
+    volumes:
+      - ./backups/daily:/backups:ro
+    environment:
+      HOME: /tmp
+      BACKUP_AGE_RECIPIENTS: ${BACKUP_AGE_RECIPIENTS:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      RCLONE_CONFIG_ARCHIVE_TYPE: s3
+      RCLONE_CONFIG_ARCHIVE_ENV_AUTH: "true"
+      RCLONE_CONFIG_ARCHIVE_PROVIDER: ${BACKUP_S3_PROVIDER:-AWS}
+      RCLONE_CONFIG_ARCHIVE_REGION: ${BACKUP_S3_REGION:-}
+      RCLONE_CONFIG_ARCHIVE_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      RCLONE_CONFIG_ARCHIVE_NO_CHECK_BUCKET: "true"
+    depends_on:
+      backup: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, "find /tmp -maxdepth 1 -name offsite-ok -mmin -25 | grep -q ."]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 2m
+      start_interval: 5s
+    logging: *logging
+
   # Фоновые задачи (pg-boss): операции по повторам раз в минуту, уборка раз в час
   worker:
     <<: *hardening
@@ -156,7 +193,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:
-      # Отметка обновляется после каждого прохода по повторам
+      # Отметку обновляет проверка всех очередей worker.
       test: [CMD, node, -e, "process.exit(Date.now() - require('fs').statSync('/tmp/evercoin-worker-heartbeat').mtimeMs < 180000 ? 0 : 1)"]
       interval: 30s
       timeout: 5s

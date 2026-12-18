@@ -725,22 +725,32 @@ test("демо: правка меняет вид операции — расхо
   expect(errors).toEqual([]);
 });
 
-test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Запланировано»", async ({ page }) => {
+test("демо: доход на счет — «Отмена» ничего не меняет, запись с повтором — на плашке, в ленте и в «Запланировано»", async ({ page, browserName }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => sessionStorage.setItem("evercoin-demo", "1"));
   await page.goto("/");
   const plate = page.locator(".period-plate-sums");
   const before = (await plate.textContent()) ?? "";
-  const touch = await touches(page);
   const salary = middle(await page.getByRole("button", { name: "Зарплата", exact: true }).boundingBox());
   const card = middle(await page.getByRole("button", { name: "Дебетовая карта", exact: true }).boundingBox());
+  // В Chromium проводим пальцем через CDP. В WebKit этого протокола
+  // нет, тот же перенос проверяем доступным в Playwright указателем.
+  const touch = browserName === "chromium" ? await touches(page) : null;
+  const transfer = async () => {
+    if (touch) return touch.swipe(salary, card, 320);
+    await page.mouse.move(salary.x, salary.y);
+    await page.mouse.down();
+    await page.waitForTimeout(320);
+    await page.mouse.move(card.x, card.y, { steps: 12 });
+    await page.mouse.up();
+  };
   const typeAmount = async () => {
     for (const key of ["1", "2", "3", "4"]) await page.locator(".op-keys").getByRole("button", { name: key, exact: true }).click();
     await expect(page.getByRole("status", { name: "Сумма операции" })).toContainText(/1\s?234/);
   };
 
   // Отмена: окно закрывается, итоги прежние
-  await touch.swipe(salary, card, 320);
+  await transfer();
   await expect(page.getByText("Новый доход")).toBeVisible();
   await typeAmount();
   await page.locator(".op-cancel").click();
@@ -748,7 +758,7 @@ test("демо: доход на счет — «Отмена» ничего не 
   await expect(plate).toHaveText(before);
 
   // Снова, теперь с повтором каждый месяц
-  await touch.swipe(salary, card, 320);
+  await transfer();
   await typeAmount();
   await page.getByRole("button", { name: "Повтор", exact: true }).click();
   await page.getByRole("radiogroup", { name: "Повтор" }).getByRole("radio", { name: "Месяц" }).click();

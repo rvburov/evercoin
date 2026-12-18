@@ -74,9 +74,6 @@ const GOOGLE_RISE = Date.UTC(2027, 0, 1);
 // Неизвестная модель — считаем дорогой, чтобы лимит не пробили незаметно
 const UNKNOWN: Price = { input: 2, cached: 0.5, output: 8 };
 
-// Голос: 0,003 $ за минуту
-export const VOICE_MICRO_PER_SECOND = 50;
-
 // Часы пик DeepSeek: 01:00–04:00 и 06:00–10:00 UTC, понедельник — пятница
 export function deepseekPeak(now: Date): boolean {
   const day = now.getUTCDay();

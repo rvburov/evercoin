@@ -274,7 +274,7 @@ export const OperationCreate = z.object({
   whoKind: z.enum(["org"]).nullable().optional(),
   forId: Uuid.nullable().optional(),
   repeat: RepeatIn.nullable().optional(),
-  // Записана по напоминанию: его дату отметит запрос done, сервер сам ничего не закрывает
+  // Дату по напоминанию отмечает вызывающий код
   keepReminders: z.boolean().optional(),
 });
 

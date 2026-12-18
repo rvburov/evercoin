@@ -23,15 +23,16 @@ async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, t
   // Будущие операции в итоги и остатки не идут, пока не наступит их день
   // по поясу книги
   const now = sql`(select (now() at time zone b.timezone)::date from books b where b.id = ${book.id})`;
-  // По дням: другая валюта переводится по курсу дня операции
+  // Как в domain.totals: округляем каждую операцию. Только одинаковые
+  // суммы в один день можно пересчитать один раз и умножить на число строк.
   const days = await db.execute<{ item_id: string; kind: string; currency: string; date: string; amount: string; count: number }>(sql`
     select case when o.kind = 'income' then o.source_id else o.target_id end as item_id,
-           o.kind, a.currency, o.date::text as date, sum(o.amount) as amount, count(*)::int as count
+           o.kind, a.currency, o.date::text as date, o.amount, count(*)::int as count
     from operations o
     join items a on a.id = case when o.kind = 'income' then o.target_id else o.source_id end
     where o.book_id = ${book.id} and o.deleted_at is null and o.kind in ('income', 'expense')
       and o.date between ${from} and ${to} and o.date <= ${now}
-    group by 1, 2, 3, 4`);
+    group by 1, 2, 3, 4, 5`);
   const lines = new Map<string, { item_id: string; kind: string; currency: string; amount: number; count: number }>();
   for (const row of days.rows) {
     const currency = main ?? row.currency;
@@ -41,7 +42,7 @@ async function summarize(db: Exec, book: Pick<BookAccess, "id">, from: string, t
     const key = `${row.item_id}|${row.kind}|${own ? row.currency : currency}`;
     let line = lines.get(key);
     if (!line) lines.set(key, (line = { item_id: row.item_id, kind: row.kind, currency: own ? row.currency : currency, amount: 0, count: 0 }));
-    line.amount += amount ?? num(row.amount);
+    line.amount += (amount ?? num(row.amount)) * row.count;
     line.count += row.count;
   }
   const categories = {

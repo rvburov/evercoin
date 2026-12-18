@@ -1,12 +1,37 @@
 // Одно сообщение переписки: свое, SMS банка, карточка или прежний ответ.
 // Перерисовывается, только когда меняется оно само, учет или кнопки
-import { memo } from "react";
+import { Component, memo, type ReactNode } from "react";
 import { Check, Download, MessageSquareText, Mic, Pencil, Undo2 } from "lucide-react";
 import { CardBody, CardFoot, cardFor, type CardAct } from "./AssistantCard";
 import { ChatPdf, ChatPhoto } from "./ChatPhoto";
 import type { ChatCard, ChatFile, ChatMessage, ChatOption, FinanceState } from "./data";
 import { t } from "./i18n";
 import { dayMonth } from "./OperationSheets";
+
+// В истории могут остаться карточки старого формата. Ошибка в одной
+// карточке не должна закрывать всю переписку и нижнее меню.
+export class BubbleBoundary extends Component<{ msg: ChatMessage; children: ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidUpdate(previous: Readonly<{ msg: ChatMessage }>) {
+    if (this.state.failed && previous.msg !== this.props.msg) this.setState({ failed: false });
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    const { text } = this.props.msg;
+    return (
+      <div className="as-bot">
+        {typeof text === "string" && text && <p className="as-bot-text">{text}</p>}
+        <p className="as-bot-text">{t("assistant.messageUnavailable")}</p>
+      </div>
+    );
+  }
+}
 
 // Кнопки в сообщениях. Объект один на все время: новый перерисовал бы чат
 export interface BubbleActions {

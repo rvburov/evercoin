@@ -25,7 +25,9 @@ export interface OperationInput {
   note?: string;
   tagIds?: string[];
   origin?: "manual" | "assistant";
-  // Записана по напоминанию: дату отметит отдельный запрос, сами ничего не закрываем
+  // Только внутри сервера, в схеме обычной операции этого поля нет.
+  settlementHash?: string;
+  // Дату по напоминанию отмечает вызывающий код
   keepReminders?: boolean;
   // Магазин и карта, как в SMS или фразе
   place?: string | null;
@@ -166,6 +168,7 @@ export async function createOperation(ctx: Ctx, book: BookAccess, userId: number
         card: input.card?.trim() || null,
         ...whoOf(input),
         forId: input.forId ?? null,
+        settlementHash: input.settlementHash,
         repeatRuleId: rule?.id ?? null,
         createdBy: userId,
         rev,

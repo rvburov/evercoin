@@ -17,7 +17,7 @@ const BASE = 110;
 const UNIT = 62;
 
 // Первый индекс, у которого tops[index] > value
-function upper(tops: readonly number[], value: number): number {
+export function upper(tops: readonly number[], value: number): number {
   let low = 0;
   let high = tops.length;
   while (low < high) {

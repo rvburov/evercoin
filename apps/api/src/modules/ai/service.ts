@@ -163,15 +163,14 @@ function pick(keys: AiKey[], preferred: string): AiKey | undefined {
   return keys.find((key) => key.provider === preferred) ?? keys[0];
 }
 
-export async function resolveKey(ctx: Ctx, user: User, need: "chat" | "voice"): Promise<Resolved> {
+export async function resolveKey(ctx: Ctx, user: User): Promise<Resolved> {
   const preferred = (await getSettings(ctx, user.id)).aiProvider;
-  const filter = (keys: AiKey[]) => (need === "voice" ? keys.filter((key) => key.provider === "openai") : keys);
-  const own = pick(filter(await ownKeys(ctx, user.id)), preferred);
+  const own = pick(await ownKeys(ctx, user.id), preferred);
   if (own) return unpack(ctx, own, false);
   if (user.role !== "admin") {
     const access = await accessOf(ctx.db, user.id);
     const shared = access.open ? await adminWithKeys(ctx) : null;
-    const key = shared && pick(filter(shared.keys), (await getSettings(ctx, shared.admin.id)).aiProvider);
+    const key = shared && pick(shared.keys, (await getSettings(ctx, shared.admin.id)).aiProvider);
     if (key) {
       if (access.limitMicro > 0) {
         const spent = await spentOnAdmin(ctx.db, user.id, await zoneOf(ctx, user.id));
@@ -180,7 +179,7 @@ export async function resolveKey(ctx: Ctx, user: User, need: "chat" | "voice"): 
       return unpack(ctx, key, true);
     }
   }
-  throw new AppError(409, need === "voice" ? "ai.no_voice" : "ai.no_key");
+  throw new AppError(409, "ai.no_key");
 }
 
 function unpack(ctx: Ctx, key: AiKey, limited: boolean): Resolved {
@@ -267,16 +266,14 @@ export async function aiStatus(ctx: Ctx, user: User) {
   let source: "own" | "admin" | "none" = "none";
   let active: { provider: string; name: string; model: string } | null = null;
   try {
-    const used = await resolveKey(ctx, user, "chat");
+    const used = await resolveKey(ctx, user);
     source = used.limited ? "admin" : "own";
     active = { provider: used.provider, name: PROVIDERS[used.provider].name, model: used.model };
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
     if (error.code === "ai.limit") source = "admin";
   }
-  let voice = await speechReady(ctx);
-  if (!voice)
-    voice = await resolveKey(ctx, user, "voice").then(() => true, () => false);
+  const voice = await speechReady(ctx);
   return { keys, source, active, voice, usage: toTotal(mine), admin };
 }
 

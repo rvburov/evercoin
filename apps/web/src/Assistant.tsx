@@ -928,10 +928,16 @@ export default function Assistant({
       const page = await api.page(finding ? search : NO_SEARCH, list[0]);
       if (finding) {
         const have = new Set(list.map((msg) => msg.id));
-        setFound({ messages: [...page.messages.filter((msg) => !have.has(msg.id)), ...list], more: page.more });
+        // Пока грузилась страница, человек мог сменить запрос.
+        setFound((current) => current === found
+          ? { messages: [...page.messages.filter((msg) => !have.has(msg.id)), ...list], more: page.more }
+          : current);
       } else {
-        const have = new Set([...older, ...state.chat].map((msg) => msg.id));
-        setOlder([...page.messages.filter((msg) => !have.has(msg.id)), ...older]);
+        // Новые сообщения могли уже вытеснить часть переписки в older.
+        setOlder((current) => {
+          const have = new Set([...current, ...state.chat].map((msg) => msg.id));
+          return [...page.messages.filter((msg) => !have.has(msg.id)), ...current];
+        });
         setOlderMore(page.more);
       }
     } catch {

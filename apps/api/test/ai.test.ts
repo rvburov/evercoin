@@ -341,7 +341,7 @@ describe("ключи администратора для участников", 
 });
 
 describe("голос", () => {
-  it("нужен ключ ChatGPT: без него 409, с ним — текст и расход по секундам", async () => {
+  it("без собственного распознавания сервер не тратит ключ ChatGPT на голос", async () => {
     const audio = Buffer.alloc(2000, 1);
     const send = () =>
       env.app.inject({
@@ -358,10 +358,9 @@ describe("голос", () => {
     expect((await send()).json().error).toBe("ai.no_voice");
     await as(admin.cookie)({ method: "PUT", url: "/api/v1/ai/keys/openai", body: { key: GOOD, model: "gpt-6-luna" } });
     const res = await send();
-    expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toEqual({ text: "Кофе 250 с карты" });
-    const voice = (await env.ctx.db.select().from(aiUsage).where(eq(aiUsage.kind, "voice")))[0];
-    expect(voice).toMatchObject({ seconds: 4, costMicro: 200, provider: "openai" });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().error).toBe("ai.no_voice");
+    expect(await env.ctx.db.select().from(aiUsage).where(eq(aiUsage.kind, "voice"))).toHaveLength(0);
     const del = await as(admin.cookie)({ method: "DELETE", url: "/api/v1/ai/keys/openai" });
     expect(del.statusCode).toBe(204);
   });

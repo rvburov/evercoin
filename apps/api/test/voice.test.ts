@@ -65,13 +65,14 @@ beforeEach(() => {
 });
 
 describe("распознавание", () => {
-  it("сервис не отвечает: голоса нет, запись — понятная ошибка; с ключом ChatGPT — через него", async () => {
+  it("недоступность сервиса не разрешает отправку записи в ChatGPT", async () => {
     expect((await api("/ai", undefined, "GET")).json().voice).toBe(false);
     const res = await send();
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe("ai.no_voice");
     await api("/ai/keys/openai", { key: KEY, model: "gpt-6-luna" }, "PUT");
-    expect((await send()).json()).toEqual({ text: "Кофе 250" });
+    expect((await send()).json().error).toBe("ai.no_voice");
+    expect((await api("/ai", undefined, "GET")).json().voice).toBe(false);
     await api("/ai/keys/openai", undefined, "DELETE");
     expect(env.warnings.join()).toContain("распознавание голоса не ответило");
   });

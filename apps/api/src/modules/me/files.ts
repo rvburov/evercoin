@@ -2,8 +2,9 @@
 // id, имя и размеры, поэтому чат открывается так же быстро. Миниатюра и
 // полный файл — разными адресами: полный загружается по нажатию. Файл видит
 // только его хозяин. Хранится файл 30 дней, миниатюра — всегда
-import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
+import { writeChat } from "./chat.js";
 import type { Ctx } from "../../context.js";
 import { chatFiles, chatMessages, type User } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
@@ -53,27 +54,32 @@ export async function saveFile(ctx: Ctx, user: User, input: z.infer<typeof FileI
     : data.length <= PDF_MAX && data.subarray(0, 1024).includes("%PDF-");
   if (!good) throw new AppError(400, "files.unreadable");
   const size = input.kind === "photo" ? { w: input.w, h: input.h } : {};
-  await freeSpace(ctx, user.id, data.length);
-  const [row] = await ctx.db
-    .insert(chatFiles)
-    .values({ id: input.id, userId: user.id, kind: input.kind, name: input.name, ...size, size: data.length, data, thumb })
-    .onConflictDoNothing()
-    .returning({ id: chatFiles.id, size: chatFiles.size });
-  if (row) return row;
-  // Этот файл уже сохранен; чужой id — как несуществующий
-  const [mine] = await ctx.db
-    .select({ id: chatFiles.id, size: chatFiles.size })
-    .from(chatFiles)
-    .where(and(eq(chatFiles.id, input.id), eq(chatFiles.userId, user.id)));
-  if (!mine) throw new AppError(404, "common.not_found");
-  return mine;
+  return writeChat(ctx.db, user.id, async (tx) => {
+    // Квота проверяется только для новой записи. Удаление старых файлов
+    // и вставка нового фиксируются вместе или вместе откатываются.
+    const [row] = await tx
+      .insert(chatFiles)
+      .values({ id: input.id, userId: user.id, kind: input.kind, name: input.name, ...size, size: data.length, data, thumb })
+      .onConflictDoNothing()
+      .returning({ id: chatFiles.id, size: chatFiles.size });
+    if (row) {
+      await freeSpace({ ...ctx, db: tx }, user.id, data.length, QUOTA, row.id);
+      return row;
+    }
+    const [mine] = await tx
+      .select({ id: chatFiles.id, size: chatFiles.size })
+      .from(chatFiles)
+      .where(and(eq(chatFiles.id, input.id), eq(chatFiles.userId, user.id)));
+    if (!mine) throw new AppError(404, "common.not_found");
+    return mine;
+  });
 }
 
 // Удалить сами файлы. Сообщение узнает об этом (file.gone) и приходит на
 // устройства как обычное изменение переписки
 async function dropFiles(ctx: Ctx, userId: number, ids: string[]) {
   if (!ids.length) return;
-  await ctx.db.transaction(async (tx) => {
+  await writeChat(ctx.db, userId, async (tx) => {
     await tx.update(chatFiles).set({ data: null }).where(and(eq(chatFiles.userId, userId), inArray(chatFiles.id, ids)));
     await tx
       .update(chatMessages)
@@ -83,12 +89,12 @@ async function dropFiles(ctx: Ctx, userId: number, ids: string[]) {
 }
 
 // Место под новый файл: удаляются самые старые, пока он не поместится
-export async function freeSpace(ctx: Ctx, userId: number, incoming: number, quota = QUOTA) {
+export async function freeSpace(ctx: Ctx, userId: number, incoming: number, quota = QUOTA, exclude?: string) {
   const files = await ctx.db
     .select({ id: chatFiles.id, size: chatFiles.size })
     .from(chatFiles)
-    .where(and(eq(chatFiles.userId, userId), isNotNull(chatFiles.data)))
-    .orderBy(asc(chatFiles.createdAt));
+    .where(and(eq(chatFiles.userId, userId), isNotNull(chatFiles.data), exclude ? ne(chatFiles.id, exclude) : undefined))
+    .orderBy(asc(chatFiles.createdAt), asc(chatFiles.id));
   let extra = files.reduce((sum, file) => sum + file.size, incoming) - quota;
   const old: string[] = [];
   for (const file of files) {

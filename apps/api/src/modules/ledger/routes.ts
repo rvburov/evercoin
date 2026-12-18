@@ -13,6 +13,7 @@ import { checkName, closeAccount, createItem, itemFor, listItems, removeItem, se
 import { saveMemories } from "./memories.js";
 import { createOperation, deleteOperation, getOperation, listOperations, restoreOperation, updateOperation } from "./operations.js";
 import { doneInterest } from "./interest.js";
+import { Settlement, settlePayment } from "./settlements.js";
 import { createPlan, deleteRepeat, doneRepeat, listRepeats, updateRepeat } from "./repeats.js";
 import {
   BookOut,
@@ -392,6 +393,23 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   app.post(
+    "/books/:bookId/settlements",
+    {
+      schema: {
+        summary: "Платеж и отметка даты одной транзакцией",
+        tags: ["ledger"],
+        params: BookParams,
+        body: Settlement,
+        response: NoContent,
+      },
+    },
+    async (req, reply) => {
+      await settlePayment(ctx, await bookOf(req), userId(req), req.body);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
     "/books/:bookId/operations",
     {
       schema: {
@@ -489,7 +507,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     "/books/:bookId/repeats/:repeatId/done",
     {
       schema: {
-        summary: "Дата записана или пропущена: ближайшей становится следующая. Операция — отдельным запросом",
+        summary: "Пропустить дату и перейти к следующей",
         tags: ["ledger"],
         params: RepeatParams,
         body: DoneDate,
