@@ -5,7 +5,9 @@ set -f
 umask 077
 fail() { echo "Ошибка резервирования: $1" >&2; exit 1; }
 
-[ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || fail "нет доступа к S3"
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+  fail "нет доступа к S3"
+fi
 case "${BACKUP_S3_BUCKET:-}" in ''|*[!a-z0-9.-]*) fail "некорректное имя бакета" ;; esac
 case "${RCLONE_CONFIG_ARCHIVE_ENDPOINT:-}" in ''|https://?*) ;; *) fail "нужен HTTPS" ;; esac
 [ -n "${RCLONE_CONFIG_ARCHIVE_REGION:-}" ] || fail "нет региона S3"

@@ -3,7 +3,8 @@
 # вымышленные данные и локальная папка вместо S3. См. deploy/README.md.
 set -eu
 umask 077
-[ -d /backups ] && [ -z "$(ls -A /backups)" ] || exit 1
+[ -d /backups ] || exit 1
+[ -z "$(ls -A /backups)" ] || exit 1
 cd "$(mktemp -d)"
 export HOME="$PWD" RCLONE_CONFIG=/dev/null RCLONE_CONFIG_ARCHIVE_TYPE=local
 export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test BACKUP_S3_BUCKET=local
@@ -22,6 +23,8 @@ if send 2>/dev/null; then exit 1; fi
 printf '#!/bin/sh\nexit 0\n' > pg_restore
 chmod 700 pg_restore
 export PATH="$PWD:$PATH"
+if AWS_ACCESS_KEY_ID='' send 2>/dev/null; then exit 1; fi
+if AWS_SECRET_ACCESS_KEY='' send 2>/dev/null; then exit 1; fi
 if BACKUP_AGE_RECIPIENTS='' send 2>/dev/null; then exit 1; fi
 if BACKUP_AGE_RECIPIENTS=age1bad send 2>/dev/null; then exit 1; fi
 if RCLONE_CONFIG_ARCHIVE_ENDPOINT=http://example.test send 2>/dev/null; then exit 1; fi
