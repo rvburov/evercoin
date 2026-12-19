@@ -151,6 +151,8 @@
     "add": "Add",
     "save": "Save",
     "tryAgain": "That didn't work, try again",
+    "fileReady": "The file is ready — tap again",
+    "fileFailed": "Couldn't load the file, try again",
     "no": "No",
     "failed": "That didn't work",
     "saved": "Saved",

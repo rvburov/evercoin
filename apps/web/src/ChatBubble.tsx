@@ -3,7 +3,7 @@
 import { Component, memo, type ReactNode } from "react";
 import { Check, Download, MessageSquareText, Mic, Pencil, Undo2 } from "lucide-react";
 import { CardBody, CardFoot, cardFor, type CardAct } from "./AssistantCard";
-import { ChatPdf, ChatPhoto } from "./ChatPhoto";
+import { ChatPdf, ChatPhoto, FileLink, type OnFile } from "./ChatPhoto";
 import type { ChatCard, ChatFile, ChatMessage, ChatOption, FinanceState } from "./data";
 import { t } from "./i18n";
 import { dayMonth } from "./OperationSheets";
@@ -46,6 +46,7 @@ export interface BubbleActions {
   onMemory: (id: string) => void;
   fileUrl?: (actionId: string) => string;
   onPhoto: (file: ChatFile) => void;
+  onFile?: OnFile;
 }
 
 export const Bubble = memo(function Bubble({
@@ -65,7 +66,7 @@ export const Bubble = memo(function Bubble({
   if (msg.who === "me")
     return (
       <div className={`as-me ${msg.file ? (msg.file.kind === "pdf" ? "has-file" : "has-photo") : ""}`}>
-        {msg.file && (msg.file.kind === "pdf" ? <ChatPdf file={msg.file} /> : <ChatPhoto file={msg.file} onOpen={actions.onPhoto} />)}
+        {msg.file && (msg.file.kind === "pdf" ? <ChatPdf file={msg.file} onFile={actions.onFile} /> : <ChatPhoto file={msg.file} onOpen={actions.onPhoto} />)}
         {msg.text && <p>{msg.text}</p>}
         <span className="as-meta">
           {msg.voice && (
@@ -143,10 +144,10 @@ export const Bubble = memo(function Bubble({
       )}
       {action?.kind === "file" && actions.fileUrl && (
         <div className="as-actions">
-          <a className="as-act is-main" href={actions.fileUrl(action.id)} download>
+          <FileLink className="as-act is-main" href={actions.fileUrl(action.id)} onFile={actions.onFile}>
             <Download aria-hidden="true" />
             {t("assistant.download")}
-          </a>
+          </FileLink>
         </div>
       )}
       {action?.kind === "confirm" && action.state && (

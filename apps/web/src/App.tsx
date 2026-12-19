@@ -72,6 +72,7 @@ import { ActionSheet, BottomSheet, ScreenHeader, useToast } from "./ui";
 import { fromRange, reveal, spanFor, type Span } from "./period";
 import { ApiError, ai, auth, files, type AiStatus } from "./api";
 import { disablePush } from "./pwa";
+import { saveFile } from "./saveFile";
 import { language, locale, setLanguage, t, textOf } from "./i18n";
 import LockScreen from "./LockScreen";
 import { GRACE_MS, clearPin, hasBiometric, hasPin } from "./lock";
@@ -1196,24 +1197,14 @@ export default function App({
       notify(t("remainder.undone"));
     });
   }
-  function download(href: string, name: string) {
-    const anchor = document.createElement("a");
-    anchor.href = href;
-    anchor.download = name;
-    anchor.click();
-  }
   function exportEntries() {
     if (store) {
       setExportSheet(true);
       return;
     }
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    download(url, "evercoin-finances.json");
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify(t("app.exported"));
+    const name = "evercoin-finances.json";
+    const file = new File([JSON.stringify(state, null, 2)], name, { type: "application/json" });
+    void saveFile(file, name, notify).then((saved) => saved && notify(t("app.exported")));
   }
 
   // Новые имя и логин в профиле: store.user уже другой, экран перерисовываем
@@ -1751,7 +1742,7 @@ export default function App({
           <button
             className="sheet-option"
             onClick={() => {
-              download(store.exportUrl("csv"), "evercoin.csv");
+              void saveFile(store.exportUrl("csv"), "evercoin.csv", notify);
               setExportSheet(false);
             }}
           >
@@ -1760,7 +1751,7 @@ export default function App({
           <button
             className="sheet-option"
             onClick={() => {
-              download(store.exportUrl("json"), "evercoin.json");
+              void saveFile(store.exportUrl("json"), "evercoin.json", notify);
               setExportSheet(false);
             }}
           >

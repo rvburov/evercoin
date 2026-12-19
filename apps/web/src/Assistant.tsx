@@ -72,6 +72,7 @@ import { ChatDown, scrollToEnd, useChatEnd } from "./ChatDown";
 import ChatLines, { ChatBoundary } from "./ChatLines";
 import { FileLine, PhotoView } from "./ChatPhoto";
 import { language, t } from "./i18n";
+import { saveFile } from "./saveFile";
 import { isPhoto, keepPreview, readAttachment, type Attachment } from "./photo";
 import { BottomSheet } from "./ui";
 import { createVoiceCapture, type VoiceResult } from "./voice";
@@ -1082,8 +1083,8 @@ export default function Assistant({
   }, [state.chat, hasServer]);
 
   // Кнопки сообщений — через ссылку: ввод текста не перерисовывает переписку
-  const handlers = useRef({ act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, onOpen, fileUrl: server?.fileUrl });
-  handlers.current = { act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, onOpen, fileUrl: server?.fileUrl };
+  const handlers = useRef({ act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, onOpen, notify, fileUrl: server?.fileUrl });
+  handlers.current = { act, pickOption, showFeed, onEdit, onEditItem, onOpenStats, onOpen, notify, fileUrl: server?.fileUrl };
   const canEditItem = Boolean(onEditItem);
   const actions = useMemo<BubbleActions>(
     () => ({
@@ -1094,6 +1095,7 @@ export default function Assistant({
       onOpen: (open) => handlers.current.onOpen(open),
       onMemory: setMemoryId,
       onPhoto: setViewing,
+      onFile: (href, name, loaded) => saveFile(href, name, (text) => handlers.current.notify(text), loaded),
       ...(hasServer
         ? {
             onAct: (msg, what, choices) => void handlers.current.act(msg, what, choices),

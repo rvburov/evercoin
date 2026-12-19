@@ -1,11 +1,12 @@
 // Фото в переписке: миниатюра в сообщении и просмотр на весь экран. PDF —
 // строка с именем, нажатие скачивает.
 // Полное фото загружается, только когда его открыли
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FileText, X } from "lucide-react";
 import type { ChatFile } from "./data";
 import { t } from "./i18n";
 import { fileSize, fullUrl, thumbUrl } from "./photo";
+import { sharesFiles } from "./saveFile";
 
 // Высота известна до загрузки: чат не прыгает. Очень длинный снимок
 // в чате обрезан снизу, целиком — по нажатию
@@ -45,8 +46,34 @@ export function FileLine({ file }: { file: ChatFile }) {
   );
 }
 
+export type OnFile = (href: string, name: string, loaded: () => void) => Promise<unknown>;
+
+// Ссылка на файл. В приложении с экрана «Домой» на iPhone переходить по ней
+// нельзя: вернуться будет некуда. Там файл отдает onFile (saveFile.ts)
+export function FileLink({ href, name = "", className, onFile, children }: { href: string; name?: string; className: string; onFile?: OnFile; children: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <a
+      className={className}
+      href={href}
+      download={name || true}
+      aria-busy={busy || undefined}
+      onClick={(event) => {
+        if (!onFile || !sharesFiles()) return;
+        event.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        const done = () => setBusy(false);
+        void onFile(href, name, done).finally(done);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 // В демо файла на сервере нет, старый сервер удалил: строка без ссылки
-export function ChatPdf({ file }: { file: ChatFile }) {
+export function ChatPdf({ file, onFile }: { file: ChatFile; onFile?: OnFile }) {
   if (file.gone || file.src !== undefined)
     return (
       <div className="as-file">
@@ -54,9 +81,9 @@ export function ChatPdf({ file }: { file: ChatFile }) {
       </div>
     );
   return (
-    <a className="as-file" href={fullUrl(file)} download={file.name || true}>
+    <FileLink className="as-file" href={fullUrl(file)} name={file.name} onFile={onFile}>
       <FileLine file={file} />
-    </a>
+    </FileLink>
   );
 }
 
