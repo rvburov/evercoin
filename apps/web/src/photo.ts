@@ -113,8 +113,12 @@ export async function readPhoto(source: File): Promise<Photo> {
   };
 }
 
-// Миниатюры отправленного в этом запуске: в чате — сразу, без запроса
+// Недавние снимки показываем сразу. Старые уже есть на сервере, не
+// храним их все в памяти до закрытия приложения.
 const fresh = new Map<string, string>();
-export const keepPreview = (photo: Photo) => void fresh.set(photo.file.id, photo.preview);
+export function keepPreview(photo: Photo) {
+  fresh.set(photo.file.id, photo.preview);
+  if (fresh.size > 12) fresh.delete(fresh.keys().next().value!);
+}
 export const thumbUrl = (file: ChatFile) => fresh.get(file.id) ?? file.src ?? `/api/v1/me/chat/files/${file.id}/thumb`;
 export const fullUrl = (file: ChatFile) => file.src ?? `/api/v1/me/chat/files/${file.id}`;

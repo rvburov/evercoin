@@ -335,6 +335,7 @@
   opacity: 0.8;
 }
 .as-photo {
+  position: relative;
   display: block;
   width: 100%;
   overflow: hidden;
@@ -342,6 +343,8 @@
   background: color-mix(in srgb, var(--accent-fg) 18%, transparent);
 }
 .as-photo img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -757,6 +760,14 @@
   position: fixed;
   inset: 0;
   z-index: 70;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
   background: #000;
 }
 .as-view-body {

@@ -1478,6 +1478,7 @@ export default function App({
       )}
       {screen === "assistant" && (
         <Assistant
+          locked={locked}
           server={assistantServer}
           state={state}
           recording={recording}

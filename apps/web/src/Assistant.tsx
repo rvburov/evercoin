@@ -69,7 +69,7 @@ import "./assistant.css";
 import { cardAfter, cardFor, type CardAct } from "./AssistantCard";
 import type { BubbleActions } from "./ChatBubble";
 import { ChatDown, scrollToEnd, useChatEnd } from "./ChatDown";
-import ChatLines from "./ChatLines";
+import ChatLines, { ChatBoundary } from "./ChatLines";
 import { FileLine, PhotoView } from "./ChatPhoto";
 import { language, t } from "./i18n";
 import { isPhoto, keepPreview, readAttachment, type Attachment } from "./photo";
@@ -512,6 +512,7 @@ export interface AssistantServer {
 }
 
 interface Props {
+  locked: boolean;
   // Учет на сервере: фразы разбирает ИИ
   server?: AssistantServer;
   state: FinanceState;
@@ -543,6 +544,7 @@ const FIELD_HEIGHT = 51;
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export default function Assistant({
+  locked,
   server,
   state,
   recording,
@@ -808,7 +810,7 @@ export default function Assistant({
         setUploading(false);
       }
     }
-    if (isPhoto(chosen)) keepPreview(chosen);
+    if (server && isPhoto(chosen)) keepPreview(chosen);
     setAttached(null);
     setText("");
     chatEnd.current.follow();
@@ -1319,7 +1321,6 @@ export default function Assistant({
           onClose={() => setMemoryId("")}
         />
       )}
-      {viewing && <PhotoView file={viewing} onClose={() => setViewing(null)} />}
       {skills && (
         <SkillsSheet
           server={Boolean(server)}
@@ -1332,19 +1333,28 @@ export default function Assistant({
           }}
         />
       )}
-      <ChatLines
+      <ChatBoundary
         key={finding ? `find ${search.kind} ${search.range?.join(" ") ?? ""} ${search.q}` : "chat"}
-        items={items}
-        state={state}
-        busy={busy}
-        actions={actions}
-        canEarlier={canEarlier}
-        loading={loadingEarlier}
-        onEarlier={() => void loadEarlier()}
-        empty={finding && !items.length ? t(found === null && hasServer ? "assistant.find.loading" : "assistant.find.none") : undefined}
+        onRetry={() => {
+          setViewing(null);
+          follow();
+        }}
       >
-        {lines}
-      </ChatLines>
+        {/* Системное окно просмотра не должно перекрыть экран кода. */}
+        {!locked && viewing && <PhotoView file={viewing} onClose={() => setViewing(null)} />}
+        <ChatLines
+          items={items}
+          state={state}
+          busy={busy}
+          actions={actions}
+          canEarlier={canEarlier}
+          loading={loadingEarlier}
+          onEarlier={() => void loadEarlier()}
+          empty={finding && !items.length ? t(found === null && hasServer ? "assistant.find.loading" : "assistant.find.none") : undefined}
+        >
+          {lines}
+        </ChatLines>
+      </ChatBoundary>
       {/* В поиске поле ввода не нужно: видно найденное до низа экрана */}
       {!finding && (
       <div className="as-dock" ref={dock}>

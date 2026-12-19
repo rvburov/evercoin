@@ -77,6 +77,26 @@ test("чат: поврежденная старая карточка не зак
   await expect(page.locator(".home-screen")).toBeVisible();
 });
 
+test("чат: испорченная дата в старой копии не закрывает историю и меню", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const data = bigBook({ operations: 0, messages: 80 });
+  const saved = data.chat.map(({ id, who, n, body, at }) => ({
+    id, who, n, ...body, at, date: n === 36 ? "invalid" : at.slice(0, 10), time: "00:00",
+  }));
+  await page.addInitScript((messages) => {
+    localStorage.setItem("evercoin-chat-1", JSON.stringify({ messages, rev: 80, out: [] }));
+  }, saved);
+  await serveBook(page, data);
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: "Помощник" }).click();
+  await expect(page.getByText("Покупка 79")).toBeInViewport();
+  await page.locator("#root").evaluate((node) => { node.scrollTop = 0; });
+  await expect(page.getByText("Вопрос 36")).toBeVisible();
+  await expect(page.getByRole("navigation")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("чат: запоздалая страница истории не подменяет результаты нового поиска", async ({ page }) => {
   const data = bigBook({ operations: 0, messages: 40 });
   await serveBook(page, data);

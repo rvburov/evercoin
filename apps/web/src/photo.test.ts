@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { fileSize, isPdf, photoScale } from "./photo";
+import { fileSize, isPdf, keepPreview, photoScale, thumbUrl } from "./photo";
 
 const size = (w: number, h: number, scale: number) => [Math.round(w * scale), Math.round(h * scale)];
 
 describe("размер фото перед отправкой", () => {
+  it("хранит только недавние миниатюры, старые открывает с сервера", () => {
+    const file = (id: string) => ({ id, kind: "photo" as const, name: "Чек", size: 100 });
+    for (let i = 0; i < 20; i++) {
+      keepPreview({ file: file(String(i)), preview: `preview-${i}`, data: "", thumb: "" });
+    }
+    expect(thumbUrl(file("19"))).toBe("preview-19");
+    expect(thumbUrl(file("0"))).toBe("/api/v1/me/chat/files/0/thumb");
+  });
   it("снимок камеры — около 2 Мпикс., миниатюра — 420 по короткой стороне", () => {
     const scale = photoScale(3024, 4032);
     expect(size(3024, 4032, scale.full)).toEqual([1225, 1633]);

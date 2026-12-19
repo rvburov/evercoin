@@ -1,7 +1,7 @@
 // Фото в переписке: миниатюра в сообщении и просмотр на весь экран. PDF —
 // строка с именем, нажатие скачивает.
 // Полное фото загружается, только когда его открыли
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FileText, X } from "lucide-react";
 import type { ChatFile } from "./data";
 import { t } from "./i18n";
@@ -12,9 +12,21 @@ import { fileSize, fullUrl, thumbUrl } from "./photo";
 const ratio = (file: ChatFile) => Math.min(1.6, Math.max(0.75, (file.w ?? 3) / (file.h ?? 4)));
 
 export function ChatPhoto({ file, onOpen }: { file: ChatFile; onOpen: (file: ChatFile) => void }) {
+  // Для замера старых сообщений нужна только рамка. Не загружаем и не
+  // распаковываем сразу все снимки из очередной порции истории.
+  const button = useRef<HTMLButtonElement>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (near || !button.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+    }, { root: button.current.closest("#root"), rootMargin: "400px 0px" });
+    observer.observe(button.current);
+    return () => observer.disconnect();
+  }, [near]);
   return (
-    <button type="button" className="as-photo" style={{ aspectRatio: ratio(file) }} aria-label={t("assistant.file.open")} onClick={() => onOpen(file)}>
-      <img src={thumbUrl(file)} alt={t("assistant.file.word")} decoding="async" />
+    <button ref={button} type="button" className="as-photo" style={{ aspectRatio: ratio(file) }} aria-label={t("assistant.file.open")} onClick={() => onOpen(file)}>
+      {near && <img src={thumbUrl(file)} alt={t("assistant.file.word")} decoding="async" />}
     </button>
   );
 }
@@ -51,25 +63,51 @@ export function ChatPdf({ file }: { file: ChatFile }) {
 export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => void }) {
   const [big, setBig] = useState(false);
   const [failed, setFailed] = useState(false);
+  const view = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    close.current?.focus({ preventScroll: true });
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      onCloseRef.current();
+    const button = close.current!;
+    // Пока фото движется по инерции, первое касание крестика может
+    // остановить движение без события click. Не пропускаем это касание
+    // и не даем ему нажать кнопку под закрытым окном.
+    const finish = (event: TouchEvent) => {
+      const point = event.changedTouches[0];
+      if (!point || event.touches.length || !button.contains(document.elementFromPoint(point.clientX, point.clientY))) return;
+      if (event.cancelable) event.preventDefault();
+      onClose();
     };
-    window.addEventListener("keydown", onKey, true);
+    button.addEventListener("touchend", finish, { passive: false });
+    return () => button.removeEventListener("touchend", finish);
+  }, [onClose]);
+  useLayoutEffect(() => {
+    const dialog = view.current!;
+    const root = document.getElementById("root")!;
+    const overflow = root.style.overflowY;
+    // Фото — в отдельном слое браузера. Останавливаем инерцию списка
+    // под ним, в том числе незавершенный плавный переход к концу.
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    root.scrollTo({ top: root.scrollTop, behavior: "instant" });
+    root.style.overflowY = "hidden";
     return () => {
-      window.removeEventListener("keydown", onKey, true);
-      before?.focus({ preventScroll: true });
+      root.style.overflowY = overflow;
+      dialog.close?.();
     };
   }, []);
   return (
-    <div className="as-view" role="dialog" aria-modal="true" aria-label={t("assistant.file.word")}>
+    <dialog
+      ref={view}
+      className="as-view"
+      aria-modal="true"
+      aria-label={t("assistant.file.word")}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") event.stopPropagation();
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
       <div className={`as-view-body ${big ? "is-big" : ""}`} onClick={(event) => event.target === event.currentTarget && onClose()}>
         {failed ? (
           <p>{t("assistant.file.failed")}</p>
@@ -77,6 +115,7 @@ export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => vo
           // Нажатие приближает: мелкие цифры чека видно без щипка
           <img
             src={file.gone ? thumbUrl(file) : fullUrl(file)}
+            decoding="async"
             alt={t("assistant.file.word")}
             style={{ backgroundImage: `url("${thumbUrl(file)}")`, aspectRatio: `${file.w ?? 3} / ${file.h ?? 4}` }}
             width={file.w}
@@ -90,6 +129,6 @@ export function PhotoView({ file, onClose }: { file: ChatFile; onClose: () => vo
       <button ref={close} type="button" className="as-view-close" aria-label={t("common.close")} onClick={onClose}>
         <X aria-hidden="true" />
       </button>
-    </div>
+    </dialog>
   );
 }

@@ -4,14 +4,15 @@
 // каждое сообщение хоть раз нарисовано, поэтому высоты точные и список
 // не прыгает. Safari не держит строку на месте сам — это делает экран:
 // сообщение под шапкой до и после перерисовки стоит в одной точке.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bubble, BubbleBoundary, type BubbleActions } from "./ChatBubble";
 import type { ChatItem } from "./chat";
-import { today, type FinanceState } from "./data";
+import { isValidDate, today, type FinanceState } from "./data";
 import { t } from "./i18n";
 import { dayMonth } from "./OperationSheets";
 import { shiftDays } from "./period";
 import { upper } from "./virtual";
+import { scrollScreen } from "./zoom";
 
 // Сколько сообщений добавляется за раз сверху
 const STEP = 40;
@@ -28,6 +29,34 @@ const dayName = (date: string) =>
 const keyOf = (item: ChatItem) => (item.sms ?? item.msg).id;
 
 type Line = { key: string; item?: ChatItem; day?: string };
+
+// Если сбой затронул сам список или просмотр фото, сохраняем меню,
+// поиск и поле с черновиком. Повторно открываем только переписку.
+export class ChatBoundary extends Component<{ children: ReactNode; onRetry: () => void }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    const retry = () => {
+      this.props.onRetry();
+      this.setState({ failed: false }, () => scrollScreen("end"));
+    };
+    return (
+      <div className="as-chat">
+        <div className="as-bot" role="alert">
+          <p className="as-bot-text">{t("assistant.chatUnavailable")}</p>
+          <div className="as-actions">
+            <button type="button" className="as-act is-main" onClick={retry}>{t("assistant.reopen")}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
 
 interface Props {
   items: ChatItem[];
@@ -59,7 +88,9 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     for (const item of items.slice(from)) {
       const key = keyOf(item);
       const date = (item.sms ?? item.msg).date;
-      if (date !== day) {
+      // У старой копии на устройстве может не быть корректной даты.
+      // Само сообщение оставляем, пропускаем только подпись дня.
+      if (date !== day && typeof date === "string" && isValidDate(date)) {
         day = date;
         // После смены часового пояса дата может повториться. У каждой
         // группы свой ключ, иначе поиск границы возвращает чужую строку.
@@ -72,11 +103,9 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
 
   // Высоты нарисованных строк с отступами; без высоты — строка еще не рисовалась
   const heights = useRef(new Map<string, number>());
-  // Где стояли строки в списке после прошлой отрисовки
-  const places = useRef(new Map<string, { top: number; bottom: number }>());
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const positions = useMemo(() => new Map(lines.map((line, index) => [line.key, index])), [lines]);
-  const layout = useRef<{ lines: Line[]; tops: number[]; start: number; stop: number } | null>(null);
+  const layout = useRef<{ lines: Line[]; tops: number[]; head: number; start: number; stop: number } | null>(null);
   const [live, setLive] = useState(true);
 
   // Что рисуем: строки у экрана и все, чью высоту еще не знаем
@@ -144,13 +173,10 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     const list = listRef.current;
     const root = document.getElementById("root");
     if (!list || !root || !layout.current) return;
-    const { lines, tops, start, stop } = layout.current;
+    const { lines, tops, head, start, stop } = layout.current;
     const screen = root.clientHeight;
     if (!screen || !lines.length) return;
-    // Верх первой строки: над ней может быть кнопка «Раньше»
-    const before = list.querySelector<HTMLElement>(":scope > .as-earlier");
-    const head = before ? before.offsetHeight + GAP : 0;
-    const offset = root.getBoundingClientRect().top - list.getBoundingClientRect().top - parseFloat(getComputedStyle(list).paddingTop) - head;
+    const offset = root.getBoundingClientRect().top - list.getBoundingClientRect().top - head;
     if (!Number.isFinite(offset)) return;
     const total = tops[lines.length]!;
     // Запаса хватает с обеих сторон — набор тот же
@@ -166,20 +192,36 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     setRange((current) => current?.from === from && current.to === to ? current : { from, to });
   }, []);
 
+  // Замер и события прокрутки могут прийти одновременно. Меняем набор
+  // строк один раз за кадр, без цепочки перерисовок внутри замера.
+  const frame = useRef(0);
+  const scrolled = useRef(false);
+  const schedule = useCallback(() => {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      update();
+      if (!scrolled.current) return;
+      scrolled.current = false;
+      const root = document.getElementById("root");
+      if (!root) return;
+      setLive(root.scrollHeight - root.scrollTop - root.clientHeight < 200);
+      if (root.scrollTop < root.clientHeight * NEAR) earlierRef.current();
+    });
+  }, [update]);
+
   useLayoutEffect(() => {
     const list = listRef.current;
     const root = document.getElementById("root");
     if (!list || !root) return;
-    const listTop = list.getBoundingClientRect().top;
-    const view = root.getBoundingClientRect().top - listTop;
-    const next = new Map<string, { top: number; bottom: number }>();
+    const previous = layout.current;
+    const before = list.querySelector<HTMLElement>(":scope > .as-earlier");
+    const head = parseFloat(getComputedStyle(list).paddingTop) + (before ? before.offsetHeight + GAP : 0);
     let resized = false;
     order.forEach((key, index) => {
       const node = list.children[index];
       if (!key || !node) return;
-      const box = node.getBoundingClientRect();
-      next.set(key, { top: box.top - listTop, bottom: box.bottom - listTop });
-      let height = box.height;
+      let height = node.getBoundingClientRect().height;
       // Отступы есть только у даты
       if (key.startsWith("day-")) {
         const style = getComputedStyle(node);
@@ -192,22 +234,29 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
     });
     // Между замерами прокрутка находит границы двоичным поиском,
     // без обхода всей истории на каждом кадре.
-    let tops = layout.current?.tops;
-    if (!tops || layout.current?.lines !== lines || resized) {
+    let tops = previous?.tops;
+    if (!tops || previous?.lines !== lines || resized) {
       tops = [0];
       for (const line of lines) tops.push(tops[tops.length - 1]! + (heights.current.get(line.key) ?? 0) + GAP);
     }
-    layout.current = { lines, tops, start, stop };
-    // Сообщение, которое человек видит под шапкой, остается на месте
-    const top = view + (document.querySelector(".as-top")?.getBoundingClientRect().height ?? 0);
-    for (const [key, place] of places.current) {
-      if (place.bottom <= top || key.startsWith("day-")) continue;
-      const moved = next.get(key);
-      if (!moved) continue;
-      if (Math.abs(moved.top - place.top) > 0.5) root.scrollTop += moved.top - place.top;
-      break;
+    layout.current = { lines, tops, head, start, stop };
+    // При резком переходе через много экранов старые и новые узлы
+    // могут вообще не пересекаться. Ищем сообщение под шапкой по всей
+    // таблице высот, включая строки, на месте которых пока пустой блок.
+    if (previous && (previous.tops !== tops || previous.head !== head)) {
+      const view = root.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      const top = view + (document.querySelector(".as-top")?.getBoundingClientRect().height ?? 0);
+      const at = Math.max(0, upper(previous.tops, top - previous.head) - 1);
+      for (let i = at; i < previous.lines.length; i++) {
+        const line = previous.lines[i]!;
+        if (!line.item) continue;
+        const now = positions.get(line.key);
+        if (now === undefined) continue;
+        const delta = head + tops[now]! - previous.head - previous.tops[i]!;
+        if (Math.abs(delta) > 0.5) root.scrollTop += delta;
+        break;
+      }
     }
-    places.current = next;
     shown.current = Math.max(STEP, items.length - from);
     if (!first && items.length) setFirst(keyOf(items[from]!));
     // Страница с сервера пришла — показываем ее первую порцию
@@ -215,31 +264,25 @@ export default function ChatLines({ items, state, busy, actions, canEarlier, loa
       wanted.current = false;
       if (from > 0) reveal();
     }
-    update();
+    schedule();
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.getElementById("root");
     if (!root) return;
-    let frame = 0;
     const onScroll = () => {
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          update();
-          // Новые ответы читаются вслух только внизу: при листании — нет
-          setLive(root.scrollHeight - root.scrollTop - root.clientHeight < 200);
-          if (root.scrollTop < root.clientHeight * NEAR) earlierRef.current();
-        });
+      scrolled.current = true;
+      schedule();
     };
     root.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
     return () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
       root.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
-  }, [update]);
+  }, [schedule]);
 
   return (
     <div ref={listRef} className="as-chat" aria-live={live ? "polite" : "off"}>

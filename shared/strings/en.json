@@ -843,6 +843,8 @@
   },
   "assistant": {
     "messageUnavailable": "Could not display the full message",
+    "chatUnavailable": "Could not display the conversation",
+    "reopen": "Reopen chat",
     "byVoice": "By voice",
     "edit": "Edit",
     "noMic": "No microphone access — type instead",
