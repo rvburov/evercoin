@@ -113,7 +113,7 @@ async function operationFor(db: Exec, bookId: string, opId: string): Promise<Ope
 }
 
 // Правило, начатое этой операцией (не созданной повтором), если оно действует
-async function ownRule(db: Exec, op: Operation): Promise<RepeatRule | null> {
+export async function ownRule(db: Exec, op: Operation): Promise<RepeatRule | null> {
   if (!op.repeatRuleId || op.origin === "repeat") return null;
   const [rule] = await db
     .select()

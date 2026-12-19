@@ -75,15 +75,17 @@ export async function missingDays(db: Exec, today: string): Promise<string[]> {
   return days;
 }
 
-// Свежий курс и недостающие прошлые дни. Возвращает, сколько дней записано
-export async function syncRates(ctx: Pick<Ctx, "db" | "fetch">, now = new Date()): Promise<number> {
+// Свежий курс и недостающие прошлые дни. Возвращает, сколько дней записано.
+// Чужой сервис не отвечает — не ошибка задания: worker исправен, итоги считаются
+// по прежним курсам, следующая попытка через час
+export async function syncRates(ctx: Pick<Ctx, "db" | "fetch" | "warn">, now = new Date()): Promise<number> {
   const today = now.toISOString().slice(0, 10);
   let saved = 0;
   const latest = await fetchDay(ctx, "latest");
   if (latest) {
     await save(ctx.db, latest);
     saved++;
-  }
+  } else ctx.warn("курсы валют: источник и зеркало не ответили");
   // Самые новые дни — первыми: они нужнее всего
   const missing = (await missingDays(ctx.db, today)).filter((day) => day !== latest?.date).reverse().slice(0, BATCH);
   for (let index = 0; index < missing.length; index += 4) {

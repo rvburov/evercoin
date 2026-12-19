@@ -83,6 +83,7 @@ export function temporaryPushStatus(status: number) {
   return status === 0 || status === 408 || status === 429 || status >= 500;
 }
 
+// pending — устройства, которым повторяем уже посланное уведомление
 async function sendBatch(
   ctx: Ctx, userId: number, message: PushMessage, options: Parameters<typeof sendPush>[4],
   pending: number[] | null,
@@ -109,17 +110,17 @@ async function sendBatch(
       await ctx.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, target.id));
     } else {
       failed += 1;
-      if (temporaryPushStatus(status) && target.failures + 1 < 10) retry.push(target.id);
       // Адрес подписки — секрет устройства: в журнал только сервис
       ctx.warn(`push: ${new URL(target.endpoint).hostname} ответил ${status || "без ответа"}`);
-      if (target.failures + 1 >= 10) {
+      // Подписку удаляют десять недошедших уведомлений подряд. Повтор того же
+      // уведомления сбоем не считаем: иначе ее удалит и короткий перерыв сервиса
+      const failures = target.failures + (pending ? 0 : 1);
+      if (failures >= 10) {
         await ctx.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, target.id));
-      } else {
-        await ctx.db
-          .update(pushSubscriptions)
-          .set({ failures: target.failures + 1 })
-          .where(eq(pushSubscriptions.id, target.id));
+        continue;
       }
+      if (temporaryPushStatus(status)) retry.push(target.id);
+      if (!pending) await ctx.db.update(pushSubscriptions).set({ failures }).where(eq(pushSubscriptions.id, target.id));
     }
   }
   return { sent, failed, retry };

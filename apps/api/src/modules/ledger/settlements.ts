@@ -9,7 +9,7 @@ import { books, operations } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { type BookAccess } from "./books.js";
 import { doneInterest } from "./interest.js";
-import { createOperation, deleteOperation } from "./operations.js";
+import { createOperation, deleteOperation, ownRule } from "./operations.js";
 import { doneRepeat } from "./repeats.js";
 import { Day, OperationCreate, Uuid } from "./schemas.js";
 
@@ -49,9 +49,12 @@ export async function settlePayment(ctx: Ctx, book: BookAccess, userId: number, 
     if (target.kind === "future") {
       const [planned] = await tx.select().from(operations)
         .where(and(eq(operations.bookId, book.id), eq(operations.id, target.id)));
-      if (!planned || planned.bookId !== book.id || planned.deletedAt || planned.repeatRuleId ||
-        planned.date !== target.date || planned.date <= localNow(book.timezone).date)
+      if (!planned || planned.deletedAt || planned.date !== target.date || planned.date <= localNow(book.timezone).date)
         throw new AppError(409, "ledger.changed");
+      // Действующий повтор сам ведет свои даты. Остановленный и разовый остаются
+      // у операции только ссылкой: на экране это обычная будущая операция
+      const rule = await ownRule(tx, planned);
+      if (rule && rule.unit !== "once") throw new AppError(409, "ledger.changed");
       await deleteOperation(scope, book, target.id);
     }
     for (const part of parts) {

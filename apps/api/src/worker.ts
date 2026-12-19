@@ -66,8 +66,7 @@ await boss.createQueue("rates", { policy: "exclusive", expireInSeconds: 600, ret
 await boss.schedule("rates", "23 * * * *");
 await work("rates", async () => {
   const saved = await syncRates(ctx);
-  if (!saved) throw new Error("курсы валют недоступны");
-  log("info", "курсы валют", { saved });
+  if (saved > 0) log("info", "курсы валют", { saved });
 });
 await boss.send("rates", {});
 

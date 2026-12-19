@@ -321,6 +321,49 @@ describe("что приходит", () => {
     expect(open(device("phone"), sent[0]!.body)).toMatchObject({ tag: "sms-1", url: "/?open=assistant" });
   });
 
+  it("сбой push-сервиса: повторы одного уведомления — один сбой устройства, подписка остается", async () => {
+    const phone = device("phone");
+    const mine = async () =>
+      (await env.ctx.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, phone.endpoint)))[0];
+    const { userId } = (await mine())!;
+    const note = (key: string) => queueNotification(env.ctx.db, userId, { kind: "sms", key, tag: key, title: "SMS банка", body: "Проверка" });
+    for (const key of ["outage:1", "outage:2", "outage:3"]) await note(key);
+    status.set(phone.endpoint, 503);
+    // Попытки через 0, 1, 3, 7 и 15 минут, дальше уведомление больше не повторяется
+    const start = Date.now();
+    for (let minute = 0; minute <= 20; minute++) expect(await deliver(env.ctx, new Date(start + minute * 60_000))).toBe(0);
+    expect(sent).toHaveLength(15);
+    expect((await mine())?.failures).toBe(3);
+    expect((await queued("sms")).filter((row) => row.key.startsWith("outage:") && row.failedAt)).toHaveLength(3);
+
+    // Девять сбоев подряд — еще не повод удалить, и повторы для такого устройства идут
+    await env.ctx.db.update(pushSubscriptions).set({ failures: 8 }).where(eq(pushSubscriptions.endpoint, phone.endpoint));
+    await note("outage:4");
+    await deliver(env.ctx, new Date(start));
+    expect((await mine())?.failures).toBe(9);
+    status.clear();
+    expect(await deliver(env.ctx, new Date(start + 2 * 60_000))).toBe(1);
+    expect((await mine())?.failures).toBe(0);
+  });
+
+  it("десять уведомлений подряд не дошли — подписка удаляется", async () => {
+    const dev = device("dead");
+    await m({ method: "PUT", url: "/api/v1/me/push/subscription", body: { endpoint: dev.endpoint, keys: keysOf(dev) } });
+    const mine = () => env.ctx.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, dev.endpoint));
+    const { userId } = (await mine())[0]!;
+    status.set(dev.endpoint, 503);
+    for (let index = 1; index <= 10; index++) {
+      expect(await mine(), `перед уведомлением ${index}`).toHaveLength(1);
+      await queueNotification(env.ctx.db, userId, { kind: "sms", key: `dead:${index}`, tag: "dead", title: "SMS банка", body: "Проверка" });
+      await deliver(env.ctx);
+    }
+    expect(await mine()).toHaveLength(0);
+    // Повторы этих уведомлений больше никуда не идут
+    sent.length = 0;
+    await deliver(env.ctx, new Date(Date.now() + 2 * 60_000));
+    expect(sent).toHaveLength(0);
+  });
+
   it("выключенный в настройках вид не отправляется", async () => {
     await m({ method: "PATCH", url: "/api/v1/me/settings", body: { alerts: { repeat: false } } });
     const res = await m({

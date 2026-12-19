@@ -67,6 +67,16 @@ describe("курсы валют", () => {
     expect(requests.filter((line) => line.includes("@2026-12-0")).map((line) => line.match(/@([\d-]+)/)![1])).toEqual(["2026-12-07"]);
   });
 
+  it("источник и зеркало не отвечают: запись в журнал вместо ошибки, прежние курсы на месте", async () => {
+    const before = (await m({ method: "GET", url: "/api/v1/rates" })).json();
+    const down = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    const warnings: string[] = [];
+    const ctx = { ...env.ctx, fetch: down, warn: (message: string) => void warnings.push(message) };
+    expect(await syncRates(ctx, new Date("2026-12-11T10:00:00Z"))).toBe(0);
+    expect(warnings).toEqual(["курсы валют: источник и зеркало не ответили"]);
+    expect((await m({ method: "GET", url: "/api/v1/rates" })).json()).toEqual(before);
+  });
+
   it("выдача: по дням от старых к новым, since — с этого дня, без входа — 401", async () => {
     const all = await m({ method: "GET", url: "/api/v1/rates" });
     expect(all.statusCode).toBe(200);
