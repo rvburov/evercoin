@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, hkdfSync, verify } from "node:crypto";
-import { open, readFile, stat } from "node:fs/promises";
+import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -31,24 +31,29 @@ async function bounded(path: string, limit: number) {
   return readFile(path);
 }
 
+export function validateManifest(manifest: Buffer, signature: Buffer, pem: Buffer, channel: z.infer<typeof Channel>) {
+  const publicKey = createPublicKey(pem);
+  if (publicKey.asymmetricKeyType !== "rsa" || (publicKey.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
+    !verify("sha256", manifest, publicKey, signature)) throw invalid();
+  const item = Manifest.parse(JSON.parse(manifest.toString("utf8")));
+  const [version, stage] = item.version.split("-beta.");
+  const [major, minor, patch] = version.split(".").map(Number);
+  const code = major * 1000000 + minor * 10000 + patch * 100 + Number(stage ?? 99);
+  if (code !== item.code || (stage && Number(stage) >= 99)) throw invalid();
+  if (channel !== item.channel || (item.version.includes("-beta.") !== (channel === "beta")) ||
+    item.file !== "Evercoin-" + item.version + "-android.apk") throw invalid();
+  const digest = createHash("sha256").update(manifest).digest("hex");
+  return { item, digest };
+}
+
 // The signing key never reaches the server. Android verifies the same original bytes.
 export async function release(root: string | undefined, channel: z.infer<typeof Channel>) {
   if (!root || !Channel.safeParse(channel).success) throw disabled();
   try {
-    const folder = join(root, channel);
+    const folder = await realpath(join(root, channel));
     const manifest = await bounded(join(folder, "update.json"), 65536);
     const signature = await bounded(join(folder, "update.json.sig"), 1024);
-    const publicKey = createPublicKey(await bounded(join(root, "public.pem"), 16384));
-    if (publicKey.asymmetricKeyType !== "rsa" || (publicKey.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
-        !verify("sha256", manifest, publicKey, signature)) throw invalid();
-    const item = Manifest.parse(JSON.parse(manifest.toString("utf8")));
-    const [version, stage] = item.version.split("-beta.");
-    const [major, minor, patch] = version.split(".").map(Number);
-    const code = major * 1000000 + minor * 10000 + patch * 100 + Number(stage ?? 99);
-    if (code !== item.code || (stage && Number(stage) >= 99)) throw invalid();
-    if (channel !== item.channel || (item.version.includes("-beta.") !== (channel === "beta")) ||
-        item.file !== "Evercoin-" + item.version + "-android.apk") throw invalid();
-    const digest = createHash("sha256").update(manifest).digest("hex");
+    const { item, digest } = validateManifest(manifest, signature, await bounded(join(root, "public.pem"), 16384), channel);
     return { manifest: manifest.toString("base64"), signature: signature.toString("base64"), item, digest, path: join(folder, item.file) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw disabled();
@@ -112,6 +117,8 @@ export const updateRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       reply.header("accept-ranges", "bytes").header("content-length", String(item.size - start))
         .header("cache-control", "private, no-store").header("content-encoding", "identity")
+        .header("content-disposition", 'attachment; filename="' + item.file + '"')
+        .header("etag", '"' + item.sha256 + '"')
         .type("application/vnd.android.package-archive");
       if (range) reply.code(206).header("content-range", "bytes " + start + "-" + (item.size - 1) + "/" + item.size);
       return reply.send(file.createReadStream({ start, end: item.size - 1 }));

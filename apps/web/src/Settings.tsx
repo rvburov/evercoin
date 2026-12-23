@@ -637,7 +637,7 @@ function Wheel({
 }
 
 // Экраны входа: шапка как у AI Capper на телефоне, под ней карточка шага.
-export function AuthShell({ children }: { children: ReactNode }) {
+export function AuthShell({ children, downloads }: { children: ReactNode; downloads?: boolean }) {
   return (
     <section className="au">
       <header className="au-hero">
@@ -645,11 +645,11 @@ export function AuthShell({ children }: { children: ReactNode }) {
           <BrandIcon inverse />
           <span>
             <strong>Evercoin</strong>
-            <small>{t("about.tagline")}</small>
+            <small>{downloads ? t("downloads.title") : t("about.tagline")}</small>
           </span>
         </div>
         <p>
-          {t("about.text")}
+          {downloads ? t("downloads.subtitle") : t("about.text")}
         </p>
       </header>
       <main className="au-card">{children}</main>

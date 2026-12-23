@@ -1,0 +1,16 @@
+.au { overflow-wrap: anywhere; }
+.au button, .dl-row strong { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.au .au-link { min-height: 36px; }
+.dl-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.dl-row, .dl-code { display: grid; gap: 8px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.dl-row strong { justify-content: start; font-weight: 600; }
+.dl-row svg, summary { color: var(--accent-ink); }
+.dl-row small, details { color: var(--fg-2); font-size: var(--fs-sm); }
+.dl-code { background: var(--bg); border: 0; border-radius: 14px; padding: 14px; }
+.dl-code strong, details code { user-select: text; -webkit-user-select: text; }
+details code { display: block; padding-top: 8px; }
+summary { cursor: pointer; }
+[role=alert] { color: var(--expense); margin: 0; }
+@media (min-width: 720px) {
+  .au { padding-top: clamp(24px, 8vh, 88px); }
+}

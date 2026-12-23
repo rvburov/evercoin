@@ -93,10 +93,16 @@ jobs:
             :app:assembleRelease :app:compilePlayKotlin :app:processPlayMainManifest)
           python3 apps/android/check-channels.py
       - if: inputs.mode != 'check'
+        name: Зашифровать промежуточный APK для задания подписи
+        run: |
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in apps/android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            -out "$RUNNER_TEMP/unsigned.cms" .github/scripts/transfer.crt
+      - if: inputs.mode != 'check'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-          path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          path: ${{ runner.temp }}/unsigned.cms
           if-no-files-found: error
           retention-days: 1
 
@@ -124,14 +130,24 @@ jobs:
         with:
           name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/unsigned
+      - name: Открыть промежуточный APK только на машине подписи
+        env:
+          TRANSFER_KEY: ${{ secrets.EVERCOIN_TRANSFER_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$TRANSFER_KEY" | base64 --decode | openssl cms -decrypt -binary -inform DER \
+            -in "$RUNNER_TEMP/unsigned/unsigned.cms" -inkey /dev/stdin \
+            -recip .github/scripts/transfer.crt -out "$RUNNER_TEMP/unsigned/app-release-unsigned.apk"
       - name: Получить предыдущий подписанный выпуск
         if: needs.plan.outputs.previous != ''
         env:
+          EVERCOIN_PUBLISH_TOKEN: ${{ secrets.EVERCOIN_PUBLISH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
           gh release download "mobile-v$PREVIOUS" --dir "$RUNNER_TEMP/previous" \
-            --pattern "Evercoin-$PREVIOUS-android.apk" --pattern update.json --pattern update.json.sig
+            --pattern update.json --pattern update.json.sig
           python3 .github/scripts/mobile_release.py previous
       - name: Подписать APK и манифест
         env:
@@ -162,6 +178,7 @@ jobs:
           sha256sum "Evercoin-$VERSION-android.apk" "$archive" update.json update.json.sig > SHA256SUMS
       - name: Создать выпуск на проверенном коммите
         env:
+          EVERCOIN_PUBLISH_TOKEN: ${{ secrets.EVERCOIN_PUBLISH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
           PUBLIC_PEM: ${{ vars.EVERCOIN_UPDATE_PUBLIC_PEM }}

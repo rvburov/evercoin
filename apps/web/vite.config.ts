@@ -123,6 +123,10 @@ function mockupIcon(): Plugin {
 export default defineConfig(({ mode }) => {
   // Режим design — витрина системы дизайна (src/design/) тем же способом,
   // файл mockup/design-system.html
+  if (mode === "downloads") return {
+    plugins: [react()], publicDir: false,
+    build: { outDir: "dist/downloads", rollupOptions: { input: "downloads.html" } },
+  };
   const design = mode === "design";
   const mockup = mode === "mockup" || design;
   return {

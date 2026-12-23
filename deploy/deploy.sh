@@ -213,6 +213,16 @@ $DOMAIN {
 	}
 	reverse_proxy $SITE_NAME:8080
 }
+
+apps.$DOMAIN {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-Via
+		defer
+	}
+	reverse_proxy $SITE_NAME:8081
+}
 EOF
 }
 

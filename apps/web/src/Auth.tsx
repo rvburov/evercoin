@@ -43,7 +43,7 @@ export default function Auth({
 }: {
   notice?: string;
   onSignedIn: (user: ApiUser) => void;
-  onDemo: () => void;
+  onDemo?: () => void;
 }) {
   const [step, setStep] = useState<Step>({ kind: "login" });
   const [login, setLogin] = useState("");
@@ -87,7 +87,7 @@ export default function Auth({
   }
   const newPasswordOk = passwordOk(secret) && secret === secret2;
   const status = toast;
-  const demo = (
+  const demo = onDemo && (
     <div className="au-demo">
       <button type="button" className="au-demo-button" onClick={onDemo}>
         {t("auth.viewDemo")}
@@ -95,7 +95,7 @@ export default function Auth({
       <small>{t("auth.demoHint")}</small>
     </div>
   );
-  const shell = (children: ReactNode) => <AuthShell>{children}</AuthShell>;
+  const shell = (children: ReactNode) => <AuthShell downloads={!onDemo}>{children}</AuthShell>;
 
   if (step.kind === "login") {
     const submit = (event: FormEvent) => {
@@ -115,7 +115,7 @@ export default function Auth({
         <p className="au-eyebrow">{t("auth.closedAccess")}</p>
         <h1 className="au-title">{t("auth.title")}</h1>
         <p className="au-sub">
-          {t("auth.loginHint")}
+          {onDemo ? t("auth.loginHint") : t("downloads.login")}
         </p>
         <form className="au-form" onSubmit={submit}>
           <Field label={t("auth.login")} autoComplete="username" value={login} onChange={setLogin} />
@@ -218,7 +218,7 @@ export default function Auth({
       void attempt(async () => {
         const result = await auth.register(code, name, secret);
         // Новый аккаунт — на языке, на котором прошла регистрация
-        if (language() !== "ru")
+        if (onDemo && language() !== "ru")
           await api.patch("/me/settings", { language: language() }).catch(() => undefined);
         onSignedIn(result.user);
       });

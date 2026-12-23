@@ -24,6 +24,10 @@ COPY --from=build /out /app
 # Хеш коммита задает deploy.sh; /api/health отвечает им
 ARG EVERCOIN_VERSION=dev
 ENV EVERCOIN_VERSION=${EVERCOIN_VERSION}
+# Пустой том наследует владельца каталога. Ключ подписи сюда не попадает.
+COPY deploy/android /app/trust
+RUN mkdir /app/releases && chown node:node /app/releases
+COPY --chown=node:node deploy/android/public.pem /app/releases/public.pem
 USER node
 EXPOSE 3000
 CMD ["node", "dist/main.js"]

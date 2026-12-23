@@ -40,6 +40,9 @@
 	}
 
 	# Файлы сборки Vite с хешем в имени не меняются: кэш на год
+	handle /downloads* {
+		respond 404
+	}
 	handle /assets/* {
 		root * /srv
 		header Cache-Control "public, max-age=31536000, immutable"
@@ -55,5 +58,41 @@
 		header @manifest Content-Type application/manifest+json
 		try_files {path} /index.html
 		file_server
+	}
+}
+
+# Отдельный адрес apps.<домен>. Не отдаем книгу, PWA и произвольные методы API.
+:8081 {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+		X-Frame-Options DENY
+		X-Robots-Tag "noindex, nofollow"
+		Cache-Control "private, no-store"
+		-Server
+	}
+	handle /publish/android/* {
+		request_body {
+			max_size 256MiB
+		}
+		reverse_proxy {$EVERCOIN_DISTRIBUTION_UPSTREAM:distribution:3101}
+	}
+	@cabinet path_regexp ^/api/v1/(auth/(login|session|logout|reset|register|totp(/setup|/enable)?)|me/updates/android/stable(/package)?|admin/(people|invites(/[0-9]+(/renew)?)?|users/[0-9]+/(block|unblock|reset-code)))$
+	handle @cabinet {
+		reverse_proxy {$EVERCOIN_API_UPSTREAM:api:3000} {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	@static path / /assets/*
+	handle @static {
+		root * /srv/downloads
+		rewrite / /downloads.html
+		encode zstd gzip
+		file_server
+	}
+	handle {
+		respond 404
 	}
 }

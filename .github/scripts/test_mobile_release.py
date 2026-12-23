@@ -67,6 +67,9 @@ class MobileReleaseTests(unittest.TestCase):
                 for mode in ("draft", "publish"):
                     command = release.publication(version, "a" * 40, mode, folder)
                     self.assertEqual(command[:5], ["release", "create", "mobile-v" + version, "--target", "a" * 40])
+                    self.assertFalse(any(arg.endswith(".apk") for arg in command))
+                    self.assertIn(str(folder / "update.json"), command)
+                    self.assertIn("https://apps.evercoin.duckdns.org/", command[command.index("--notes") + 1])
                     self.assertEqual("--draft" in command, mode == "draft")
                     self.assertEqual("--prerelease" in command, "beta" in version)
                     self.assertEqual("--latest" in command, mode == "publish" and "beta" not in version)

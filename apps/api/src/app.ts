@@ -81,7 +81,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.addHook("onRequest", async (req) => {
     if (SAFE_METHODS.has(req.method)) return;
     const origin = req.headers.origin;
-    if (origin !== undefined && origin !== config.publicOrigin) throw new AppError(403, "auth.origin");
+    const expected = config.appsOrigin && req.headers.host === new URL(config.appsOrigin).host
+      ? config.appsOrigin : config.publicOrigin;
+    if (origin !== undefined && origin !== expected) throw new AppError(403, "auth.origin");
   });
 
   // Ответы о входе и людях не кешируются

@@ -71,6 +71,10 @@ services:
     environment:
       <<: *api-env
       EVERCOIN_SPEECH_URL: http://speech:3100
+      EVERCOIN_APPS_ORIGIN: https://apps.${EVERCOIN_DOMAIN}
+      EVERCOIN_ANDROID_RELEASES: /app/releases
+    volumes:
+      - android-releases:/app/releases:ro
     # db — база; app — запросы от Caddy сайта; egress — проверка паролей по базе утечек;
     # speech — распознавание голоса
     networks: [db, app, egress, speech]
@@ -201,6 +205,28 @@ services:
       start_period: 60s
     logging: *logging
 
+  # Изолирован от БД и секретов Evercoin. Запись в том доступна только издателю.
+  distribution:
+    <<: *hardening
+    image: evercoin-api:latest
+    pull_policy: never
+    command: [node, dist/distribution.js]
+    restart: unless-stopped
+    networks: [delivery, egress]
+    volumes:
+      - android-releases:/app/releases
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3101/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 5s
+    logging: *logging
+
   web:
     <<: *hardening
     image: evercoin-web:latest
@@ -215,6 +241,7 @@ services:
       # Подсеть общего входа: только от нее берется IP посетителя
       EVERCOIN_TRUSTED_PROXIES: ${EVERCOIN_INGRESS_SUBNET:-10.204.0.0/24}
     networks:
+      delivery: {}
       app: {}
       ingress:
         # Имя, по которому edge находит сайт (файл /opt/edge/sites/evercoin.caddy)
@@ -230,8 +257,11 @@ services:
 
 volumes:
   database:
+  android-releases:
 
 networks:
+  delivery:
+    internal: true
   # Между web и api: api верит X-Forwarded-For только от адресов этой подсети
   app:
     internal: true

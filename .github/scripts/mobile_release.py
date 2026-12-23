@@ -1,5 +1,8 @@
 """GitHub release guard. Only 'publish' writes to GitHub, never to master."""
+import base64
 import hashlib
+import http.client
+import time
 import json
 import os
 from pathlib import Path
@@ -93,7 +96,8 @@ def publication(version, sha, mode, directory):
             or manifest.get("file") != apk or manifest.get("size") != (directory / apk).stat().st_size
             or manifest.get("sha256") != expected.split()[0]):
         raise ValueError("Manifest does not match the release")
-    notes = (f"Android 8.0+ · сборка {build(version)}. Установите {apk}. "
+    notes = (f"Android 8.0+ · сборка {build(version)}. "
+             "[Скачать APK после входа в Evercoin](https://apps.evercoin.duckdns.org/). "
              "Для обновления сохраните установленную версию и данные. "
              "Отладочная сборка и версия Google Play имеют другие идентификаторы.\n\n"
              "В ZIP находятся исходники Android и iOS. Установка iOS доступна только через "
@@ -101,7 +105,39 @@ def publication(version, sha, mode, directory):
     return ["release", "create", PREFIX + version, "--target", sha, "--title", "Evercoin " + version,
             "--notes", notes, *(["--draft"] if mode == "draft" else []),
             *(["--prerelease"] if beta else (["--latest"] if mode == "publish" else [])),
-            *(str(directory / name) for name in names)]
+            *(str(directory / name) for name in names if name != apk)]
+
+
+def transfer(method, version, folder):
+    """Direct HTTPS only, never forward the credential on redirects."""
+    build(version)
+    token = os.environ["EVERCOIN_PUBLISH_TOKEN"]
+    if not re.fullmatch("[a-f0-9]{64}", token):
+        raise ValueError("Invalid publisher credential")
+    apk = folder / f"Evercoin-{version}-android.apk"
+    headers = {"Authorization": "Bearer " + token}
+    connection = http.client.HTTPSConnection("apps.evercoin.duckdns.org", timeout=150)
+    try:
+        path = "/publish/android/" + version
+        if method == "PUT":
+            headers["Content-Length"] = str(apk.stat().st_size)
+            for name, header in [("update.json", "X-Manifest"), ("update.json.sig", "X-Signature")]:
+                headers[header] = base64.b64encode((folder / name).read_bytes()).decode("ascii")
+            with apk.open("rb") as stream:
+                connection.request(method, path, stream, headers)
+        else:
+            connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        if response.status not in (200, 201):
+            raise RuntimeError(f"Distribution server returned {response.status}")
+        if method == "GET":
+            if not 0 < int(response.getheader("Content-Length", 0)) <= 268435456:
+                raise ValueError("Invalid APK length")
+            with apk.open("xb") as stream:
+                while chunk := response.read(131072):
+                    stream.write(chunk)
+    finally:
+        connection.close()
 
 
 def main(action):
@@ -119,7 +155,9 @@ def main(action):
             outputs.write(f"version={version}\nprevious={old or ''}\n")
         print(f"Evercoin {version} ({code}), {mode}")
     elif action == "previous":
-        check_previous(os.environ["PREVIOUS"], Path(os.environ["RUNNER_TEMP"]) / "previous")
+        folder = Path(os.environ["RUNNER_TEMP"]) / "previous"
+        transfer("GET", os.environ["PREVIOUS"], folder)
+        check_previous(os.environ["PREVIOUS"], folder)
     elif action == "publish":
         directory = ROOT / ".mobile-local/github"
         command = publication(version, sha, mode, directory)
@@ -127,7 +165,18 @@ def main(action):
                         "-signature", directory / "update.json.sig", directory / "update.json"], check=True)
         if (guard(version, sha) or "") != os.environ["PREVIOUS"]:
             raise ValueError("Release history changed during the build")
+        transfer("PUT", version, directory)
         url = gh(*command)
+        if mode == "publish":
+            for attempt in range(6):
+                try:
+                    transfer("POST", version, directory)
+                    break
+                except (RuntimeError, OSError):
+                    if attempt == 5:
+                        print("GitHub release exists. Check distribution before retrying.")
+                        raise
+                    time.sleep(10)
         print(url)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write(f"[Evercoin {version}]({url}) · {mode}\n")
