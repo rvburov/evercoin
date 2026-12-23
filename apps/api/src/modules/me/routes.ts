@@ -1,3 +1,4 @@
+import { updateRoutes } from "./updates.js";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { changePassword, deleteAccount, updateProfile } from "../auth/service.js";
@@ -10,6 +11,7 @@ import { SettingsOut, SettingsPatch, getSettings, updateSettings } from "./setti
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
   app.addHook("preHandler", requireUser);
+  app.register(updateRoutes);
 
   app.get(
     "/",

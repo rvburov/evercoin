@@ -11,6 +11,8 @@ Geologica) — из дизайн-системы AI Capper, токены в на�
 
 ## Документы
 
+- [Мобильные релизы GitHub](docs/MOBILE-RELEASE.md) — настройка, проверка и публикация.
+- [Android и iOS](docs/MOBILE.md) — запуск нативных приложений, установка, обновления и тесты.
 - `docs/ARCHITECTURE.md` — устройство приложения: веб и Electron на
   TypeScript, iOS на Swift, Android на Kotlin, сервер на Node.js и PostgreSQL.
 - `docs/ROADMAP.md` — план работ и решения, которые нужно принять.

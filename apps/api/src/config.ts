@@ -3,6 +3,8 @@ import { z } from "zod";
 
 const Env = z.object({
   DATABASE_URL: z.string().min(1, "нужен адрес базы"),
+  // Каталог подписанных выпусков только для чтения. Без него выдача отключена.
+  EVERCOIN_ANDROID_RELEASES: z.string().optional(),
   // 32 байта в hex: из него выводятся ключи кодов, токенов входа и шифрования TOTP
   EVERCOIN_SECRET_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, "ожидается 64 знака hex"),
   EVERCOIN_PUBLIC_ORIGIN: z.url().default("http://localhost:3000"),
@@ -20,6 +22,7 @@ const Env = z.object({
 
 export interface Config {
   databaseUrl: string;
+  androidReleases?: string;
   secretKey: Buffer;
   publicOrigin: string;
   cookieSecure: boolean;
@@ -40,6 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const value = parsed.data;
   return {
     databaseUrl: value.DATABASE_URL,
+    androidReleases: value.EVERCOIN_ANDROID_RELEASES || undefined,
     secretKey: Buffer.from(value.EVERCOIN_SECRET_KEY, "hex"),
     publicOrigin: new URL(value.EVERCOIN_PUBLIC_ORIGIN).origin,
     cookieSecure: value.EVERCOIN_COOKIE_SECURE === "true",

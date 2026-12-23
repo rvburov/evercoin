@@ -1,0 +1,437 @@
+import SwiftUI
+
+@main
+struct EvercoinApp: App {
+    var body: some Scene {
+        WindowGroup { AccountRoot().preferredColorScheme(.light) }
+    }
+}
+
+func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+
+func sign(_ currency: String) -> String {
+    ["RUB": "₽", "USD": "$", "EUR": "€", "CNY": "¥", "GBP": "£"][currency] ?? currency
+}
+
+func money(_ value: Int64, exact: Bool = false, plus: Bool = false, currency: String = "RUB") -> String {
+    let n = abs(value)
+    let units = (n + (exact ? 0 : 50)) / 100
+    let prefix = value < 0 ? "−" : (plus && value > 0 ? "+" : "")
+    let fraction = exact && n % 100 != 0 ? String(format: ",%02lld", n % 100) : ""
+    return prefix + units.formatted(.number.locale(Locale(identifier: "ru_RU"))) + fraction + " " + sign(currency)
+}
+
+extension Kind {
+    var title: String {
+        switch self {
+        case .income: return tr("home.incomes")
+        case .account: return tr("home.accounts")
+        case .expense: return tr("home.expenses")
+        }
+    }
+    var paper: Color {
+        switch self {
+        case .income: return Ink.infoSoft
+        case .account: return Ink.warnSoft
+        case .expense: return Ink.surface
+        }
+    }
+    var ink: Color {
+        switch self {
+        case .income: return Ink.incomeInk
+        case .account: return Ink.accountInk
+        case .expense: return Ink.positiveInk
+        }
+    }
+}
+
+extension Item {
+    var title: String { name ?? tr(id) }
+    var symbol: String {
+        switch icon ?? id {
+        case "salary", "bonus": return "banknote"
+        case "freelance": return "briefcase"
+        case "cashback": return "gift"
+        case "card", "credit-card": return "creditcard"
+        case "cash": return "wallet.pass"
+        case "savings": return "banknote.fill"
+        case "food": return "cart"
+        case "cafe": return "cup.and.saucer"
+        case "connection": return "antenna.radiowaves.left.and.right"
+        case "home": return "house"
+        case "fuel": return "fuelpump"
+        case "service": return "car"
+        case "transport": return "bus"
+        case "fun": return "film"
+        case "travel": return "globe"
+        case "study": return "graduationcap"
+        case "programs": return "display"
+        default: return "hammer"
+        }
+    }
+}
+
+struct Dashboard: View {
+    @ObservedObject var session: MobileSession
+    let book: Book
+    @State private var editing: Entry?
+    @State private var assistant = false
+    private func addOperation() {
+        draft = book.active.first { $0.kind == .account }
+        if draft == nil { session.notice = "app.addAccountFirst" }
+    }
+    @State private var plans = false
+    @State private var tab = 0
+    @State private var month = Date()
+    @State private var selectedStep: Step?
+    private var step: Step { selectedStep ?? book.defaultStep }
+    private func periodTitle(_ span: Span) -> String {
+        switch step {
+        case .day: return month.formatted(date: .abbreviated, time: .omitted)
+        case .week:
+            let start = Dates.iso.date(from: span.first)!.formatted(date: .numeric, time: .omitted)
+            let end = Dates.iso.date(from: span.last)!.formatted(date: .numeric, time: .omitted)
+            return start + " – " + end
+        case .month: return month.formatted(.dateTime.month(.wide).year())
+        case .year: return String(span.first.prefix(4))
+        }
+    }
+    @State private var draft: Item?
+    @State private var resetting = false
+    private let calendar = Dates.calendar
+    private let tabs = ["home", "feed", "add", "stats", "settings"]
+    private let symbols = ["square.grid.2x2", "list.bullet.rectangle", "plus", "chart.pie", "gearshape"]
+
+    var body: some View {
+        let key = String(Dates.iso.string(from: month).prefix(7))
+        let statement = Statement(items: book.items, entries: book.entries, month: key, currency: book.currency, rates: book.rates, range: Span(month, step))
+        VStack(spacing: 0) {
+            if tab == 4 {
+                Text(tr("nav.settings")).font(.title2).foregroundStyle(Ink.accentFg).padding()
+            } else {
+                header(statement)
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    switch tab {
+                    case 0:
+                        if book.items.isEmpty {
+                            Button(tr("templates.apply") + " · " + tr("templates.base.name"), action: session.applyBase).padding()
+                        }
+                        ForEach(Kind.allCases, id: \.self) { kind in
+                            folder(kind, statement)
+                        }
+                    case 1:
+                        if book.plannedInFeed {
+                            let last = Dates.iso.string(from: Dates.calendar.date(byAdding: .month, value: 1, to: Date()) ?? Date())
+                            let due = book.plans.filter { $0.date <= last && $0.date >= statement.span.first && $0.date <= statement.span.last }
+                            if !due.isEmpty { PlanList(session: session, book: book, rows: due).background(Ink.surface) }
+                        }
+                        Feed(rows: statement.rows, book: book) { row in
+                        guard let source = book.active.first(where: { $0.id == row.sourceId }),
+                              book.active.contains(where: { $0.id == row.targetId }) else {
+                            session.notice = "errors.ledger.account_archived"
+                            return
+                        }
+                        editing = row
+                        draft = source
+                    }
+                    case 3: statistics(statement)
+                    default:
+                        Text(book.name).font(.title2).padding()
+                        if book.demo {
+                            Button(tr("settings.restoreDemo")) { resetting = true }.padding()
+                        } else {
+                            Button(tr("settings.sync"), action: session.refresh).padding()
+                            AccountTools(session: session, book: book, assistant: { assistant = true }, add: addOperation)
+                            Catalog(session: session, book: book)
+                            Button(tr("settings.recurring")) { plans.toggle() }.padding()
+                            if plans { PlanList(session: session, book: book, rows: book.plans) }
+                        }
+                        VStack(spacing: 6) {
+                            Text(tr("mobile.channel")).font(.headline)
+                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+                            Text("Evercoin " + version + " (" + build + ")")
+                            #if DEBUG
+                            Text(tr("mobile.debug"))
+                            #else
+                            Text(tr("mobile.apple"))
+                            #endif
+                        }.font(.footnote).padding()
+                        Button(tr(book.demo ? "settings.exitDemo" : "lock.signOut"), action: session.logout).padding()
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 110)
+            }
+            .id(tab)
+            .scrollIndicators(.hidden)
+            .background(tab == 1 ? Ink.accent : Ink.surface)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 20))
+        }
+        .background(Ink.accent.ignoresSafeArea())
+        .foregroundStyle(Ink.fg)
+        .overlay(alignment: .bottom) { island }
+        .tint(Ink.accent)
+        .onChange(of: book.defaultStep) { _, _ in selectedStep = nil }
+        .sheet(isPresented: $assistant) { Assistant(session: session, book: book) }
+        .sheet(item: $draft, onDismiss: { editing = nil }) { initial in
+            Composer(initial: initial, original: editing, book: book) { change in
+                session.mutate(change) {
+                    month = Dates.iso.date(from: change.entry.date) ?? Date()
+                    if tab == 4 { tab = 0 }
+                    draft = nil
+                }
+            }
+            .interactiveDismissDisabled(session.busy)
+            .modifier(SessionStatus(session: session))
+        }
+        .confirmationDialog(tr("app.resetQ"), isPresented: $resetting, titleVisibility: .visible) {
+            Button(tr("common.reset"), role: .destructive) {
+                session.demo(reset: true)
+                month = Date()
+                tab = 0
+            }
+            Button(tr("common.cancel"), role: .cancel) {}
+        } message: { Text(tr("app.resetHint")) }
+    }
+
+    private func header(_ statement: Statement) -> some View {
+        let values = [statement.balance, statement.income, -statement.expense, statement.income - statement.expense]
+        let names = ["balance", "income", "expense", "total"]
+        return VStack(spacing: 1) {
+            HStack {
+                Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .accessibilityLabel(tr("period.prev." + step.rawValue))
+                Button { month = Date() } label: {
+                    Text(periodTitle(statement.span)).lineLimit(1).minimumScaleFactor(0.65).font(.headline).frame(minHeight: 44)
+                }.accessibilityHint(tr("plate.today"))
+                Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .accessibilityLabel(tr("period.next." + step.rawValue))
+                    .disabled(statement.span.last >= Dates.day())
+            }
+            Picker(tr("settings.period"), selection: Binding(get: { step }, set: { selectedStep = $0 })) {
+                ForEach(Step.allCases, id: \.self) { value in
+                    Text(tr("period.step." + value.rawValue)).tag(value)
+                }
+            }.pickerStyle(.segmented).padding(.horizontal, 12).padding(.bottom, 8)
+            HStack(spacing: 2) {
+                ForEach(names.indices, id: \.self) { i in
+                    VStack(spacing: 1) {
+                        Text(tr("plate." + names[i])).font(.caption2)
+                        Text(money(values[i], plus: i > 0, currency: book.currency)).font(.footnote.weight(.medium))
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .accessibilityLabel(money(values[i], exact: true, currency: book.currency))
+                    }.frame(maxWidth: .infinity)
+                }
+            }.padding(.bottom, 12)
+        }.foregroundStyle(Ink.accentFg).buttonStyle(.plain)
+    }
+
+    private func move(_ offset: Int) {
+        if let next = calendar.date(byAdding: step.unit, value: offset, to: month) { month = min(next, Date()) }
+    }
+
+    private func folder(_ kind: Kind, _ statement: Statement) -> some View {
+        let behind = kind == .income ? Ink.accent : (kind == .account ? Ink.infoSoft : Ink.warnSoft)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(kind.title).font(.caption.weight(.medium)).foregroundStyle(kind.ink)
+                .frame(width: 115, height: 24)
+                .background(kind.paper, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 24))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 15) {
+                ForEach(book.active.filter { $0.kind == kind }) { item in
+                    Button { draft = item } label: {
+                        let unit = item.kind == .account ? item.currency : book.currency
+                        let value = statement.value(item)
+                        let day = statement.span.last
+                        let converted = unit == book.currency ? nil : convert(value, from: unit, to: book.currency, date: day, rates: book.rates)
+                        Tile(item: item, plan: statement.span.plan(item.plan), amount: value, currency: unit, converted: converted, mainCurrency: book.currency, colorOver: book.colorOver)
+                    }.buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 4).padding(.vertical, 13)
+            .background(kind.paper, in: UnevenRoundedRectangle(topTrailingRadius: 20))
+        }.background(behind)
+    }
+
+    private var island: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs.indices, id: \.self) { i in
+                Button {
+                    if i == 2 {
+                        if book.useAssistant { assistant = true } else { addOperation() }
+                    } else { tab = i }
+                } label: {
+                    VStack(spacing: 3) {
+                        if i == 2 {
+                            Image(systemName: book.useAssistant ? "message" : "plus").font(.title2).frame(width: 48, height: 48)
+                                .foregroundStyle(Ink.accentFg).background(Ink.accent, in: Circle())
+                        } else {
+                            Image(systemName: symbols[i]).font(.system(size: 19))
+                            Text(tr("nav." + tabs[i])).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                }
+                .accessibilityLabel(tr(i == 2 ? (book.useAssistant ? "nav.assistant" : "nav.addOperation") : "nav." + tabs[i]))
+                .accessibilityAddTraits(tab == i ? .isSelected : [])
+                .foregroundStyle(tab == i ? Ink.accent : Ink.fg2)
+            }
+        }.buttonStyle(.plain).padding(6).background(Ink.surface, in: Capsule())
+            .shadow(color: Ink.fg.opacity(0.19), radius: 10).padding(.horizontal, 12).padding(.bottom, 6)
+    }
+
+    private func statistics(_ statement: Statement) -> some View {
+        VStack {
+            breakdown(statement, .expense)
+            breakdown(statement, .income)
+        }
+    }
+
+    private func breakdown(_ statement: Statement, _ kind: Kind) -> some View {
+        let expenses = book.items.filter { $0.kind == kind && statement.value($0) > 0 }
+            .sorted { statement.value($0) > statement.value($1) }
+        return VStack(alignment: .leading, spacing: 18) {
+            Text(kind.title).font(.title2)
+            if expenses.isEmpty { Text(money(0, currency: book.currency)) }
+            ForEach(expenses) { item in
+                let value = statement.value(item)
+                HStack { Text(item.title); Spacer(); Text(money(value, exact: true, currency: book.currency)) }
+                ProgressView(value: Double(value), total: Double(kind == .income ? statement.income : statement.expense))
+            }
+        }.padding()
+    }
+}
+
+private struct Tile: View {
+    let item: Item
+    let plan: Int64
+    let amount: Int64
+    let currency: String
+    let converted: Int64?
+    let mainCurrency: String
+    let colorOver: Bool
+    private var over: Bool { colorOver && item.kind == .expense && amount > plan }
+
+    var body: some View {
+        let fill = plan > 0 ? min(1, max(0, CGFloat(amount) / CGFloat(plan))) : 1
+        let color = item.kind == .account ? Ink.account : (item.kind == .income ? Ink.income : (over ? Ink.expense : Ink.positive))
+        VStack(spacing: 3) {
+            Text(item.title).font(.caption2).foregroundStyle(Ink.fg2)
+            ZStack(alignment: .bottom) {
+                Ink.idle
+                color.frame(height: 50 * fill)
+                LinearGradient(colors: [.white.opacity(0.23), .clear], startPoint: .top, endPoint: .bottom)
+            }
+            .frame(width: 50, height: 50).clipShape(Circle())
+            .shadow(color: color.opacity(0.28), radius: 5, y: 3)
+            .overlay { Image(systemName: item.symbol).font(.system(size: 20))
+                .foregroundStyle(item.kind == .account ? Ink.accountInk : Ink.accentFg) }
+            Text(money(amount, currency: currency)).font(.footnote.weight(.medium)).minimumScaleFactor(0.6)
+                .foregroundStyle(over ? Ink.expenseInk : item.kind.ink)
+                .accessibilityLabel(money(amount, exact: true, currency: currency))
+            if let converted { Text(money(converted, currency: mainCurrency)).font(.caption2).foregroundStyle(Ink.fg3) }
+            if plan > 0 { Text(money(plan, currency: currency)).font(.caption2).foregroundStyle(Ink.fg3) }
+        }.lineLimit(1).frame(maxWidth: .infinity)
+    }
+}
+
+private struct PlanList: View {
+    @ObservedObject var session: MobileSession
+    let book: Book
+    let rows: [Entry]
+    @State private var selected: Entry?
+    var body: some View {
+        let items = Dictionary(uniqueKeysWithValues: book.items.map { ($0.id, $0) })
+        if rows.isEmpty { Text(tr("feed.empty")) }
+        ForEach(rows.indices, id: \.self) { i in
+            let row = rows[i]
+            let from = items[row.sourceId], to = items[row.targetId]
+            let currency = from?.kind == .account ? from?.currency : to?.currency
+            VStack {
+                Text(row.date + " · " + money(row.amount, exact: true, currency: currency ?? book.currency))
+                Text((from?.title ?? "—") + " → " + (to?.title ?? "—")).font(.caption)
+                if !row.note.isEmpty { Text(row.note).font(.caption) }
+                if book.rules.contains(row.id) { Button(tr("plans.skip")) { selected = row } }
+            }.padding(8)
+        }
+        Color.clear.frame(height: 0)
+            .confirmationDialog(tr("mobile.skipConfirm"), isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+                                titleVisibility: .visible, presenting: selected) { row in
+                Button(tr("plans.skip")) { session.modify { api, current in try await api.skip(current, row: row) } }
+                Button(tr("common.cancel"), role: .cancel) {}
+            } message: { row in Text(row.date + " · " + row.note) }
+    }
+}
+
+private struct Feed: View {
+    let rows: [Entry]
+    let book: Book
+    let edit: (Entry) -> Void
+    @State private var query = ""
+    @State private var type = 0
+
+    var body: some View {
+        let items = Dictionary(uniqueKeysWithValues: book.items.map { ($0.id, $0) })
+        let filtered = rows.filter { row in
+            let kind = items[row.sourceId]?.kind == .income ? 2 : (items[row.targetId]?.kind == .expense ? 1 : 3)
+            guard type == 0 || type == kind else { return false }
+            if query.isEmpty { return true }
+            let unit = items[kind == 2 ? row.targetId : row.sourceId]?.currency ?? book.currency
+            let fields = [row.note, items[row.sourceId]?.title ?? "", items[row.targetId]?.title ?? "",
+                          money(row.amount, exact: true, currency: unit)] + row.tagIds.compactMap { book.tags[$0] }
+            return (type == 0 || type == kind) && (query.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(query) })
+        }
+        let days = Dictionary(grouping: filtered, by: \.date)
+        VStack {
+            TextField(tr("feed.searchAndFilter"), text: $query).textFieldStyle(.roundedBorder)
+            Picker(tr("feed.searchAndFilter"), selection: $type) {
+                Text(tr("feed.typeAll")).tag(0)
+                Text(tr("plate.expense")).tag(1)
+                Text(tr("plate.income")).tag(2)
+                Text(tr("feed.typeTransfer")).tag(3)
+            }.pickerStyle(.segmented)
+        }.padding().background(Ink.surface, in: RoundedRectangle(cornerRadius: 16)).padding(8)
+        if filtered.isEmpty { Text(tr("feed.empty")).foregroundStyle(Ink.accentFg).padding() }
+        LazyVStack {
+            ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                let group = days[day] ?? []
+                LazyVStack(spacing: 14) {
+                    if let date = Dates.iso.date(from: day) {
+                        Text(date, format: .dateTime.day().month(.wide)).foregroundStyle(Ink.accent)
+                    }
+                    ForEach(group, id: \.id) { row in
+                        if let from = items[row.sourceId], let to = items[row.targetId] {
+                            Button { edit(row) } label: { line(row, from, to) }.buttonStyle(.plain)
+                        }
+                    }
+                }.padding().background(Ink.surface, in: RoundedRectangle(cornerRadius: 20)).padding(8)
+            }
+        }
+    }
+
+    private func line(_ row: Entry, _ from: Item, _ to: Item) -> some View {
+        let income = from.kind == .income, expense = to.kind == .expense
+        let detail = ([row.note] + row.tagIds.compactMap { book.tags[$0] }).filter { !$0.isEmpty }
+        return HStack {
+            VStack(alignment: .leading) {
+                Text(income ? from.title : (expense ? to.title : tr("feed.transfer")))
+                Text(income ? to.title : (expense ? from.title : from.title + " → " + to.title))
+                    .font(.caption).foregroundStyle(Ink.fg2)
+                if !detail.isEmpty { Text(detail.joined(separator: " · ")).font(.caption).foregroundStyle(Ink.fg3) }
+            }
+            Spacer()
+            VStack(alignment: .trailing) {
+                Text(money(expense ? -row.amount : row.amount, exact: true, plus: income,
+                           currency: income ? to.currency : from.currency))
+                    .foregroundStyle(income ? Ink.incomeInk : Ink.fg)
+                if let value = row.targetAmount { Text(money(value, exact: true, plus: true, currency: to.currency)) }
+                let unit = income ? to.currency : from.currency
+                if unit != book.currency,
+                   let converted = convert(expense ? -row.amount : row.amount, from: unit, to: book.currency, date: row.date, rates: book.rates) {
+                    Text(money(converted, exact: true, plus: income, currency: book.currency)).font(.caption).foregroundStyle(Ink.fg3)
+                }
+            }
+        }.font(.subheadline).contentShape(Rectangle())
+    }
+}

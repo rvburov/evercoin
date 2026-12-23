@@ -12,3 +12,7 @@
 mockup
 docs
 deploy/backups
+
+.mobile-local
+apps/android
+apps/ios

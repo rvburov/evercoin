@@ -1,0 +1,326 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+struct Book {
+    var items: [Item]
+    var entries: [Entry]
+    var id = ""
+    var name = "Evercoin Demo"
+    var currency = "RUB"
+    var rates: [Rate] = []
+    var tags: [String: String] = [:]
+    var plans: [Entry] = []
+    var rules: Set<String> = []
+    var plannedInFeed = false
+    var useAssistant = false
+    var colorOver = true
+    var defaultStep: Step = .month
+    var active: [Item] { items.filter { !$0.archived } }
+    var demo: Bool { id.isEmpty }
+}
+
+struct Change {
+    let entry: Entry
+    var edit = false
+    var delete = false
+    var frequency: String? = nil
+}
+
+enum AuthStep: String { case login, register, reset, totp, ready }
+struct APIFailure: Error { let key: String }
+struct Reply {
+    let status: Int
+    let body: Data
+    var cookie: String? = nil
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private struct Snapshot: Decodable {
+    struct Header: Decodable { let id, name: String; let timezone: String? }
+    struct Row: Decodable {
+        let id, name, icon: String
+        let kind: Kind
+        let budget, opening: Int64
+        let included, archived, deleted: Bool
+        let currency: String?
+    }
+    struct Tag: Decodable { let id, name: String; let deleted: Bool }
+    struct Operation: Decodable {
+        let sourceId, targetId, id, note: String
+        let date, nextDate, origin, createdAt: String?
+        let amount: Int64
+        let targetAmount: Int64?
+        let tagIds: [String]
+        let deleted: Bool
+
+        func entry(_ day: String) -> Entry {
+            Entry(sourceId: sourceId, targetId: targetId, amount: amount, date: day,
+                  targetAmount: targetAmount, id: id, note: note, tagIds: tagIds, origin: origin ?? "manual")
+        }
+    }
+    let book: Header
+    let items: [Row]
+    let operations, repeats: [Operation]
+    let tags: [Tag]
+}
+
+// A session is scoped to one account in memory. No shared cookie store or URL cache.
+actor API {
+    typealias Send = (URLRequest) async throws -> Reply
+    private let send: Send
+    private var cookie: String?
+    private var user: Int?
+    private var challenge: String?
+    private var setup = false
+    private let invalid = APIFailure(key: "auth.genericError")
+
+    init(send: Send? = nil) {
+        if let send { self.send = send; return }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 30
+        let session = URLSession(configuration: config)
+        self.send = { request in
+            let (data, raw) = try await session.data(for: request, delegate: NoRedirect())
+            guard let response = raw as? HTTPURLResponse else { throw APIFailure(key: "app.noServer") }
+            let cookie = response.value(forHTTPHeaderField: "Set-Cookie")?.split(separator: ";").first.map(String.init)
+            return Reply(status: response.statusCode, body: data, cookie: cookie)
+        }
+    }
+
+    private struct Credentials: Codable { let user: Int; let cookie: String }
+
+    func credentials() throws -> Data {
+        guard let user, let cookie else { throw invalid }
+        return try JSONEncoder().encode(Credentials(user: user, cookie: cookie))
+    }
+
+    func resume(_ data: Data) throws {
+        let saved = try JSONDecoder().decode(Credentials.self, from: data)
+        guard saved.user > 0, saved.cookie.range(of: "^evercoin_session=[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else { throw invalid }
+        clear()
+        user = saved.user
+        cookie = saved.cookie
+    }
+
+    private func clear() { user = nil; cookie = nil; challenge = nil; setup = false }
+
+    func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+                         signed: Bool = true, audio: Data? = nil) async throws -> Reply {
+        guard let url = URL(string: "https://evercoin.duckdns.org/api/v1" + path) else { throw invalid }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if signed {
+            guard let cookie, let user else { throw APIFailure(key: "app.sessionEnded") }
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            request.setValue(String(user), forHTTPHeaderField: "x-evercoin-user")
+        }
+        if path.hasSuffix("/assistant") || audio != nil { request.timeoutInterval = 150 }
+        if let audio {
+            request.httpBody = audio
+            request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+        } else if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let reply = try await send(request)
+        if signed && reply.status == 401 { clear(); throw APIFailure(key: "app.sessionEnded") }
+        guard (200..<300).contains(reply.status) else {
+            struct Failure: Decodable { let error: String }
+            guard let error = try? JSONDecoder().decode(Failure.self, from: reply.body).error,
+                  error.hasPrefix("auth.") || error.hasPrefix("ledger.") || error.hasPrefix("ai.") || error.hasPrefix("files.") else { throw invalid }
+            throw APIFailure(key: "errors." + error)
+        }
+        return reply
+    }
+
+    func authenticate(_ step: AuthStep, login: String, password: String, code: String) async throws -> (AuthStep, String?) {
+        struct Auth: Decodable {
+            struct User: Decodable { let id: Int }
+            let status: String
+            let user: User?
+            let loginToken: String?
+        }
+        var values: [String: String] = [:]
+        if step == .totp {
+            guard let challenge else { throw invalid }
+            values["loginToken"] = challenge
+        } else {
+            clear()
+            values = ["login": login.trimmingCharacters(in: .whitespacesAndNewlines), "password": password]
+        }
+        if step != .login { values["code"] = code.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let route = setup ? "totp/enable" : step.rawValue
+        let response = try await request("/auth/" + route, method: "POST", body: values, signed: false)
+        if step == .reset { return (.login, nil) }
+        let result = try JSONDecoder().decode(Auth.self, from: response.body)
+        if result.status == "ok" {
+            guard let id = result.user?.id, let token = response.cookie,
+                  token.range(of: "^evercoin_session=[a-zA-Z0-9_-]+$", options: .regularExpression) != nil else { throw invalid }
+            clear()
+            user = id
+            cookie = token
+            return (.ready, nil)
+        }
+        guard let token = result.loginToken else { throw invalid }
+        challenge = token
+        if result.status == "totp_setup_required" {
+            struct Secret: Decodable { let secret: String }
+            let reply = try await request("/auth/totp/setup", method: "POST", body: ["loginToken": token], signed: false)
+            let secret = try JSONDecoder().decode(Secret.self, from: reply.body).secret
+            setup = true
+            return (.totp, secret)
+        }
+        guard result.status == "totp_required" else { throw invalid }
+        return (.totp, nil)
+    }
+
+    func logout() async throws {
+        defer { clear() }
+        if cookie != nil { _ = try await request("/auth/logout", method: "POST", body: [:]) }
+    }
+
+    func uuid(_ value: String) throws -> String {
+        guard let id = UUID(uuidString: value) else { throw invalid }
+        return id.uuidString.lowercased()
+    }
+
+    func load(_ expected: String? = nil) async throws -> Book {
+        struct Reference: Decodable { let id: String }
+        struct Settings: Decodable { let currency: String; let center, period: String?; let plannedInFeed, colorOverspend: Bool? }
+        struct Rates: Decodable { let rates: [Rate] }
+        let decoder = JSONDecoder()
+        var selected = expected
+        if selected == nil {
+            selected = try decoder.decode([Reference].self, from: await request("/books").body).first?.id
+        }
+        guard let id = selected else { throw invalid }
+        let prefix = try "/books/" + uuid(id)
+        let snapshot = try decoder.decode(Snapshot.self, from: await request(prefix + "/changes?since=0").body)
+        guard snapshot.book.id == id else { throw invalid }
+        let settings = try decoder.decode(Settings.self, from: await request("/me/settings").body)
+        let currency = settings.currency
+        let items = snapshot.items.filter { !$0.deleted }.map {
+            Item(id: $0.id, kind: $0.kind, opening: $0.opening, plan: $0.budget, included: $0.included,
+                 currency: $0.currency ?? "RUB", name: $0.name, archived: $0.archived, icon: $0.icon)
+        }
+        let ids = Set(items.map(\.id))
+        guard ids.count == items.count else { throw invalid }
+        let formatter = Dates.iso.copy() as! DateFormatter
+        formatter.timeZone = snapshot.book.timezone.flatMap { TimeZone(identifier: $0) } ?? .current
+        let today = formatter.string(from: Date())
+        var entries = [Entry]()
+        var plans = snapshot.repeats.filter { !$0.deleted }.compactMap { row in row.nextDate.map { row.entry($0) } }
+        let rules = Set(plans.map(\.id))
+        let operations = snapshot.operations.filter { !$0.deleted }.sorted { ($0.createdAt ?? "") < ($1.createdAt ?? "") }
+        for row in operations {
+            guard let day = row.date, ids.contains(row.sourceId), ids.contains(row.targetId) else { throw invalid }
+            if day > today { plans.append(row.entry(day)) } else { entries.append(row.entry(day)) }
+        }
+        var rates = [Rate]()
+        if items.contains(where: { $0.kind == .account && $0.currency != currency }) {
+            rates = try decoder.decode(Rates.self, from: await request("/rates").body).rates.sorted { $0.date < $1.date }
+        }
+        var tags: [String: String] = [:]
+        for tag in snapshot.tags where !tag.deleted { tags[tag.id] = tag.name }
+        return Book(items: items, entries: entries, id: id, name: snapshot.book.name, currency: currency,
+                    rates: rates, tags: tags, plans: plans.sorted { $0.date < $1.date }, rules: rules,
+                    plannedInFeed: settings.plannedInFeed ?? false, useAssistant: settings.center == "assistant",
+                    colorOver: settings.colorOverspend ?? true, defaultStep: Step(rawValue: settings.period ?? "") ?? .month)
+    }
+
+    func update(_ book: Book, _ change: CatalogChange) async throws {
+        let prefix = try "/books/" + uuid(book.id)
+        switch change {
+        case let .currency(code):
+            _ = try await request("/me/settings", method: "PATCH", body: ["currency": code])
+        case let .tag(raw, name, create):
+            let id = try uuid(raw)
+            if create { _ = try await request(prefix + "/tags", method: "POST", body: ["id": id, "name": name]) }
+            else { _ = try await request(prefix + "/tags/" + id, method: "PATCH", body: ["name": name]) }
+        case let .archive(item):
+            _ = try await request(prefix + "/items/" + uuid(item.id), method: "PATCH", body: ["archived": !item.archived])
+        case let .budget(raw, amount):
+            guard amount >= 0 else { throw invalid }
+            let path = try prefix + "/items/" + uuid(raw) + "/budgets/" + String(Dates.day().prefix(7))
+            _ = try await request(path, method: "PUT", body: ["amount": amount])
+        case let .item(raw, kind, name, create, amount, currency, included, cash):
+            let id = try uuid(raw)
+            var fields: [String: Any] = ["name": name]
+            if kind == .account { fields["included"] = included }
+            if create {
+                fields["id"] = id
+                fields["kind"] = kind.rawValue
+                if kind == .account {
+                    fields["currency"] = currency
+                    fields["opening"] = amount
+                    fields["accountType"] = cash ? "cash" : "current"
+                    fields["icon"] = cash ? "cash" : "card"
+                } else {
+                    fields["budget"] = amount
+                    fields["icon"] = kind == .income ? "salary" : "food"
+                }
+                _ = try await request(prefix + "/items", method: "POST", body: fields)
+            } else { _ = try await request(prefix + "/items/" + id, method: "PATCH", body: fields) }
+        }
+    }
+
+    func applyBase(_ book: Book) async throws {
+        guard book.items.isEmpty else { throw invalid }
+        _ = try await request("/books/" + uuid(book.id) + "/templates/base/apply", method: "POST", body: [:])
+    }
+
+    func write(_ book: Book, _ change: Change) async throws {
+        let row = change.entry
+        let path = try "/books/" + uuid(book.id) + "/operations"
+        let id = try uuid(row.id)
+        if change.delete {
+            _ = try await request(path + "/" + id, method: "DELETE")
+            return
+        }
+        guard row.valid(in: book.active) else { throw invalid }
+        var body: [String: Any] = ["amount": row.amount, "sourceId": row.sourceId, "targetId": row.targetId,
+                                   "date": row.date, "note": row.note, "tagIds": row.tagIds]
+        body["targetAmount"] = row.targetAmount.map { $0 as Any } ?? NSNull()
+        if change.edit {
+            body["scope"] = "one"
+            _ = try await request(path + "/" + id, method: "PATCH", body: body)
+        } else {
+            body["id"] = id
+            if let frequency = change.frequency {
+                var rule: [String: Any] = ["unit": frequency, "every": 1]
+                if frequency == "week", let day = Dates.iso.date(from: row.date) {
+                    rule["days"] = [(Dates.calendar.component(.weekday, from: day) + 5) % 7 + 1]
+                }
+                body["repeat"] = rule
+            }
+            _ = try await request(path, method: "POST", body: body)
+        }
+    }
+}
+
+enum CatalogChange {
+    case currency(String)
+    case tag(String, String, Bool)
+    case archive(Item)
+    case budget(String, Int64)
+    case item(String, Kind, String, Bool, Int64, String, Bool, Bool)
+}
+
+func catalogAmount(_ raw: String, signed: Bool) -> Int64? {
+    let negative = signed && raw.hasPrefix("-")
+    let text = negative ? String(raw.dropFirst()) : raw
+    if text.range(of: "^0{1,9}([.,]0{0,2})?$", options: .regularExpression) != nil { return 0 }
+    guard let value = cents(text) else { return nil }
+    return negative ? -value : value
+}

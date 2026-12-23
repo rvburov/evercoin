@@ -1,0 +1,126 @@
+{
+  "book": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Test"
+  },
+  "items": [
+    {
+      "id": "i",
+      "kind": "income",
+      "name": "Salary",
+      "currency": null,
+      "opening": 0,
+      "icon": "card",
+      "included": true,
+      "archived": false,
+      "deleted": false,
+      "budget": 0
+    },
+    {
+      "id": "a",
+      "kind": "account",
+      "name": "Cash",
+      "currency": "RUB",
+      "opening": 10000,
+      "icon": "card",
+      "included": true,
+      "archived": false,
+      "deleted": false,
+      "budget": 0
+    },
+    {
+      "id": "b",
+      "kind": "account",
+      "name": "Card",
+      "currency": "USD",
+      "opening": 100,
+      "icon": "card",
+      "included": true,
+      "archived": false,
+      "deleted": false,
+      "budget": 0
+    },
+    {
+      "id": "e",
+      "kind": "expense",
+      "name": "Food",
+      "currency": null,
+      "opening": 0,
+      "icon": "card",
+      "included": true,
+      "archived": false,
+      "deleted": false,
+      "budget": 0
+    }
+  ],
+  "tags": [
+    {
+      "id": "t",
+      "name": "Market",
+      "deleted": false
+    }
+  ],
+  "operations": [
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "sourceId": "i",
+      "targetId": "a",
+      "amount": 10000,
+      "date": "2026-01-01",
+      "deleted": false,
+      "createdAt": "2026-01-01T12:00:00Z",
+      "note": "example",
+      "targetAmount": null,
+      "tagIds": [
+        "t"
+      ],
+      "origin": "manual"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "sourceId": "a",
+      "targetId": "e",
+      "amount": 200,
+      "date": "2026-01-02",
+      "deleted": false,
+      "createdAt": "2026-01-02T12:00:00Z",
+      "note": "example",
+      "targetAmount": null,
+      "tagIds": [
+        "t"
+      ],
+      "origin": "manual"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "sourceId": "a",
+      "targetId": "e",
+      "amount": 500,
+      "date": "2026-01-03",
+      "deleted": true,
+      "createdAt": "2026-01-03T12:00:00Z",
+      "note": "example",
+      "targetAmount": null,
+      "tagIds": [
+        "t"
+      ],
+      "origin": "manual"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000013",
+      "sourceId": "a",
+      "targetId": "e",
+      "amount": 500,
+      "date": "2099-01-01",
+      "deleted": false,
+      "createdAt": "2099-01-01T12:00:00Z",
+      "note": "example",
+      "targetAmount": null,
+      "tagIds": [
+        "t"
+      ],
+      "origin": "manual"
+    }
+  ],
+  "repeats": []
+}

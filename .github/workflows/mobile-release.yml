@@ -1,0 +1,171 @@
+name: Мобильный релиз
+run-name: Evercoin ${{ inputs.version }} · ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Версия из shared/mobile-version.txt, например 0.3.0 или 0.4.0-beta.1
+        type: string
+        required: true
+      mode:
+        description: Проверка, черновик или публикация
+        type: choice
+        options: [check, draft, publish]
+        default: check
+        required: true
+
+concurrency:
+  group: evercoin-mobile-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  MODE: ${{ inputs.mode }}
+
+jobs:
+  plan:
+    name: Проверка версии и истории
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      previous: ${{ steps.release.outputs.previous }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/mobile_release.py plan
+      - run: |
+          python3 shared/mobile.py --check
+          python3 shared/test_mobile.py
+          python3 -B .github/scripts/test_mobile_release.py
+          python3 -B apps/android/test_rollout.py
+
+  ios:
+    name: iOS · тесты Swift и сборка SwiftUI
+    needs: plan
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - working-directory: apps/ios
+        run: |
+          swift test
+          xcodebuild -project Evercoin.xcodeproj -scheme Evercoin -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios" \
+            CODE_SIGNING_ALLOWED=NO build
+
+  android:
+    name: Android · тесты и сборка без закрытых ключей
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;37.0.0'
+      - name: Проверить варианты и собрать APK
+        env:
+          PUBLIC_PEM: ${{ vars.EVERCOIN_UPDATE_PUBLIC_PEM }}
+        run: |
+          if [[ -n "$PUBLIC_PEM" || "$MODE" != check ]]; then
+            export EVERCOIN_UPDATE_PUBLIC="$RUNNER_TEMP/public.pem"
+            printf '%s\n' "${PUBLIC_PEM:?Set EVERCOIN_UPDATE_PUBLIC_PEM}" > "$EVERCOIN_UPDATE_PUBLIC"
+          fi
+          (cd apps/android && ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest \
+            :app:assembleRelease :app:compilePlayKotlin :app:processPlayMainManifest)
+          python3 apps/android/check-channels.py
+      - if: inputs.mode != 'check'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Подпись и GitHub Releases
+    permissions:
+      actions: read
+      contents: write
+    needs: [plan, android, ios]
+    if: inputs.mode != 'check' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    environment: mobile-release
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Получить предыдущий подписанный выпуск
+        if: needs.plan.outputs.previous != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          gh release download "mobile-v$PREVIOUS" --dir "$RUNNER_TEMP/previous" \
+            --pattern "Evercoin-$PREVIOUS-android.apk" --pattern update.json --pattern update.json.sig
+          python3 .github/scripts/mobile_release.py previous
+      - name: Подписать APK и манифест
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          EVERCOIN_KEYSTORE_B64: ${{ secrets.EVERCOIN_KEYSTORE_B64 }}
+          EVERCOIN_KEYSTORE_PASSWORD: ${{ secrets.EVERCOIN_KEYSTORE_PASSWORD }}
+          EVERCOIN_KEY_ALIAS: ${{ secrets.EVERCOIN_KEY_ALIAS }}
+          EVERCOIN_KEY_PASSWORD: ${{ secrets.EVERCOIN_KEY_PASSWORD }}
+          EVERCOIN_UPDATE_KEY_B64: ${{ secrets.EVERCOIN_UPDATE_KEY_B64 }}
+          EVERCOIN_CERT_SHA256: ${{ vars.EVERCOIN_CERT_SHA256 }}
+          PUBLIC_PEM: ${{ vars.EVERCOIN_UPDATE_PUBLIC_PEM }}
+        run: |
+          export EVERCOIN_UPDATE_PUBLIC="$RUNNER_TEMP/public.pem"
+          printf '%s\n' "${PUBLIC_PEM:?}" > "$EVERCOIN_UPDATE_PUBLIC"
+          old=--first
+          if [[ -n "$PREVIOUS" ]]; then old="$RUNNER_TEMP/previous/Evercoin-$PREVIOUS-android.apk"; fi
+          bash .github/scripts/sign-android.sh "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$old"
+      - name: Подготовить исходники и сверить контрольные суммы
+        run: |
+          out=.mobile-local/github
+          mkdir "$out"
+          cp ".mobile-local/releases/$VERSION-r1/"{"Evercoin-$VERSION-android.apk",update.json,update.json.sig} "$out/"
+          archive="Evercoin-$VERSION-mobile-sources.zip"
+          git archive --format=zip --output="$out/$archive" "$GITHUB_SHA" apps/android apps/ios \
+            shared/{mobile.py,test_mobile.py,mobile-version.txt,openapi.json,design-tokens/tokens.json} \
+            shared/strings/{ru,en}.json shared/fixtures/{domain,mobile}.json docs/MOBILE.md docs/MOBILE-RELEASE.md
+          cd "$out"
+          sha256sum "Evercoin-$VERSION-android.apk" "$archive" update.json update.json.sig > SHA256SUMS
+      - name: Создать выпуск на проверенном коммите
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          PUBLIC_PEM: ${{ vars.EVERCOIN_UPDATE_PUBLIC_PEM }}
+        run: |
+          export EVERCOIN_UPDATE_PUBLIC="$RUNNER_TEMP/public.pem"
+          printf '%s\n' "${PUBLIC_PEM:?}" > "$EVERCOIN_UPDATE_PUBLIC"
+          python3 .github/scripts/mobile_release.py publish

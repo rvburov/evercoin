@@ -12,3 +12,5 @@ deploy/backups/
 .pnpm-store/
 # Прежние листы макетов — только на сервере, в git не отправляем
 mockup/archive/
+
+.mobile-local/
