@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Ctx } from "../../context.js";
-import { items } from "../../db/schema.js";
+import { items, type Item } from "../../db/schema.js";
 import { AppError } from "../../lib/errors.js";
 import { getSettings } from "../me/settings.js";
 import { bumpRev, type BookAccess } from "./books.js";
@@ -248,6 +248,19 @@ const EXPENSE_COLORS = ["s3", "s2", "s7", "s1", "sky", "s6", "s8", "s4", "brown"
 export const colorFor = (kind: "income" | "account" | "expense", index: number) =>
   kind === "income" ? "s1" : kind === "account" ? "s4" : (EXPENSE_COLORS[index % EXPENSE_COLORS.length] ?? "s3");
 
+export function templateItems(all: Item[], used: Set<string>) {
+  const kept = all.filter((item) => item.archived || used.has(item.id) || item.opening !== 0);
+  // Статья процентов остается, пока у оставшегося счета есть ставка
+  const needed = new Set<string>(
+    kept
+      .filter((item) => !item.archived && (item.interestRate ?? 0) > 0 && hasInterest(item.accountType))
+      .map((item) => systemOf(item.accountType, item.terms)),
+  );
+  const keep = all.filter((item) => kept.includes(item) || (item.system !== null && needed.has(item.system)));
+  const drop = all.filter((item) => !keep.includes(item));
+  return { keep, drop };
+}
+
 export async function applyTemplate(ctx: Ctx, book: BookAccess, userId: number, templateId: string) {
   const { currency, language } = await getSettings(ctx, userId);
   const template = templatesIn(language).find((entry) => entry.id === templateId);
@@ -256,15 +269,7 @@ export async function applyTemplate(ctx: Ctx, book: BookAccess, userId: number, 
     const rev = await bumpRev(tx, book.id);
     const all = await tx.select().from(items).where(and(eq(items.bookId, book.id), isNull(items.deletedAt)));
     const used = await usedItemIds(tx, book.id);
-    const kept = all.filter((item) => item.archived || used.has(item.id) || item.opening !== 0);
-    // Статья процентов остается, пока у оставшегося счета есть ставка
-    const needed = new Set<string>(
-      kept
-        .filter((item) => !item.archived && (item.interestRate ?? 0) > 0 && hasInterest(item.accountType))
-        .map((item) => systemOf(item.accountType, item.terms)),
-    );
-    const keep = all.filter((item) => kept.includes(item) || (item.system !== null && needed.has(item.system)));
-    const drop = all.filter((item) => !keep.includes(item));
+    const { keep, drop } = templateItems(all, used);
     if (drop.length > 0) {
       await tx
         .update(items)

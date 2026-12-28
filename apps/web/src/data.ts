@@ -1510,7 +1510,7 @@ export type ConfirmKey = (typeof CONFIRM_KEYS)[number];
 // Как на сервере: удаления, правка пачкой, слияние меток и шаблон
 export const DEFAULT_CONFIRM: Record<ConfirmKey, boolean> = {
   record: false,
-  editOne: false,
+  editOne: true,
   editMany: true,
   deleteOps: true,
   itemNew: false,

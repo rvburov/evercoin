@@ -13,6 +13,7 @@ import { getSettings } from "../me/settings.js";
 import { bookFor } from "../ledger/books.js";
 import { exportCsv } from "../ledger/export.js";
 import { execute, isToolError, itemById, loadAgent, Plan, SmsRecord, Step, undoSteps, type Agent, type Fact } from "./agent.js";
+import { needsReview, reviewKey } from "./review.js";
 import { Part, cardOf, choicesOf, type Card } from "./card.js";
 
 // «Подтвердить» действует час, «Отменить» — неделю
@@ -23,6 +24,7 @@ const UNDO_MS = 7 * 24 * 60 * 60 * 1000;
 // части карточки; before — сделанное сразу до карточки; steps — после
 // «Подтвердить», для «Отменить»
 const ConfirmPayload = z.object({
+  review: z.object({ rev: z.number(), day: z.string(), lang: z.string() }).optional(),
   plan: Plan.optional(),
   plans: z.array(Plan).optional(),
   parts: z.array(Part).optional(),
@@ -51,6 +53,8 @@ export interface ActionReply {
 
 const SAY = {
   ru: {
+    changed: "Данные изменились. Запросите новый план и проверьте его еще раз.",
+    rollback: "Не удалось выполнить весь план. Изменения из карточки отменены.",
     gone: "Это предложение устарело — попросите еще раз.",
     cancelled: "Хорошо, ничего не меняю.",
     undone: "Отменил: все как было.",
@@ -58,9 +62,10 @@ const SAY = {
     noUndo: "Это уже не отменить.",
     notRecorded: "Не записал: так решили вы.",
     recorded: (n: number) => `Записал ${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "операции" : n % 10 === 1 && n % 100 !== 11 ? "операцию" : "операций"}`,
-    partly: (n: number) => `Не все: остановился на шаге ${n}`,
   },
   en: {
+    changed: "The data changed. Ask for a new plan and review it again.",
+    rollback: "The plan could not be completed. All changes in the card were rolled back.",
     gone: "This suggestion has expired — please ask again.",
     cancelled: "OK, nothing changed.",
     undone: "Undone: everything is back.",
@@ -68,7 +73,6 @@ const SAY = {
     noUndo: "This can no longer be undone.",
     notRecorded: "Not recorded, as you asked.",
     recorded: (n: number) => `Recorded ${n} operations`,
-    partly: (n: number) => `Not everything: stopped at step ${n}`,
   },
 };
 
@@ -117,7 +121,20 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
   const parsed = ConfirmPayload.safeParse(action.payload);
   const plans = parsed.data?.plans ?? (parsed.data?.plan ? [parsed.data.plan] : []);
   if (!parsed.success || !plans.length) return { kind: "text", text: say.gone };
-  await ctx.db.select({ id: books.id }).from(books).where(eq(books.id, agent.book.id)).for("update");
+  // agentFor уже заблокировал книгу. Читаем ревизию заново после ожидания блокировки.
+  const guarded = plans.some(needsReview);
+  const review = parsed.data.review;
+  if (guarded) {
+    const [book] = await ctx.db.select({ rev: books.rev }).from(books).where(eq(books.id, agent.book.id));
+    if (!review || review.rev !== book?.rev || review.day !== agent.today || review.lang !== agent.lang) {
+      await ctx.db.update(aiActions).set({ status: "cancelled", updatedAt: new Date() })
+        .where(and(eq(aiActions.id, id), eq(aiActions.status, "pending")));
+      return { kind: "text", text: say.changed, card: { status: "cancelled", note: say.changed } };
+    }
+    for (const [index, plan] of plans.entries()) {
+      if (needsReview(plan) && choices[reviewKey(index)] !== "yes") throw new AppError(400, "ai.choose");
+    }
+  }
   if (parsed.data.sms) {
     const [sms] = await ctx.db.select({ id: smsMessages.id }).from(smsMessages).where(and(
       eq(smsMessages.id, parsed.data.sms.id), eq(smsMessages.userId, user.id), eq(smsMessages.status, "asked"),
@@ -128,16 +145,17 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
   }
   // Куда остаток счета — выбрано в карточке
   const ready = plans.map((plan) => {
-    if (plan.tool === "delete_item" && !plan.rest && choices[`rest:${plan.id}`]) return { ...plan, rest: choices[`rest:${plan.id}`] };
+    if (plan.tool === "delete_item" && !plan.rest && plan.expectedRest)
+      return { ...plan, rest: choices[`rest:${plan.id}`] };
     // Чей файл и куда отнести незнакомые магазины
     if (plan.tool === "create_operations") return { ...plan, accountId: plan.accountId ?? choices.account ?? null, choices: { expense: choices.expense, income: choices.income } };
     return plan;
   });
   const asked = choicesOf(parsed.data.parts ?? []);
   const asks = new Set(asked.map((ask) => ask.key));
-  // Для файла — только то, что было в карточке
+  // Для остатка и файла — только варианты из карточки
   for (const ask of asked) {
-    if (ask.key.startsWith("rest:")) continue;
+    if (ask.key.startsWith("review:")) continue;
     if (!ask.groups.some((group) => group.options.some((option) => option.value === choices[ask.key]))) throw new AppError(400, "ai.choose");
     if (choices[ask.key] !== "skip" && itemById(agent, choices[ask.key]!)?.archived !== false) throw new AppError(400, "ai.choose");
   }
@@ -150,22 +168,23 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
     .returning();
   if (!taken) return { kind: "text", text: say.gone };
   agent.steps.push(...(parsed.data.before ?? []));
-  let stopped = -1;
+  // Вложенная транзакция откатывает все шаги, в том числе уже выполненные
+  // переносы, если следующая правка не удалась. Карточка остается закрытой.
   let failed = 0;
-  for (const [index, plan] of ready.entries()) {
-    try {
-      failed += (await execute(agent, plan)).failed;
-    } catch (error) {
-      // Шаг уже не выполнить: статью или метку успели удалить, остаток
-      // некуда перенести. Сделанное до него остается и отменяется
-      if (!isToolError(error) && !(error instanceof AppError)) throw error;
-      stopped = index;
-      break;
-    }
-  }
-  if (stopped === 0 && agent.steps.length === (parsed.data.before ?? []).length) {
+  try {
+    await ctx.db.transaction(async (tx) => {
+      agent.ctx = { ...ctx, db: tx };
+      for (const plan of ready) {
+        const result = await execute(agent, plan);
+        failed += result.failed;
+        if (guarded && (failed || ((plan.tool === "change_operations" || plan.tool === "delete_operations") && result.count !== plan.ids.length)))
+          throw new AppError(409, "ledger.changed");
+      }
+    });
+  } catch (error) {
+    if (!isToolError(error) && !(error instanceof AppError)) throw error;
     await ctx.db.update(aiActions).set({ status: "cancelled", updatedAt: new Date() }).where(eq(aiActions.id, id));
-    return { kind: "text", text: say.gone, ...(parsed.data.parts ? { card: { status: "cancelled", note: say.gone } } : {}) };
+    return { kind: "text", text: say.rollback, card: { status: "cancelled", note: say.rollback } };
   }
   await ctx.db
     .update(aiActions)
@@ -174,8 +193,8 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
   const parts = parsed.data.parts;
   const card: Card | undefined = parts?.length
     ? {
-        ...cardOf(stopped >= 0 ? parts.slice(0, stopped) : parts, "after", agent.lang),
-        ...(stopped >= 0 ? { note: say.partly(stopped + 1) } : failed ? { note: agent.done.find((fact) => !fact[1])?.[0] ?? "" } : {}),
+        ...cardOf(parts, "after", agent.lang),
+        ...(failed ? { note: agent.done.find((fact) => !fact[1])?.[0] ?? "" } : {}),
         // Записанная операция — строкой, как в ленте
         ...(agent.recorded.length === 1 && parts.every((part) => part.kind === "op.new" || part.kind === "ops.new") ? { status: "recorded" as const, op: agent.recorded[0] } : {}),
         // Из файла или с фото несколько: число — сколько записано на деле

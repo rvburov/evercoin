@@ -367,7 +367,9 @@ describe("голос", () => {
 });
 
 describe("агент", () => {
-  const confirm = (id: string) => as(admin.cookie)({ url: `/api/v1/ai/actions/${id}/confirm` });
+  const confirm = (id: string, choices?: Record<string, string>) =>
+    as(admin.cookie)({ url: `/api/v1/ai/actions/${id}/confirm`, ...(choices ? { body: { choices } } : {}) });
+  const reviewed = { "review:1": "yes" };
   const undo = (id: string) => as(admin.cookie)({ url: `/api/v1/ai/actions/${id}/undo` });
   const liveOps = async () =>
     (await as(admin.cookie)({ method: "GET", url: `/api/v1/books/${book}/operations` })).json().operations as {
@@ -579,10 +581,11 @@ describe("агент", () => {
     replies.push({ tools: [["change_item", { item: "a2", name: "Кошелек" }]] }, '{"action":"reply","text":""}');
     const renamed = (await say(admin.cookie, "переименуй наличные в кошелек")).json();
     expect(renamed.card).toMatchObject({
-      status: "edited",
+      status: "wait",
       rows: [{ item: ids.cash, name: "Кошелек", sub: "Текущий счет" }],
       diff: [{ label: "Название", was: "Наличные", now: "Кошелек" }],
     });
+    expect((await confirm(renamed.actionId, reviewed)).json().kind).toBe("done");
     await undo(renamed.actionId);
   });
 
@@ -623,12 +626,14 @@ describe("агент", () => {
       rows: [{ op: expect.any(String), item: ids.food, name: "Продукты", sub: "Сбер · " + plain(card.card).rows[0].sub.split(" · ")[1], sum: "−5 000 ₽", tone: "minus" }],
       button: "Удалить",
       danger: true,
+      choose: [expect.objectContaining({ key: "review:1", text: expect.stringContaining("Сбер → Продукты") })],
     });
+    expect((await confirm(card.actionId)).json().error).toBe("ai.choose");
     // Пока не подтвердили — ничего не удалено
     expect((await liveOps()).some((op) => op.targetId === ids.food)).toBe(true);
     // Чужое действие не подтвердить
     expect((await as(maria.cookie)({ url: `/api/v1/ai/actions/${card.actionId}/confirm` })).statusCode).toBe(404);
-    const done = plain((await confirm(card.actionId)).json());
+    const done = plain((await confirm(card.actionId, reviewed)).json());
     expect(done).toMatchObject({
       kind: "done",
       title: "1 операция",
@@ -712,19 +717,22 @@ describe("агент", () => {
     replies.push({ tools: [["change_operations", { filter: { items: ["e2"] }, set: { add_tags: ["кофе"] } }]] });
     const card = (await say(admin.cookie, "пометь все кафе меткой кофе")).json();
     expect(card).toMatchObject({ kind: "confirm", facts: [["Действие", "Изменить операции"], ["Затронет", "2 операции"], ["Метки", "+кофе"]] });
-    expect((await confirm(card.actionId)).json()).toMatchObject({ kind: "done", title: "Изменил 2 операции" });
+    expect((await confirm(card.actionId, reviewed)).json()).toMatchObject({ kind: "done", title: "Изменил 2 операции" });
     const cafe = (await liveOps()).filter((op) => op.targetId === ids.cafe);
     expect(cafe.every((op) => op.tagIds.length === 1)).toBe(true);
 
-    // Переименование — сразу, с «Отменить»
+    // Переименование уже существующей метки требует выбора
     replies.push({ tools: [["rename_tag", { tag: "t1", name: "кофейня" }]] }, '{"action":"reply","text":"Переименовал"}');
     const renamed = (await say(admin.cookie, "переименуй метку кофе в кофейня")).json();
-    expect(renamed).toMatchObject({ kind: "done", facts: [["Переименовал метку", "кофе → кофейня"]], undo: true });
+    expect(renamed.kind).toBe("confirm");
+    expect(renamed.card.choose[0].text).toContain("кофе → кофейня");
+    expect((await confirm(renamed.actionId, reviewed)).json().kind).toBe("done");
     // Новая метка и слияние в нее
     replies.push({ tools: [["merge_tags", { tags: ["t1"], into: "напитки" }]] });
     const merge = (await say(admin.cookie, "объедини кофейня в напитки")).json();
     expect(merge).toMatchObject({ kind: "confirm", facts: [["Действие", "Объединить метки «кофейня» в «напитки»"], ["Затронет", "2 операции"]] });
-    await confirm(merge.actionId);
+    expect(merge.card.choose[0].text).toContain("новая общая метка");
+    expect((await confirm(merge.actionId, reviewed)).json().kind).toBe("done");
     const tagNames = () =>
       as(admin.cookie)({ method: "GET", url: `/api/v1/books/${book}/tags` }).then((res) =>
         (res.json() as { name: string }[]).map((tag) => tag.name),
@@ -751,13 +759,15 @@ describe("агент", () => {
     expect((await as(maria.cookie)({ method: "GET", url: `/api/v1/ai/actions/${reply.actionId}/file` })).statusCode).toBe(404);
   });
 
-  it("план статьи и настройки — сразу, «Отменить» возвращает прежние", async () => {
+  it("переименование с планом и настройками требует проверки, «Отменить» возвращает прежние", async () => {
     replies.push(
       { tools: [["change_item", { item: "e2", plan: 4000, name: "Кафе и кофе" }], ["change_settings", { period: "week" }]] },
       '{"action":"reply","text":"Сделал"}',
     );
     const reply = plain((await say(admin.cookie, "план на кафе 4000, назови кафе и кофе, период — неделя")).json());
-    expect(reply).toMatchObject({ kind: "done", settings: true, facts: [["Изменил", "Кафе → Кафе и кофе"], ["План в месяц", "4 000 ₽"], ["Настройки", "period: week"]] });
+    expect(reply.kind).toBe("confirm");
+    expect(reply.card.choose[0].text).toContain("Кафе → Кафе и кофе");
+    expect((await confirm(reply.actionId, reviewed)).json()).toMatchObject({ kind: "done", settings: true });
     const settings = () => as(admin.cookie)({ method: "GET", url: "/api/v1/me/settings" }).then((res) => res.json());
     expect((await settings()).period).toBe("week");
     const undone = (await undo(reply.actionId)).json();
@@ -784,10 +794,10 @@ describe("агент", () => {
     expect((await liveOps()).some((op) => op.id === reply.operationId)).toBe(false);
   });
 
-  it("«Спрашивать подтверждение» из настроек: запись — после «Подтвердить», удаление — сразу с «Отменить»", async () => {
+  it("«Спрашивать подтверждение» из настроек: запись — после «Подтвердить», удаление нельзя отключить", async () => {
     const settings = (confirm: Record<string, boolean>) =>
       as(admin.cookie)({ method: "PATCH", url: "/api/v1/me/settings", body: { confirm } });
-    expect((await settings({ record: true, deleteOps: false })).json().confirm).toMatchObject({ record: true, deleteOps: false, editMany: true });
+    expect((await settings({ record: true, deleteOps: false })).json().confirm).toMatchObject({ record: true, deleteOps: true, editMany: true });
     replies.push({ tools: [["create_operation", { kind: "expense", amount: 410, source: "a1", target: "e2", note: "обед" }]] });
     const before = (await liveOps()).length;
     const card = (await say(admin.cookie, "обед 410")).json();
@@ -809,10 +819,13 @@ describe("агент", () => {
     const done = plain((await confirm(card.actionId)).json());
     expect(done).toMatchObject({ kind: "done", title: "Записал расход", undo: true, card: { status: "recorded", op: done.operationId } });
     expect((await liveOps()).find((op) => op.id === done.operationId)).toMatchObject({ amount: 41_000, note: "обед" });
-    // Удаление без подтверждения — сразу, «Отменить» возвращает
+    // Даже при старой настройке false и ответе модели «Удалил» ждем человека
     replies.push({ tools: [["delete_operations", { filter: { text: "обед" } }]] }, '{"action":"reply","text":"Удалил"}');
     const removed = (await say(admin.cookie, "удали обед")).json();
-    expect(removed).toMatchObject({ kind: "done", text: "Удалил", undo: true });
+    expect(removed.kind).toBe("confirm");
+    expect(removed.text).toBeUndefined();
+    expect((await liveOps()).some((op) => op.id === done.operationId)).toBe(true);
+    expect((await confirm(removed.actionId, reviewed)).json().kind).toBe("done");
     expect((await liveOps()).some((op) => op.id === done.operationId)).toBe(false);
     await undo(removed.actionId);
     expect((await liveOps()).some((op) => op.id === done.operationId)).toBe(true);
@@ -851,7 +864,7 @@ describe("агент", () => {
     });
     expect(card.facts[1][1]).not.toContain("Наличные");
     expect(await names()).toEqual(before);
-    const done = (await confirm(card.actionId)).json();
+    const done = (await confirm(card.actionId, reviewed)).json();
     expect(done).toMatchObject({ kind: "done", title: "Применил шаблон «Студент»", undo: true });
     expect(await names()).toContain("Стипендия");
     await undo(card.actionId);
@@ -895,12 +908,16 @@ describe("агент", () => {
       ],
       button: "Выполнить",
     });
-    expect(card.card.danger).toBeUndefined();
+    expect(card.card.danger).toBe(true);
+    expect(card.card.choose[0].text).toContain("Кафе → Продукты");
+    expect(card.card.choose[1].text).toContain("Пустая статья будет удалена");
+    expect((await confirm(card.actionId, reviewed)).json().error).toBe("ai.choose");
+    expect((await liveOps()).filter((op) => op.targetId === ids.cafe)).toHaveLength(cafeOps.length);
     // «Показать в ленте»: операции, которые изменит карточка
     const feed = (await as(admin.cookie)({ method: "GET", url: `/api/v1/ai/actions/${card.actionId}/operations` })).json();
     expect(feed.ids.sort()).toEqual(cafeOps.map((op) => op.id).sort());
     expect((await as(maria.cookie)({ method: "GET", url: `/api/v1/ai/actions/${card.actionId}/operations` })).statusCode).toBe(404);
-    const done = plain((await confirm(card.actionId)).json());
+    const done = plain((await confirm(card.actionId, { ...reviewed, "review:2": "yes" })).json());
     expect(done).toMatchObject({ kind: "done", undo: true, card: { status: "done", title: card.card.title } });
     expect((await liveOps()).filter((op) => cafeOps.some((cafe) => cafe.id === op.id)).every((op) => op.targetId === ids.food)).toBe(true);
     const items = async () => (await as(admin.cookie)({ method: "GET", url: `/api/v1/books/${book}/items` })).json() as { id: string }[];
@@ -928,6 +945,7 @@ describe("агент", () => {
           text: expect.stringMatching(/^Сбер: остаток .+ — куда перенести\?$/),
           groups: [{ title: "На свой счет", options: [{ label: "Наличные", item: ids.cash, value: ids.cash }] }, { title: "Списать в расход" }],
         },
+        { key: "review:1", text: expect.stringContaining("Уйдет в архив") },
       ],
       button: "Удалить",
       danger: true,
@@ -938,7 +956,8 @@ describe("агент", () => {
     expect((await confirm(card.actionId)).json().error).toBe("ai.choose");
     const confirmWith = (choices: Record<string, string>) =>
       as(admin.cookie)({ url: `/api/v1/ai/actions/${card.actionId}/confirm`, body: { choices } });
-    const done = plain((await confirmWith({ [key]: ids.cash })).json());
+    expect((await confirmWith({ [key]: ids.card, ...reviewed })).json().error).toBe("ai.choose");
+    const done = plain((await confirmWith({ [key]: ids.cash, ...reviewed })).json());
     expect(done).toMatchObject({ kind: "done", undo: true, card: { status: "deleted", title: "Счет «Сбер» — в архиве" } });
     const moved = (await liveOps()).find((op) => op.note === "Закрытие счета «Сбер»");
     expect(moved).toMatchObject({ targetId: ids.cash });
@@ -1017,6 +1036,65 @@ describe("агент", () => {
     replies.length = 0;
   });
 
+  it("слияние по имени показывает обе статьи, совпадения и повторы. Старая карточка не действует", async () => {
+    const post = as(admin.cookie);
+    const url = `/api/v1/books/${book}`;
+    const source = (await post({ url: url + "/tags", body: { name: "Утренний заказ", itemId: ids.cafe } })).json();
+    const destination = (await post({ url: url + "/tags", body: { name: "Выходной", itemId: ids.food } })).json();
+    const create = async (tagIds: string[]) => post({ url: url + "/operations", body: {
+      sourceId: ids.card, targetId: ids.cafe, amount: 120, date: today, tagIds,
+    } });
+    expect((await create([source.id, destination.id])).statusCode).toBe(201);
+    expect((await create([source.id])).statusCode).toBe(201);
+    await post({ method: "PATCH", url: "/api/v1/me/settings", body: { confirm: { tagMerge: false } } });
+    const merge = async () => {
+      replies.push({ tools: [["merge_tags", { tags: [`@${source.id}`], into: "выходной" }]] }, '{"action":"reply","text":"Готово"}');
+      return (await say(admin.cookie, "объедини")).json();
+    };
+    const proposal = await merge();
+    expect(proposal).toMatchObject({ kind: "confirm", card: { danger: true, status: "wait" } });
+    const warning = proposal.card.choose[0].text;
+    expect(warning).toContain("«Утренний заказ» (Расход «Кафе»)");
+    expect(warning).toContain("Останется «Выходной» (Расход «Продукты») · 2 операции");
+    expect(warning).toContain("Повторов — 0");
+    expect(warning).toContain("изменится группа");
+    expect((await confirm(proposal.actionId, { "review:1": "no" })).json().error).toBe("ai.choose");
+    expect((await create([source.id])).statusCode).toBe(201);
+    expect((await confirm(proposal.actionId, reviewed)).json().card.status).toBe("cancelled");
+    const n = async () => (await liveOps()).filter((op) => op.tagIds.includes(source.id)).length;
+    expect(await n()).toBe(3);
+    const fresh = await merge();
+    expect((await confirm(fresh.actionId, reviewed)).json().kind).toBe("done");
+    expect(await n()).toBe(0);
+    await undo(fresh.actionId);
+    expect(await n()).toBe(3);
+    replies.push({ tools: [["delete_tag", { tag: `@${source.id}` }]] }, '{"action":"reply","text":"Готово"}');
+    const del = (await say(admin.cookie, "удали метку")).json();
+    expect(del.card.choose[0].text).toContain("без замены");
+    expect((await confirm(del.actionId)).json().error).toBe("ai.choose");
+    await post({ url: `/api/v1/ai/actions/${del.actionId}/cancel` });
+    expect((await confirm(del.actionId, reviewed)).json().kind).toBe("text");
+    expect(await n()).toBe(3);
+  });
+
+  it("ошибка последнего шага отменяет предыдущие изменения", async () => {
+    const url = `/api/v1/books/${book}/tags`;
+    const create = async (name: string) => (await as(admin.cookie)({ url, body: { name } })).json().id;
+    const one = await create("Первый заказ");
+    const two = await create("Второй заказ");
+    replies.push({ tools: [
+      ["rename_tag", { tag: `@${one}`, name: "Общее имя" }],
+      ["rename_tag", { tag: `@${two}`, name: "Общее имя" }],
+    ] }, '{"action":"reply","text":""}');
+    const proposal = (await say(admin.cookie, "переименуй обе")).json();
+    const done = (await confirm(proposal.actionId, { ...reviewed, "review:2": "yes" })).json();
+    expect(done.card.status).toBe("cancelled");
+    const tags = (await as(admin.cookie)({ method: "GET", url })).json();
+    expect(tags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: one, name: "Первый заказ" }), expect.objectContaining({ id: two, name: "Второй заказ" }),
+    ]));
+  });
+
   it("отмена помощника сохраняет более новую правку расписания", async () => {
     const created = await as(admin.cookie)({
       url: `/api/v1/books/${book}/operations`,
@@ -1033,6 +1111,11 @@ describe("агент", () => {
     const path = `/api/v1/books/${book}/operations/${id}`;
     const operation = (await as(admin.cookie)({ method: "GET", url: path })).json();
     expect(operation.repeat).toMatchObject({ every: 1, unit: "month" });
+    replies.push({ tools: [["set_repeat", { op: `@${id}`, stop: true }]] }, '{"action":"reply","text":"Остановил"}');
+    const stop = (await say(admin.cookie, "останови повтор")).json();
+    expect(stop.card).toMatchObject({ status: "wait", danger: true, button: "Остановить" });
+    expect((await confirm(stop.actionId)).json().error).toBe("ai.choose");
+    await as(admin.cookie)({ url: `/api/v1/ai/actions/${stop.actionId}/cancel` });
     const edited = await as(admin.cookie)({
       method: "PATCH", url: `/api/v1/books/${book}/repeats/${operation.repeatRuleId}`, body: { every: 2 },
     });

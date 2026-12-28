@@ -43,6 +43,8 @@ export const CONFIRM_KEYS = [
   "template",
 ] as const;
 export type ConfirmKey = (typeof CONFIRM_KEYS)[number];
+// Старые клиенты могут прислать false. Обязательные проверки нельзя отключить.
+const mandatory = { editOne: true, editMany: true, deleteOps: true, itemDelete: true, tagMerge: true, template: true };
 const Confirm = z.object(Object.fromEntries(CONFIRM_KEYS.map((key) => [key, z.boolean()])) as Record<ConfirmKey, z.ZodBoolean>);
 
 export const SettingsOut = z.object({
@@ -97,17 +99,12 @@ export const DEFAULT_SETTINGS: Settings = {
   // Как было до настройки: удаления, правка пачкой, слияние меток и шаблон
   confirm: {
     record: false,
-    editOne: false,
-    editMany: true,
-    deleteOps: true,
+    ...mandatory,
     itemNew: false,
     itemEdit: false,
-    itemDelete: true,
     tagEdit: false,
-    tagMerge: true,
     repeat: false,
     settings: false,
-    template: true,
   },
 };
 
@@ -124,7 +121,7 @@ function merge(stored: Record<string, unknown>): Settings {
     if (key === "alerts" && value && typeof value === "object") {
       result.alerts = { ...DEFAULT_SETTINGS.alerts, ...Alerts.partial().catch({}).parse(value) };
     } else if (key === "confirm" && value && typeof value === "object") {
-      result.confirm = { ...DEFAULT_SETTINGS.confirm, ...Confirm.partial().catch({}).parse(value) };
+      result.confirm = { ...DEFAULT_SETTINGS.confirm, ...Confirm.partial().catch({}).parse(value), ...mandatory };
     } else if (field.safeParse(value).success) {
       result[key] = value;
     }
@@ -163,7 +160,7 @@ export async function changeSettings(
     const next = SettingsOut.parse({
       ...before, ...patch,
       alerts: { ...before.alerts, ...patch.alerts },
-      confirm: { ...before.confirm, ...patch.confirm },
+      confirm: { ...before.confirm, ...patch.confirm, ...mandatory },
     });
     await tx.insert(userSettings).values({ userId, data: next, updatedAt: new Date() })
       .onConflictDoUpdate({ target: userSettings.userId, set: { data: next, updatedAt: new Date() } });

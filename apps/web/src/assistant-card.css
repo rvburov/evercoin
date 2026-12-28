@@ -592,6 +592,15 @@
 .as-warn b {
   font-weight: 600;
 }
+.as-review b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font-weight: 400;
+}
+.as-review b::first-line {
+  font-weight: 700;
+}
 .as-warn-group small {
   display: block;
   margin: 8px 0 -2px;

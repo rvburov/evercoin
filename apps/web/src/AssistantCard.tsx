@@ -451,7 +451,7 @@ export function CardBody({
       ) : null}
       {open &&
         asks.map((ask) => (
-          <div className="as-warn" key={ask.key}>
+          <div className={ask.key.startsWith("review:") ? "as-warn as-review" : "as-warn"} key={ask.key}>
             <p>
               <TriangleAlert aria-hidden="true" />
               <b>{ask.text}</b>
@@ -469,7 +469,12 @@ export function CardBody({
                         key={option.value ?? option.label}
                         className={`as-chip ${on ? "is-on" : option.item ? "" : "is-plain"}`}
                         aria-pressed={on}
-                        onClick={() => setChosen((current) => ({ ...current, [ask.key]: option.value ?? option.label }))}
+                        onClick={() => setChosen((current) => {
+                          const next = { ...current };
+                          if (on && ask.key.startsWith("review:")) delete next[ask.key];
+                          else next[ask.key] = option.value ?? option.label;
+                          return next;
+                        })}
                       >
                         {on ? <Check aria-hidden="true" /> : option.item && <Orb item={item} />}
                         {option.label}

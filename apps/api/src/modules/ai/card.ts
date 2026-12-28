@@ -340,6 +340,6 @@ export function cardOf(parts: Part[], mode: "wait" | "idea" | "done" | "after", 
           })),
         }),
     ...(before && choose.length ? { choose } : {}),
-    ...(before ? { button: say.run } : {}),
+    ...(before ? { button: say.run, ...(parts.some((part) => part.danger) ? { danger: true } : {}) } : {}),
   };
 }

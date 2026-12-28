@@ -1190,6 +1190,7 @@ test("демо: поиск по переписке, отбор SMS и перио
   const confirm = page.getByRole("group", { name: "Спрашивать подтверждение" });
   await expect(confirm.getByRole("switch")).toHaveCount(12);
   await expect(confirm.getByRole("switch", { name: /^Удаление операций/ })).toHaveAttribute("aria-checked", "true");
+  await expect(confirm.getByRole("switch", { name: /^Удаление операций/ })).toBeDisabled();
   const record = confirm.getByRole("switch", { name: /^Запись операции/ });
   await expect(record).toHaveAttribute("aria-checked", "false");
   await record.click();
@@ -2062,6 +2063,7 @@ test("помощник-агент: «Подтвердить», «Отменит�
         tone: "minus",
         cond: ["метка «тест»"],
         rows: [{ name: "Продукты", sub: "Карта · 28 нояб.", sum: "−3 500 ₽", tone: "minus" }],
+        choose: [{ key: "review:1", text: "Удалить 1 операцию", groups: [{ options: [{ label: "Я проверил изменения", value: "yes" }] }] }],
         button: "Удалить 1",
         danger: true,
       },
@@ -2099,14 +2101,8 @@ test("помощник-агент: «Подтвердить», «Отменит�
   await page.locator("button.st-row", { hasText: /^Помощник/ }).first().click();
   const editMany = page.getByRole("group", { name: "Спрашивать подтверждение" }).getByRole("switch", { name: /^Изменение нескольких операций/ });
   await expect(editMany).toHaveAttribute("aria-checked", "true");
-  await editMany.click();
-  await expect
-    .poll(async () => (await (await page.request.get("/api/v1/me/settings")).json()).confirm.editMany)
-    .toBe(false);
-  await editMany.click();
-  await expect
-    .poll(async () => (await (await page.request.get("/api/v1/me/settings")).json()).confirm.editMany)
-    .toBe(true);
+  await expect(editMany).toBeDisabled();
+  await expect(editMany).toContainText("Всегда с подтверждением");
   await page.getByRole("button", { name: "Назад" }).click();
   // К помощнику — из «Помощи», чтобы не начать запись голоса
   await page.locator("button.st-row", { hasText: /^Помощь/ }).first().click();
@@ -2129,6 +2125,8 @@ test("помощник-агент: «Подтвердить», «Отменит�
   await expect(card.getByText("метка «тест»")).toBeVisible();
   await expect(card.getByText("Продукты")).toBeVisible();
   const bubbles = await page.locator(".as-bot").count();
+  await expect(card.getByRole("button", { name: "Удалить 1" })).toBeDisabled();
+  await card.getByRole("button", { name: "Я проверил изменения" }).click();
   await card.getByRole("button", { name: "Удалить 1" }).click();
   await expect(card.getByText("Удалено")).toBeVisible();
   await expect(card.getByText("1 операция")).toBeVisible();

@@ -21,6 +21,7 @@ import { summary } from "../ledger/summary.js";
 import { AGENT_RULES, TOOL_SPECS, answerDebt, answerDraft, answerValue, bookLines, debtNote, fixCard, cash, dayText, loadAgent, nameOf, memoryNote, runTool, toCents, type Agent, type Fact, type SmsRecord } from "./agent.js";
 import { actionFor, agentFor, saveAction } from "./actions.js";
 import { DEBT_CHOICES, Draft, amountIn, balanceIn, debtChoices, draftSay, type DebtChoice, fits, isCredit, otherOf, pickOf, questionOf } from "./draft.js";
+import { needsReview, reviewedParts } from "./review.js";
 import { cardOf, type Card, type CardOption } from "./card.js";
 import { accountRow, signed } from "./rows.js";
 import { basisOf, pickView, totalView, viewCard, type View } from "./views.js";
@@ -790,7 +791,8 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
   // Одна фраза модели под карточкой
   const phrase = intent && "text" in intent && typeof intent.text === "string" ? clip(intent.text, 300) : "";
   if (agent.pending.length) {
-    const parts = agent.pending.map((entry) => entry.part);
+    const guarded = agent.pending.some(({ plan }) => needsReview(plan));
+    const parts = reviewedParts(agent.pending, lang);
     const card = cardOf(parts, parts.every((part) => part.kind === "plans") ? "idea" : "wait", lang);
     // Запись еще ждет: «Записал …» от модели было бы неправдой — вместо
     // такой фразы вопрос
@@ -800,9 +802,15 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
     const said = intent?.action === "reply" || intent?.action === "answer" ? phrase : "";
     const twin = only ? agent.similar : undefined;
     const waiting = twin ? say.again(nameOf(agent, twin.kind === "income" ? twin.sourceId : twin.targetId), dayText(agent, twin.date)) : ask && !said.endsWith("?") ? ask : said;
+    // Огромный план не поместится в сохраненное сообщение (32 КБ).
+    // Не выдаем кнопку подтверждения с обрезанным описанием.
+    if (guarded && JSON.stringify(card).length > 24_000)
+      return { kind: "text", text: lang === "en" ? "Too many changes to review. Split the request." :
+        "Слишком много изменений для одной карточки. Разделите запрос на части." };
     if (agent.file) card.skip = true;
     const actionId = await saveAction(ctx, agent, "confirm", "pending", {
       plans: agent.pending.map((entry) => entry.plan),
+      ...(guarded ? { review: { rev: agent.book.rev, day: agent.today, lang } } : {}),
       parts,
       title: card.title ?? "",
       ...(agent.sms ? { sms: agent.sms } : {}),
@@ -813,7 +821,7 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
       kind: "confirm",
       title: card.title ?? "",
       facts: agent.pending.flatMap((entry) => entry.facts).slice(0, 16),
-      ...(waiting ? { text: waiting } : {}),
+      ...(!guarded && waiting ? { text: waiting } : {}),
       card,
       actionId,
     };

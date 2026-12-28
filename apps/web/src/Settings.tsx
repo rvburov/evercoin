@@ -345,6 +345,7 @@ function Row({
   accent,
   trailing,
   ariaLabel,
+  disabled,
   onClick,
 }: {
   icon?: ReactNode;
@@ -361,6 +362,7 @@ function Row({
   // Значок справа, например «копировать»
   trailing?: ReactNode;
   ariaLabel?: string;
+  disabled?: boolean;
   onClick?: () => void;
 }) {
   const isToggle = typeof toggle === "boolean";
@@ -370,6 +372,7 @@ function Row({
       className={`st-row ${danger ? "is-danger" : ""} ${center ? "is-center" : ""} ${accent ? "is-accent" : ""}`}
       role={isToggle ? "switch" : undefined}
       aria-checked={isToggle ? toggle : undefined}
+      disabled={disabled}
       aria-label={ariaLabel}
       onClick={onClick}
     >
@@ -3227,16 +3230,20 @@ export default function Settings({
               один значок — это один вид настройки */}
           <Caption>{t("settings.confirm.caption")}</Caption>
           <div className="st-group" role="group" aria-label={t("settings.confirm.caption")}>
-            {CONFIRM_KEYS.map((key) => (
-              <Row
-                key={key}
-                icon={<BadgeCheck />}
-                label={t(`settings.confirm.${key}`)}
-                sub={key === "record" ? t("settings.confirm.recordHint") : undefined}
-                toggle={preferences.confirm[key]}
-                onClick={() => set({ confirm: { ...preferences.confirm, [key]: !preferences.confirm[key] } })}
-              />
-            ))}
+            {CONFIRM_KEYS.map((key) => {
+              const required = ["editOne", "editMany", "deleteOps", "itemDelete", "tagMerge", "template"].includes(key);
+              return (
+                <Row
+                  key={key}
+                  icon={<BadgeCheck />}
+                  label={t(`settings.confirm.${key}`)}
+                  sub={required ? t("settings.confirm.required") : key === "record" ? t("settings.confirm.recordHint") : undefined}
+                  disabled={required}
+                  toggle={required || preferences.confirm[key]}
+                  onClick={() => set({ confirm: { ...preferences.confirm, [key]: !preferences.confirm[key] } })}
+                />
+              );
+            })}
           </div>
           <p className="st-hint">{t("settings.confirm.hint")}</p>
           {account ? (
