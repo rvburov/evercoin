@@ -405,7 +405,8 @@ private struct Notice: View {
         .task(id: toast.id) {
             AccessibilityNotification.Announcement(tr(toast.text)).post()
             try? await Task.sleep(for: .seconds(toast.undo == nil ? 3 : 5))
-            close()
+            // Островок сменили или закрыли раньше — задачу отменили, закрывать нечего
+            if !Task.isCancelled { close() }
         }
     }
 }
