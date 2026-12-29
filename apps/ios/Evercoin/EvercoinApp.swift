@@ -75,6 +75,8 @@ struct Dashboard: View {
     @ObservedObject var session: MobileSession
     let book: Book
     @State private var editing: Entry?
+    // Свайп по операции, начавшей повтор: спросить, удалить ее или только повтор
+    @State private var removing: Entry?
     @State private var assistant = false
     private func addOperation() {
         draft = book.active.first { $0.kind == .account }
@@ -127,7 +129,9 @@ struct Dashboard: View {
                             let due = book.plans.filter { $0.date <= last && $0.date >= statement.span.first && $0.date <= statement.span.last }
                             if !due.isEmpty { PlanList(session: session, book: book, rows: due).background(Ink.surface) }
                         }
-                        Feed(rows: statement.rows, book: book) { row in
+                        Feed(rows: statement.rows, book: book, remove: { row in
+                            if book.ownRepeat(row) != nil { removing = row } else { session.remove(row) }
+                        }) { row in
                         guard let source = book.active.first(where: { $0.id == row.sourceId }),
                               book.active.contains(where: { $0.id == row.targetId }) else {
                             session.notice = "errors.ledger.account_archived"
@@ -172,7 +176,21 @@ struct Dashboard: View {
         }
         .background(Ink.accent.ignoresSafeArea())
         .foregroundStyle(Ink.fg)
-        .overlay(alignment: .bottom) { island }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 8) {
+                if let toast = session.toast {
+                    Notice(toast: toast) { if session.toast?.id == toast.id { session.toast = nil } }
+                }
+                island
+            }
+        }
+        .confirmationDialog(tr("composer.deleteOperationQ"), isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible, presenting: removing) { row in
+            Button(tr("composer.deleteRepeatOnly"), role: .destructive) { session.dropRepeat(row) }
+            Button(tr("common.delete"), role: .destructive) { session.remove(row) }
+            Button(tr("common.cancel"), role: .cancel) {}
+        } message: { _ in Text(tr("composer.deleteWithRepeatHint")) }
         .tint(Ink.accent)
         .onChange(of: book.defaultStep) { _, _ in selectedStep = nil }
         .sheet(isPresented: $assistant) { Assistant(session: session, book: book) }
@@ -364,9 +382,73 @@ private struct PlanList: View {
     }
 }
 
+// Островок над нижним меню: «Операция удалена · Отменить». Сам скрывается
+private struct Notice: View {
+    let toast: Toast
+    let close: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: toast.undo == nil ? "info.circle" : "trash").foregroundStyle(Ink.fg2)
+                .frame(width: 32, height: 32).background(Ink.surface2, in: Circle())
+            Text(tr(toast.text)).frame(maxWidth: .infinity, alignment: .leading)
+            if let undo = toast.undo {
+                Button {
+                    close()
+                    undo()
+                } label: { Text(tr("app.undo")).padding(.horizontal, 14).frame(minHeight: 40) }
+                    .background(Ink.accent, in: Capsule()).foregroundStyle(Ink.accentFg)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Ink.surface, in: RoundedRectangle(cornerRadius: 24))
+        .shadow(color: Ink.fg.opacity(0.19), radius: 10).padding(.horizontal, 12)
+        .task(id: toast.id) {
+            AccessibilityNotification.Announcement(tr(toast.text)).post()
+            try? await Task.sleep(for: .seconds(toast.undo == nil ? 3 : 5))
+            close()
+        }
+    }
+}
+
+// Свайп влево открывает красную полосу с корзиной; дотянули — операция удаляется
+private struct SwipeRow<Content: View>: View {
+    let remove: () -> Void
+    let content: Content
+    @State private var offset: CGFloat = 0
+
+    init(remove: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.remove = remove
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .offset(x: offset)
+            .background(alignment: .trailing) {
+                if offset < 0 {
+                    Image(systemName: "trash").foregroundStyle(Ink.accentFg)
+                        .frame(width: -offset).frame(maxHeight: .infinity)
+                        .background(Ink.expense, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 24)
+                .onChanged { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    offset = min(0, value.translation.width)
+                }
+                .onEnded { value in
+                    let far = value.translation.width < -96 && abs(value.translation.width) > abs(value.translation.height)
+                    withAnimation(.snappy) { offset = 0 }
+                    if far { remove() }
+                })
+            .accessibilityAction(named: tr("feed.deleteOperation"), remove)
+    }
+}
+
 private struct Feed: View {
     let rows: [Entry]
     let book: Book
+    let remove: (Entry) -> Void
     let edit: (Entry) -> Void
     @State private var query = ""
     @State private var type = 0
@@ -402,7 +484,9 @@ private struct Feed: View {
                     }
                     ForEach(group, id: \.id) { row in
                         if let from = items[row.sourceId], let to = items[row.targetId] {
-                            Button { edit(row) } label: { line(row, from, to) }.buttonStyle(.plain)
+                            SwipeRow(remove: { remove(row) }) {
+                                Button { edit(row) } label: { line(row, from, to) }.buttonStyle(.plain)
+                            }
                         }
                     }
                 }.padding().background(Ink.surface, in: RoundedRectangle(cornerRadius: 20)).padding(8)
@@ -412,13 +496,13 @@ private struct Feed: View {
 
     private func line(_ row: Entry, _ from: Item, _ to: Item) -> some View {
         let income = from.kind == .income, expense = to.kind == .expense
-        let detail = ([row.note] + row.tagIds.compactMap { book.tags[$0] }).filter { !$0.isEmpty }
+        // Как в макете: заметки в строке нет, метки — справа внизу
+        let tags = row.tagIds.compactMap { book.tags[$0] }
         return HStack {
             VStack(alignment: .leading) {
                 Text(income ? from.title : (expense ? to.title : tr("feed.transfer")))
                 Text(income ? to.title : (expense ? from.title : from.title + " → " + to.title))
                     .font(.caption).foregroundStyle(Ink.fg2)
-                if !detail.isEmpty { Text(detail.joined(separator: " · ")).font(.caption).foregroundStyle(Ink.fg3) }
             }
             Spacer()
             VStack(alignment: .trailing) {
@@ -431,6 +515,7 @@ private struct Feed: View {
                    let converted = convert(expense ? -row.amount : row.amount, from: unit, to: book.currency, date: row.date, rates: book.rates) {
                     Text(money(converted, exact: true, plus: income, currency: book.currency)).font(.caption).foregroundStyle(Ink.fg3)
                 }
+                if !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption).foregroundStyle(Ink.fg3).lineLimit(1) }
             }
         }.font(.subheadline).contentShape(Rectangle())
     }

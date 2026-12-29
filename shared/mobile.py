@@ -42,11 +42,12 @@ def verify_api():
         "post": ("me/password me/chat/files ai/transcribe books/{bookId}/assistant ai/actions/{id}/confirm "
                  "ai/actions/{id}/undo ai/actions/{id}/cancel ai/actions/{id}/answer books/{bookId}/repeats/{repeatId}/done "
                  "auth/login auth/register auth/reset auth/totp auth/totp/setup auth/totp/enable auth/logout "
-                 "books/{bookId}/items books/{bookId}/tags books/{bookId}/operations books/{bookId}/templates/{templateId}/apply"),
+                 "books/{bookId}/items books/{bookId}/tags books/{bookId}/operations books/{bookId}/templates/{templateId}/apply "
+                 "books/{bookId}/operations/{operationId}/restore"),
         "patch": ("me/profile me/settings books/{bookId}/items/{itemId} books/{bookId}/tags/{tagId} "
                   "books/{bookId}/operations/{operationId}"),
         "put": "me/chat books/{bookId}/items/{itemId}/budgets/{month}",
-        "delete": "books/{bookId}/operations/{operationId}",
+        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId}",
     }
     for method, paths in endpoints.items():
         for path in paths.split():
@@ -59,9 +60,9 @@ def verify_api():
         "Book": "id name timezone",
         "Settings": "currency period plannedInFeed colorOverspend center",
         "Item": "id kind name icon currency opening included archived budget deleted",
-        "Tag": "id name deleted",
-        "Operation": operation + "date origin createdAt",
-        "Repeat": operation + "nextDate",
+        "Tag": "id name itemId deleted",
+        "Operation": operation + "date origin repeatRuleId createdAt",
+        "Repeat": operation + "nextDate unit every days anchor until mode",
     }
     for name, fields in required.items():
         found = api["components"]["schemas"][name]["properties"]
@@ -155,8 +156,21 @@ for key in '''nav.assistant nav.send templates.applyNote settings.centerAssistan
               common.back common.save common.delete composer.dateLabel composer.credited composer.debited
               composer.edit.expense composer.edit.income composer.edit.transfer composer.deleteOperationQ
               composer.repeat repeat.none period.step.day period.step.week period.step.month period.step.year
-              feed.searchAndFilter feed.typeAll feed.typeTransfer sheets.note feed.transfer feed.empty settings.restoreDemo app.resetQ app.resetHint'''.split():
+              feed.searchAndFilter feed.typeAll feed.typeTransfer sheets.note feed.transfer feed.empty settings.restoreDemo app.resetQ app.resetHint
+              composer.deleteRepeatQ composer.deleteRepeatHint composer.deleteOperationHint composer.deleteWithRepeatHint
+              composer.deleteRepeatOnly composer.scopeQ composer.scopeHint composer.scopeOne composer.scopeOneHint
+              composer.scopeFollowing composer.scopeFollowingHint composer.date app.repeatDeleted app.operationDeleted
+              app.operationRestored app.undo feed.deleteOperation sheets.tags sheets.findOrCreateTag sheets.createTag tags.general
+              sheets.noEnd repeat.frequency repeat.less repeat.more repeat.weekdaysLabel repeat.month repeat.dayOfMonth
+              repeat.until repeat.date repeat.lastDay repeat.leap repeat.oncePerDay repeat.byDays repeat.weekdayButtons
+              repeat.once repeat.untilEarly repeat.noneUntil repeat.monthDay repeat.next_one repeat.next_other
+              format.monthsGen format.andList format.monthsShort format.weekdaysMon period.prev.year period.next.year period.yearTitle'''.split():
     labels[key] = key
+# Формы числа: в ru четыре, в en две; недостающие берут _other
+for unit in ('day', 'week', 'month', 'year'):
+    labels[f'repeat.everyOne.{unit}'] = f'repeat.everyOne.{unit}'
+    for form in ('one', 'few', 'many', 'other'):
+        labels[f'repeat.everyN.{unit}_{form}'] = f'repeat.everyN.{unit}_{form}'
 for group in ('auth', 'ledger', 'ai', 'files'):
     for code in read('strings/ru.json')['errors'][group]:
         labels[f'errors.{group}.{code}'] = f'errors.{group}.{code}'
@@ -211,6 +225,7 @@ native = {
     'mobile.debug': ('Тестовая сборка. Обновление вручную с той же подписью.', 'Test build. Update manually with the same signing key.'),
     'mobile.direct': ('Подписанный APK с сайта Evercoin', 'Signed APK from the Evercoin site'),
     'mobile.store': ('Через Google Play', 'Via Google Play'),
+    'mobile.lang': ('ru', 'en'),
     'mobile.archiveWarning': ('При переносе счета в архив начисление процентов прекращается. После возврата ставку нужно задать заново.', 'Archiving stops interest accrual. Set the rate again after restoring this account.'),
 }
 labels.update({key: key for key in native})
@@ -224,6 +239,8 @@ for locale in ('ru', 'en'):
         else:
             value = strings
             for part in source.split('.'):
+                if part not in value and re.fullmatch(r'.+_(few|many)', part):
+                    part = part.rsplit('_', 1)[0] + '_other'
                 value = value[part]
         name = re.sub(r'([A-Z])', r'_\1', key).lower().replace('.', '_').replace('-', '_')
         safe = escape(value).replace("'", "\\'").replace('"', '\\"')

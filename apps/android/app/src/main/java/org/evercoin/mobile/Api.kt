@@ -13,11 +13,22 @@ data class Book(
     val rates: List<Rate> = emptyList(), val tags: Map<String, String> = emptyMap(),
     val plans: List<Entry> = emptyList(), val rules: Set<String> = emptySet(),
     val plannedInFeed: Boolean = false, val useAssistant: Boolean = false,
-    val colorOver: Boolean = true, val defaultStep: Step = Step.month
+    val colorOver: Boolean = true, val defaultStep: Step = Step.month,
+    // Расписания живых повторов и статьи меток (метка без статьи — общая)
+    val schedules: Map<String, Schedule> = emptyMap(), val tagOwners: Map<String, String> = emptyMap()
 ) {
     val active = items.filterNot { it.archived }
     val demo get() = id.isEmpty()
+    // Повтор, начатый операцией: его показывают и меняют в ее окне
+    fun ownRepeat(entry: Entry): Schedule? =
+        entry.repeatRuleId?.takeIf { entry.origin != "repeat" }?.let { schedules[it] }?.takeIf { it.unit != "once" }
+    // Операция из повтора или начавшая его: правка спрашивает «Только эту / Эту и следующие»
+    fun inRepeat(entry: Entry) = ownRepeat(entry) != null || (entry.origin == "repeat" && entry.repeatRuleId in schedules)
+    // Статья метки, если она еще есть и это доход или расход
+    fun tagOwner(tag: String) = tagOwners[tag]?.takeIf { id -> items.any { it.id == id && it.kind != Kind.account } }
 }
+
+data class NewTag(val id: String, val name: String, val itemId: String?)
 class ApiFailure(val code: String) : Exception()
 class Reply(val status: Int, val body: String, val cookie: String? = null)
 fun interface Transport {
@@ -163,11 +174,16 @@ class Api(private val transport: Transport = Https) {
         val operations = snapshot.getJSONArray("operations").objects().filterNot { it.getBoolean("deleted") }
             .sortedBy { it.getString("createdAt") }.map { it.entry("date") }
         require(operations.all { it.sourceId in ids && it.targetId in ids })
-        val repeats = snapshot.getJSONArray("repeats").objects().filter {
-            !it.getBoolean("deleted") && !it.isNull("nextDate")
-        }.map { it.entry("nextDate") }
-        val tags = snapshot.getJSONArray("tags").objects().filterNot { it.getBoolean("deleted") }
-            .associate { it.getString("id") to it.getString("name") }
+        val rules = snapshot.getJSONArray("repeats").objects().filterNot { it.getBoolean("deleted") }
+        val repeats = rules.filterNot { it.isNull("nextDate") }.map { it.entry("nextDate") }
+        val schedules = rules.associate { rule ->
+            val days = rule.optJSONArray("days")
+            rule.getString("id") to Schedule(rule.getString("unit"), rule.optInt("every", 1),
+                days?.let { List(it.length()) { i -> it.getInt(i) } }, rule.str("anchor"), rule.str("until"))
+        }
+        val liveTags = snapshot.getJSONArray("tags").objects().filterNot { it.getBoolean("deleted") }
+        val tags = liveTags.associate { it.getString("id") to it.getString("name") }
+        val owners = liveTags.mapNotNull { tag -> tag.str("itemId")?.let { tag.getString("id") to it } }.toMap()
         val rates = if (items.any { it.kind == Kind.account && it.currency != currency }) {
             JSONObject(request("/rates").body).getJSONArray("rates").objects().map { row ->
                 val values = row.getJSONObject("values")
@@ -177,46 +193,78 @@ class Api(private val transport: Transport = Https) {
         return Book(items, operations.filter { it.date <= today }, id, book.getString("name"), currency,
             rates, tags, (repeats + operations.filter { it.date > today }).sortedBy { it.date },
             repeats.map { it.id }.toSet(), settings.optBoolean("plannedInFeed"), settings.optString("center") == "assistant",
-            settings.optBoolean("colorOverspend", true), Step.valueOf(settings.optString("period", "month")))
+            settings.optBoolean("colorOverspend", true), Step.valueOf(settings.optString("period", "month")),
+            schedules, owners)
     }
 
     private fun JSONObject.entry(dateKey: String): Entry {
         val tags = getJSONArray("tagIds")
         return Entry(getString("sourceId"), getString("targetId"), getLong("amount"),
             LocalDate.parse(getString(dateKey)).toString(), if (isNull("targetAmount")) null else getLong("targetAmount"),
-            getString("id"), getString("note"), List(tags.length()) { tags.getString(it) }, optString("origin", "manual"))
+            getString("id"), getString("note"), List(tags.length()) { tags.getString(it) }, optString("origin", "manual"),
+            str("repeatRuleId"))
     }
 
-    fun write(book: Book, entry: Entry, editing: Boolean, repeat: String?) {
+    // Новая операция или правка. В правке уходят только измененные поля: при «Эту и следующие»
+    // в шаблон повтора попадает лишь то, что поменяли сейчас (как в вебе)
+    fun write(book: Book, change: Change) {
+        val entry = change.entry
         require(validEntry(entry, book.active))
         val path = "/books/" + uuid(book.id) + "/operations"
-        val body = JSONObject().put("sourceId", entry.sourceId).put("targetId", entry.targetId)
-            .put("date", entry.date).put("amount", entry.amount).put("note", entry.note)
-            .put("tagIds", JSONArray(entry.tagIds)).put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
-        if (editing) {
-            request("$path/" + uuid(entry.id), "PATCH", body.put("scope", "one"))
+        for (tag in change.tags) if (tag.id in entry.tagIds) tag(book, tag.id, tag.name, true, tag.itemId)
+        val before = change.before
+        if (change.edit && before != null) {
+            val body = JSONObject()
+            if (entry.sourceId != before.sourceId) body.put("sourceId", entry.sourceId)
+            if (entry.targetId != before.targetId) body.put("targetId", entry.targetId)
+            if (entry.amount != before.amount) body.put("amount", entry.amount)
+            if (entry.date != before.date) body.put("date", entry.date)
+            if (entry.note != before.note) body.put("note", entry.note)
+            if (entry.targetAmount != before.targetAmount) body.put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
+            if (entry.tagIds != before.tagIds) body.put("tagIds", JSONArray(entry.tagIds))
+            // Поменяли повтор — это про следующие: scope не нужен, сервер меняет и шаблон
+            if (change.repeatChanged) body.put("repeat", change.repeat?.let(::repeatJson) ?: JSONObject.NULL)
+            else if (book.inRepeat(before)) body.put("scope", change.scope)
+            if (body.length() == 0 || body.keys().asSequence().toSet() == setOf("scope")) return
+            request("$path/" + uuid(entry.id), "PATCH", body)
         } else {
-            if (repeat != null) {
-                val rule = JSONObject().put("unit", repeat).put("every", 1)
-                if (repeat == "week") rule.put("days", JSONArray(listOf(LocalDate.parse(entry.date).dayOfWeek.value)))
-                body.put("repeat", rule)
-            }
+            val body = JSONObject().put("sourceId", entry.sourceId).put("targetId", entry.targetId)
+                .put("date", entry.date).put("amount", entry.amount).put("note", entry.note)
+                .put("tagIds", JSONArray(entry.tagIds)).put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
+            change.repeat?.let { body.put("repeat", repeatJson(it)) }
             request(path, "POST", body.put("id", uuid(entry.id)))
         }
     }
 
-    fun delete(book: Book, entry: Entry) {
-        request("/books/" + uuid(book.id) + "/operations/" + uuid(entry.id), "DELETE")
+    private fun repeatJson(rule: Schedule): JSONObject {
+        val json = JSONObject().put("unit", rule.unit).put("every", rule.every)
+            .put("until", rule.until?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL).put("mode", "operation").put("before", 0)
+        if (rule.unit == "week" && !rule.days.isNullOrEmpty()) json.put("days", JSONArray(rule.days))
+        if ((rule.unit == "month" || rule.unit == "year") && !rule.anchor.isNullOrEmpty()) json.put("anchor", rule.anchor)
+        return json
+    }
+
+    // Удаление с «Отменить»: rev нужен, чтобы вернуть ту же операцию
+    fun delete(book: Book, entry: Entry): Long =
+        JSONObject(request("/books/" + uuid(book.id) + "/operations/" + uuid(entry.id) + "?undo=1", "DELETE").body).getLong("rev")
+
+    fun restore(book: Book, id: String, rev: Long) {
+        request("/books/" + uuid(book.id) + "/operations/" + uuid(id) + "/restore", "POST", JSONObject().put("rev", rev))
+    }
+
+    // «Удалить повтор»: прошлые операции остаются в ленте
+    fun deleteRepeat(book: Book, id: String) {
+        request("/books/" + uuid(book.id) + "/repeats/" + uuid(id), "DELETE")
     }
 
     fun currency(code: String) {
         request("/me/settings", "PATCH", JSONObject().put("currency", code))
     }
 
-    fun tag(book: Book, id: String, name: String, create: Boolean) {
+    fun tag(book: Book, id: String, name: String, create: Boolean, itemId: String? = null) {
         val path = "/books/" + uuid(book.id) + "/tags"
         val values = JSONObject().put("name", name)
-        if (create) request(path, "POST", values.put("id", uuid(id)))
+        if (create) request(path, "POST", values.put("id", uuid(id)).also { if (itemId != null) it.put("itemId", uuid(itemId)) })
         else request("$path/" + uuid(id), "PATCH", values)
     }
 

@@ -13,7 +13,9 @@ data class Item(
 data class Entry(
     val sourceId: String, val targetId: String, val amount: Long, val date: String,
     val targetAmount: Long? = null, val id: String = java.util.UUID.randomUUID().toString(),
-    val note: String = "", val tagIds: List<String> = emptyList(), val origin: String = "manual"
+    val note: String = "", val tagIds: List<String> = emptyList(), val origin: String = "manual",
+    // Повтор, который операция начала или по которому создана (origin "repeat")
+    val repeatRuleId: String? = null
 )
 
 const val MAX_CENTS = 99_999_999_999L

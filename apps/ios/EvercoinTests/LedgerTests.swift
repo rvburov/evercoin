@@ -106,4 +106,35 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(next.balance, end.balance)
         XCTAssertTrue(next.rows.isEmpty)
     }
+
+    func testSharedRepeatDates() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../shared/fixtures/domain.json")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try XCTUnwrap((root["repeat"] as? [String: Any])?["nextDates"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for row in cases {
+            let args = try XCTUnwrap(row["args"] as? [Any])
+            let json = try XCTUnwrap(args[1] as? [String: Any])
+            let rule = Schedule(unit: json["unit"] as! String, every: json["every"] as! Int, days: json["days"] as? [Int],
+                                anchor: json["anchor"] as? String, until: json["until"] as? String)
+            let after = args.count > 3 ? args[3] as? String : nil
+            XCTAssertEqual(nextDates(args[0] as! String, rule, args[2] as! Int, after: after), row["expected"] as? [String], "\(row)")
+        }
+    }
+
+    func testRepeatTexts() {
+        XCTAssertEqual([1, 2, 5, 11, 12, 21, 22, 25].map { pluralForm($0, "ru") }, ["one", "few", "many", "many", "many", "one", "few", "many"])
+        XCTAssertEqual([1, 2].map { pluralForm($0, "en") }, ["one", "other"])
+        let months = "января,февраля,марта,апреля,мая,июня,июля,августа,сентября,октября,ноября,декабря".components(separatedBy: ",")
+        let and = "{{list}} и {{last}}"
+        XCTAssertEqual(datesText(["2026-11-25", "2026-11-26", "2026-11-27"], "2026", months, and), "25, 26 и 27 ноября")
+        XCTAssertEqual(datesText(["2026-11-29", "2026-12-06", "2026-12-13"], "2026", months, and), "29 ноября, 6 и 13 декабря")
+        XCTAssertEqual(datesText(["2028-11-24", "2030-11-24"], "2026", months, and), "24 ноября 2028 и 2030")
+        XCTAssertEqual(datesText(["2026-12-30", "2027-01-06"], "2026", months, and), "30 декабря, 6 января 2027")
+        XCTAssertEqual(startSchedule("week", "2026-12-30"), Schedule(unit: "week", days: [3]))
+        XCTAssertEqual(startSchedule("month", "2026-12-30"), Schedule(unit: "month", anchor: "2026-12-30"))
+        XCTAssertEqual(weekdayOf("2026-12-27"), 7)
+        XCTAssertEqual(addDays("2026-12-31", 1), "2027-01-01")
+    }
 }

@@ -101,4 +101,31 @@ class LedgerTest {
         assertEquals(end.balance, next.balance)
         assertTrue(next.rows.isEmpty())
     }
+
+    @Test fun sharedRepeatDates() {
+        for (row in fixture["repeat"].asJsonObject["nextDates"].asJsonArray) {
+            val args = row.asJsonObject["args"].asJsonArray
+            val json = args[1].asJsonObject
+            fun opt(key: String) = json[key]?.takeUnless { it.isJsonNull }
+            val rule = Schedule(json["unit"].asString, json["every"].asInt, opt("days")?.asJsonArray?.map { it.asInt },
+                opt("anchor")?.asString, opt("until")?.asString)
+            val after = if (args.size() > 3) args[3].asString else args[0].asString
+            val expected = row.asJsonObject["expected"].asJsonArray.map { it.asString }
+            assertEquals(row.toString(), expected, nextDates(args[0].asString, rule, args[2].asInt, after))
+        }
+    }
+
+    @Test fun repeatTexts() {
+        assertEquals(listOf("one", "few", "many", "many", "many", "one", "few", "many"),
+            listOf(1, 2, 5, 11, 12, 21, 22, 25).map { pluralForm(it, "ru") })
+        assertEquals(listOf("one", "other"), listOf(1, 2).map { pluralForm(it, "en") })
+        val months = "января,февраля,марта,апреля,мая,июня,июля,августа,сентября,октября,ноября,декабря".split(",")
+        val and = "{{list}} и {{last}}"
+        assertEquals("25, 26 и 27 ноября", datesText(listOf("2026-11-25", "2026-11-26", "2026-11-27"), "2026", months, and))
+        assertEquals("29 ноября, 6 и 13 декабря", datesText(listOf("2026-11-29", "2026-12-06", "2026-12-13"), "2026", months, and))
+        assertEquals("24 ноября 2028 и 2030", datesText(listOf("2028-11-24", "2030-11-24"), "2026", months, and))
+        assertEquals("30 декабря, 6 января 2027", datesText(listOf("2026-12-30", "2027-01-06"), "2026", months, and))
+        assertEquals(Schedule("week", 1, listOf(3)), startSchedule("week", "2026-12-30"))
+        assertEquals(Schedule("month", 1, null, "2026-12-30"), startSchedule("month", "2026-12-30"))
+    }
 }

@@ -24,6 +24,8 @@ struct Entry: Codable, Equatable {
     var note: String = ""
     var tagIds: [String] = []
     var origin = "manual"
+    // Повтор, который операция начала или по которому создана (origin "repeat")
+    var repeatRuleId: String? = nil
 
     func valid(in items: [Item] = demoItems) -> Bool {
         guard (1...maxCents).contains(amount), note.utf16.count <= 200, tagIds.count <= 20, sourceId != targetId,
@@ -180,5 +182,6 @@ extension Entry {
         note = try values.decodeIfPresent(String.self, forKey: .note) ?? ""
         tagIds = try values.decodeIfPresent([String].self, forKey: .tagIds) ?? []
         origin = try values.decodeIfPresent(String.self, forKey: .origin) ?? "manual"
+        repeatRuleId = try values.decodeIfPresent(String.self, forKey: .repeatRuleId)
     }
 }

@@ -57,7 +57,8 @@
     {
       "id": "t",
       "name": "Market",
-      "deleted": false
+      "deleted": false,
+      "itemId": "e"
     }
   ],
   "operations": [
@@ -74,7 +75,8 @@
       "tagIds": [
         "t"
       ],
-      "origin": "manual"
+      "origin": "manual",
+      "repeatRuleId": null
     },
     {
       "id": "00000000-0000-4000-8000-000000000011",
@@ -89,7 +91,8 @@
       "tagIds": [
         "t"
       ],
-      "origin": "manual"
+      "origin": "manual",
+      "repeatRuleId": "00000000-0000-4000-8000-000000000020"
     },
     {
       "id": "00000000-0000-4000-8000-000000000012",
@@ -104,7 +107,8 @@
       "tagIds": [
         "t"
       ],
-      "origin": "manual"
+      "origin": "manual",
+      "repeatRuleId": null
     },
     {
       "id": "00000000-0000-4000-8000-000000000013",
@@ -119,8 +123,39 @@
       "tagIds": [
         "t"
       ],
-      "origin": "manual"
+      "origin": "manual",
+      "repeatRuleId": null
     }
   ],
-  "repeats": []
+  "repeats": [
+    {
+      "id": "00000000-0000-4000-8000-000000000020",
+      "kind": "expense",
+      "sourceId": "a",
+      "targetId": "e",
+      "amount": 200,
+      "targetAmount": null,
+      "note": "example",
+      "tagIds": [
+        "t"
+      ],
+      "mode": "operation",
+      "before": 0,
+      "unit": "week",
+      "every": 2,
+      "days": [
+        5,
+        1
+      ],
+      "anchor": null,
+      "startDate": "2026-01-02",
+      "until": "2099-12-31",
+      "time": "09:00",
+      "nextDate": "2099-01-05",
+      "next": [
+        "2099-01-05"
+      ],
+      "deleted": false
+    }
+  ]
 }

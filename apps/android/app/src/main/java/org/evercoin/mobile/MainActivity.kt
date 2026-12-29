@@ -136,6 +136,7 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
     }
     var plans by remember { mutableStateOf(false) }
     var resetting by rememberSaveable { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Entry?>(null) }
     val span = Span(LocalDate.parse(period), step)
     val statement = remember(span, book) { Statement(book.items, book.entries, YearMonth.from(span.anchor), book.currency, book.rates, span) }
     val locale = LocalConfiguration.current.locales[0]
@@ -201,7 +202,10 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                             val next = book.plans.filter { it.date <= until && it.date in span.first.toString()..statement.end }
                             if (next.isNotEmpty()) Column(Modifier.background(Ink.surface)) { PlanRows(book, session, next) }
                         }
-                        Feed(statement, locale) { row ->
+                        Feed(statement, locale, { row ->
+                            // Операция, начавшая повтор: спросить, удалить ее или только повтор
+                            if (book.ownRepeat(row) != null) removing = row else session.remove(row, save)
+                        }) { row ->
                         if (book.active.any { it.id == row.sourceId } && book.active.any { it.id == row.targetId }) {
                             editing = row
                             draft = row.sourceId
@@ -233,9 +237,27 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                 Spacer(Modifier.fillMaxWidth().height(122.dp).background(if (tab == 1) Ink.accent else Ink.surface))
             }
         }
-        Island(tab, Modifier.align(Alignment.BottomCenter)) { if (it == 2) {
-            if (book.useAssistant) assistant = true else add()
-        } else tab = it }
+        Column(Modifier.align(Alignment.BottomCenter)) {
+            session.toast?.let { Notice(it) { session.toast = null } }
+            Island(tab, Modifier) { if (it == 2) {
+                if (book.useAssistant) assistant = true else add()
+            } else tab = it }
+        }
+    }
+    removing?.let { row ->
+        AlertDialog(onDismissRequest = { removing = null }, title = { Text(stringResource(S.ec_composer_delete_operation_q)) },
+            text = {
+                Column {
+                    Text(stringResource(S.ec_composer_delete_with_repeat_hint))
+                    TextButton({ removing = null; session.dropRepeat(row) }) {
+                        Text(stringResource(S.ec_composer_delete_repeat_only), color = Ink.expenseInk)
+                    }
+                }
+            },
+            confirmButton = { TextButton({ removing = null; session.remove(row, save) }) {
+                Text(stringResource(S.ec_common_delete), color = Ink.expenseInk)
+            } },
+            dismissButton = { TextButton({ removing = null }) { Text(stringResource(S.ec_common_cancel)) } })
     }
     if (assistant && !book.demo) Assistant(session, book) { assistant = false }
     draft?.let { initial ->
@@ -368,7 +390,8 @@ private fun symbol(id: String): ImageVector = when (id) {
     else -> Icons.Outlined.Face
 }
 
-@Composable private fun Feed(statement: Statement, locale: Locale, edit: (Entry) -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Feed(statement: Statement, locale: Locale, remove: (Entry) -> Unit, edit: (Entry) -> Unit) {
     val items = statement.byId
     val book = LocalBook.current
     var query by remember { mutableStateOf("") }
@@ -394,17 +417,30 @@ private fun symbol(id: String): ImageVector = when (id) {
             Text(LocalDate.parse(date).format(DateTimeFormatter.ofPattern("d MMMM", locale)),
                 Modifier.align(Alignment.CenterHorizontally), color = Ink.accent, fontWeight = FontWeight.SemiBold)
             rows.forEach { row ->
+                key(row.id) {
                 val from = items.getValue(row.sourceId)
                 val to = items.getValue(row.targetId)
                 val income = from.kind == Kind.income
                 val expense = to.kind == Kind.expense
-                Row(Modifier.clickable { edit(row) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Свайп влево — удалить без захода в операцию, внизу «Отменить»
+                val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
+                    if (value == SwipeToDismissBoxValue.EndToStart) remove(row)
+                    false
+                })
+                val removeLabel = stringResource(S.ec_feed_delete_operation)
+                SwipeToDismissBox(swipe, enableDismissFromStartToEnd = false, backgroundContent = {
+                    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Ink.expense).padding(end = 18.dp),
+                        contentAlignment = Alignment.CenterEnd) {
+                        Icon(Icons.Outlined.Delete, null, tint = Ink.accentFg)
+                    }
+                }) {
+                Row(Modifier.background(Ink.surface).semantics {
+                    customActions = listOf(CustomAccessibilityAction(removeLabel) { remove(row); true })
+                }.clickable { edit(row) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(when { income -> label(from.id); expense -> label(to.id); else -> stringResource(S.ec_feed_transfer) })
                         Text(when { income -> label(to.id); expense -> label(from.id); else -> label(from.id) + " → " + label(to.id) },
                             color = Ink.fg2, fontSize = 12.sp)
-                        val detail = (listOf(row.note) + row.tagIds.mapNotNull { book.tags[it] }).filter { it.isNotBlank() }
-                        if (detail.isNotEmpty()) Text(detail.joinToString(" · "), fontSize = 12.sp, color = Ink.fg3)
                     }
                     val unit = if (income) to.currency else from.currency
                     val amount = if (expense) -row.amount else row.amount
@@ -414,7 +450,13 @@ private fun symbol(id: String): ImageVector = when (id) {
                         if (unit != book.currency) convert(amount, unit, book.currency, row.date, book.rates)?.let {
                             Text(money(it, true, income, book.currency), fontSize = 12.sp, color = Ink.fg3)
                         }
+                        // Справа внизу — метки; заметки в строке нет, ее видно в самой операции
+                        val tags = row.tagIds.mapNotNull { book.tags[it] }
+                        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 12.sp, color = Ink.fg3,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                }
+                }
                 }
             }
         }
@@ -435,5 +477,23 @@ private fun symbol(id: String): ImageVector = when (id) {
                         modifier = Modifier.fillMaxWidth().padding(top = 7.dp), color = Ink.accent, trackColor = Ink.line)
                 }
             }
+    }
+}
+
+// Сообщение островком над нижним меню: значок слева, текст, «Отменить» зеленой кнопкой; исчезает само
+@Composable private fun Notice(toast: Toast, close: () -> Unit) {
+    LaunchedEffect(toast) {
+        kotlinx.coroutines.delay(if (toast.undo != null) 5000 else 3000)
+        close()
+    }
+    Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().shadow(12.dp, RoundedCornerShape(24.dp))
+        .background(Ink.surface).padding(horizontal = 14.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (toast.undo != null) Icons.Outlined.Delete else Icons.Outlined.Info, null,
+            Modifier.size(32.dp).background(Ink.surface2, CircleShape).padding(6.dp), Ink.fg2)
+        Text(stringResource(toast.text), Modifier.weight(1f).padding(horizontal = 10.dp))
+        toast.undo?.let { undo ->
+            Button({ close(); undo() }, Modifier.heightIn(min = 40.dp)) { Text(stringResource(S.ec_app_undo)) }
+        }
     }
 }

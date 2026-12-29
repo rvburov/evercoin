@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import EvercoinDomain
 
@@ -66,7 +69,10 @@ final class APITests: XCTestCase {
             case "/api/v1/books/\(id)/operations":
                 let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
                 XCTAssertEqual(json["amount"] as? Int, 123)
-                XCTAssertEqual((json["repeat"] as? [String: Any])?["days"] as? [Int], [4])
+                let rule = try XCTUnwrap(json["repeat"] as? [String: Any])
+                XCTAssertEqual(rule["days"] as? [Int], [3])
+                XCTAssertEqual(rule["every"] as? Int, 2)
+                XCTAssertNil(rule["anchor"])
                 XCTAssertEqual(request.httpMethod, "POST")
                 return Reply(status: 201, body: Data())
             case "/api/v1/auth/logout": return Reply(status: 204, body: Data())
@@ -79,14 +85,75 @@ final class APITests: XCTestCase {
         XCTAssertEqual(second.0, .ready)
         let book = try await api.load()
         XCTAssertEqual(book.entries.count, 2)
-        XCTAssertEqual(book.plans.count, 1)
+        XCTAssertEqual(book.plans.count, 2)
         XCTAssertEqual(Statement(items: book.items, entries: book.entries, month: "2026-01", rates: book.rates).balance, 28800)
         let entry = Entry(sourceId: "a", targetId: "e", amount: 123, date: "2026-01-01")
-        try await api.write(book, Change(entry: entry, frequency: "week"))
+        try await api.write(book, Change(entry: entry, repeatRule: Schedule(unit: "week", every: 2, days: [3])))
         try await api.logout()
         do {
             _ = try await api.load()
             XCTFail("Missing session")
         } catch let error as APIFailure { XCTAssertEqual(error.key, "app.sessionEnded") }
+    }
+
+    func testRepeatEditsSendOnlyChangesAndUndoRestoresTheSameOperation() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../shared/fixtures/mobile.json")
+        let fixture = try Data(contentsOf: url)
+        let id = "00000000-0000-4000-8000-000000000001"
+        final class Log: @unchecked Sendable { var rows: [(String, String, [String: Any])] = [] }
+        let log = Log()
+        let api = API { request in
+            let path = request.url!.path + (request.url?.query.map { "?" + $0 } ?? "")
+            switch path {
+            case "/api/v1/auth/login":
+                return Reply(status: 200, body: Data(#"{"status":"ok","user":{"id":7}}"#.utf8), cookie: "evercoin_session=test")
+            case "/api/v1/books": return Reply(status: 200, body: Data("[{\"id\":\"\(id)\"}]".utf8))
+            case "/api/v1/books/\(id)/changes?since=0": return Reply(status: 200, body: fixture)
+            case "/api/v1/me/settings": return Reply(status: 200, body: Data(#"{"currency":"RUB"}"#.utf8))
+            case "/api/v1/rates": return Reply(status: 200, body: Data(#"{"rates":[]}"#.utf8))
+            default:
+                let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                log.rows.append((request.httpMethod ?? "", path, body))
+                return Reply(status: 200, body: Data((path.hasSuffix("?undo=1") ? #"{"rev":42}"# : "{}").utf8))
+            }
+        }
+        _ = try await api.authenticate(.login, login: "a", password: "b", code: "")
+        let book = try await api.load()
+        let head = try XCTUnwrap(book.entries.first { $0.id == "00000000-0000-4000-8000-000000000011" })
+        let rule = "00000000-0000-4000-8000-000000000020"
+        XCTAssertEqual(head.repeatRuleId, rule)
+        XCTAssertEqual(book.ownRepeat(head), Schedule(unit: "week", every: 2, days: [5, 1], until: "2099-12-31"))
+        XCTAssertTrue(book.inRepeat(head))
+        XCTAssertFalse(book.inRepeat(try XCTUnwrap(book.entries.first { $0.id != head.id })))
+        XCTAssertEqual(book.tagOwner("t"), "e")
+
+        let changed = Entry(sourceId: head.sourceId, targetId: head.targetId, amount: 300, date: head.date, id: head.id,
+                        note: head.note, tagIds: head.tagIds, origin: head.origin, repeatRuleId: head.repeatRuleId)
+        // «Эту и следующие»: только измененная сумма и scope
+        try await api.write(book, Change(entry: changed, edit: true, repeatRule: book.ownRepeat(head), before: head, scope: "following"))
+        // Повтор сняли в окне «Повтор»: repeat null, без scope
+        try await api.write(book, Change(entry: head, edit: true, before: head, repeatChanged: true))
+        // Ничего не поменяли — запроса нет
+        try await api.write(book, Change(entry: head, edit: true, repeatRule: book.ownRepeat(head), before: head))
+        let tag = NewTag(id: "00000000-0000-4000-8000-000000000030", name: "Kiosk", itemId: nil)
+        let entry = Entry(sourceId: "a", targetId: "e", amount: 100, date: "2026-01-05", tagIds: [tag.id])
+        try await api.write(book, Change(entry: entry, tags: [tag]))
+        let rev = try await api.delete(book, head)
+        XCTAssertEqual(rev, 42)
+        try await api.restore(book, head.id, rev: rev)
+        try await api.deleteRepeat(book, rule)
+
+        let ops = "/api/v1/books/\(id)/operations"
+        XCTAssertEqual(log.rows.map { $0.0 + " " + $0.1 }, [
+            "PATCH \(ops)/\(head.id)", "PATCH \(ops)/\(head.id)", "POST /api/v1/books/\(id)/tags", "POST \(ops)",
+            "DELETE \(ops)/\(head.id)?undo=1", "POST \(ops)/\(head.id)/restore", "DELETE /api/v1/books/\(id)/repeats/\(rule)"])
+        XCTAssertEqual(Set(log.rows[0].2.keys), ["amount", "scope"])
+        XCTAssertEqual(log.rows[0].2["scope"] as? String, "following")
+        XCTAssertEqual(Set(log.rows[1].2.keys), ["repeat"])
+        XCTAssertTrue(log.rows[1].2["repeat"] is NSNull)
+        XCTAssertEqual(log.rows[2].2["name"] as? String, "Kiosk")
+        XCTAssertEqual(log.rows[3].2["tagIds"] as? [String], [tag.id])
+        XCTAssertEqual(log.rows[5].2["rev"] as? Int, 42)
     }
 }

@@ -55,7 +55,8 @@ struct Catalog: View {
             }
             DisclosureGroup(tr("settings.tags")) {
                 Button("+ " + tr("tags.edit")) { editor = Editor(field: .tag) }.buttonStyle(.bordered)
-                ForEach(book.tags.keys.sorted(), id: \.self) { id in
+                // По имени, как в вебе: id случайный и порядка не задает
+                ForEach(book.tags.keys.sorted { book.tags[$0]!.localizedCaseInsensitiveCompare(book.tags[$1]!) == .orderedAscending }, id: \.self) { id in
                     Button(book.tags[id] ?? "") { editor = Editor(field: .tag, tag: id) }.padding(6)
                 }
             }

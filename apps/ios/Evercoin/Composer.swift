@@ -11,7 +11,10 @@ struct Composer: View {
     @State private var credited: String
     @State private var note: String
     @State private var tags: [String]
-    @State private var repeatUnit = ""
+    @State private var newTags: [NewTag] = []
+    // Повтор, начатый этой операцией; у новой операции — выбранный в окне «Повтор»
+    @State private var repeatRule: Schedule?
+    @State private var panel: Panel?
     @State private var deleting = false
     @State private var requestID = UUID().uuidString.lowercased()
     let original: Entry?
@@ -30,6 +33,7 @@ struct Composer: View {
         _target = State(initialValue: to)
         _date = State(initialValue: original.flatMap { Dates.iso.date(from: $0.date) } ?? Date())
         _tags = State(initialValue: original?.tagIds ?? [])
+        _repeatRule = State(initialValue: original.flatMap { book.ownRepeat($0) })
         _note = State(initialValue: original?.note ?? "")
         func raw(_ value: Int64) -> String { String(value / 100) + String(format: ",%02lld", value % 100) }
         _amount = State(initialValue: original.map { raw($0.amount) } ?? "")
@@ -37,6 +41,15 @@ struct Composer: View {
         self.submit = submit
     }
 
+    private enum Panel { case repeatRule, tags, scope }
+    private var own: Schedule? { original.flatMap { book.ownRepeat($0) } }
+    private var locked: Bool { original?.origin == "interest" }
+    // Метки статьи — ее подгруппы: доход или расход операции, у перевода статьи нет
+    private var category: String? {
+        if to?.kind == .expense { return to?.id }
+        if from?.kind == .income { return from?.id }
+        return nil
+    }
     private var from: Item? { book.active.first { $0.id == source } }
     private var to: Item? { book.active.first { $0.id == target } }
     private var fx: Bool { mode == 2 && from?.currency != to?.currency }
@@ -48,16 +61,36 @@ struct Composer: View {
     }
     private var candidate: Entry {
         Entry(sourceId: source, targetId: target, amount: cents(amount) ?? 0, date: Dates.iso.string(from: date),
-              targetAmount: fx ? (credited.isEmpty ? suggested : cents(credited)) : nil, id: original?.id ?? requestID, note: note, tagIds: tags)
+              targetAmount: fx ? (credited.isEmpty ? suggested : cents(credited)) : nil, id: original?.id ?? requestID, note: note, tagIds: tags,
+              origin: original?.origin ?? "manual", repeatRuleId: original?.repeatRuleId)
+    }
+
+    private func save(_ scope: String) {
+        submit(Change(entry: candidate, edit: original != nil, repeatRule: repeatRule, before: original,
+                      repeatChanged: original != nil && repeatRule != own, scope: scope, tags: newTags))
     }
 
     var body: some View {
         let titles = ["expense", "income", "transfer"]
         VStack(spacing: 0) {
-            Text(tr((original == nil ? "composer.new." : "composer.edit.") + titles[mode])).font(.title2).foregroundStyle(Ink.accentFg).padding()
+            Text(panel == .scope ? tr("composer.scopeQ") : tr((original == nil ? "composer.new." : "composer.edit.") + titles[mode]))
+                .font(.title2).foregroundStyle(Ink.accentFg).padding()
             ScrollView {
                 VStack(spacing: 12) {
-                    if let selecting = choosingSource {
+                    if panel == .repeatRule {
+                        RepeatPanel(date: Dates.iso.string(from: date), value: repeatRule, close: { panel = nil }) {
+                            repeatRule = $0
+                            panel = nil
+                        }
+                    } else if panel == .tags {
+                        TagPanel(book: book, value: tags, made: newTags, itemId: category) { picked, made in
+                            tags = picked
+                            newTags = made
+                            panel = nil
+                        }
+                    } else if panel == .scope {
+                        ScopePanel(close: { panel = nil }) { save($0) }
+                    } else if let selecting = choosingSource {
                         choices(selecting)
                     } else {
                         Picker(tr("nav.addOperation"), selection: $mode) {
@@ -65,7 +98,7 @@ struct Composer: View {
                             Text(tr("plate.income")).tag(1)
                             Text(tr("addKind.transfer.name")).tag(2)
                         }
-                        .pickerStyle(.segmented).disabled(original?.origin == "interest")
+                        .pickerStyle(.segmented).disabled(locked)
                         .onChange(of: mode) { old, new in
                             credited = ""
                             let account = old == 1 ? target : source
@@ -76,8 +109,9 @@ struct Composer: View {
                                 target = book.active.first { $0.kind == kind && $0.id != account }?.id ?? ""
                             }
                         }
-                        field(true).disabled(original?.origin == "interest")
-                        field(false).disabled(original?.origin == "interest")
+                        field(true).disabled(locked)
+                        field(false).disabled(locked)
+                        if !book.demo { tagRow }
                         Text((amount.isEmpty ? "0" : amount) + " " + sign((mode == 1 ? to : from)?.currency ?? book.currency))
                             .font(.title.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
                             .accessibilityLabel(tr("composer.amountLabel")).accessibilityValue(amount)
@@ -101,8 +135,9 @@ struct Composer: View {
                             Button { dismiss() } label: { Text(tr("common.cancel")).frame(maxWidth: .infinity, minHeight: 44) }
                                 .background(Ink.surface2, in: Capsule()).foregroundStyle(Ink.fg)
                             Button {
-                                submit(Change(entry: candidate, edit: original != nil,
-                                              frequency: repeatUnit.isEmpty ? nil : repeatUnit))
+                                // Правка операции повтора: поменяли что-то кроме самого повтора — спросить
+                                if let original, book.inRepeat(original), candidate != original, repeatRule == own { panel = .scope }
+                                else { save("one") }
                             } label: { Text(tr(original == nil ? "common.add" : "common.save")).frame(maxWidth: .infinity, minHeight: 44) }
                                 .background(candidate.valid(in: book.active) ? Ink.accent : Ink.idle, in: Capsule())
                                 .foregroundStyle(Ink.accentFg).disabled(!candidate.valid(in: book.active))
@@ -128,36 +163,43 @@ struct Composer: View {
             .onChange(of: note) { old, value in
                 if value.utf16.count > 200 { note = old }
             }
-        if !book.tags.isEmpty {
-            ScrollView(.horizontal) {
-                HStack {
-                    ForEach(book.tags.keys.sorted(), id: \.self) { id in
-                        Button {
-                            if tags.contains(id) { tags.removeAll { $0 == id } }
-                            else if tags.count < 20 { tags.append(id) }
-                        } label: {
-                            Text((tags.contains(id) ? "✓ " : "") + (book.tags[id] ?? "")).padding(10)
-                                .background(tags.contains(id) ? Ink.accentSoft : Ink.surface2, in: Capsule())
-                        }
-                    }
-                }
-            }
+        // Повтор: у новой операции и у начавшей повтор; операция из повтора и проценты — без него
+        if !book.demo && !locked && original?.origin != "repeat" {
+            Button { panel = .repeatRule } label: {
+                Text(tr("composer.repeat") + (repeatRule.map { ": " + repeatSummary($0) } ?? ""))
+                    .lineLimit(1).padding(.horizontal, 14).frame(minHeight: 40)
+                    .background(repeatRule == nil ? Ink.surface2 : Ink.accentSoft, in: Capsule())
+                    .foregroundStyle(Ink.fg)
+            }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
         }
         if let original {
+            // Операция начала повтор и он не снят в окне «Повтор»: удаляется только повтор
+            let dropOnly = own != nil && repeatRule != nil
             Button(tr("common.delete"), role: .destructive) { deleting = true }
-                .confirmationDialog(tr("composer.deleteOperationQ"), isPresented: $deleting, titleVisibility: .visible) {
+                .confirmationDialog(tr(dropOnly ? "composer.deleteRepeatQ" : "composer.deleteOperationQ"),
+                                    isPresented: $deleting, titleVisibility: .visible) {
                     Button(tr("common.delete"), role: .destructive) {
-                        submit(Change(entry: original, edit: true, delete: true))
+                        submit(dropOnly ? Change(entry: original, edit: true, dropRepeat: original.repeatRuleId)
+                                        : Change(entry: original, edit: true, delete: true))
                     }
                     Button(tr("common.cancel"), role: .cancel) {}
+                } message: {
+                    Text(tr(dropOnly ? "composer.deleteRepeatHint" : "composer.deleteOperationHint"))
                 }
-        } else if !book.demo {
-            Picker(tr("composer.repeat"), selection: $repeatUnit) {
-                Text(tr("repeat.none")).tag("")
-                ForEach(["day", "week", "month", "year"], id: \.self) { unit in
-                    Text(tr("period.step." + unit)).tag(unit)
-                }
-            }.pickerStyle(.segmented)
+        }
+    }
+
+    // «Метки: Кофе, Обед +1 ›» — открывает панель меток
+    private var tagRow: some View {
+        let names = book.tags.merging(newTags.map { ($0.id, $0.name) }) { _, new in new }
+        let shown = tags.compactMap { names[$0] }
+        let text = shown.prefix(2).joined(separator: ", ") + (shown.count > 2 ? " +" + String(shown.count - 2) : "")
+        return Button { panel = .tags } label: {
+            HStack {
+                Text(tr("sheets.tags")).foregroundStyle(Ink.fg2)
+                Spacer()
+                Text((text.isEmpty ? "—" : text) + "  ›").lineLimit(1)
+            }.frame(minHeight: 44).contentShape(Rectangle())
         }
     }
 

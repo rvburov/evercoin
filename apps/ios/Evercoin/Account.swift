@@ -7,6 +7,8 @@ final class MobileSession: ObservableObject {
     @Published private(set) var book: Book?
     @Published private(set) var busy = false
     @Published var notice: String?
+    // Островок снизу: «Операция удалена · Отменить» и другие короткие сообщения
+    @Published var toast: Toast?
     private var api = API()
     @Published var rememberLogin = false
     @Published private(set) var chat = ChatPage()
@@ -182,7 +184,8 @@ final class MobileSession: ObservableObject {
         guard let current = book else { return }
         run { [self] in
             let entry = change.entry
-            if current.demo {
+            // В демо повторов нет: удалить повтор можно только в рабочей книге
+            if current.demo && change.dropRepeat == nil {
                 var rows = current.entries
                 if change.delete { rows.removeAll { $0.id == entry.id } }
                 else if change.edit {
@@ -192,9 +195,62 @@ final class MobileSession: ObservableObject {
                 try saveDemo(rows)
             } else { try await api.write(current, change) }
             done()
+            if change.dropRepeat != nil { toast = Toast(text: "app.repeatDeleted") }
+            else if change.delete { toast = Toast(text: "app.operationDeleted") }
             if !current.demo { try await reloadAfterWrite(current.id) }
         }
     }
+
+    // Свайп в ленте: удалить сразу, «Отменить» возвращает ту же операцию с ее повтором
+    func remove(_ entry: Entry) {
+        guard let current = book else { return }
+        run { [self] in
+            if current.demo {
+                guard let index = current.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                var rows = current.entries
+                rows.remove(at: index)
+                try saveDemo(rows)
+                toast = Toast(text: "app.operationDeleted") { [weak self] in self?.restoreDemo(entry, at: index) }
+                return
+            }
+            let rev = try await api.delete(current, entry)
+            toast = Toast(text: "app.operationDeleted") { [weak self] in self?.restore(entry.id, rev: rev) }
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
+    private func restoreDemo(_ entry: Entry, at index: Int) {
+        guard let current = book, current.demo, !current.entries.contains(where: { $0.id == entry.id }) else { return }
+        var rows = current.entries
+        rows.insert(entry, at: min(index, rows.count))
+        do {
+            try saveDemo(rows)
+            toast = Toast(text: "app.operationRestored")
+        } catch { notice = "auth.genericError" }
+    }
+
+    private func restore(_ id: String, rev: Int64) {
+        guard let current = book else { return }
+        run { [self] in
+            try await api.restore(current, id, rev: rev)
+            toast = Toast(text: "app.operationRestored")
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
+    // «Удалить только повтор» из ленты: операция остается
+    func dropRepeat(_ entry: Entry) {
+        guard let id = entry.repeatRuleId else { return }
+        modify({ api, current in try await api.deleteRepeat(current, id) }) { [weak self] in
+            self?.toast = Toast(text: "app.repeatDeleted")
+        }
+    }
+}
+
+struct Toast: Identifiable {
+    let id = UUID()
+    let text: String
+    var undo: (@MainActor () -> Void)? = nil
 }
 
 struct AccountRoot: View {

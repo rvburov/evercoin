@@ -31,6 +31,8 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
     var busy by mutableStateOf(false)
         private set
     var message by mutableStateOf<Int?>(null)
+    // Островок снизу: «Операция удалена · Отменить» и другие короткие сообщения
+    var toast by mutableStateOf<Toast?>(null)
     val setupKey get() = api.setupKey
 
     init {
@@ -165,8 +167,9 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
     fun mutate(change: Change, saveDemo: (List<Entry>) -> Unit, done: () -> Unit) = run {
         val old = checkNotNull(book)
         val entry = change.entry
-        if (!change.delete) require(validEntry(entry, old.active))
-        if (old.demo) {
+        if (!change.delete && change.dropRepeat == null) require(validEntry(entry, old.active))
+        // В демо повторов нет: удалить повтор можно только в рабочей книге
+        if (old.demo && change.dropRepeat == null) {
             val rows = when {
                 change.delete -> old.entries.filterNot { it.id == entry.id }
                 change.edit -> old.entries.map { if (it.id == entry.id) entry else it }
@@ -176,17 +179,71 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
             book = old.copy(entries = rows)
         } else {
             withContext(Dispatchers.IO) {
-                if (change.delete) api.delete(old, entry)
-                else api.write(old, entry, change.edit, change.repeat)
+                when {
+                    change.dropRepeat != null -> api.deleteRepeat(old, change.dropRepeat)
+                    change.delete -> api.delete(old, entry)
+                    else -> api.write(old, change)
+                }
             }
         }
         // A confirmed write must never be submitted again if the subsequent read fails.
         done()
+        when {
+            change.dropRepeat != null -> toast = Toast(S.ec_app_repeat_deleted)
+            change.delete -> toast = Toast(S.ec_app_operation_deleted)
+        }
         if (!old.demo) reloadAfterWrite(old.id)
+    }
+
+    // Свайп в ленте: удалить сразу, «Отменить» возвращает ту же операцию с ее повтором
+    fun remove(entry: Entry, saveDemo: (List<Entry>) -> Unit) = run {
+        val old = checkNotNull(book)
+        if (old.demo) {
+            val index = old.entries.indexOfFirst { it.id == entry.id }
+            if (index < 0) return@run
+            val rows = old.entries.filterNot { it.id == entry.id }
+            saveDemo(rows)
+            book = old.copy(entries = rows)
+            toast = Toast(S.ec_app_operation_deleted) {
+                val current = book ?: return@Toast
+                if (current.demo && current.entries.none { it.id == entry.id }) {
+                    val back = current.entries.toMutableList().apply { add(minOf(index, size), entry) }
+                    saveDemo(back)
+                    book = current.copy(entries = back)
+                    toast = Toast(S.ec_app_operation_restored)
+                }
+            }
+            return@run
+        }
+        val rev = withContext(Dispatchers.IO) { api.delete(old, entry) }
+        toast = Toast(S.ec_app_operation_deleted) { restore(entry.id, rev) }
+        reloadAfterWrite(old.id)
+    }
+
+    private fun restore(id: String, rev: Long) = run {
+        val current = checkNotNull(book)
+        withContext(Dispatchers.IO) { api.restore(current, id, rev) }
+        toast = Toast(S.ec_app_operation_restored)
+        reloadAfterWrite(current.id)
+    }
+
+    // «Удалить только повтор» из ленты: операция остается
+    fun dropRepeat(entry: Entry) {
+        val id = entry.repeatRuleId ?: return
+        update({ api, current -> api.deleteRepeat(current, id) }) { toast = Toast(S.ec_app_repeat_deleted) }
     }
 }
 
-data class Change(val entry: Entry, val edit: Boolean, val delete: Boolean = false, val repeat: String? = null)
+class Toast(val text: Int, val undo: (() -> Unit)? = null)
+
+// Запись из окна операции. before — операция до правки: уходят только измененные поля.
+// repeat — расписание новой операции или новое у правки (repeatChanged, null — остановить).
+// dropRepeat — удалить только повтор с этим id. tags — новые метки, созданные в окне
+data class Change(
+    val entry: Entry, val edit: Boolean, val delete: Boolean = false, val repeat: Schedule? = null,
+    val before: Entry? = null, val repeatChanged: Boolean = false, val scope: String = "one",
+    val tags: List<NewTag> = emptyList(), val dropRepeat: String? = null
+)
 
 @Composable
 fun SignIn(session: MobileSession, demo: () -> Unit) {

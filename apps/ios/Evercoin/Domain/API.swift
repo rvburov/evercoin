@@ -17,15 +17,47 @@ struct Book {
     var useAssistant = false
     var colorOver = true
     var defaultStep: Step = .month
+    // Расписания живых повторов и статьи меток (метка без статьи — общая)
+    var schedules: [String: Schedule] = [:]
+    var tagOwners: [String: String] = [:]
     var active: [Item] { items.filter { !$0.archived } }
     var demo: Bool { id.isEmpty }
+
+    // Повтор, начатый операцией: его показывают и меняют в ее окне
+    func ownRepeat(_ entry: Entry) -> Schedule? {
+        guard entry.origin != "repeat", let id = entry.repeatRuleId, let rule = schedules[id], rule.unit != "once" else { return nil }
+        return rule
+    }
+    // Операция из повтора или начавшая его: правка спрашивает «Только эту / Эту и следующие»
+    func inRepeat(_ entry: Entry) -> Bool {
+        ownRepeat(entry) != nil || (entry.origin == "repeat" && entry.repeatRuleId.map { schedules[$0] != nil } == true)
+    }
+    // Статья метки, если она еще есть и это доход или расход
+    func tagOwner(_ tag: String) -> String? {
+        guard let id = tagOwners[tag], items.contains(where: { $0.id == id && $0.kind != .account }) else { return nil }
+        return id
+    }
 }
 
+struct NewTag: Equatable {
+    let id: String
+    let name: String
+    let itemId: String?
+}
+
+// Запись из окна операции. before — операция до правки: уходят только измененные поля.
+// repeatRule — расписание новой операции или новое у правки (repeatChanged, nil — остановить).
+// dropRepeat — удалить только повтор с этим id. tags — новые метки, созданные в окне
 struct Change {
     let entry: Entry
     var edit = false
     var delete = false
-    var frequency: String? = nil
+    var repeatRule: Schedule? = nil
+    var before: Entry? = nil
+    var repeatChanged = false
+    var scope = "one"
+    var tags: [NewTag] = []
+    var dropRepeat: String? = nil
 }
 
 enum AuthStep: String { case login, register, reset, totp, ready }
@@ -52,10 +84,14 @@ private struct Snapshot: Decodable {
         let included, archived, deleted: Bool
         let currency: String?
     }
-    struct Tag: Decodable { let id, name: String; let deleted: Bool }
+    struct Tag: Decodable { let id, name: String; let itemId: String?; let deleted: Bool }
+    // Операция и повтор: у повтора есть расписание, у операции — repeatRuleId
     struct Operation: Decodable {
         let sourceId, targetId, id, note: String
-        let date, nextDate, origin, createdAt: String?
+        let date, nextDate, origin, createdAt, repeatRuleId: String?
+        let unit, anchor, until: String?
+        let every: Int?
+        let days: [Int]?
         let amount: Int64
         let targetAmount: Int64?
         let tagIds: [String]
@@ -63,7 +99,8 @@ private struct Snapshot: Decodable {
 
         func entry(_ day: String) -> Entry {
             Entry(sourceId: sourceId, targetId: targetId, amount: amount, date: day,
-                  targetAmount: targetAmount, id: id, note: note, tagIds: tagIds, origin: origin ?? "manual")
+                  targetAmount: targetAmount, id: id, note: note, tagIds: tagIds, origin: origin ?? "manual",
+                  repeatRuleId: repeatRuleId)
         }
     }
     let book: Header
@@ -220,8 +257,14 @@ actor API {
         formatter.timeZone = snapshot.book.timezone.flatMap { TimeZone(identifier: $0) } ?? .current
         let today = formatter.string(from: Date())
         var entries = [Entry]()
-        var plans = snapshot.repeats.filter { !$0.deleted }.compactMap { row in row.nextDate.map { row.entry($0) } }
+        let live = snapshot.repeats.filter { !$0.deleted }
+        var plans = live.compactMap { row in row.nextDate.map { row.entry($0) } }
         let rules = Set(plans.map(\.id))
+        var schedules: [String: Schedule] = [:]
+        for row in live {
+            guard let unit = row.unit else { continue }
+            schedules[row.id] = Schedule(unit: unit, every: row.every ?? 1, days: row.days, anchor: row.anchor, until: row.until)
+        }
         let operations = snapshot.operations.filter { !$0.deleted }.sorted { ($0.createdAt ?? "") < ($1.createdAt ?? "") }
         for row in operations {
             guard let day = row.date, ids.contains(row.sourceId), ids.contains(row.targetId) else { throw invalid }
@@ -232,11 +275,16 @@ actor API {
             rates = try decoder.decode(Rates.self, from: await request("/rates").body).rates.sorted { $0.date < $1.date }
         }
         var tags: [String: String] = [:]
-        for tag in snapshot.tags where !tag.deleted { tags[tag.id] = tag.name }
+        var owners: [String: String] = [:]
+        for tag in snapshot.tags where !tag.deleted {
+            tags[tag.id] = tag.name
+            if let item = tag.itemId { owners[tag.id] = item }
+        }
         return Book(items: items, entries: entries, id: id, name: snapshot.book.name, currency: currency,
                     rates: rates, tags: tags, plans: plans.sorted { $0.date < $1.date }, rules: rules,
                     plannedInFeed: settings.plannedInFeed ?? false, useAssistant: settings.center == "assistant",
-                    colorOver: settings.colorOverspend ?? true, defaultStep: Step(rawValue: settings.period ?? "") ?? .month)
+                    colorOver: settings.colorOverspend ?? true, defaultStep: Step(rawValue: settings.period ?? "") ?? .month,
+                    schedules: schedules, tagOwners: owners)
     }
 
     func update(_ book: Book, _ change: CatalogChange) async throws {
@@ -280,34 +328,75 @@ actor API {
         _ = try await request("/books/" + uuid(book.id) + "/templates/base/apply", method: "POST", body: [:])
     }
 
+    // Новая операция или правка. В правке уходят только измененные поля: при «Эту и следующие»
+    // в шаблон повтора попадает лишь то, что поменяли сейчас (как в вебе)
     func write(_ book: Book, _ change: Change) async throws {
         let row = change.entry
-        let path = try "/books/" + uuid(book.id) + "/operations"
+        let prefix = try "/books/" + uuid(book.id)
+        let path = prefix + "/operations"
         let id = try uuid(row.id)
+        if let rule = change.dropRepeat {
+            try await deleteRepeat(book, rule)
+            return
+        }
         if change.delete {
-            _ = try await request(path + "/" + id, method: "DELETE")
+            _ = try await delete(book, row)
             return
         }
         guard row.valid(in: book.active) else { throw invalid }
-        var body: [String: Any] = ["amount": row.amount, "sourceId": row.sourceId, "targetId": row.targetId,
-                                   "date": row.date, "note": row.note, "tagIds": row.tagIds]
-        body["targetAmount"] = row.targetAmount.map { $0 as Any } ?? NSNull()
-        if change.edit {
-            body["scope"] = "one"
+        for tag in change.tags where row.tagIds.contains(tag.id) {
+            var fields: [String: Any] = ["id": try uuid(tag.id), "name": tag.name]
+            if let item = tag.itemId { fields["itemId"] = try uuid(item) }
+            _ = try await request(prefix + "/tags", method: "POST", body: fields)
+        }
+        if change.edit, let before = change.before {
+            var body: [String: Any] = [:]
+            if row.sourceId != before.sourceId { body["sourceId"] = row.sourceId }
+            if row.targetId != before.targetId { body["targetId"] = row.targetId }
+            if row.amount != before.amount { body["amount"] = row.amount }
+            if row.date != before.date { body["date"] = row.date }
+            if row.note != before.note { body["note"] = row.note }
+            if row.targetAmount != before.targetAmount { body["targetAmount"] = row.targetAmount.map { $0 as Any } ?? NSNull() }
+            if row.tagIds != before.tagIds { body["tagIds"] = row.tagIds }
+            // Поменяли повтор — это про следующие: scope не нужен, сервер меняет и шаблон
+            if change.repeatChanged { body["repeat"] = change.repeatRule.map(repeatJSON) ?? NSNull() }
+            else if book.inRepeat(before) { body["scope"] = change.scope }
+            guard !body.isEmpty, Set(body.keys) != ["scope"] else { return }
             _ = try await request(path + "/" + id, method: "PATCH", body: body)
         } else {
-            body["id"] = id
-            if let frequency = change.frequency {
-                var rule: [String: Any] = ["unit": frequency, "every": 1]
-                if frequency == "week", let day = Dates.iso.date(from: row.date) {
-                    rule["days"] = [(Dates.calendar.component(.weekday, from: day) + 5) % 7 + 1]
-                }
-                body["repeat"] = rule
-            }
+            var body: [String: Any] = ["id": id, "amount": row.amount, "sourceId": row.sourceId, "targetId": row.targetId,
+                                       "date": row.date, "note": row.note, "tagIds": row.tagIds]
+            body["targetAmount"] = row.targetAmount.map { $0 as Any } ?? NSNull()
+            if let rule = change.repeatRule { body["repeat"] = repeatJSON(rule) }
             _ = try await request(path, method: "POST", body: body)
         }
     }
+
+    // Удаление с «Отменить»: rev нужен, чтобы вернуть ту же операцию
+    func delete(_ book: Book, _ entry: Entry) async throws -> Int64 {
+        struct Deleted: Decodable { let rev: Int64 }
+        let reply = try await request("/books/" + uuid(book.id) + "/operations/" + uuid(entry.id) + "?undo=1", method: "DELETE")
+        return try JSONDecoder().decode(Deleted.self, from: reply.body).rev
+    }
+
+    func restore(_ book: Book, _ id: String, rev: Int64) async throws {
+        _ = try await request("/books/" + uuid(book.id) + "/operations/" + uuid(id) + "/restore", method: "POST", body: ["rev": rev])
+    }
+
+    // «Удалить повтор»: прошлые операции остаются в ленте
+    func deleteRepeat(_ book: Book, _ id: String) async throws {
+        _ = try await request("/books/" + uuid(book.id) + "/repeats/" + uuid(id), method: "DELETE")
+    }
 }
+
+func repeatJSON(_ rule: Schedule) -> [String: Any] {
+    var json: [String: Any] = ["unit": rule.unit, "every": rule.every, "mode": "operation", "before": 0]
+    json["until"] = rule.until.flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
+    if rule.unit == "week", let days = rule.days, !days.isEmpty { json["days"] = days }
+    if rule.unit == "month" || rule.unit == "year", let anchor = rule.anchor, !anchor.isEmpty { json["anchor"] = anchor }
+    return json
+}
+
 
 enum CatalogChange {
     case currency(String)
