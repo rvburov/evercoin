@@ -48,7 +48,7 @@ import { createTag, deleteTag, restoreTag, updateTag } from "../ledger/tags.js";
 import { applyTemplate, templateItems, templatesIn } from "../ledger/templates.js";
 import { debtOf, isDebtsItem, isPerson, openDebts, sameWho, type OpenDebt } from "./debts.js";
 import { Draft, SmsRecord, fits, isCredit, questionOf, type DebtChoice } from "./draft.js";
-import { itemImpact, itemLabel, needsReview, operationScope, tagImpact, tagLabel } from "./review.js";
+import { itemImpact, itemLabel, needsReview, operationScope, restAfterPending, tagImpact, tagLabel } from "./review.js";
 import { REPORT_NAMES, type CardChoose, type CardDiff, type CardOption, type CardRow, type Part } from "./card.js";
 import { ACCOUNT_TYPES, TYPE_ICONS, VIEW_ICONS, accountRow, cash, dayText as dayOf, plural, rateText, typeName, viewName } from "./rows.js";
 import { reportCard, reportText } from "./reports.js";
@@ -143,6 +143,8 @@ export const Step = z.discriminatedUnion("t", [
   z.object({ t: z.literal("tag.created"), id: z.string() }),
   z.object({ t: z.literal("tag.deleted"), id: z.string(), deletedRev: z.number() }),
   z.object({ t: z.literal("tag.before"), row: z.object({ id: z.string(), name: z.string() }), after: TagState.optional() }),
+  // Слияние поставило итоговую метку tagId на повтор id
+  z.object({ t: z.literal("rule.tag"), id: z.string(), tagId: z.string() }),
   z.object({ t: z.literal("settings.before"), data: z.record(z.string(), z.unknown()), expected: z.record(z.string(), z.unknown()).optional() }),
 ]).and(z.object({ expectedRev: z.number().optional(), previousRev: z.number().optional() }));
 export type Step = z.infer<typeof Step>;
@@ -597,6 +599,10 @@ export interface Agent {
   ctx: Ctx;
   user: User;
   book: BookAccess;
+  // Номер книги, по которому собрана карточка. Свои записи в запросе его
+  // сдвигают. Чужое изменение после опасного шага оставляет прежний номер,
+  // и такая карточка не выполнится
+  rev: number;
   lang: Lang;
   today: string;
   items: Item[];
@@ -670,6 +676,7 @@ export async function loadAgent(ctx: Ctx, user: User, book: BookAccess, lang: La
     ctx,
     user,
     book,
+    rev: book.rev,
     lang,
     today,
     items: rows,
@@ -2704,9 +2711,13 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
                 count: 1,
                 ...accounts,
               };
-      if (!agent.confirmed && (renamed || patch.archived)) {
+      if (!agent.confirmed && (renamed || patch.archived || limit)) {
         const impact = await itemImpact(agent, item);
-        part.sub = impact.summary;
+        // Лимит делает счет кредитной картой: меняется тип счета
+        const card = limit && item.terms?.view !== "credit-card"
+          ? (agent.lang === "en" ? "The account becomes a credit card." : "Счет станет кредитной картой.")
+          : "";
+        part.sub = [impact.summary, card].filter(Boolean).join("\n");
         if (patch.archived) part.danger = true;
       }
       if (deferred(agent, "itemEdit", "change_item", { ...args, item: `@${item.id}` }, part, facts)) return { needs_confirmation: true };
@@ -2735,7 +2746,8 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
     async run(agent, args) {
       const item = itemArg(agent, args.item);
       const say = T[agent.lang];
-      const rest = item.kind === "account" ? await accountRest(agent.ctx.db, item, agent.today) : 0;
+      // Остаток — после переносов, которые уже стоят в карточке
+      const rest = await restAfterPending(agent, item);
       let restTo: string | undefined;
       if (rest && args.rest_to) {
         restTo = itemArg(agent, args.rest_to).id;
@@ -2890,8 +2902,10 @@ const TOOLS: Record<string, { spec: ToolSpec; run: Handler }> = {
             : []),
           en ? `Source tags disappear. Result: ${to} · ${impact.scope.total} operations.`
             : `Исходные метки исчезнут. Останется ${to} · ${say.opsCount(impact.scope.total)}.`,
-          en ? "Operations stay in their categories. Repeats lose the source tags." :
-            "Категории операций сохранятся. С повторов исходные метки снимутся без замены.",
+          impact.scope.repeats.length
+            ? (en ? `Operations stay in their categories. Repeats get «${intoName}» instead of the source tags.`
+              : `Категории операций сохранятся. На повторах исходные метки заменятся на «${intoName}».`)
+            : (en ? "Operations stay in their categories." : "Категории операций сохранятся."),
         ].join("\n"),
         danger: true,
         button: say.btnMerge,
@@ -3193,7 +3207,7 @@ const WRITE_TOOLS = new Set([
   "create_tag", "rename_tag", "merge_tags", "delete_tag", "set_repeat", "change_settings", "apply_template", "remember", "update_value",
 ]);
 
-function stepRow(step: Step): { table: "operations" | "items" | "tags" | "memories"; id: string } | undefined {
+function stepRow(step: Step): { table: "operations" | "items" | "tags" | "memories" | "repeat_rules"; id: string } | undefined {
   if (step.t === "op.before") return { table: "operations", id: step.row.id };
   if (step.t === "op.created" || step.t === "op.repeat") return { table: "operations", id: step.id };
   if (step.t === "item.before") return { table: "items", id: step.row.id };
@@ -3201,6 +3215,7 @@ function stepRow(step: Step): { table: "operations" | "items" | "tags" | "memori
   if (step.t === "memory.before") return { table: "memories", id: step.id };
   if (step.t === "tag.before") return { table: "tags", id: step.row.id };
   if (step.t === "tag.created") return { table: "tags", id: step.id };
+  if (step.t === "rule.tag") return { table: "repeat_rules", id: step.id };
 }
 
 async function stepRevision(ctx: Ctx, book: BookAccess, row: NonNullable<ReturnType<typeof stepRow>>) {
@@ -3212,8 +3227,12 @@ async function stepRevision(ctx: Ctx, book: BookAccess, row: NonNullable<ReturnT
 async function tracked<T>(agent: Agent, apply: () => Promise<T>): Promise<T> {
   const ctx = agent.ctx;
   const start = agent.steps.length;
+  let rev: number | undefined;
   return ctx.db.transaction(async (tx) => {
-    await tx.select({ id: books.id }).from(books).where(eq(books.id, agent.book.id)).for("update");
+    const [locked] = await tx.select({ rev: books.rev }).from(books).where(eq(books.id, agent.book.id)).for("update");
+    // До первого опасного шага карточка еще не показывает данных: чужие
+    // изменения к этому моменту учтены. После него — нет
+    const fresh = locked?.rev === agent.rev || !agent.pending.some(({ plan }) => needsReview(plan));
     if (agent.sms?.claimAt) {
       const [claim] = await tx.select({ id: smsMessages.id, operationId: smsMessages.operationId }).from(smsMessages).where(and(
         eq(smsMessages.id, agent.sms.id), eq(smsMessages.userId, agent.user.id), eq(smsMessages.reason, "parsing"),
@@ -3229,10 +3248,14 @@ async function tracked<T>(agent: Agent, apply: () => Promise<T>): Promise<T> {
         if (row && step.expectedRev === undefined) step.expectedRev = await stepRevision(agent.ctx, agent.book, row);
         if (step.t === "op.before" && !step.after) step.after = await operationState(agent.ctx, agent.book, step.row.id);
       }
+      if (fresh) rev = (await tx.select({ rev: books.rev }).from(books).where(eq(books.id, agent.book.id)))[0]?.rev;
       return result;
     } finally {
       agent.ctx = ctx;
     }
+  }).then((result) => {
+    if (rev !== undefined) agent.rev = rev;
+    return result;
   }).catch((error: unknown) => {
     agent.steps.length = start;
     throw error;
@@ -3380,6 +3403,11 @@ async function executePlan(agent: Agent, plan: Plan): Promise<{ count: number; f
     if (!destination) throw new ToolError("метка назначения недоступна");
     const links = await agent.ctx.db.select().from(operationTags).where(inArray(operationTags.tagId, plan.ids));
     const opIds = [...new Set(links.map((link) => link.operationId))];
+    // Повторы с исходными метками: им достанется итоговая
+    const rules = (await agent.ctx.db.select({ id: repeatRules.id, tagIds: repeatRules.tagIds }).from(repeatRules)
+      .where(and(eq(repeatRules.bookId, agent.book.id), isNull(repeatRules.deletedAt),
+        sql`${repeatRules.tagIds} && array[${sql.join(plan.ids.map((id) => sql`${id}::uuid`), sql`, `)}]`)))
+      .filter((rule) => !rule.tagIds.includes(into)).map((rule) => rule.id);
     for (const snap of await snapshotOps(agent, opIds)) agent.steps.push({ t: "op.before", row: snap });
     await agent.ctx.db.transaction(async (tx) => {
       const rev = await bumpRev(tx, agent.book.id);
@@ -3395,6 +3423,17 @@ async function executePlan(agent: Agent, plan: Plan): Promise<{ count: number; f
       const tag = agent.tags.find((row) => row.id === id);
       if (tag) agent.steps.push({ t: "tag.before", row: { id: tag.id, name: tag.name }, previousRev: tag.rev });
       await deleteTag(agent.ctx, agent.book, id);
+    }
+    // Последним шагом: «Отменить» сначала снимет итоговую метку с повторов,
+    // затем вернет исходные
+    if (rules.length) {
+      await agent.ctx.db.transaction(async (tx) => {
+        const rev = await bumpRev(tx, agent.book.id);
+        await tx.update(repeatRules)
+          .set({ tagIds: sql`array_append(${repeatRules.tagIds}, ${into}::uuid)`, rev, updatedAt: new Date() })
+          .where(and(eq(repeatRules.bookId, agent.book.id), inArray(repeatRules.id, rules)));
+      });
+      for (const id of rules) agent.steps.push({ t: "rule.tag", id, tagId: into });
     }
     count = opIds.length;
     agent.done.push([say.done, say.tagsMerged(agent.tags.find((tag) => tag.id === into)?.name ?? "")], [T[agent.lang].touches, say.opsDone(count)]);
@@ -3627,6 +3666,10 @@ async function undoStep(ctx: Ctx, user: User, book: BookAccess, step: Step) {
         .update(tags)
         .set({ name: step.row.name, deletedAt: null, deletedLinks: null, rev, updatedAt: now })
         .where(and(eq(tags.id, step.row.id), eq(tags.bookId, book.id)));
+    } else if (step.t === "rule.tag") {
+      await tx.update(repeatRules)
+        .set({ tagIds: sql`array_remove(${repeatRules.tagIds}, ${step.tagId}::uuid)`, rev, updatedAt: now })
+        .where(and(eq(repeatRules.id, step.id), eq(repeatRules.bookId, book.id)));
     }
   });
 }

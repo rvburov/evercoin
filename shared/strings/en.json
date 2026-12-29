@@ -342,7 +342,7 @@
     "confirm": {
       "required": "Always requires confirmation",
       "caption": "Ask for confirmation",
-      "hint": "Renaming tags or items, archiving and stopping repeats always require confirmation. Other actions with the switch off are applied immediately.",
+      "hint": "Renaming tags or items, archiving, a credit card limit and stopping repeats always require confirmation. Other actions with the switch off are applied immediately.",
       "record": "Recording an operation",
       "recordHint": "Bank SMS too",
       "editOne": "Changing one operation",

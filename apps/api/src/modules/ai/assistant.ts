@@ -810,7 +810,7 @@ async function finished(agent: Agent, content: string): Promise<AssistantReply> 
     if (agent.file) card.skip = true;
     const actionId = await saveAction(ctx, agent, "confirm", "pending", {
       plans: agent.pending.map((entry) => entry.plan),
-      ...(guarded ? { review: { rev: agent.book.rev, day: agent.today, lang } } : {}),
+      ...(guarded ? { review: { rev: agent.rev, day: agent.today, lang } } : {}),
       parts,
       title: card.title ?? "",
       ...(agent.sms ? { sms: agent.sms } : {}),

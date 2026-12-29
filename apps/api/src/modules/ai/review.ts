@@ -2,6 +2,9 @@
 // Выбор приходит от клиента при подтверждении, а не от модели.
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { operations, operationTags, repeatRules, type Item, type Operation, type Tag } from "../../db/schema.js";
+import { AppError } from "../../lib/errors.js";
+import { accountRest } from "../ledger/items.js";
+import { deleteOperation, updateOperation } from "../ledger/operations.js";
 import type { Agent, Plan } from "./agent.js";
 import type { Part } from "./card.js";
 import type { Lang } from "../push/format.js";
@@ -17,7 +20,8 @@ export function needsReview(plan: Plan): boolean {
       return true;
     case "call":
       return plan.name === "rename_tag" ||
-        (plan.name === "change_item" && (typeof plan.args.name === "string" || plan.args.archived === true)) ||
+        (plan.name === "change_item" && (typeof plan.args.name === "string" || plan.args.archived === true ||
+          (plan.args.limit !== undefined && plan.args.limit !== null))) ||
         (plan.name === "set_repeat" && Boolean(plan.args.stop));
     default:
       return false;
@@ -63,8 +67,12 @@ export function operationScope(agent: Agent, list: Operation[], change?: Extract
       const tag = agent.tags.find((row) => row.name.toLowerCase() === name.toLowerCase());
       lines.push(`+ ${tag ? tagLabel(agent, tag) : `«${name}» (${en ? "new shared tag" : "новая общая метка"})`}`);
     }
-    const rules = new Set(list.filter((op) => op.origin !== "repeat" && op.repeatRuleId).map((op) => op.repeatRuleId));
-    if (rules.size) lines.push(en ? `Linked repeats to check: ${rules.size}` : `Связанных повторов — ${rules.size}. Проверьте изменения шаблонов.`);
+    // Правка идет только по этим операциям (scope: "one"): повтор и его
+    // следующие операции остаются прежними
+    const rules = new Set(list.filter((op) => op.repeatRuleId).map((op) => op.repeatRuleId));
+    if (rules.size) lines.push(en
+      ? `Repeats: ${rules.size}. They stay as they are: next operations keep the old settings.`
+      : `Повторов — ${rules.size}. Они не изменятся: следующие операции пойдут по-старому.`);
   }
   return lines.join("\n");
 }
@@ -78,6 +86,47 @@ export function itemLabel(agent: Agent, item: Item) {
 export function tagLabel(agent: Agent, tag: Tag) {
   const owner = tag.itemId && agent.items.find((item) => item.id === tag.itemId);
   return `«${tag.name}» (${owner ? itemLabel(agent, owner) : agent.lang === "en" ? "shared" : "общая"})`;
+}
+
+// Остаток счета после переносов и удалений, которые уже стоят в карточке
+// перед этим шагом. Они выполняются во вложенной транзакции и сразу
+// откатываются: сумма совпадет с той, что увидит «Подтвердить»
+class Preview extends Error {}
+export async function restAfterPending(agent: Agent, item: Item): Promise<number> {
+  if (item.kind !== "account") return 0;
+  const changes = agent.pending.map(({ plan }) => plan)
+    .filter((plan) => plan.tool === "change_operations" || plan.tool === "delete_operations");
+  if (!changes.length) return accountRest(agent.ctx.db, item, agent.today);
+  let rest = 0;
+  try {
+    await agent.ctx.db.transaction(async (tx) => {
+      const ctx = { ...agent.ctx, db: tx };
+      for (const plan of changes) {
+        for (const id of plan.ids) {
+          try {
+            if (plan.tool === "delete_operations") await deleteOperation(ctx, agent.book, id);
+            else {
+              // Метки на остаток не влияют: новые метки здесь не заводим
+              const patch: Parameters<typeof updateOperation>[4] = { scope: "one" };
+              if (plan.set.amount !== undefined) patch.amount = plan.set.amount;
+              if (plan.set.date !== undefined) patch.date = plan.set.date;
+              if (plan.set.sourceId) patch.sourceId = plan.set.sourceId;
+              if (plan.set.targetId) patch.targetId = plan.set.targetId;
+              await updateOperation(ctx, agent.book, agent.user.id, id, patch);
+            }
+          } catch (error) {
+            // Не выполнится и при «Подтвердить»: тогда откатится вся карточка
+            if (!(error instanceof AppError)) throw error;
+          }
+        }
+      }
+      rest = await accountRest(tx, item, agent.today);
+      throw new Preview();
+    });
+  } catch (error) {
+    if (!(error instanceof Preview)) throw error;
+  }
+  return rest;
 }
 
 // Если сначала переносят операции, затем удаляют статью, она может стать

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { aiKeys, aiUsage, budgets, chatFiles, operations } from "../src/db/schema.js";
+import { aiKeys, aiUsage, budgets, chatFiles, items, operations, repeatRules } from "../src/db/schema.js";
 import { localNow, shiftMonth } from "@evercoin/domain";
 import { parseIntent, toCents } from "../src/modules/ai/assistant.js";
 import { cleanupFiles, freeSpace } from "../src/modules/me/files.js";
@@ -25,9 +25,15 @@ interface Sent {
   body: unknown;
 }
 const sent: Sent[] = [];
-// Ответ модели: текст или вызовы инструментов [имя, аргументы]
+// Ответ модели: текст или вызовы инструментов [имя, аргументы]. Функция —
+// ответ, перед которым тест что-то меняет, пока запрос еще идет
 type ToolReply = { tools: [string, Record<string, unknown>][] };
-const replies: (string | ToolReply)[] = [];
+type Reply = string | ToolReply | (() => Promise<string | ToolReply>);
+const replies: Reply[] = [];
+const nextReply = async () => {
+  const next = replies.shift() ?? "{}";
+  return typeof next === "function" ? next() : next;
+};
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -73,7 +79,7 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
       first_id: "claude-opus-5-5",
       last_id: "claude-haiku-5-5",
     });
-  if (url.startsWith(`${CLAUDE}/messages`)) return claudeReply(replies.shift() ?? "{}", (body as { model: string }).model);
+  if (url.startsWith(`${CLAUDE}/messages`)) return claudeReply(await nextReply(), (body as { model: string }).model);
   if (url === `${GEMINI}/models`)
     return json(200, {
       object: "list",
@@ -87,7 +93,7 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
   if (url === "https://api.openai.com/v1/models")
     return json(200, { data: [{ id: "gpt-6-luna" }, { id: "text-embedding-3-small" }, { id: "gpt-4o-mini-transcribe" }] });
   if (url.endsWith("/chat/completions")) {
-    const next = replies.shift() ?? "{}";
+    const next = await nextReply();
     const message =
       typeof next === "string"
         ? { role: "assistant", content: next }
@@ -1089,6 +1095,8 @@ describe("агент", () => {
     const proposal = (await say(admin.cookie, "переименуй обе")).json();
     const done = (await confirm(proposal.actionId, { ...reviewed, "review:2": "yes" })).json();
     expect(done.card.status).toBe("cancelled");
+    // Видно, какой шаг и почему: подсказка модели после двоеточия не нужна
+    expect(done.text).toBe("Шаг 2 не выполнен: такая метка уже есть. Изменения из карточки отменены.");
     const tags = (await as(admin.cookie)({ method: "GET", url })).json();
     expect(tags).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: one, name: "Первый заказ" }), expect.objectContaining({ id: two, name: "Второй заказ" }),
@@ -1481,5 +1489,145 @@ describe("мелочи", () => {
     expect(toCents("abc")).toBeNull();
     expect(parseIntent('Вот: {"action":"reply","text":"ок"}')).toEqual({ action: "reply", text: "ок" });
     expect(parseIntent('{"action":"delete_all"}')).toBeNull();
+  });
+});
+
+
+describe("обязательная проверка: связанные шаги", () => {
+  const confirm = (id: string, choices: Record<string, string>) =>
+    as(admin.cookie)({ url: `/api/v1/ai/actions/${id}/confirm`, body: { choices } });
+  const undo = (id: string) => as(admin.cookie)({ url: `/api/v1/ai/actions/${id}/undo` });
+  const post = (req: Omit<Call, "cookie">) => as(admin.cookie)(req);
+  const url = () => `/api/v1/books/${book}`;
+  const operation = async (body: Record<string, unknown>) => {
+    const res = await post({ url: `${url()}/operations`, body: { date: today, ...body } });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json() as { id: string; repeatRuleId: string | null };
+  };
+  const account = async (name: string) => {
+    const res = await post({ url: `${url()}/items`, body: { kind: "account", name, icon: "card" } });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json().id as string;
+  };
+  // Все отметки и первый вариант остальных вопросов карточки
+  const choicesOf = (card: { choose?: { key: string; groups: { options: { value?: string }[] }[] }[] }, pick: Record<string, string> = {}) =>
+    Object.fromEntries((card.choose ?? []).map((ask) => [
+      ask.key,
+      ask.key.startsWith("review:") ? "yes" : pick[ask.key] ?? ask.groups.flatMap((group) => group.options).find((option) => option.value)!.value!,
+    ]));
+
+  it("метка, заведенная сразу в том же запросе, не делает карточку устаревшей; «Отменить» убирает обе правки", async () => {
+    await post({ method: "PATCH", url: "/api/v1/me/settings", body: { confirm: { tagEdit: false } } });
+    const op = await operation({ sourceId: ids.card, targetId: ids.cafe, amount: 333, note: "выпечкаперенос" });
+    replies.push(
+      { tools: [["create_tag", { name: "Выпечка" }]] },
+      { tools: [["change_operations", { filter: { text: "выпечкаперенос" }, set: { add_tags: ["Выпечка"] } }]] },
+      '{"action":"reply","text":""}',
+    );
+    const card = (await say(admin.cookie, "заведи метку выпечка и поставь ее")).json();
+    expect(card.kind).toBe("confirm");
+    const done = (await confirm(card.actionId, { "review:1": "yes" })).json();
+    expect(done.kind, JSON.stringify(done)).toBe("done");
+    const tagged = async () => (await post({ method: "GET", url: `${url()}/operations/${op.id}` })).json().tagIds as string[];
+    expect(await tagged()).toHaveLength(1);
+    expect((await undo(done.actionId)).json().text).toBe("Отменил: все как было.");
+    expect(await tagged()).toHaveLength(0);
+    const names = (await post({ method: "GET", url: `${url()}/tags` })).json().map((tag: { name: string }) => tag.name);
+    expect(names).not.toContain("Выпечка");
+  });
+
+  it("чужое изменение после показанного опасного шага не прячется за следующим инструментом", async () => {
+    await operation({ sourceId: ids.card, targetId: ids.cafe, amount: 120, note: "чужоеизменение" });
+    replies.push(
+      { tools: [["change_operations", { filter: { text: "чужоеизменение" }, set: { note: "обед" } }]] },
+      async () => {
+        // Пока модель думает, книгу меняет другой запрос
+        await operation({ sourceId: ids.card, targetId: ids.food, amount: 50, note: "другое устройство" });
+        return { tools: [["delete_operations", { filter: { text: "другое устройство" } }]] };
+      },
+      '{"action":"reply","text":""}',
+    );
+    const card = (await say(admin.cookie, "переименуй и удали")).json();
+    expect(card.kind).toBe("confirm");
+    const done = (await confirm(card.actionId, choicesOf(card.card))).json();
+    expect(done.card.status).toBe("cancelled");
+    expect(done.text).toMatch(/^Данные изменились/);
+  });
+
+  it("перенос всех операций со счета и удаление счета — одна карточка без вопроса об остатке", async () => {
+    const id = await account("Счет для переноса");
+    await operation({ sourceId: ids.salary, targetId: id, amount: 1000, note: "весьперенос" });
+    replies.push(
+      { tools: [["change_operations", { filter: { text: "весьперенос" }, set: { target: `@${ids.cash}` } }]] },
+      { tools: [["delete_item", { item: `@${id}` }]] },
+      '{"action":"reply","text":""}',
+    );
+    const card = (await say(admin.cookie, "перенеси операции на наличные и удали счет")).json();
+    expect(card.kind).toBe("confirm");
+    expect(card.card.choose.map((ask: { key: string }) => ask.key)).toEqual(["review:1", "review:2"]);
+    expect(card.card.choose[1].text).toContain("Пустая статья будет удалена");
+    const done = (await confirm(card.actionId, choicesOf(card.card))).json();
+    expect(done.kind, JSON.stringify(done)).toBe("done");
+    const [row] = await env.ctx.db.select().from(items).where(eq(items.id, id));
+    expect(row?.deletedAt).not.toBeNull();
+  });
+
+  it("часть операций перенесена — карточка спрашивает об оставшемся остатке, счет уходит в архив", async () => {
+    const id = await account("Счет с остатком");
+    await operation({ sourceId: ids.salary, targetId: id, amount: 100_000, note: "частьперенос" });
+    await operation({ sourceId: ids.salary, targetId: id, amount: 40_000, note: "частьостается" });
+    replies.push(
+      { tools: [["change_operations", { filter: { text: "частьперенос" }, set: { target: `@${ids.cash}` } }]] },
+      { tools: [["delete_item", { item: `@${id}` }]] },
+      '{"action":"reply","text":""}',
+    );
+    const card = (await say(admin.cookie, "перенеси одну операцию и удали счет")).json();
+    const rest = card.card.choose.find((ask: { key: string }) => ask.key.startsWith("rest:"));
+    expect(rest.text).toBe("Счет с остатком: остаток 400 ₽ — куда перенести?");
+    const done = (await confirm(card.actionId, choicesOf(card.card, { [rest.key]: ids.cash }))).json();
+    expect(done.kind, JSON.stringify(done)).toBe("done");
+    const [row] = await env.ctx.db.select().from(items).where(eq(items.id, id));
+    expect(row).toMatchObject({ archived: true, deletedAt: null });
+  });
+
+  it("перенос операций с повтором: карточка честно пишет, что повтор не меняется", async () => {
+    await operation({ sourceId: ids.card, targetId: ids.cafe, amount: 900, note: "повторперенос", repeat: { unit: "month", every: 1 } });
+    replies.push(
+      { tools: [["change_operations", { filter: { text: "повторперенос" }, set: { target: `@${ids.food}` } }]] },
+      '{"action":"reply","text":""}',
+    );
+    const card = (await say(admin.cookie, "перенеси в продукты")).json();
+    expect(card.card.choose[0].text).toContain("Повторов — 1. Они не изменятся: следующие операции пойдут по-старому.");
+    await post({ url: `/api/v1/ai/actions/${card.actionId}/cancel` });
+  });
+
+  it("слияние меток ставит итоговую метку на повторы; «Отменить» возвращает прежнюю", async () => {
+    const tag = async (name: string) => (await post({ url: `${url()}/tags`, body: { name } })).json().id as string;
+    const source = await tag("Завтрак");
+    const into = await tag("Еда утром");
+    const op = await operation({ sourceId: ids.card, targetId: ids.food, amount: 200, tagIds: [source], repeat: { unit: "week", every: 1 } });
+    const ruleTags = async () => (await env.ctx.db.select({ tagIds: repeatRules.tagIds }).from(repeatRules)
+      .where(eq(repeatRules.id, op.repeatRuleId!)))[0]?.tagIds;
+    expect(await ruleTags()).toEqual([source]);
+    replies.push({ tools: [["merge_tags", { tags: [`@${source}`], into: "Еда утром" }]] }, '{"action":"reply","text":""}');
+    const card = (await say(admin.cookie, "объедини завтрак в еду утром")).json();
+    expect(card.card.choose[0].text).toContain("На повторах исходные метки заменятся на «Еда утром»");
+    const done = (await confirm(card.actionId, { "review:1": "yes" })).json();
+    expect(done.kind, JSON.stringify(done)).toBe("done");
+    expect(await ruleTags()).toEqual([into]);
+    expect((await undo(done.actionId)).json().text).toBe("Отменил: все как было.");
+    expect(await ruleTags()).toEqual([source]);
+  });
+
+  it("лимит карты делает счет кредитной картой — только после отметки", async () => {
+    const id = await account("Карта с лимитом");
+    replies.push({ tools: [["change_item", { item: `@${id}`, limit: 50000 }]] }, '{"action":"reply","text":""}');
+    const card = (await say(admin.cookie, "у карты лимит 50 000")).json();
+    expect(card.kind).toBe("confirm");
+    expect(card.card.choose[0].text).toContain("Счет станет кредитной картой.");
+    expect((await confirm(card.actionId, {})).json().error).toBe("ai.choose");
+    expect((await confirm(card.actionId, { "review:1": "yes" })).json().kind).toBe("done");
+    const [row] = await env.ctx.db.select().from(items).where(eq(items.id, id));
+    expect(row).toMatchObject({ accountType: "loan", terms: { view: "credit-card", limit: 5_000_000 } });
   });
 });

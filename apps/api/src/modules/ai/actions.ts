@@ -15,6 +15,7 @@ import { exportCsv } from "../ledger/export.js";
 import { execute, isToolError, itemById, loadAgent, Plan, SmsRecord, Step, undoSteps, type Agent, type Fact } from "./agent.js";
 import { needsReview, reviewKey } from "./review.js";
 import { Part, cardOf, choicesOf, type Card } from "./card.js";
+import type { Lang } from "../push/format.js";
 
 // «Подтвердить» действует час, «Отменить» — неделю
 export const CONFIRM_MS = 60 * 60 * 1000;
@@ -54,7 +55,18 @@ export interface ActionReply {
 const SAY = {
   ru: {
     changed: "Данные изменились. Запросите новый план и проверьте его еще раз.",
-    rollback: "Не удалось выполнить весь план. Изменения из карточки отменены.",
+    rollback: (step: number, why: string) => `${step ? `Шаг ${step} не выполнен` : "Не выполнено"}: ${why}. Изменения из карточки отменены.`,
+    why: {
+      changed: "данные изменились после показа карточки",
+      partly: "часть операций не удалось изменить",
+      other: "сервер не смог выполнить этот шаг",
+      "ledger.account_not_empty": "на счете остались деньги",
+      "ledger.account_future": "на счете есть будущие операции",
+      "ledger.account_repeat": "на счете есть действующие повторы",
+      "ledger.account_archived": "счет в архиве",
+      "ledger.direction": "так деньги не ходят",
+      "ledger.interest_locked": "у начисления процентов счета не меняются",
+    } as Record<string, string>,
     gone: "Это предложение устарело — попросите еще раз.",
     cancelled: "Хорошо, ничего не меняю.",
     undone: "Отменил: все как было.",
@@ -65,7 +77,18 @@ const SAY = {
   },
   en: {
     changed: "The data changed. Ask for a new plan and review it again.",
-    rollback: "The plan could not be completed. All changes in the card were rolled back.",
+    rollback: (step: number, why: string) => `${step ? `Step ${step} failed` : "Not done"}: ${why}. All changes in the card were rolled back.`,
+    why: {
+      changed: "the data changed after the card was shown",
+      partly: "some operations could not be changed",
+      other: "the server could not complete this step",
+      "ledger.account_not_empty": "the account still has money",
+      "ledger.account_future": "the account has future operations",
+      "ledger.account_repeat": "the account has active repeats",
+      "ledger.account_archived": "the account is archived",
+      "ledger.direction": "money cannot move this way",
+      "ledger.interest_locked": "interest accounts cannot be changed",
+    } as Record<string, string>,
     gone: "This suggestion has expired — please ask again.",
     cancelled: "OK, nothing changed.",
     undone: "Undone: everything is back.",
@@ -171,20 +194,27 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
   // Вложенная транзакция откатывает все шаги, в том числе уже выполненные
   // переносы, если следующая правка не удалась. Карточка остается закрытой.
   let failed = 0;
+  // На каком шаге и почему остановились: это видно в карточке
+  let step = 0;
+  let partly = false;
   try {
     await ctx.db.transaction(async (tx) => {
       agent.ctx = { ...ctx, db: tx };
-      for (const plan of ready) {
+      for (const [index, plan] of ready.entries()) {
+        step = index;
         const result = await execute(agent, plan);
         failed += result.failed;
-        if (guarded && (failed || ((plan.tool === "change_operations" || plan.tool === "delete_operations") && result.count !== plan.ids.length)))
+        if (guarded && (result.failed || ((plan.tool === "change_operations" || plan.tool === "delete_operations") && result.count !== plan.ids.length))) {
+          partly = true;
           throw new AppError(409, "ledger.changed");
+        }
       }
     });
   } catch (error) {
     if (!isToolError(error) && !(error instanceof AppError)) throw error;
     await ctx.db.update(aiActions).set({ status: "cancelled", updatedAt: new Date() }).where(eq(aiActions.id, id));
-    return { kind: "text", text: say.rollback, card: { status: "cancelled", note: say.rollback } };
+    const note = say.rollback(ready.length > 1 ? step + 1 : 0, reasonOf(agent.lang, error, partly));
+    return { kind: "text", text: note, card: { status: "cancelled", note } };
   }
   await ctx.db
     .update(aiActions)
@@ -222,6 +252,17 @@ async function confirmInTransaction(ctx: Ctx, user: User, id: string, choices: R
     if (sms) await smsToChat(ctx.db, sms, false);
   }
   return result;
+}
+
+// Причина отката простыми словами. Подсказки инструментов написаны
+// для модели по-русски: человеку — только короткие и без ссылок
+function reasonOf(lang: Lang, error: unknown, partly: boolean) {
+  const why = SAY[lang].why;
+  if (partly) return why.partly!;
+  if (error instanceof AppError) return why[error.code === "ledger.changed" ? "changed" : error.code] ?? why.other!;
+  // До двоеточия — что случилось, после — совет модели
+  const text = error instanceof Error ? (error.message.split(":")[0] ?? "").trim() : "";
+  return lang === "ru" && text && text.length <= 80 && !/[@_a-z]/i.test(text) ? text : why.other!;
 }
 
 export async function cancelAction(ctx: Ctx, user: User, id: string): Promise<ActionReply> {
