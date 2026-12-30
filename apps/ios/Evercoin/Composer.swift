@@ -225,7 +225,7 @@ struct Composer: View {
                     credited = ""
                     choosingSource = nil
                 } label: {
-                    Label(item.title, systemImage: item.symbol).frame(maxWidth: .infinity, minHeight: 44)
+                    Label { Text(item.title) } icon: { Image(itemImage(item)).renderingMode(.template) }.frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
             Button(tr("common.cancel")) { choosingSource = nil }.frame(minHeight: 44)

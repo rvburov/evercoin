@@ -118,6 +118,16 @@ final class MobileSession: ObservableObject {
         }
     }
 
+    // Несколько правок одним окном: имя метки и ее статья
+    func updateAll(_ changes: [CatalogChange], done: @escaping () -> Void) {
+        guard let current = book, !current.demo else { return }
+        run { [self] in
+            for change in changes { try await api.update(current, change) }
+            done()
+            if !changes.isEmpty { try await reloadAfterWrite(current.id) }
+        }
+    }
+
     func applyBase() {
         guard let current = book else { return }
         run { [self] in
@@ -238,6 +248,68 @@ final class MobileSession: ObservableObject {
         }
     }
 
+    // «Удалить» статью: она уходит с главной в архив, история операций остается. Возврат — из архива
+    func archive(_ item: Item, done: @escaping () -> Void) {
+        update(.archive(item)) { [weak self] in
+            done()
+            self?.toast = item.archived
+                ? Toast(text: "archive.restored", plain: tr("archive.restored").replacingOccurrences(of: "{{name}}", with: item.title))
+                : Toast(text: "app.removedFromHome")
+        }
+    }
+
+    // Повтор после обрыва связи — с тем же идентификатором операции, сервер не запишет перенос дважды
+    private var closing: (account: String, target: String, operation: String)?
+
+    // Непустой счет: остаток или долг сегодня уходит на target, счет — в архив; уже в архиве — только остаток
+    func closeAccount(_ account: Item, to target: Item, done: @escaping () -> Void) {
+        guard let current = book, !current.demo else { return }
+        let rest = restOf(current, account)
+        let operation = closing.flatMap { $0.account == account.id && $0.target == target.id ? $0.operation : nil }
+            ?? UUID().uuidString.lowercased()
+        closing = (account.id, target.id, operation)
+        let note = tr(account.archived ? "archive.note" : "remainder.note").replacingOccurrences(of: "{{name}}", with: account.title)
+        run { [self] in
+            let rev = try await api.close(current, account: account.id, target: target.id, operation: operation, rest: rest,
+                                          date: Dates.day(), note: note)
+            closing = nil
+            done()
+            toast = Toast(text: account.archived ? "archive.zeroed" : rest > 0 ? "remainder.done" : "remainder.doneDebt") { [weak self] in
+                self?.undoClose(account.id, operation: operation, rev: rev)
+            }
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
+    private func undoClose(_ account: String, operation: String, rev: Int64) {
+        guard let current = book else { return }
+        run { [self] in
+            try await api.undoClose(current, account: account, operation: operation, rev: rev)
+            toast = Toast(text: "remainder.undone")
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
+    // Метка снимается с операций; «Отменить» возвращает ее на те же операции и повторы
+    func removeTag(_ id: String, count: Int, done: @escaping () -> Void) {
+        guard let current = book, !current.demo else { return }
+        run { [self] in
+            let rev = try await api.deleteTag(current, id)
+            done()
+            toast = Toast(text: "tags.deleted", plain: plural("tags.deleted", count)) { [weak self] in self?.restoreTag(id, rev: rev) }
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
+    private func restoreTag(_ id: String, rev: Int64) {
+        guard let current = book else { return }
+        run { [self] in
+            try await api.restoreTag(current, id, rev: rev)
+            toast = Toast(text: "tags.restored")
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
     // «Удалить только повтор» из ленты: операция остается
     func dropRepeat(_ entry: Entry) {
         guard let id = entry.repeatRuleId else { return }
@@ -247,9 +319,11 @@ final class MobileSession: ObservableObject {
     }
 }
 
+// text — ключ перевода; plain — уже готовый текст с именем или числом
 struct Toast: Identifiable {
     let id = UUID()
     let text: String
+    var plain: String? = nil
     var undo: (@MainActor () -> Void)? = nil
 }
 

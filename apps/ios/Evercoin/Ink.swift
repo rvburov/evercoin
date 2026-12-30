@@ -22,4 +22,30 @@ enum Ink {
     static let expense = Color(red: 208/255.0, green: 59/255.0, blue: 59/255.0)
     static let expenseInk = Color(red: 163/255.0, green: 36/255.0, blue: 36/255.0)
     static let idle = Color(red: 173/255.0, green: 180/255.0, blue: 170/255.0)
+    static let s1 = Color(red: 42/255.0, green: 120/255.0, blue: 214/255.0)
+    static let s2 = Color(red: 235/255.0, green: 104/255.0, blue: 52/255.0)
+    static let s3 = Color(red: 27/255.0, green: 175/255.0, blue: 122/255.0)
+    static let s4 = Color(red: 237/255.0, green: 161/255.0, blue: 0/255.0)
+    static let sky = Color(red: 79/255.0, green: 179/255.0, blue: 232/255.0)
+    static let s6 = Color(red: 0/255.0, green: 131/255.0, blue: 0/255.0)
+    static let s7 = Color(red: 74/255.0, green: 58/255.0, blue: 167/255.0)
+    static let s8 = Color(red: 227/255.0, green: 73/255.0, blue: 72/255.0)
+    static let warnInk = Color(red: 122/255.0, green: 82/255.0, blue: 0/255.0)
+    static let chartGrid = Color(red: 227/255.0, green: 231/255.0, blue: 224/255.0)
+    static let colors = ["s1", "s2", "s3", "s4", "sky", "s6", "s7", "s8", "brown", "graphite"]
+    static func of(_ color: String?) -> Color {
+        switch color {
+        case "s1": return s1
+        case "s2": return s2
+        case "s3": return s3
+        case "s4": return s4
+        case "sky": return sky
+        case "s6": return s6
+        case "s7": return s7
+        case "s8": return s8
+        case "brown": return warnInk
+        case "graphite": return fg2
+        default: return s1
+        }
+    }
 }

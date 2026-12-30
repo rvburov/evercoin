@@ -15,9 +15,13 @@ class MobileBuildTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.shared = self.root / 'shared'
         source = Path(__file__).resolve().parent
-        for path in ['mobile.py', 'openapi.json', 'design-tokens/tokens.json', 'strings/ru.json', 'strings/en.json']:
+        for path in ['mobile.py', 'openapi.json', 'icons.json', 'design-tokens/tokens.json', 'strings/ru.json', 'strings/en.json']:
             (self.shared / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / path, self.shared / path)
+        # Иконки генератор сверяет со списком веба
+        web = self.root / 'apps/web/src'
+        web.mkdir(parents=True)
+        shutil.copyfile(source.parent / 'apps/web/src/data.ts', web / 'data.ts')
 
     def generate(self, version):
         (self.shared / 'mobile-version.txt').write_text(version)

@@ -232,9 +232,69 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
         val id = entry.repeatRuleId ?: return
         update({ api, current -> api.deleteRepeat(current, id) }) { toast = Toast(S.ec_app_repeat_deleted) }
     }
+
+    private fun text(id: Int): String = getApplication<android.app.Application>().getString(id)
+    private fun plural(key: String, count: Int): String {
+        val form = pluralForm(count, text(S.ec_mobile_lang))
+        return text(pluralKeys.getValue(key)[listOf("one", "few", "many", "other").indexOf(form)]).replace("{{count}}", count.toString())
+    }
+
+    // «Удалить» статью: она уходит с главной в архив, история операций остается. Возврат — из архива
+    fun archive(item: Item, name: String, done: () -> Unit) = update({ api, current -> api.archive(current, item) }) {
+        done()
+        toast = if (item.archived) Toast(0, plain = text(S.ec_archive_restored).replace("{{name}}", name)) else Toast(S.ec_app_removed_from_home)
+    }
+
+    // Повтор после обрыва связи — с тем же идентификатором операции, сервер не запишет перенос дважды
+    private var closing: Triple<String, String, String>? = null
+
+    // Непустой счет: остаток или долг сегодня уходит на target, счет — в архив; уже в архиве — только остаток.
+    // «Отменить» возвращает счет и остаток
+    fun closeAccount(account: Item, target: Item, name: String, done: () -> Unit) = run {
+        val current = checkNotNull(book)
+        require(!current.demo)
+        val rest = restOf(current, account)
+        val previous = closing
+        val operation = if (previous != null && previous.first == account.id && previous.second == target.id) previous.third
+            else java.util.UUID.randomUUID().toString()
+        closing = Triple(account.id, target.id, operation)
+        val note = text(if (account.archived) S.ec_archive_note else S.ec_remainder_note).replace("{{name}}", name)
+        val rev = withContext(Dispatchers.IO) {
+            api.close(current, account.id, target.id, operation, rest, java.time.LocalDate.now().toString(), note)
+        }
+        closing = null
+        done()
+        toast = Toast(if (account.archived) S.ec_archive_zeroed else if (rest > 0) S.ec_remainder_done else S.ec_remainder_done_debt) {
+            run {
+                val now = checkNotNull(book)
+                withContext(Dispatchers.IO) { api.undoClose(now, account.id, operation, rev) }
+                toast = Toast(S.ec_remainder_undone)
+                reloadAfterWrite(now.id)
+            }
+        }
+        reloadAfterWrite(current.id)
+    }
+
+    // Метка снимается с операций; «Отменить» возвращает ее на те же операции и повторы
+    fun removeTag(id: String, count: Int, done: () -> Unit) = run {
+        val current = checkNotNull(book)
+        require(!current.demo)
+        val rev = withContext(Dispatchers.IO) { api.deleteTag(current, id) }
+        done()
+        toast = Toast(0, plain = plural("tags.deleted", count)) {
+            run {
+                val now = checkNotNull(book)
+                withContext(Dispatchers.IO) { api.restoreTag(now, id, rev) }
+                toast = Toast(S.ec_tags_restored)
+                reloadAfterWrite(now.id)
+            }
+        }
+        reloadAfterWrite(current.id)
+    }
 }
 
-class Toast(val text: Int, val undo: (() -> Unit)? = null)
+// text — строка ресурсов; plain — уже готовый текст с именем или числом
+class Toast(val text: Int, val plain: String? = null, val undo: (() -> Unit)? = null)
 
 // Запись из окна операции. before — операция до правки: уходят только измененные поля.
 // repeat — расписание новой операции или новое у правки (repeatChanged, null — остановить).

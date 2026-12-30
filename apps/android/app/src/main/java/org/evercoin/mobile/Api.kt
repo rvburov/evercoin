@@ -29,6 +29,8 @@ data class Book(
 }
 
 data class NewTag(val id: String, val name: String, val itemId: String?)
+// Проценты и условия счета для записи: null — убрать
+data class AccountTerms(val interest: JSONObject?, val terms: JSONObject?)
 class ApiFailure(val code: String) : Exception()
 class Reply(val status: Int, val body: String, val cookie: String? = null)
 fun interface Transport {
@@ -166,7 +168,8 @@ class Api(private val transport: Transport = Https) {
         val items = snapshot.getJSONArray("items").objects().filterNot { it.getBoolean("deleted") }.map {
             Item(it.getString("id"), Kind.valueOf(it.getString("kind")), it.getLong("opening"),
                 it.getLong("budget"), it.getBoolean("included"), it.str("currency") ?: "RUB",
-                it.getString("name"), it.getBoolean("archived"), it.getString("icon"))
+                it.getString("name"), it.getBoolean("archived"), it.getString("icon"), it.str("color"),
+                it.optString("accountType").ifEmpty { "current" }, it.optJSONObject("interest")?.toString(), it.optJSONObject("terms")?.toString())
         }
         val ids = items.map { it.id }.toSet()
         require(ids.size == items.size)
@@ -278,23 +281,48 @@ class Api(private val transport: Transport = Https) {
             "PUT", JSONObject().put("amount", amount))
     }
 
-    fun item(book: Book, id: String, kind: Kind, name: String, create: Boolean,
-             amount: Long, currency: String, included: Boolean, cash: Boolean) {
+    // Новая статья или правка: название, иконка, цвет; у счета — валюта, тип и «Учитывать в общем балансе»
+    fun item(book: Book, id: String, kind: Kind, name: String, create: Boolean, amount: Long, currency: String,
+             included: Boolean, type: String, icon: String, color: String?, account: AccountTerms? = null) {
         val path = "/books/" + uuid(book.id) + "/items"
-        val values = JSONObject().put("name", name)
-        if (kind == Kind.account) values.put("included", included)
+        val values = JSONObject().put("name", name).put("icon", icon)
+        if (kind == Kind.account) values.put("included", included).put("accountType", type)
+        else values.put("color", color ?: JSONObject.NULL)
+        if (account != null) values.put("interest", account.interest ?: JSONObject.NULL).put("terms", account.terms ?: JSONObject.NULL)
         if (create) {
-            val icon = when (kind) {
-                Kind.account -> if (cash) "cash" else "card"
-                Kind.income -> "salary"
-                Kind.expense -> "food"
-            }
-            values.put("id", uuid(id)).put("kind", kind.name).put("icon", icon)
+            values.put("id", uuid(id)).put("kind", kind.name)
             if (kind == Kind.account) values.put("currency", currency).put("opening", amount)
-                .put("accountType", if (cash) "cash" else "current")
             else values.put("budget", amount)
             request(path, "POST", values)
         } else request("$path/" + uuid(id), "PATCH", values)
+    }
+
+    // Остаток или долг счета одной операцией сегодня уходит на target, счет — в архив.
+    // Счет уже в архиве — переносится только остаток. rev нужен для «Отменить»
+    fun close(book: Book, account: String, target: String, operation: String, rest: Long, date: String, note: String): Long {
+        val body = JSONObject().put("targetId", uuid(target)).put("date", date).put("operationId", uuid(operation))
+            .put("expectedRest", rest).put("note", note)
+        val reply = request("/books/" + uuid(book.id) + "/items/" + uuid(account) + "/close", "POST", body)
+        return JSONObject(reply.body).getJSONObject("item").getLong("rev")
+    }
+
+    fun undoClose(book: Book, account: String, operation: String, rev: Long) {
+        request("/books/" + uuid(book.id) + "/items/" + uuid(account) + "/undo-close", "POST",
+            JSONObject().put("operationId", uuid(operation)).put("rev", rev))
+    }
+
+    // Метка снимается с операций и повторов; сервер помнит связи для «Отменить»
+    fun deleteTag(book: Book, id: String): Long =
+        JSONObject(request("/books/" + uuid(book.id) + "/tags/" + uuid(id) + "?undo=1", "DELETE").body).getLong("rev")
+
+    fun restoreTag(book: Book, id: String, rev: Long) {
+        request("/books/" + uuid(book.id) + "/tags/" + uuid(id) + "/restore", "POST", JSONObject().put("rev", rev))
+    }
+
+    // Статья метки: null — общая, видна у всех статей
+    fun bindTag(book: Book, id: String, itemId: String?) {
+        request("/books/" + uuid(book.id) + "/tags/" + uuid(id), "PATCH",
+            JSONObject().put("itemId", itemId?.let(::uuid) ?: JSONObject.NULL))
     }
 
     fun applyBase(book: Book) {

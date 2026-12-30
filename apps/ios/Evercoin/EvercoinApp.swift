@@ -47,28 +47,6 @@ extension Kind {
 
 extension Item {
     var title: String { name ?? tr(id) }
-    var symbol: String {
-        switch icon ?? id {
-        case "salary", "bonus": return "banknote"
-        case "freelance": return "briefcase"
-        case "cashback": return "gift"
-        case "card", "credit-card": return "creditcard"
-        case "cash": return "wallet.pass"
-        case "savings": return "banknote.fill"
-        case "food": return "cart"
-        case "cafe": return "cup.and.saucer"
-        case "connection": return "antenna.radiowaves.left.and.right"
-        case "home": return "house"
-        case "fuel": return "fuelpump"
-        case "service": return "car"
-        case "transport": return "bus"
-        case "fun": return "film"
-        case "travel": return "globe"
-        case "study": return "graduationcap"
-        case "programs": return "display"
-        default: return "hammer"
-        }
-    }
 }
 
 struct Dashboard: View {
@@ -84,29 +62,19 @@ struct Dashboard: View {
     }
     @State private var plans = false
     @State private var tab = 0
-    @State private var month = Date()
-    @State private var selectedStep: Step?
-    private var step: Step { selectedStep ?? book.defaultStep }
-    private func periodTitle(_ span: Span) -> String {
-        switch step {
-        case .day: return month.formatted(date: .abbreviated, time: .omitted)
-        case .week:
-            let start = Dates.iso.date(from: span.first)!.formatted(date: .numeric, time: .omitted)
-            let end = Dates.iso.date(from: span.last)!.formatted(date: .numeric, time: .omitted)
-            return start + " – " + end
-        case .month: return month.formatted(.dateTime.month(.wide).year())
-        case .year: return String(span.first.prefix(4))
-        }
-    }
+    // Период плашки; nil — шаг из настроек на сегодня. Нажатие на название открывает «Листать по»
+    @State private var picked: Span?
+    @State private var browsing = false
+    private var span: Span { picked ?? Span(step: book.defaultStep, anchor: Dates.day()) }
     @State private var draft: Item?
     @State private var resetting = false
-    private let calendar = Dates.calendar
     private let tabs = ["home", "feed", "add", "stats", "settings"]
     private let symbols = ["square.grid.2x2", "list.bullet.rectangle", "plus", "chart.pie", "gearshape"]
 
     var body: some View {
-        let key = String(Dates.iso.string(from: month).prefix(7))
-        let statement = Statement(items: book.items, entries: book.entries, month: key, currency: book.currency, rates: book.rates, range: Span(month, step))
+        let span = span
+        let statement = Statement(items: book.items, entries: book.entries, month: String(span.anchor.prefix(7)),
+                                  currency: book.currency, rates: book.rates, range: span)
         VStack(spacing: 0) {
             if tab == 4 {
                 Text(tr("nav.settings")).font(.title2).foregroundStyle(Ink.accentFg).padding()
@@ -140,7 +108,7 @@ struct Dashboard: View {
                         editing = row
                         draft = source
                     }
-                    case 3: statistics(statement)
+                    case 3: StatsView(book: book, span: span, statement: statement, shift: { picked = span.shift($0) }) { browsing = true }
                     default:
                         Text(book.name).font(.title2).padding()
                         if book.demo {
@@ -192,12 +160,13 @@ struct Dashboard: View {
             Button(tr("common.cancel"), role: .cancel) {}
         } message: { _ in Text(tr("composer.deleteWithRepeatHint")) }
         .tint(Ink.accent)
-        .onChange(of: book.defaultStep) { _, _ in selectedStep = nil }
+        .onChange(of: book.defaultStep) { _, step in picked = picked?.withStep(step, today: Dates.day()) }
+        .sheet(isPresented: $browsing) { PeriodSheet(span: span) { picked = $0 } }
         .sheet(isPresented: $assistant) { Assistant(session: session, book: book) }
         .sheet(item: $draft, onDismiss: { editing = nil }) { initial in
             Composer(initial: initial, original: editing, book: book) { change in
                 session.mutate(change) {
-                    month = Dates.iso.date(from: change.entry.date) ?? Date()
+                    picked = span.reveal(change.entry.date)
                     if tab == 4 { tab = 0 }
                     draft = nil
                 }
@@ -208,7 +177,7 @@ struct Dashboard: View {
         .confirmationDialog(tr("app.resetQ"), isPresented: $resetting, titleVisibility: .visible) {
             Button(tr("common.reset"), role: .destructive) {
                 session.demo(reset: true)
-                month = Date()
+                picked = nil
                 tab = 0
             }
             Button(tr("common.cancel"), role: .cancel) {}
@@ -220,20 +189,15 @@ struct Dashboard: View {
         let names = ["balance", "income", "expense", "total"]
         return VStack(spacing: 1) {
             HStack {
-                Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                    .accessibilityLabel(tr("period.prev." + step.rawValue))
-                Button { month = Date() } label: {
-                    Text(periodTitle(statement.span)).lineLimit(1).minimumScaleFactor(0.65).font(.headline).frame(minHeight: 44)
-                }.accessibilityHint(tr("plate.today"))
-                Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                    .accessibilityLabel(tr("period.next." + step.rawValue))
-                    .disabled(statement.span.last >= Dates.day())
+                Button { picked = span.shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .accessibilityLabel(arrowLabel(span, -1))
+                Button { browsing = true } label: {
+                    Text(spanTitle(span)).lineLimit(1).minimumScaleFactor(0.65).font(.headline).frame(minHeight: 44)
+                }.accessibilityHint(tr("plate.browseBy"))
+                Button { picked = span.shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    .accessibilityLabel(arrowLabel(span, 1))
+                    .disabled(span.last >= Dates.day())
             }
-            Picker(tr("settings.period"), selection: Binding(get: { step }, set: { selectedStep = $0 })) {
-                ForEach(Step.allCases, id: \.self) { value in
-                    Text(tr("period.step." + value.rawValue)).tag(value)
-                }
-            }.pickerStyle(.segmented).padding(.horizontal, 12).padding(.bottom, 8)
             HStack(spacing: 2) {
                 ForEach(names.indices, id: \.self) { i in
                     VStack(spacing: 1) {
@@ -245,10 +209,6 @@ struct Dashboard: View {
                 }
             }.padding(.bottom, 12)
         }.foregroundStyle(Ink.accentFg).buttonStyle(.plain)
-    }
-
-    private func move(_ offset: Int) {
-        if let next = calendar.date(byAdding: step.unit, value: offset, to: month) { month = min(next, Date()) }
     }
 
     private func folder(_ kind: Kind, _ statement: Statement) -> some View {
@@ -299,26 +259,6 @@ struct Dashboard: View {
             .shadow(color: Ink.fg.opacity(0.19), radius: 10).padding(.horizontal, 12).padding(.bottom, 6)
     }
 
-    private func statistics(_ statement: Statement) -> some View {
-        VStack {
-            breakdown(statement, .expense)
-            breakdown(statement, .income)
-        }
-    }
-
-    private func breakdown(_ statement: Statement, _ kind: Kind) -> some View {
-        let expenses = book.items.filter { $0.kind == kind && statement.value($0) > 0 }
-            .sorted { statement.value($0) > statement.value($1) }
-        return VStack(alignment: .leading, spacing: 18) {
-            Text(kind.title).font(.title2)
-            if expenses.isEmpty { Text(money(0, currency: book.currency)) }
-            ForEach(expenses) { item in
-                let value = statement.value(item)
-                HStack { Text(item.title); Spacer(); Text(money(value, exact: true, currency: book.currency)) }
-                ProgressView(value: Double(value), total: Double(kind == .income ? statement.income : statement.expense))
-            }
-        }.padding()
-    }
 }
 
 private struct Tile: View {
@@ -343,7 +283,7 @@ private struct Tile: View {
             }
             .frame(width: 50, height: 50).clipShape(Circle())
             .shadow(color: color.opacity(0.28), radius: 5, y: 3)
-            .overlay { Image(systemName: item.symbol).font(.system(size: 20))
+            .overlay { Image(itemImage(item)).renderingMode(.template).resizable().scaledToFit().frame(width: 24, height: 24)
                 .foregroundStyle(item.kind == .account ? Ink.accountInk : Ink.accentFg) }
             Text(money(amount, currency: currency)).font(.footnote.weight(.medium)).minimumScaleFactor(0.6)
                 .foregroundStyle(over ? Ink.expenseInk : item.kind.ink)
@@ -390,7 +330,7 @@ private struct Notice: View {
         HStack(spacing: 10) {
             Image(systemName: toast.undo == nil ? "info.circle" : "trash").foregroundStyle(Ink.fg2)
                 .frame(width: 32, height: 32).background(Ink.surface2, in: Circle())
-            Text(tr(toast.text)).frame(maxWidth: .infinity, alignment: .leading)
+            Text(toast.plain ?? tr(toast.text)).frame(maxWidth: .infinity, alignment: .leading)
             if let undo = toast.undo {
                 Button {
                     close()
@@ -453,28 +393,48 @@ private struct Feed: View {
     let edit: (Entry) -> Void
     @State private var query = ""
     @State private var type = 0
+    // Окно «Поиск и фильтр»: тип, статья или счет, сумма от и до (Feed.tsx)
+    @State private var filters = false
+    @State private var only: String?
+    @State private var from = ""
+    @State private var to = ""
+    @State private var expanded: Set<Kind> = []
+
+    private func kindOf(_ row: Entry, _ items: [String: Item]) -> Int {
+        items[row.sourceId]?.kind == .income ? 2 : (items[row.targetId]?.kind == .expense ? 1 : 3)
+    }
 
     var body: some View {
         let items = Dictionary(uniqueKeysWithValues: book.items.map { ($0.id, $0) })
+        let low = amountOf(from) ?? 0, high = amountOf(to) ?? .max
         let filtered = rows.filter { row in
-            let kind = items[row.sourceId]?.kind == .income ? 2 : (items[row.targetId]?.kind == .expense ? 1 : 3)
-            guard type == 0 || type == kind else { return false }
+            let kind = kindOf(row, items)
+            guard type == 0 || type == kind, only == nil || row.sourceId == only || row.targetId == only,
+                  row.amount >= low, row.amount <= high else { return false }
             if query.isEmpty { return true }
             let unit = items[kind == 2 ? row.targetId : row.sourceId]?.currency ?? book.currency
             let fields = [row.note, items[row.sourceId]?.title ?? "", items[row.targetId]?.title ?? "",
                           money(row.amount, exact: true, currency: unit)] + row.tagIds.compactMap { book.tags[$0] }
-            return (type == 0 || type == kind) && (query.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(query) })
+            return fields.contains { $0.localizedCaseInsensitiveContains(query) }
         }
         let days = Dictionary(grouping: filtered, by: \.date)
-        VStack {
-            TextField(tr("feed.searchAndFilter"), text: $query).textFieldStyle(.roundedBorder)
-            Picker(tr("feed.searchAndFilter"), selection: $type) {
-                Text(tr("feed.typeAll")).tag(0)
-                Text(tr("plate.expense")).tag(1)
-                Text(tr("plate.income")).tag(2)
-                Text(tr("feed.typeTransfer")).tag(3)
-            }.pickerStyle(.segmented)
+        let active = type != 0 || only != nil || !from.isEmpty || !to.isEmpty
+        VStack(alignment: .leading) {
+            HStack {
+                TextField(tr("feed.searchAndFilter"), text: $query).textFieldStyle(.roundedBorder)
+                Button { filters = true } label: {
+                    Image(systemName: "line.3.horizontal.decrease").frame(width: 40, height: 40)
+                        .background(active ? Ink.accentSoft : Ink.surface2, in: Circle()).foregroundStyle(active ? Ink.accent : Ink.fg2)
+                }.accessibilityLabel(tr("feed.searchAndFilter"))
+            }
+            if let only, let item = items[only] {
+                Button { self.only = nil } label: {
+                    Label(item.title, systemImage: "xmark").labelStyle(.titleAndIcon).font(.footnote)
+                        .padding(.horizontal, 10).padding(.vertical, 6).background(Ink.accentSoft, in: Capsule())
+                }.accessibilityLabel(tr("feed.removeFilter") + ": " + item.title)
+            }
         }.padding().background(Ink.surface, in: RoundedRectangle(cornerRadius: 16)).padding(8)
+        .sheet(isPresented: $filters) { filterSheet(items, found: filtered.count) }
         if filtered.isEmpty { Text(tr("feed.empty")).foregroundStyle(Ink.accentFg).padding() }
         LazyVStack {
             ForEach(days.keys.sorted(by: >), id: \.self) { day in
@@ -493,6 +453,67 @@ private struct Feed: View {
                 }.padding().background(Ink.surface, in: RoundedRectangle(cornerRadius: 20)).padding(8)
             }
         }
+    }
+
+    private func filterSheet(_ items: [String: Item], found: Int) -> some View {
+        let counts = rows.flatMap { [$0.sourceId, $0.targetId] }.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        // У расходов — расходы и счета, у переводов — только счета
+        let groups: [(Kind, String)] = [(.expense, "home.expenses"), (.income, "home.incomes"), (.account, "home.accounts")]
+            .filter { kind, _ in kind == .account || type == 0 || (type == 1 && kind == .expense) || (type == 2 && kind == .income) }
+        return NavigationStack {
+            Form {
+                Section(tr("feed.type")) {
+                    Picker(tr("feed.type"), selection: $type) {
+                        Text(tr("feed.typeAll")).tag(0)
+                        Text(tr("home.expenses")).tag(1)
+                        Text(tr("home.incomes")).tag(2)
+                        Text(tr("feed.typeTransfer")).tag(3)
+                    }.pickerStyle(.segmented)
+                }
+                ForEach(groups.indices, id: \.self) { index in
+                    let (kind, title) = groups[index]
+                    let list = book.items.filter { $0.kind == kind && (!$0.archived || counts[$0.id, default: 0] > 0) }
+                        .sorted { counts[$0.id, default: 0] > counts[$1.id, default: 0] }
+                    let shown = expanded.contains(kind) ? list : Array(list.filter { counts[$0.id, default: 0] > 0 || $0.id == only }.prefix(8))
+                    if !list.isEmpty {
+                        Section(tr(title)) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)], alignment: .leading, spacing: 6) {
+                                ForEach(shown) { item in
+                                    let on = item.id == only
+                                    Button { only = on ? nil : item.id } label: {
+                                        HStack(spacing: 5) {
+                                            Circle().fill(kind == .expense ? Ink.positive : kind == .income ? Ink.income : Ink.account).frame(width: 8, height: 8)
+                                            Text(item.title).lineLimit(1)
+                                        }.font(.footnote).padding(.horizontal, 10).padding(.vertical, 7).frame(maxWidth: .infinity)
+                                            .background(on ? Ink.accentSoft : Ink.surface2, in: Capsule())
+                                    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                                }
+                                if list.count > shown.count {
+                                    Button(tr("feed.more").replacingOccurrences(of: "{{count}}", with: String(list.count - shown.count))) {
+                                        expanded.insert(kind)
+                                    }.font(.footnote)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section(tr("feed.amount").replacingOccurrences(of: "₽", with: sign(book.currency))) {
+                    HStack {
+                        TextField(tr("feed.from"), text: $from).keyboardType(.decimalPad).accessibilityLabel(tr("feed.amountFrom"))
+                        Text("–")
+                        TextField(tr("feed.to"), text: $to).keyboardType(.decimalPad).accessibilityLabel(tr("feed.amountTo"))
+                    }
+                }
+                Section {
+                    Button(plural("feed.show", found)) { filters = false }.frame(maxWidth: .infinity)
+                    Button(tr("common.reset"), role: .destructive) {
+                        type = 0; only = nil; from = ""; to = ""; query = ""; expanded = []
+                    }.frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle(tr("feed.searchAndFilter")).navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large]).tint(Ink.accent)
     }
 
     private func line(_ row: Entry, _ from: Item, _ to: Item) -> some View {

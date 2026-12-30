@@ -123,6 +123,175 @@ final class LedgerTests: XCTestCase {
         }
     }
 
+    // Периоды веба и сервера (packages/domain/src/period.ts) на общих примерах
+    func testSharedPeriods() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../shared/fixtures/domain.json")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let period = try XCTUnwrap(root["period"] as? [String: [[String: Any]]])
+        func span(_ value: Any) -> Span {
+            let json = value as! [String: Any]
+            let custom = json["custom"] as? [String]
+            return Span(step: Step(rawValue: json["step"] as! String)!, anchor: json["anchor"] as! String,
+                        custom: custom.map { ($0[0], $0[1]) })
+        }
+        func check(_ name: String, _ result: (Span, [Any]) -> Span) {
+            for row in period[name]! {
+                let args = row["args"] as! [Any]
+                XCTAssertEqual(result(span(args[0]), args), span(row["expected"]!), "\(name) \(row)")
+            }
+        }
+        for row in period["weekRange"]! {
+            let value = Span(step: .week, anchor: (row["args"] as! [String])[0])
+            XCTAssertEqual([value.first, value.last], row["expected"] as! [String])
+        }
+        for row in period["monthRange"]! {
+            let value = Span(step: .month, anchor: (row["args"] as! [String])[0] + "-01")
+            XCTAssertEqual([value.first, value.last], row["expected"] as! [String])
+        }
+        for row in period["spanRange"]! {
+            let value = span((row["args"] as! [Any])[0])
+            XCTAssertEqual([value.first, value.last], row["expected"] as! [String])
+        }
+        check("shiftSpan") { value, args in value.shift(args[1] as! Int) }
+        check("withStep") { value, args in value.withStep(Step(rawValue: args[1] as! String)!) }
+        check("withMonth") { value, args in value.withMonth(args[1] as! String) }
+        check("reveal") { value, args in value.reveal(args[1] as! String) }
+        check("fromRange") { value, args in Span.fromRange(value, args[1] as! String, args[2] as! String, today: args.count > 3 ? args[3] as? String : nil) }
+        for row in period["prorate"]! {
+            let args = row["args"] as! [Any]
+            let range = args[1] as! [String]
+            let value = Span(step: .day, anchor: range[0], custom: (range[0], range[1]))
+            XCTAssertEqual(value.plan(Int64(args[0] as! Int)), Int64(row["expected"] as! Int), "\(row)")
+        }
+        // Части статистики: месяц — недели с понедельника, свой период больше 14 дней — недели
+        let month = try XCTUnwrap(Span(step: .month, anchor: "2026-12-02").parts())
+        XCTAssertEqual(month.0, .week)
+        XCTAssertEqual(month.1.first?.0, "2026-12-01")
+        XCTAssertEqual(month.1.first?.1, "2026-12-06")
+        XCTAssertEqual(month.1.last?.0, "2026-12-28")
+        XCTAssertEqual(Span(step: .month, anchor: "2026-12-02", custom: ("2026-11-10", "2026-12-20")).parts()?.0, .week)
+        XCTAssertNil(Span(step: .day, anchor: "2026-12-02").parts())
+    }
+
+    // Статистика: доли статей с метками, кольцо и суммы частей периода
+    func testReport() {
+        let items = demoItems
+        let day = "2026-12-02"
+        var entries = demoEntries(day)
+        entries.append(Entry(sourceId: "card", targetId: "food", amount: 10000, date: day, tagIds: ["t"]))
+        let rows = categoryRows(items, entries, kind: .expense, from: "2026-12-01", to: "2026-12-31", currency: "RUB", rates: [])
+        XCTAssertEqual(rows.first?.item.id, "food")
+        XCTAssertEqual(rows.first?.amount, 2_150_000)
+        XCTAssertEqual(rows.first?.count, 2)
+        XCTAssertEqual(rows.first?.tags["t"], TagSum(amount: 10000, count: 1))
+        XCTAssertEqual(rows.first?.untagged, 2_140_000)
+        let ring = slices(rows)
+        XCTAssertEqual(ring.count, 8)
+        XCTAssertEqual(ring.last?.id, "rest")
+        XCTAssertEqual(ring.reduce(0) { $0 + $1.value }, rows.reduce(0) { $0 + $1.amount })
+        let sums = periodSums(items, entries, from: day, to: day, currency: "RUB", rates: [])
+        XCTAssertEqual(sums.income, 11_000_000 + 400_000)
+        XCTAssertEqual(weekNumber("2026-12-31"), 53)
+        XCTAssertEqual(weekNumber("2027-01-01"), 53)
+        XCTAssertEqual(weekNumber("2026-01-01"), 1)
+        XCTAssertEqual(amountOf("1 200,5"), 120050)
+        XCTAssertNil(amountOf("12abc"))
+        XCTAssertNil(amountOf(""))
+    }
+
+    // Проценты и графики (packages/domain/src/interest.ts, terms.ts) на общих примерах
+    func testSharedInterestAndTerms() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../shared/fixtures/domain.json")
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        let interest = root["interest"] as! [String: Any]
+        let ledger = interest["ledger"] as! [String: Any]
+        let openings = Dictionary(uniqueKeysWithValues: (ledger["items"] as! [[String: Any]]).map { ($0["id"] as! String, ($0["opening"] as! NSNumber).int64Value) })
+        let moves = (ledger["entries"] as! [[String: Any]]).map {
+            Entry(sourceId: $0["sourceId"] as! String, targetId: $0["targetId"] as! String, amount: ($0["amount"] as! NSNumber).int64Value, date: $0["date"] as! String)
+        }
+        for case let item as [String: Any] in interest["accrualDates"] as! [Any] {
+            let args = item["args"] as! [Any]
+            XCTAssertEqual(accrualDates(args[0] as! Int, after: args[1] as! String, upTo: args[2] as! String, until: args[3] as? String),
+                           item["expected"] as! [String])
+        }
+        for case let item as [String: Any] in interest["interestFor"] as! [Any] {
+            let args = item["args"] as! [Any]
+            let id = args[0] as! String
+            XCTAssertEqual(interestFor(id, opening: openings[id]!, moves, rate: args[1] as! Int, side: args[2] as! String,
+                                       from: args[3] as! String, to: args[4] as! String), (item["expected"] as! NSNumber).int64Value, "\(args)")
+        }
+        let terms = root["terms"] as! [String: Any]
+        for case let item as [String: Any] in terms["payRows"] as! [Any] {
+            let args = item["args"] as! [Any]
+            let rule = args[1] as! [String: Any], own = args[2] as! [String: Any]
+            let rows = payRows((args[0] as! NSNumber).int64Value,
+                               PayRule(rate: rule["rate"] as! Int, day: rule["day"] as! Int, since: rule["since"] as! String,
+                                       last: rule["last"] as? String, until: rule["until"] as? String, payment: (rule["payment"] as? NSNumber)?.int64Value),
+                               LoanTerms(view: own["view"] as? String, start: own["start"] as? String, method: own["method"] as? String,
+                                         rateUnit: own["rateUnit"] as? String), side: args[3] as! String, grows: args[4] as! Bool)
+            let expected = item["expected"] as! [Any]
+            XCTAssertEqual(rows.count, expected[0] as! Int, "\(args)")
+            XCTAssertEqual(rows.first?.pay, (expected[1] as! NSNumber).int64Value, "\(args)")
+            XCTAssertEqual(rows.last?.date, expected[2] as? String)
+            XCTAssertEqual(rows.last?.pay, (expected[3] as! NSNumber).int64Value, "\(args)")
+            XCTAssertEqual(rows.reduce(0) { $0 + $1.interest }, (expected[4] as! NSNumber).int64Value, "\(args)")
+        }
+        for case let item as [String: Any] in terms["monthlyPayment"] as! [Any] {
+            let args = item["args"] as! [Any]
+            XCTAssertEqual(monthlyPayment(args[0] as! String, sum: (args[1] as! NSNumber).int64Value, rate: args[2] as! Int, n: args[3] as! Int),
+                           (item["expected"] as! NSNumber).int64Value)
+        }
+        for case let item as [String: Any] in terms["termEnd"] as! [Any] {
+            let args = item["args"] as! [Any]
+            let term = args[1] as! [String: Any]
+            XCTAssertEqual(termEnd(args[0] as! String, count: term["count"] as! Int, unit: term["unit"] as! String, day: args[2] as? Int),
+                           item["expected"] as? String)
+        }
+    }
+
+    // Карточка счета → что уходит на сервер: как settle и accountFrom в apps/web/src/accounts.ts
+    func testAccountTermsLikeTheWeb() {
+        let today = "2026-11-25"
+        var form = TermsForm()
+        form.sum = "500000"; form.rate = "18"; form.count = "36"; form.start = today; form.payFromId = "card"
+        let loan = form.settle("loan", today: today)
+        XCTAssertEqual(loan.payment, 1_807_620)
+        XCTAssertEqual(loan.until, "2029-11-25")
+        XCTAssertEqual(loan.opening, -50_000_000)
+        XCTAssertEqual(loan.rows.count, 36)
+        XCTAssertEqual(loan.terms?["method"] as? String, "annuity")
+        XCTAssertEqual(Set(loan.interest!.keys), ["rate", "day", "until", "payment", "payFromId"])
+        form.payFromId = nil
+        let remind = form.settle("loan", today: today)
+        XCTAssertEqual(remind.interest?["mode"] as? String, "reminder")
+        XCTAssertEqual(remind.terms?["before"] as? Int, 0)
+        var lent = TermsForm()
+        lent.view = "person-lent"; lent.who = "Аня"; lent.sum = "10000"; lent.count = "6"; lent.start = today
+        let given = lent.settle("loan", today: today)
+        XCTAssertEqual(given.method, "end")
+        XCTAssertEqual(given.opening, 1_000_000)
+        var deposit = TermsForm()
+        deposit.sum = "300000"; deposit.rate = "14"; deposit.count = "6"; deposit.start = today
+        let saved = deposit.settle("deposit", today: today)
+        XCTAssertEqual(saved.until, "2027-05-25")
+        XCTAssertEqual(saved.rows.reduce(0) { $0 + $1.interest }, 2_143_907)
+        XCTAssertNil(saved.interest?["payoutId"])
+        var card = TermsForm()
+        card.view = "credit-card"; card.limit = "100000"; card.grace = "55"; card.day = 10
+        let limit = card.settle("loan", today: today)
+        XCTAssertEqual(limit.terms?["limit"] as? Int64, 10_000_000)
+        XCTAssertEqual(limit.interest?["mode"] as? String, "reminder")
+        var debts = TermsForm()
+        debts.view = "debts"
+        XCTAssertNil(debts.settle("loan", today: today).interest)
+        var wrong = TermsForm()
+        wrong.rate = "1000"
+        XCTAssertTrue(wrong.settle("deposit", today: today).invalid)
+        XCTAssertNil(TermsForm().settle("current", today: today).terms)
+        XCTAssertEqual(rateOf("16,5"), 1650)
+    }
+
     func testRepeatTexts() {
         XCTAssertEqual([1, 2, 5, 11, 12, 21, 22, 25].map { pluralForm($0, "ru") }, ["one", "few", "many", "many", "many", "one", "few", "many"])
         XCTAssertEqual([1, 2].map { pluralForm($0, "en") }, ["one", "other"])

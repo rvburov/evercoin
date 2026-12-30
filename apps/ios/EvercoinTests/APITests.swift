@@ -25,17 +25,55 @@ final class APITests: XCTestCase {
             } else {
                 XCTAssertTrue(path.hasSuffix("/items/" + id))
                 XCTAssertEqual(request.httpMethod, "PATCH")
-                XCTAssertEqual(Set(data.keys), Set(["name", "included"]))
+                XCTAssertEqual(Set(data.keys), Set(["name", "icon", "included", "accountType"]))
             }
             return Reply(status: 200, body: Data())
         }
         _ = try await api.authenticate(.login, login: "a", password: "b", code: "")
-        try await api.update(book, .item(id, .account, "A", true, -300, "GBP", false, true))
-        try await api.update(book, .item(id, .account, "B", false, 0, "RUB", true, false))
+        try await api.update(book, .item(ItemEdit(id: id, kind: .account, name: "A", create: true, amount: -300, currency: "GBP",
+                                                  included: false, type: "cash", icon: "wallet")))
+        try await api.update(book, .item(ItemEdit(id: id, kind: .account, name: "B", create: false, type: "cash", icon: "wallet")))
         try await api.update(book, .budget(id, 0))
         XCTAssertNil(catalogAmount("-1", signed: false))
         XCTAssertEqual(catalogAmount("-1,23", signed: true), -123)
         XCTAssertEqual(catalogAmount("0.00", signed: false), 0)
+    }
+
+    // Перенос остатка с «Отменить», удаление и возврат метки, статья метки
+    func testCloseAndTags() async throws {
+        let id = "00000000-0000-4000-8000-000000000001"
+        let other = "00000000-0000-4000-8000-000000000002"
+        let book = Book(items: [], entries: [], id: id)
+        var sent: [(String, String, [String: Any])] = []
+        let api = API { request in
+            let path = request.url!.path
+            if path.hasSuffix("/auth/login") {
+                return Reply(status: 200, body: Data(#"{"status":"ok","user":{"id":7}}"#.utf8), cookie: "evercoin_session=test")
+            }
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            sent.append((request.httpMethod!, path + (request.url!.query.map { "?" + $0 } ?? ""), body))
+            if path.hasSuffix("/close") { return Reply(status: 200, body: Data(#"{"item":{"rev":42},"operation":{}}"#.utf8)) }
+            if request.httpMethod == "DELETE" { return Reply(status: 200, body: Data(#"{"rev":43}"#.utf8)) }
+            return Reply(status: 200, body: Data("{}".utf8))
+        }
+        _ = try await api.authenticate(.login, login: "a", password: "b", code: "")
+        let rev = try await api.close(book, account: id, target: other, operation: other, rest: -1500, date: "2026-12-30", note: "x")
+        XCTAssertEqual(rev, 42)
+        XCTAssertEqual(sent[0].1, "/api/v1/books/\(id)/items/\(id)/close")
+        XCTAssertEqual(sent[0].2["expectedRest"] as? Int, -1500)
+        try await api.undoClose(book, account: id, operation: other, rev: rev)
+        XCTAssertEqual(sent[1].2["rev"] as? Int, 42)
+        let tag = try await api.deleteTag(book, id)
+        XCTAssertEqual(tag, 43)
+        XCTAssertEqual(sent[2].1, "/api/v1/books/\(id)/tags/\(id)?undo=1")
+        try await api.restoreTag(book, id, rev: tag)
+        XCTAssertTrue(sent[3].1.hasSuffix("/restore"))
+        try await api.update(book, .bindTag(id, nil))
+        XCTAssertTrue(sent[4].2["itemId"] is NSNull)
+        // Расход с цветом: цвет уходит, тип счета — нет
+        try await api.update(book, .item(ItemEdit(id: id, kind: .expense, name: "Food", create: true, amount: 500, icon: "cart", color: "s3")))
+        XCTAssertEqual(sent[5].2["color"] as? String, "s3")
+        XCTAssertNil(sent[5].2["accountType"])
     }
 
     func testAccountIsolationAndBook() async throws {

@@ -39,6 +39,17 @@ func daysIn(_ year: Int, _ month: Int) -> Int {
 
 func ymd(_ year: Int, _ month: Int, _ day: Int) -> String { String(format: "%04d-%02d-%02d", year, month, day) }
 
+func daysBetween(_ from: String, _ to: String) -> Int {
+    utc.dateComponents([.day], from: isoUTC.date(from: from)!, to: isoUTC.date(from: to)!).day!
+}
+
+// Месяцы вперед и назад; последний день месяца, если такого числа нет («31 января» + 1 → «28 февраля»)
+func shiftMonths(_ date: String, _ months: Int) -> String {
+    let total = Int(date.prefix(4))! * 12 + Int(date.dropFirst(5).prefix(2))! - 1 + months
+    let year = total / 12, month = total % 12 + 1
+    return ymd(year, month, min(Int(date.suffix(2))!, daysIn(year, month)))
+}
+
 // Новое расписание с вкладки окна «Повтор»: неделя — день даты, месяц и год — от даты
 func startSchedule(_ unit: String, _ base: String) -> Schedule {
     Schedule(unit: unit, days: unit == "week" ? [weekdayOf(base)] : nil,

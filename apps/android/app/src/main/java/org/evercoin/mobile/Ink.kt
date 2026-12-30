@@ -24,4 +24,16 @@ object Ink {
     val expense = Color(0xFFd03b3b)
     val expenseInk = Color(0xFFa32424)
     val idle = Color(0xFFadb4aa)
+    val s1 = Color(0xFF2a78d6)
+    val s2 = Color(0xFFeb6834)
+    val s3 = Color(0xFF1baf7a)
+    val s4 = Color(0xFFeda100)
+    val sky = Color(0xFF4fb3e8)
+    val s6 = Color(0xFF008300)
+    val s7 = Color(0xFF4a3aa7)
+    val s8 = Color(0xFFe34948)
+    val warnInk = Color(0xFF7a5200)
+    val chartGrid = Color(0xFFe3e7e0)
+    val colors = listOf("s1", "s2", "s3", "s4", "sky", "s6", "s7", "s8", "brown", "graphite")
+    fun of(color: String?) = when (color) { "s1" -> s1; "s2" -> s2; "s3" -> s3; "s4" -> s4; "sky" -> sky; "s6" -> s6; "s7" -> s7; "s8" -> s8; "brown" -> warnInk; "graphite" -> fg2; else -> s1 }
 }

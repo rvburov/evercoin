@@ -7,7 +7,11 @@ enum class Kind { income, account, expense }
 data class Item(
     val id: String, val kind: Kind, val opening: Long = 0, val plan: Long = 0,
     val included: Boolean = true, val currency: String = "RUB",
-    val name: String? = null, val archived: Boolean = false, val icon: String = id
+    val name: String? = null, val archived: Boolean = false, val icon: String = id,
+    // Цвет статьи из палитры (Ink.of); у счетов цвет плитки свой
+    val color: String? = null,
+    // Тип счета (cash, current, deposit, investment, loan), проценты и условия — JSON сервера как есть
+    val type: String = "current", val interest: String? = null, val terms: String? = null
 )
 
 data class Entry(
@@ -42,6 +46,10 @@ fun validEntry(entry: Entry, items: List<Item> = demoItems): Boolean {
     }
 }
 
+// Остаток счета на сегодня: операции книги уже не позже сегодняшнего дня
+fun restOf(book: Book, item: Item): Long =
+    Statement(book.items, book.entries, YearMonth.now(), book.currency, book.rates, Span(LocalDate.now(), Step.day)).value(item)
+
 fun itemTotal(id: String, entries: List<Entry>) = entries.filter { it.targetId == id }.sumOf { it.amount }
 
 data class Rate(val date: String, val values: Map<String, Double>)
@@ -59,20 +67,72 @@ fun convert(amount: Long, from: String, to: String, date: String, rates: List<Ra
 
 enum class Step { day, week, month, year }
 
-data class Span(val anchor: LocalDate, val step: Step) {
-    val first = when (step) {
+// Период плашки (packages/domain/src/period.ts): шаг листания и опорная дата
+// либо свой отрезок из календаря. Один период на главной, в ленте и статистике
+data class Span(val anchor: LocalDate, val step: Step, val custom: Pair<LocalDate, LocalDate>? = null) {
+    val first: LocalDate = custom?.first ?: when (step) {
         Step.day -> anchor
         Step.week -> anchor.minusDays(anchor.dayOfWeek.value - 1L)
         Step.month -> anchor.withDayOfMonth(1)
         Step.year -> anchor.withDayOfYear(1)
     }
-    fun move(by: Long, from: LocalDate = anchor): LocalDate = when (step) {
-        Step.day -> from.plusDays(by)
-        Step.week -> from.plusWeeks(by)
-        Step.month -> from.plusMonths(by)
-        Step.year -> from.plusYears(by)
+    val last: LocalDate = custom?.second ?: when (step) {
+        Step.day -> anchor
+        Step.week -> first.plusDays(6)
+        Step.month -> YearMonth.from(anchor).atEndOfMonth()
+        Step.year -> anchor.withMonth(12).withDayOfMonth(31)
     }
-    val last = move(1, first).minusDays(1)
+
+    // Стрелки листают шаг, свой период сдвигается на свою длину
+    fun shift(direction: Int): Span {
+        if (custom != null) {
+            val length = java.time.temporal.ChronoUnit.DAYS.between(first, last) + 1
+            return copy(custom = first.plusDays(direction * length) to last.plusDays(direction * length))
+        }
+        return copy(anchor = when (step) {
+            Step.day -> anchor.plusDays(direction.toLong())
+            Step.week -> anchor.plusDays(7L * direction)
+            Step.month -> anchor.plusMonths(direction.toLong())
+            Step.year -> anchor.plusMonths(12L * direction)
+        })
+    }
+
+    // Другой шаг на том же месте; после своего периода — сегодня, если оно внутри, иначе начало
+    fun withStep(next: Step, today: LocalDate? = null): Span =
+        if (custom == null) Span(anchor, next) else Span(if (today != null && today in first..last) today else first, next)
+
+    fun isCurrent(today: LocalDate) = custom == null && today in first..last
+    // Тот же шаг на сегодня; после своего периода — текущий месяц
+    fun current(today: LocalDate) = Span(today, if (custom != null) Step.month else step)
+    fun withMonth(month: YearMonth) = Span(month.atDay(minOf(anchor.dayOfMonth, month.lengthOfMonth())), step)
+    // Сохраненная операция видна: вне периода он переходит к ней
+    fun reveal(date: LocalDate) = if (date in first..last) this else Span(date, step)
+
+    // Части для графика и таблицы статистики: год — месяцы, месяц — недели,
+    // неделя — дни, у дня частей нет. Свой период — самые мелкие части, которых не больше 14
+    fun parts(): Pair<Step, List<Pair<LocalDate, LocalDate>>>? {
+        if (custom != null) {
+            for (unit in listOf(Step.day, Step.week, Step.month)) split(unit, 14)?.let { return unit to it }
+            return Step.year to split(Step.year)!!
+        }
+        val unit = when (step) { Step.year -> Step.month; Step.month -> Step.week; Step.week -> Step.day; Step.day -> return null }
+        return unit to split(unit)!!
+    }
+
+    fun split(unit: Step, limit: Int = Int.MAX_VALUE): List<Pair<LocalDate, LocalDate>>? {
+        val parts = mutableListOf<Pair<LocalDate, LocalDate>>()
+        var from = first
+        while (from <= last) {
+            val end = Span(from, unit).last
+            val to = minOf(end, last)
+            parts += from to to
+            if (parts.size > limit) return null
+            from = to.plusDays(1)
+        }
+        return parts
+    }
+
+    // Месячный план на отрезок: по дням каждого месяца, до рубля
     fun plan(monthly: Long): Long {
         var day = first
         var total = 0.0
@@ -82,6 +142,18 @@ data class Span(val anchor: LocalDate, val step: Step) {
             day = end.plusDays(1)
         }
         return Math.round(total / 100) * 100
+    }
+
+    companion object {
+        // Отрезок из календаря: целый день, неделя, месяц или год становится шагом
+        fun fromRange(span: Span, start: LocalDate, end: LocalDate, today: LocalDate?): Span {
+            val anchor = if (today != null && today in start..end) today else start
+            for (step in Step.entries) {
+                val whole = Span(anchor, step)
+                if (whole.first == start && whole.last == end) return whole
+            }
+            return span.copy(custom = start to end)
+        }
     }
 }
 

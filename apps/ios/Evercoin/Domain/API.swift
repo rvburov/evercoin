@@ -82,7 +82,7 @@ private struct Snapshot: Decodable {
         let kind: Kind
         let budget, opening: Int64
         let included, archived, deleted: Bool
-        let currency: String?
+        let currency, color, accountType: String?
     }
     struct Tag: Decodable { let id, name: String; let itemId: String?; let deleted: Bool }
     // Операция и повтор: у повтора есть расписание, у операции — repeatRuleId
@@ -243,13 +243,19 @@ actor API {
         }
         guard let id = selected else { throw invalid }
         let prefix = try "/books/" + uuid(id)
-        let snapshot = try decoder.decode(Snapshot.self, from: await request(prefix + "/changes?since=0").body)
+        let raw = try await request(prefix + "/changes?since=0").body
+        let snapshot = try decoder.decode(Snapshot.self, from: raw)
+        // Проценты и условия счета — как пришли: телефон меняет только свои поля
+        let objects = ((try? JSONSerialization.jsonObject(with: raw)) as? [String: Any])?["items"] as? [[String: Any]] ?? []
+        let conditions = Dictionary(objects.compactMap { row in (row["id"] as? String).map { ($0, row) } }) { first, _ in first }
         guard snapshot.book.id == id else { throw invalid }
         let settings = try decoder.decode(Settings.self, from: await request("/me/settings").body)
         let currency = settings.currency
         let items = snapshot.items.filter { !$0.deleted }.map {
             Item(id: $0.id, kind: $0.kind, opening: $0.opening, plan: $0.budget, included: $0.included,
-                 currency: $0.currency ?? "RUB", name: $0.name, archived: $0.archived, icon: $0.icon)
+                 currency: $0.currency ?? "RUB", name: $0.name, archived: $0.archived, icon: $0.icon, color: $0.color,
+                 type: $0.accountType ?? "current", interest: conditions[$0.id]?["interest"] as? [String: Any],
+                 terms: conditions[$0.id]?["terms"] as? [String: Any])
         }
         let ids = Set(items.map(\.id))
         guard ids.count == items.count else { throw invalid }
@@ -302,25 +308,57 @@ actor API {
             guard amount >= 0 else { throw invalid }
             let path = try prefix + "/items/" + uuid(raw) + "/budgets/" + String(Dates.day().prefix(7))
             _ = try await request(path, method: "PUT", body: ["amount": amount])
-        case let .item(raw, kind, name, create, amount, currency, included, cash):
-            let id = try uuid(raw)
-            var fields: [String: Any] = ["name": name]
-            if kind == .account { fields["included"] = included }
-            if create {
+        case let .item(edit):
+            let id = try uuid(edit.id)
+            // Новая статья или правка: название, иконка, цвет; у счета — валюта, тип и «Учитывать в общем балансе»
+            var fields: [String: Any] = ["name": edit.name, "icon": edit.icon]
+            if edit.kind == .account {
+                fields["included"] = edit.included
+                fields["accountType"] = edit.type
+            } else { fields["color"] = edit.color ?? NSNull() }
+            if let terms = edit.terms {
+                fields["interest"] = terms.interest ?? NSNull()
+                fields["terms"] = terms.terms ?? NSNull()
+            }
+            if edit.create {
                 fields["id"] = id
-                fields["kind"] = kind.rawValue
-                if kind == .account {
-                    fields["currency"] = currency
-                    fields["opening"] = amount
-                    fields["accountType"] = cash ? "cash" : "current"
-                    fields["icon"] = cash ? "cash" : "card"
-                } else {
-                    fields["budget"] = amount
-                    fields["icon"] = kind == .income ? "salary" : "food"
-                }
+                fields["kind"] = edit.kind.rawValue
+                if edit.kind == .account {
+                    fields["currency"] = edit.currency
+                    fields["opening"] = edit.amount
+                } else { fields["budget"] = edit.amount }
                 _ = try await request(prefix + "/items", method: "POST", body: fields)
             } else { _ = try await request(prefix + "/items/" + id, method: "PATCH", body: fields) }
+        case let .bindTag(raw, item):
+            // Статья метки: nil — общая, видна у всех статей
+            _ = try await request(prefix + "/tags/" + uuid(raw), method: "PATCH", body: ["itemId": try item.map(uuid) ?? NSNull()])
         }
+    }
+
+    // Остаток или долг счета одной операцией уходит на target, счет — в архив; уже в архиве — только остаток.
+    // rev нужен для «Отменить»
+    func close(_ book: Book, account: String, target: String, operation: String, rest: Int64, date: String, note: String) async throws -> Int64 {
+        struct Closed: Decodable { struct Row: Decodable { let rev: Int64 }; let item: Row }
+        let body: [String: Any] = ["targetId": try uuid(target), "date": date, "operationId": try uuid(operation),
+                                   "expectedRest": rest, "note": note]
+        let reply = try await request("/books/" + uuid(book.id) + "/items/" + uuid(account) + "/close", method: "POST", body: body)
+        return try JSONDecoder().decode(Closed.self, from: reply.body).item.rev
+    }
+
+    func undoClose(_ book: Book, account: String, operation: String, rev: Int64) async throws {
+        _ = try await request("/books/" + uuid(book.id) + "/items/" + uuid(account) + "/undo-close", method: "POST",
+                              body: ["operationId": try uuid(operation), "rev": rev])
+    }
+
+    // Метка снимается с операций и повторов; сервер помнит связи для «Отменить»
+    func deleteTag(_ book: Book, _ id: String) async throws -> Int64 {
+        struct Deleted: Decodable { let rev: Int64 }
+        let reply = try await request("/books/" + uuid(book.id) + "/tags/" + uuid(id) + "?undo=1", method: "DELETE")
+        return try JSONDecoder().decode(Deleted.self, from: reply.body).rev
+    }
+
+    func restoreTag(_ book: Book, _ id: String, rev: Int64) async throws {
+        _ = try await request("/books/" + uuid(book.id) + "/tags/" + uuid(id) + "/restore", method: "POST", body: ["rev": rev])
     }
 
     func applyBase(_ book: Book) async throws {
@@ -403,7 +441,15 @@ enum CatalogChange {
     case tag(String, String, Bool)
     case archive(Item)
     case budget(String, Int64)
-    case item(String, Kind, String, Bool, Int64, String, Bool, Bool)
+    case item(ItemEdit)
+    case bindTag(String, String?)
+}
+
+// Окно статьи: create — новая; terms — проценты и условия счета, только если их меняли
+struct ItemEdit {
+    var id: String, kind: Kind, name: String, create: Bool, amount: Int64 = 0, currency = "RUB"
+    var included = true, type = "current", icon: String, color: String? = nil
+    var terms: (interest: [String: Any]?, terms: [String: Any]?)? = nil
 }
 
 func catalogAmount(_ raw: String, signed: Bool) -> Int64? {

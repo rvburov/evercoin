@@ -12,6 +12,12 @@ struct Item: Identifiable {
     var name: String? = nil
     var archived = false
     var icon: String? = nil
+    // Цвет статьи из палитры (Ink.of); у счетов цвет плитки свой
+    var color: String? = nil
+    // Тип счета (cash, current, deposit, investment, loan), проценты и условия — JSON сервера как есть
+    var type = "current"
+    var interest: [String: Any]? = nil
+    var terms: [String: Any]? = nil
 }
 
 struct Entry: Codable, Equatable {
@@ -70,6 +76,13 @@ func cents(_ input: String) -> Int64? {
     return (1...maxCents).contains(amount) ? amount : nil
 }
 
+// Остаток счета на сегодня: операции книги не позже сегодняшнего дня
+func restOf(_ book: Book, _ item: Item) -> Int64 {
+    let today = Dates.day()
+    return Statement(items: book.items, entries: book.entries, month: String(today.prefix(7)), currency: book.currency,
+                     rates: book.rates, range: Span(step: .day, anchor: today)).value(item)
+}
+
 func itemTotal(_ id: String, _ entries: [Entry]) -> Int64 {
     entries.reduce(0) { $0 + ($1.targetId == id ? $1.amount : 0) }
 }
@@ -92,42 +105,132 @@ func convert(_ amount: Int64, from: String, to: String, date: String, rates: [Ra
     return Int64(exactly: floor(Double(amount) * b / a + 0.5))
 }
 
-enum Step: String, CaseIterable {
-    case day, week, month, year
-    var unit: Calendar.Component {
-        switch self {
-        case .day: return .day
-        case .week: return .weekOfYear
-        case .month: return .month
-        case .year: return .year
-        }
-    }
-}
+enum Step: String, CaseIterable { case day, week, month, year }
 
-struct Span {
-    let first: String
-    let last: String
-    let fraction: Double
+// Период плашки (packages/domain/src/period.ts): шаг листания и опорная дата
+// либо свой отрезок из календаря. Один период на главной, в ленте и статистике
+struct Span: Equatable {
+    var step: Step
+    var anchor: String
+    var custom: (String, String)? = nil
 
-    init(_ anchor: Date, _ step: Step) {
-        var calendar = Dates.calendar
-        calendar.firstWeekday = 2
-        let period = calendar.dateInterval(of: step.unit, for: anchor)!
-        first = Dates.iso.string(from: period.start)
-        last = Dates.iso.string(from: calendar.date(byAdding: .day, value: -1, to: period.end)!)
-        var day = period.start
-        var share = 0.0
-        while day < period.end {
-            let next = min(period.end, calendar.dateInterval(of: .month, for: day)!.end)
-            let days = calendar.dateComponents([.day], from: day, to: next).day!
-            share += Double(days) / Double(calendar.range(of: .day, in: .month, for: day)!.count)
-            day = next
-        }
-        fraction = share
+    init(step: Step, anchor: String, custom: (String, String)? = nil) {
+        self.step = step
+        self.anchor = anchor
+        self.custom = custom
     }
 
+    // Для кода, где опорная дата — Date
+    init(_ anchor: Date, _ step: Step) { self.init(step: step, anchor: Dates.iso.string(from: anchor)) }
+
+    static func == (a: Span, b: Span) -> Bool {
+        a.step == b.step && a.anchor == b.anchor && a.custom?.0 == b.custom?.0 && a.custom?.1 == b.custom?.1
+    }
+
+    private var year: Int { Int(anchor.prefix(4))! }
+    private var month: Int { Int(anchor.dropFirst(5).prefix(2))! }
+
+    var first: String {
+        if let custom { return custom.0 }
+        switch step {
+        case .day: return anchor
+        case .week: return addDays(anchor, 1 - weekdayOf(anchor))
+        case .month: return ymd(year, month, 1)
+        case .year: return ymd(year, 1, 1)
+        }
+    }
+
+    var last: String {
+        if let custom { return custom.1 }
+        switch step {
+        case .day: return anchor
+        case .week: return addDays(first, 6)
+        case .month: return ymd(year, month, daysIn(year, month))
+        case .year: return ymd(year, 12, 31)
+        }
+    }
+
+    // Стрелки листают шаг, свой период сдвигается на свою длину
+    func shift(_ direction: Int) -> Span {
+        if let custom {
+            let length = daysBetween(custom.0, custom.1) + 1
+            return Span(step: step, anchor: anchor, custom: (addDays(custom.0, direction * length), addDays(custom.1, direction * length)))
+        }
+        switch step {
+        case .day: return Span(step: step, anchor: addDays(anchor, direction))
+        case .week: return Span(step: step, anchor: addDays(anchor, 7 * direction))
+        case .month: return Span(step: step, anchor: shiftMonths(anchor, direction))
+        case .year: return Span(step: step, anchor: shiftMonths(anchor, 12 * direction))
+        }
+    }
+
+    // Другой шаг на том же месте; после своего периода — сегодня, если оно внутри, иначе начало
+    func withStep(_ next: Step, today: String? = nil) -> Span {
+        guard let custom else { return Span(step: next, anchor: anchor) }
+        if let today, custom.0 <= today, today <= custom.1 { return Span(step: next, anchor: today) }
+        return Span(step: next, anchor: custom.0)
+    }
+
+    func isCurrent(_ today: String) -> Bool { custom == nil && first <= today && today <= last }
+    // Тот же шаг на сегодня; после своего периода — текущий месяц
+    func current(_ today: String) -> Span { Span(step: custom == nil ? step : .month, anchor: today) }
+
+    func withMonth(_ value: String) -> Span {
+        let y = Int(value.prefix(4))!, m = Int(value.suffix(2))!
+        return Span(step: step, anchor: ymd(y, m, min(Int(anchor.suffix(2))!, daysIn(y, m))))
+    }
+
+    // Сохраненная операция видна: вне периода он переходит к ней
+    func reveal(_ date: String) -> Span { date >= first && date <= last ? self : Span(step: step, anchor: date) }
+
+    // Отрезок из календаря: целый день, неделя, месяц или год становится шагом
+    static func fromRange(_ span: Span, _ start: String, _ end: String, today: String?) -> Span {
+        let anchor = today.map { start <= $0 && $0 <= end } == true ? today! : start
+        for step in Step.allCases {
+            let whole = Span(step: step, anchor: anchor)
+            if whole.first == start && whole.last == end { return whole }
+        }
+        return Span(step: span.step, anchor: span.anchor, custom: (start, end))
+    }
+
+    // Части для графика и таблицы статистики: год — месяцы, месяц — недели,
+    // неделя — дни, у дня частей нет. Свой период — самые мелкие части, которых не больше 14
+    func parts() -> (Step, [(String, String)])? {
+        if custom != nil {
+            for unit in [Step.day, .week, .month] { if let ranges = split(unit, limit: 14) { return (unit, ranges) } }
+            return (.year, split(.year)!)
+        }
+        switch step {
+        case .year: return (.month, split(.month)!)
+        case .month: return (.week, split(.week)!)
+        case .week: return (.day, split(.day)!)
+        case .day: return nil
+        }
+    }
+
+    func split(_ unit: Step, limit: Int = .max) -> [(String, String)]? {
+        var parts: [(String, String)] = []
+        var from = first
+        while from <= last {
+            let to = min(Span(step: unit, anchor: from).last, last)
+            parts.append((from, to))
+            if parts.count > limit { return nil }
+            from = addDays(to, 1)
+        }
+        return parts
+    }
+
+    // Месячный план на отрезок: по дням каждого месяца, до рубля
     func plan(_ monthly: Int64) -> Int64 {
-        Int64((Double(monthly) * fraction / 100).rounded()) * 100
+        var total = 0.0
+        var day = first
+        while day <= last {
+            let y = Int(day.prefix(4))!, m = Int(day.dropFirst(5).prefix(2))!
+            let end = min(last, ymd(y, m, daysIn(y, m)))
+            total += Double(monthly) * Double(daysBetween(day, end) + 1) / Double(daysIn(y, m))
+            day = addDays(end, 1)
+        }
+        return Int64((total / 100).rounded(.toNearestOrAwayFromZero)) * 100
     }
 }
 
@@ -140,7 +243,7 @@ struct Statement {
     private let values: [String: Int64]
 
     init(items: [Item] = demoItems, entries: [Entry], month: String, currency: String = "RUB", rates: [Rate] = [], range: Span? = nil) {
-        let interval = range ?? Span(Dates.iso.date(from: month + "-01")!, .month)
+        let interval = range ?? Span(step: .month, anchor: month + "-01")
         span = interval
         let index = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         var amounts = index.mapValues(\.opening)

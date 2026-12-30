@@ -21,6 +21,69 @@ class LedgerTest {
     private val fixture = javaClass.getResourceAsStream("/domain.json")!!.bufferedReader()
         .use { JsonParser.parseReader(it).asJsonObject }
 
+    private fun spanOf(json: com.google.gson.JsonObject): Span {
+        val custom = json["custom"].takeUnless { it.isJsonNull }?.asJsonArray
+        return Span(java.time.LocalDate.parse(json["anchor"].asString), Step.valueOf(json["step"].asString),
+            custom?.let { java.time.LocalDate.parse(it[0].asString) to java.time.LocalDate.parse(it[1].asString) })
+    }
+
+    private fun json(span: Span) = com.google.gson.JsonObject().apply {
+        addProperty("step", span.step.name)
+        addProperty("anchor", span.anchor.toString())
+        add("custom", span.custom?.let { (a, b) -> com.google.gson.JsonArray().apply { add(a.toString()); add(b.toString()) } }
+            ?: com.google.gson.JsonNull.INSTANCE)
+    }
+
+    // Периоды веба и сервера (packages/domain/src/period.ts) на общих примерах
+    @Test fun sharedPeriods() {
+        val period = fixture["period"].asJsonObject
+        fun cases(name: String) = period[name].asJsonArray.map { it.asJsonObject }
+        fun day(value: com.google.gson.JsonElement) = java.time.LocalDate.parse(value.asString)
+        fun range(span: Span) = listOf(span.first.toString(), span.last.toString())
+        fun list(value: com.google.gson.JsonElement) = value.asJsonArray.map { it.asString }
+        for (case in cases("weekRange")) assertEquals(list(case["expected"]), range(Span(day(case["args"].asJsonArray[0]), Step.week)))
+        for (case in cases("monthRange")) assertEquals(list(case["expected"]),
+            range(Span(YearMonth.parse(case["args"].asJsonArray[0].asString).atDay(1), Step.month)))
+        for (case in cases("spanRange")) assertEquals(list(case["expected"]), range(spanOf(case["args"].asJsonArray[0].asJsonObject)))
+        for (case in cases("shiftSpan")) {
+            val args = case["args"].asJsonArray
+            assertEquals(case["expected"], json(spanOf(args[0].asJsonObject).shift(args[1].asInt)))
+        }
+        for (case in cases("withStep")) {
+            val args = case["args"].asJsonArray
+            assertEquals(case["expected"], json(spanOf(args[0].asJsonObject).withStep(Step.valueOf(args[1].asString))))
+        }
+        for (case in cases("withMonth")) {
+            val args = case["args"].asJsonArray
+            assertEquals(case["expected"], json(spanOf(args[0].asJsonObject).withMonth(YearMonth.parse(args[1].asString))))
+        }
+        for (case in cases("reveal")) {
+            val args = case["args"].asJsonArray
+            assertEquals(case["expected"], json(spanOf(args[0].asJsonObject).reveal(day(args[1]))))
+        }
+        for (case in cases("fromRange")) {
+            val args = case["args"].asJsonArray
+            val today = if (args.size() > 3 && !args[3].isJsonNull) day(args[3]) else null
+            assertEquals(case["expected"], json(Span.fromRange(spanOf(args[0].asJsonObject), day(args[1]), day(args[2]), today)))
+        }
+        for (case in cases("prorate")) {
+            val args = case["args"].asJsonArray
+            val bounds = list(args[1])
+            if (!args[0].isJsonPrimitive) continue
+            val span = Span(java.time.LocalDate.parse(bounds[0]), Step.day, java.time.LocalDate.parse(bounds[0]) to java.time.LocalDate.parse(bounds[1]))
+            assertEquals(case.toString(), case["expected"].asLong, span.plan(args[0].asLong))
+        }
+        // Части статистики: месяц — недели с понедельника, свой период больше 14 дней — недели
+        val month = Span(java.time.LocalDate.parse("2026-12-02"), Step.month).parts()!!
+        assertEquals(Step.week, month.first)
+        assertEquals("2026-12-01" to "2026-12-06", month.second.first().let { it.first.toString() to it.second.toString() })
+        assertEquals("2026-12-28" to "2026-12-31", month.second.last().let { it.first.toString() to it.second.toString() })
+        val custom = Span(java.time.LocalDate.parse("2026-12-02"), Step.month,
+            java.time.LocalDate.parse("2026-11-10") to java.time.LocalDate.parse("2026-12-20")).parts()!!
+        assertEquals(Step.week, custom.first)
+        assertNull(Span(java.time.LocalDate.parse("2026-12-02"), Step.day).parts())
+    }
+
     @Test fun transferUsesTheDayRateAndPreservesActualCredit() {
         val rates = listOf(Rate("2026-02-01", mapOf("RUB" to 90.0, "USD" to 1.0)),
             Rate("2026-02-28", mapOf("RUB" to 95.0, "USD" to 1.0)))
@@ -127,5 +190,49 @@ class LedgerTest {
         assertEquals("30 декабря, 6 января 2027", datesText(listOf("2026-12-30", "2027-01-06"), "2026", months, and))
         assertEquals(Schedule("week", 1, listOf(3)), startSchedule("week", "2026-12-30"))
         assertEquals(Schedule("month", 1, null, "2026-12-30"), startSchedule("month", "2026-12-30"))
+    }
+
+    // Проценты и графики (packages/domain/src/interest.ts, terms.ts) на общих примерах
+    @Test fun sharedInterestAndTerms() {
+        val interest = fixture["interest"].asJsonObject
+        val ledger = interest["ledger"].asJsonObject
+        val openings = ledger["items"].asJsonArray.associate { it.asJsonObject["id"].asString to it.asJsonObject["opening"].asLong }
+        val moves = ledger["entries"].asJsonArray.map { it.asJsonObject }
+            .map { Entry(it["sourceId"].asString, it["targetId"].asString, it["amount"].asLong, it["date"].asString) }
+        fun text(value: com.google.gson.JsonElement) = value.takeUnless { it.isJsonNull }?.asString
+        for (case in interest["accrualDates"].asJsonArray.map { it.asJsonObject }) {
+            val args = case["args"].asJsonArray
+            assertEquals(case["expected"].asJsonArray.map { it.asString },
+                accrualDates(args[0].asInt, args[1].asString, args[2].asString, text(args[3])))
+        }
+        for (case in interest["interestFor"].asJsonArray.map { it.asJsonObject }) {
+            val args = case["args"].asJsonArray
+            val id = args[0].asString
+            assertEquals(case.toString(), case["expected"].asLong,
+                interestFor(id, openings.getValue(id), moves, args[1].asInt, args[2].asString, args[3].asString, args[4].asString))
+        }
+        val terms = fixture["terms"].asJsonObject
+        for (case in terms["payRows"].asJsonArray.map { it.asJsonObject }) {
+            val args = case["args"].asJsonArray
+            val rule = args[1].asJsonObject
+            val own = args[2].asJsonObject
+            fun com.google.gson.JsonObject.str(key: String) = get(key)?.takeUnless { it.isJsonNull }?.asString
+            val rows = payRows(args[0].asLong,
+                PayRule(rule["rate"].asInt, rule["day"].asInt, rule["since"].asString, rule.str("last"), rule.str("until"), rule.get("payment")?.asLong),
+                Terms(own.str("view"), own.str("start"), own.str("method"), own.str("rateUnit")), args[3].asString, args[4].asBoolean)
+            val expected = case["expected"].asJsonArray
+            assertEquals(case.toString(), listOf(expected[0].asInt, expected[1].asLong, expected[2].asString, expected[3].asLong, expected[4].asLong),
+                listOf(rows.size, rows.first().pay, rows.last().date, rows.last().pay, rows.sumOf { it.interest }))
+        }
+        for (case in terms["monthlyPayment"].asJsonArray.map { it.asJsonObject }) {
+            val args = case["args"].asJsonArray
+            assertEquals(case["expected"].asLong, monthlyPayment(args[0].asString, args[1].asLong, args[2].asInt, args[3].asInt))
+        }
+        for (case in terms["termEnd"].asJsonArray.map { it.asJsonObject }) {
+            val args = case["args"].asJsonArray
+            val term = args[1].asJsonObject
+            assertEquals(case["expected"].asString, termEnd(args[0].asString, term["count"].asInt, term["unit"].asString,
+                args[2].takeUnless { it.isJsonNull }?.asInt))
+        }
     }
 }

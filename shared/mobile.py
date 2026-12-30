@@ -43,11 +43,12 @@ def verify_api():
                  "ai/actions/{id}/undo ai/actions/{id}/cancel ai/actions/{id}/answer books/{bookId}/repeats/{repeatId}/done "
                  "auth/login auth/register auth/reset auth/totp auth/totp/setup auth/totp/enable auth/logout "
                  "books/{bookId}/items books/{bookId}/tags books/{bookId}/operations books/{bookId}/templates/{templateId}/apply "
-                 "books/{bookId}/operations/{operationId}/restore"),
+                 "books/{bookId}/operations/{operationId}/restore books/{bookId}/items/{itemId}/close "
+                 "books/{bookId}/items/{itemId}/undo-close books/{bookId}/tags/{tagId}/restore"),
         "patch": ("me/profile me/settings books/{bookId}/items/{itemId} books/{bookId}/tags/{tagId} "
                   "books/{bookId}/operations/{operationId}"),
         "put": "me/chat books/{bookId}/items/{itemId}/budgets/{month}",
-        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId}",
+        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId} books/{bookId}/tags/{tagId}",
     }
     for method, paths in endpoints.items():
         for path in paths.split():
@@ -59,7 +60,7 @@ def verify_api():
         "User": "id",
         "Book": "id name timezone",
         "Settings": "currency period plannedInFeed colorOverspend center",
-        "Item": "id kind name icon currency opening included archived budget deleted",
+        "Item": "id kind name icon color currency opening included archived budget deleted accountType interest terms rev",
         "Tag": "id name itemId deleted",
         "Operation": operation + "date origin repeatRuleId createdAt",
         "Repeat": operation + "nextDate unit every days anchor until mode",
@@ -93,7 +94,8 @@ for key, alias in tokens['alias'].items():
 mix = tokens['mix']['idle']
 a, b = (bytes.fromhex(colors[mix[k]][1:]) for k in ['from', 'to'])
 colors['idle'] = '#' + bytes(round(x * mix['amount'] + y * (1 - mix['amount'])) for x, y in zip(a, b)).hex()
-palette = 'accent accent-fg accent-soft fg fg-2 fg-3 surface surface-2 line income income-ink info-soft account account-ink warn-soft positive positive-ink expense expense-ink idle'.split()
+palette = ('accent accent-fg accent-soft fg fg-2 fg-3 surface surface-2 line income income-ink info-soft account account-ink '
+           'warn-soft positive positive-ink expense expense-ink idle s1 s2 s3 s4 sky s6 s7 s8 warn-ink chart-grid').split()
 kt = header + 'package org.evercoin.mobile\n\nimport androidx.compose.ui.graphics.Color\n\nobject Ink {\n'
 swift = header + 'import SwiftUI\n\nenum Ink {\n'
 for key in palette:
@@ -101,8 +103,92 @@ for key in palette:
     r, g, b = bytes.fromhex(rgb)
     kt += f'    val {camel(key)} = Color(0xFF{rgb})\n'
     swift += f'    static let {camel(key)} = Color(red: {r}/255.0, green: {g}/255.0, blue: {b}/255.0)\n'
+# Цвет статьи (colorCss в apps/web/src/data.ts): s1–s8 и sky, коричневый и графитовый — из темы
+shade = ''.join(f'"{key}" -> {camel(key)}; ' for key in ['s1', 's2', 's3', 's4', 'sky', 's6', 's7', 's8'])
+kt += ('    val colors = listOf("s1", "s2", "s3", "s4", "sky", "s6", "s7", "s8", "brown", "graphite")\n'
+       f'    fun of(color: String?) = when (color) {{ {shade}"brown" -> warnInk; "graphite" -> fg2; else -> s1 }}\n')
+swift += ('    static let colors = ["s1", "s2", "s3", "s4", "sky", "s6", "s7", "s8", "brown", "graphite"]\n'
+          '    static func of(_ color: String?) -> Color {\n        switch color {\n'
+          + ''.join(f'        case "{key}": return {camel(key)}\n' for key in ['s1', 's2', 's3', 's4', 'sky', 's6', 's7', 's8'])
+          + '        case "brown": return warnInk\n        case "graphite": return fg2\n        default: return s1\n        }\n    }\n')
 write(KOTLIN / 'Ink.kt', kt + '}\n')
 write(IOS / 'Ink.swift', swift + '}\n')
+
+
+# Иконки статей: линии lucide (shared/icons.json) — в векторные иконки Android и SVG каталога iOS
+def num(value):
+    return f'{value:g}'
+
+
+def outline(tag, a):
+    f = {key: float(value) for key, value in a.items() if key not in ('d', 'points', 'fill')}
+    if tag == 'path':
+        return a['d']
+    if tag == 'circle':
+        cx, cy, r = f['cx'], f['cy'], f['r']
+        return f'M{num(cx - r)} {num(cy)}a{num(r)} {num(r)} 0 1 0 {num(2 * r)} 0a{num(r)} {num(r)} 0 1 0 {num(-2 * r)} 0'
+    if tag == 'line':
+        return f"M{num(f['x1'])} {num(f['y1'])}L{num(f['x2'])} {num(f['y2'])}"
+    if tag in ('polyline', 'polygon'):
+        points = a['points'].replace(',', ' ').split()
+        pairs = [f'{points[i]} {points[i + 1]}' for i in range(0, len(points), 2)]
+        return 'M' + 'L'.join(pairs) + ('Z' if tag == 'polygon' else '')
+    if tag == 'rect':
+        x, y, w, h = f.get('x', 0), f.get('y', 0), f['width'], f['height']
+        rx = min(f.get('rx', f.get('ry', 0)), w / 2)
+        ry = min(f.get('ry', rx), h / 2)
+        if not rx:
+            return f'M{num(x)} {num(y)}h{num(w)}v{num(h)}h{num(-w)}Z'
+        arc = lambda dx, dy: f'a{num(rx)} {num(ry)} 0 0 1 {num(dx)} {num(dy)}'
+        return (f'M{num(x + rx)} {num(y)}h{num(w - 2 * rx)}{arc(rx, ry)}v{num(h - 2 * ry)}{arc(-rx, ry)}'
+                f'h{num(2 * rx - w)}{arc(-rx, -ry)}v{num(2 * ry - h)}{arc(rx, -ry)}Z')
+    raise SystemExit(f'Unknown icon shape: {tag}')
+
+
+icons = read('icons.json')
+icons['icons'] = {row['key']: row['shapes'] for row in icons['icons']}
+web_keys = re.findall(r'^\s*"?([a-z0-9-]+)"?: [A-Za-z0-9]+,', re.search(
+    r'export const iconMap: Record<string, LucideIcon> = \{(.*?)\n\};', (ROOT / 'apps/web/src/data.ts').read_text(), re.S)[1], re.M)
+if web_keys != list(icons['icons']):
+    raise SystemExit('shared/icons.json differs from iconMap: run python3 shared/icons.py')
+drawables = ANDROID / 'res/drawable'
+catalog_dir = IOS / 'Assets.xcassets'
+kept = set()
+for key, shapes in icons['icons'].items():
+    name = 'ic_item_' + key.replace('-', '_')
+    # Точка с fill=currentColor (палитра, ключ) закрашена целиком
+    paths = [(outline(tag, attrs), attrs.get('fill') == 'currentColor') for tag, attrs in shapes]
+    write(drawables / f'{name}.xml', '<?xml version="1.0" encoding="utf-8"?>\n<!-- Generated by shared/mobile.py from lucide (ISC) -->\n'
+          '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"\n'
+          '    android:viewportWidth="24" android:viewportHeight="24">\n'
+          + ''.join(f'    <path android:pathData="{escape(d)}" android:fillColor="{"#FF000000" if filled else "#00000000"}" android:strokeColor="#FF000000"\n'
+                    '        android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />\n' for d, filled in paths)
+          + '</vector>\n')
+    folder = catalog_dir / f'item-{key}.imageset'
+    write(folder / f'item-{key}.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
+          'stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+          + ''.join(f'<path d="{escape(d)}"{' fill="#000000"' if filled else ''}/>' for d, filled in paths) + '</svg>\n')
+    write(folder / 'Contents.json', json.dumps({
+        'images': [{'filename': f'item-{key}.svg', 'idiom': 'universal'}], 'info': {'author': 'xcode', 'version': 1},
+        'properties': {'preserves-vector-representation': True, 'template-rendering-intent': 'template'}}, indent=2) + '\n')
+    kept.update({drawables / f'{name}.xml', folder})
+stale = [path for path in [*drawables.glob('ic_item_*.xml'), *catalog_dir.glob('item-*.imageset')] if path not in kept]
+if stale and checking:
+    raise SystemExit(f'Outdated: {stale[0]}')
+for path in stale:
+    for inner in path.glob('*') if path.is_dir() else []:
+        inner.unlink()
+    path.rmdir() if path.is_dir() else path.unlink()
+groups = list(icons['groups'].items())
+used = {key for _, keys in groups for key in keys}
+groups.append(('other', [key for key in icons['icons'] if key not in used]))
+write(KOTLIN / 'ItemIcons.kt', header + 'package org.evercoin.mobile\n\n'
+      '// Иконки статей как в вебе; группы окна выбора — ICON_GROUPS в apps/web/src/ItemEditor.tsx\n'
+      'val itemIcons = mapOf(\n' + ''.join(f'    "{key}" to R.drawable.ic_item_{key.replace("-", "_")},\n' for key in icons['icons']) + ')\n\n'
+      'val iconGroups = listOf(\n' + ''.join(f'    "{group}" to listOf({", ".join(chr(34) + key + chr(34) for key in keys)}),\n' for group, keys in groups) + ')\n')
+write(IOS / 'ItemIcons.swift', header + '// Иконки статей как в вебе; группы окна выбора — ICON_GROUPS в apps/web/src/ItemEditor.tsx\n'
+      'let itemIcons: Set<String> = [' + ', '.join(f'"{key}"' for key in icons['icons']) + ']\n\n'
+      'let iconGroups: [(String, [String])] = [\n' + ''.join(f'    ("{group}", [{", ".join(chr(34) + key + chr(34) for key in keys)}]),\n' for group, keys in groups) + ']\n')
 
 # All amounts are kopecks. Seed dates are relative to the first launch.
 items = {
@@ -112,6 +198,13 @@ items = {
                 ('fuel', 700000), ('service', 250000), ('transport', 300000), ('fun', 400000),
                 ('travel', 600000), ('study', 300000), ('programs', 150000), ('household', 200000)]
 }
+# Иконки и цвета демо веба: incomeItems, accountItems, expenseItems, demoColors, defaultColor
+demo_icons = {'salary': 'money', 'bonus': 'money', 'freelance': 'work', 'cashback': 'coins', 'card': 'card', 'cash': 'wallet',
+              'savings': 'piggy', 'credit-card': 'card', 'food': 'cart', 'cafe': 'cafe', 'connection': 'radio', 'home': 'home',
+              'fuel': 'fuel', 'service': 'car', 'transport': 'transit', 'fun': 'film', 'travel': 'globe', 'study': 'study',
+              'programs': 'monitor', 'household': 'hammer'}
+demo_colors = {'programs': 's7', 'bonus': 's3', 'freelance': 's4', 'cashback': 's2'}
+expense_order = ['s3', 's2', 's7', 's1', 'sky', 's6', 's8', 's4', 'brown', 'graphite']
 entries = [('salary', 'card', 9500000), ('bonus', 'card', 1500000), ('freelance', 'cash', 400000),
            ('card', 'savings', 6000000), ('card', 'food', 2140000), ('card', 'cafe', 980000),
            ('card', 'home', 760000), ('card', 'fuel', 640000), ('cash', 'transport', 185000),
@@ -120,11 +213,12 @@ kt = header + 'package org.evercoin.mobile\n\nval demoItems = listOf(\n'
 swift = header + 'let demoItems = [\n'
 labels = {}
 for kind, rows in items.items():
-    for name, value in rows:
+    for index, (name, value) in enumerate(rows):
         labels[name] = 'demo.item.' + name
         field = 'opening' if kind == 'account' else 'plan'
-        kt += f'    Item("{name}", Kind.{kind}, {field} = {value}),\n'
-        swift += f'    Item(id: "{name}", kind: .{kind}, {field}: {value}),\n'
+        color = demo_colors.get(name) or {'income': 's1', 'account': 's4'}.get(kind) or expense_order[index % len(expense_order)]
+        kt += f'    Item("{name}", Kind.{kind}, {field} = {value}, icon = "{demo_icons[name]}", color = "{color}"),\n'
+        swift += f'    Item(id: "{name}", kind: .{kind}, {field}: {value}, icon: "{demo_icons[name]}", color: "{color}"),\n'
 kt += ')\n\nfun demoEntries(date: String) = listOf(\n'
 swift += ']\n\nfunc demoEntries(_ date: String) -> [Entry] { [\n'
 for source, target, amount in entries:
@@ -166,6 +260,48 @@ for key in '''nav.assistant nav.send templates.applyNote settings.centerAssistan
               repeat.once repeat.untilEarly repeat.noneUntil repeat.monthDay repeat.next_one repeat.next_other
               format.monthsGen format.andList format.monthsShort format.weekdaysMon period.prev.year period.next.year period.yearTitle'''.split():
     labels[key] = key
+for key in '''plate.browseBy plate.custom plate.customHint plate.period plate.showRange plate.pickEnd plate.from plate.to
+              period.prev.custom period.next.custom stats.categories stats.whatToShow stats.empty stats.weekNumber stats.byMonths
+              stats.byWeeks stats.byDays stats.byYears stats.totalYear stats.totalMonth stats.totalWeek stats.totalPeriod stats.ofPlan
+              stats.collapse stats.legendIncome stats.legendExpense stats.byTags stats.noTag feed.type feed.amount feed.amountFrom
+              feed.amountTo feed.from feed.to feed.more format.todayDate format.yesterdayDate feed.noCategories feed.removeFilter feed.clearSearch format.thousand
+              format.weekdaysShort item.color.label item.chooseIcon item.pickIcon item.icon remainder.title remainder.titleDebt
+              remainder.hint remainder.toAccount remainder.asExpense remainder.asIncome remainder.nowhere remainder.note remainder.done
+              remainder.doneDebt remainder.undone archive.inArchive archive.notZero archive.inBalance archive.outside archive.empty
+              archive.last archive.noOps archive.ops archive.span archive.why archive.zero archive.zeroHint archive.zeroHintDebt
+              archive.restored archive.zeroAsk archive.zeroed archive.note archive.sheet.account archive.sheet.expense
+              archive.sheet.income archive.restoreHint.account archive.restoreHint.expense archive.restoreHint.income
+              tags.find tags.empty tags.nothing tags.note tags.edit tags.name tags.delete tags.deleteLabel tags.restored tags.taken
+              tags.general tags.generalPick tags.item tags.expenses tags.incomes tags.itemHint app.deleteItemQ app.deleteItemHint
+              app.removedFromHome app.changesSaved item.delete.income item.delete.account item.delete.expense sheets.left
+              sheets.findByName sheets.nothingFound'''.split():
+    labels[key] = key
+# Вклады, кредиты и проценты: тип счета и условия, как AccountFields.tsx
+for key in '''item.accountType.label item.accountType.current item.accountType.deposit item.accountType.investment item.accountType.loan
+              item.accountTypeHint.cash item.accountTypeHint.current item.accountTypeHint.deposit item.accountTypeHint.investment
+              item.accountTypeHint.loan item.interest.rateError item.interest.payout item.interest.payoutSame item.interest.payDay
+              item.interest.dayValue item.interest.dayNote acc.terms acc.sum acc.rate acc.rateUnit acc.per.year acc.per.month acc.per.day
+              acc.term.label acc.term.none acc.term.howLong acc.term.units.day acc.term.units.month acc.term.units.year acc.term.to
+              acc.group.took acc.group.gave acc.group.many acc.view.label acc.view.bank-loan acc.view.credit-card acc.view.org-loan
+              acc.view.person-loan acc.view.org-lent acc.view.person-lent acc.view.debts acc.viewHint.bank-loan acc.viewHint.credit-card
+              acc.viewHint.org-loan acc.viewHint.person-loan acc.viewHint.org-lent acc.viewHint.person-lent acc.viewHint.debts
+              acc.method.label acc.method.annuity acc.method.equal acc.method.diff acc.method.interest acc.method.end acc.method.free
+              acc.methodHint.annuity acc.methodHint.equal acc.methodHint.diff acc.methodHint.interest acc.methodHint.end acc.methodHint.free
+              acc.method.monthly acc.method.once acc.method.over acc.method.gain acc.lastPay acc.paysLeft acc.payFrom acc.notSet acc.noRate acc.payoutDay acc.justDebt
+              acc.who acc.whom acc.orgName acc.personName acc.startHint acc.deposit.start acc.deposit.total acc.deposit.month acc.deposit.ends
+              acc.deposit.payout acc.payouts.same acc.payouts.sameHint acc.payouts.other acc.payouts.otherHint acc.payouts.end
+              acc.payouts.endHint acc.card.limit acc.card.limitEmpty acc.card.grace acc.card.min acc.card.ofDebt acc.card.payTill
+              acc.card.note acc.invest.put acc.payerNote acc.leftNote'''.split():
+    labels[key] = key
+for color in ('s1', 's2', 's3', 's4', 'sky', 's6', 's7', 's8', 'brown', 'graphite'):
+    labels[f'item.color.{color}'] = f'item.color.{color}'
+for group in ('money', 'shopping', 'home', 'travel', 'health', 'leisure', 'other'):
+    labels[f'item.iconGroup.{group}'] = f'item.iconGroup.{group}'
+# Тексты с числом: формы one, few, many, other; Android берет их через pluralKeys
+plurals = 'stats.operations stats.showAll stats.categoriesCount feed.show tags.count tags.deleteHint tags.deleted'.split()
+for base in plurals:
+    for form in ('one', 'few', 'many', 'other'):
+        labels[f'{base}_{form}'] = f'{base}_{form}'
 # Формы числа: в ru четыре, в en две; недостающие берут _other
 for unit in ('day', 'week', 'month', 'year'):
     labels[f'repeat.everyOne.{unit}'] = f'repeat.everyOne.{unit}'
@@ -183,6 +319,14 @@ write(KOTLIN / 'Errors.kt', header + 'package org.evercoin.mobile\n\nfun apiMess
       + '    "app.sessionEnded" -> R.string.ec_app_session_ended\n'
       + '    "app.noServer" -> R.string.ec_app_no_server\n'
       + '    else -> R.string.ec_auth_generic_error\n}\n')
+def resource(key):
+    return 'ec_' + re.sub(r'([A-Z])', r'_\1', key).lower().replace('.', '_').replace('-', '_')
+
+
+write(KOTLIN / 'Plurals.kt', header + 'package org.evercoin.mobile\n\n// Формы one, few, many, other текстов с числом\n'
+      'val pluralKeys = mapOf(\n' + ''.join(
+          f'    "{base}" to intArrayOf({", ".join("R.string." + resource(base + "_" + form) for form in ("one", "few", "many", "other"))}),\n'
+          for base in plurals) + ')\n')
 native = {
     'mobile.updateError': ('Не удалось проверить или установить обновление. Проверьте выпуск еще раз.', 'Could not verify or install the update. Check again.'),
     'mobile.updateNone': ('Для этого устройства нет доступных обновлений.', 'No updates available for this device.'),
@@ -242,9 +386,8 @@ for locale in ('ru', 'en'):
                 if part not in value and re.fullmatch(r'.+_(few|many)', part):
                     part = part.rsplit('_', 1)[0] + '_other'
                 value = value[part]
-        name = re.sub(r'([A-Z])', r'_\1', key).lower().replace('.', '_').replace('-', '_')
         safe = escape(value).replace("'", "\\'").replace('"', '\\"')
-        xml.append(f'    <string name="ec_{name}">{safe}</string>')
+        xml.append(f'    <string name="{resource(key)}">{safe}</string>')
         catalog.setdefault(key, {'extractionState': 'manual', 'localizations': {}})['localizations'][locale] = {
             'stringUnit': {'state': 'translated', 'value': value}}
     folder = 'values' if locale == 'ru' else 'values-en'

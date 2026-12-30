@@ -127,6 +127,9 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var period by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var step by rememberSaveable(book.defaultStep) { mutableStateOf(book.defaultStep) }
+    // Свой период из календаря: «начало..конец», пусто — шаг листания
+    var custom by rememberSaveable { mutableStateOf("") }
+    var browsing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Entry?>(null) }
     var assistant by remember { mutableStateOf(false) }
@@ -137,7 +140,13 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
     var plans by remember { mutableStateOf(false) }
     var resetting by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Entry?>(null) }
-    val span = Span(LocalDate.parse(period), step)
+    val span = Span(LocalDate.parse(period), step,
+        custom.takeIf { it.isNotEmpty() }?.split("..")?.let { LocalDate.parse(it[0]) to LocalDate.parse(it[1]) })
+    fun show(next: Span) {
+        period = next.anchor.toString()
+        step = next.step
+        custom = next.custom?.let { (a, b) -> "$a..$b" }.orEmpty()
+    }
     val statement = remember(span, book) { Statement(book.items, book.entries, YearMonth.from(span.anchor), book.currency, book.rates, span) }
     val locale = LocalConfiguration.current.locales[0]
     Box(Modifier.fillMaxSize().background(Ink.accent).safeDrawingPadding()) {
@@ -145,34 +154,19 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
             if (tab != 4) {
                 val today = LocalDate.now()
                 val next = span.last < today
-                val title = when (step) {
-                    Step.year -> span.first.year.toString()
-                    Step.month -> span.first.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)).replaceFirstChar { it.titlecase(locale) }
-                    Step.day -> span.first.format(DateTimeFormatter.ofPattern("d MMM yyyy", locale))
-                    Step.week -> {
-                        val format = DateTimeFormatter.ofPattern("dd.MM.yy", locale)
-                        span.first.format(format) + " – " + span.last.format(format)
-                    }
-                }
+                val back = if (span.custom != null) S.ec_period_prev_custom else listOf(S.ec_period_prev_day, S.ec_period_prev_week, S.ec_period_prev_month, S.ec_period_prev_year)[step.ordinal]
+                val ahead = if (span.custom != null) S.ec_period_next_custom else listOf(S.ec_period_next_day, S.ec_period_next_week, S.ec_period_next_month, S.ec_period_next_year)[step.ordinal]
+                // Нажатие на название открывает «Листать по», стрелки листают шаг
                 Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                    IconButton({ period = span.move(-1).toString() }) {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(listOf(S.ec_period_prev_day, S.ec_period_prev_week, S.ec_period_prev_month, S.ec_period_prev_year)[step.ordinal]), tint = Ink.accentFg)
+                    IconButton({ show(span.shift(-1)) }) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(back), tint = Ink.accentFg)
                     }
-                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier =
-                        Modifier.clickable { period = LocalDate.now().toString() }.padding(14.dp),
+                    Text(spanTitle(span), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier =
+                        Modifier.weight(1f, false).clickable(role = androidx.compose.ui.semantics.Role.Button) { browsing = true }.padding(14.dp),
                         color = Ink.accentFg, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                    IconButton({ period = minOf(span.move(1), today).toString() }, enabled = next) {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(listOf(S.ec_period_next_day, S.ec_period_next_week, S.ec_period_next_month, S.ec_period_next_year)[step.ordinal]),
+                    IconButton({ show(span.shift(1)) }, enabled = next) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(ahead),
                             tint = Ink.accentFg.copy(alpha = if (next) 1f else 0.38f))
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-                    Step.entries.forEach { option ->
-                        TextButton({ step = option }, Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColors(containerColor = if (option == step) Ink.accentFg.copy(alpha = 0.2f) else Color.Transparent),
-                            contentPadding = PaddingValues(0.dp)) {
-                            Text(stringResource(option.label()), color = Ink.accentFg, fontSize = 13.sp)
-                        }
                     }
                 }
                 Row(Modifier.padding(bottom = 12.dp)) {
@@ -212,7 +206,7 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                         } else session.message = S.ec_errors_ledger_account_archived
                     }
                     }
-                    3 -> Stats(statement)
+                    3 -> Stats(book, span, statement, { show(span.shift(it)) }) { browsing = true }
                     4 -> {
                         Text(book.name, Modifier.padding(20.dp), fontSize = 22.sp, fontWeight = FontWeight.Medium)
                         if (book.demo) TextButton({ resetting = true }, Modifier.padding(horizontal = 12.dp)) {
@@ -259,6 +253,7 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
             } },
             dismissButton = { TextButton({ removing = null }) { Text(stringResource(S.ec_common_cancel)) } })
     }
+    if (browsing) PeriodSheet(span, ::show) { browsing = false }
     if (assistant && !book.demo) Assistant(session, book) { assistant = false }
     draft?.let { initial ->
         val close = { draft = null; editing = null }
@@ -266,7 +261,7 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
             containerColor = Ink.accent, dragHandle = null) {
             Composer(initial, editing, close) { change ->
                 session.mutate(change, save) {
-                    period = change.entry.date
+                    show(span.reveal(LocalDate.parse(change.entry.date)))
                     if (tab == 4) tab = 0
                     close()
                 }
@@ -281,7 +276,7 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
             val seed = demoEntries(LocalDate.now().toString())
             save(seed)
             session.demo(seed)
-            period = LocalDate.now().toString()
+            show(Span(LocalDate.now(), step))
             tab = 0
             resetting = false
         }) { Text(stringResource(S.ec_common_reset)) } }
@@ -371,23 +366,9 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
         .background(Ink.idle), contentAlignment = Alignment.Center) {
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(fill)
             .background(Brush.verticalGradient(listOf(lerp(color, Ink.accentFg, .18f), color))))
-        Icon(symbol(item.icon), null, Modifier.size(24.dp), if (item.kind == Kind.account) Ink.accountInk else Ink.accentFg)
+        Icon(androidx.compose.ui.res.painterResource(itemIcons[item.icon] ?: R.drawable.ic_item_money), null, Modifier.size(24.dp),
+            if (item.kind == Kind.account) Ink.accountInk else Ink.accentFg)
     }
-}
-
-private fun symbol(id: String): ImageVector = when (id) {
-    "salary", "bonus" -> Icons.Outlined.Star
-    "cashback", "fun" -> Icons.Outlined.FavoriteBorder
-    "card", "credit-card", "cash" -> Icons.Outlined.AccountBox
-    "savings" -> Icons.Outlined.Lock
-    "food", "household" -> Icons.Outlined.ShoppingCart
-    "connection" -> Icons.Outlined.Call
-    "home" -> Icons.Outlined.Home
-    "travel", "transport", "fuel" -> Icons.Outlined.Place
-    "study", "freelance" -> Icons.Outlined.Edit
-    "programs" -> Icons.Outlined.PlayArrow
-    "service" -> Icons.Outlined.Build
-    else -> Icons.Outlined.Face
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -396,20 +377,86 @@ private fun symbol(id: String): ImageVector = when (id) {
     val book = LocalBook.current
     var query by remember { mutableStateOf("") }
     var type by remember { mutableIntStateOf(0) }
-    Column(Modifier.padding(8.dp).background(Ink.surface, RoundedCornerShape(18.dp)).padding(10.dp)) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(S.ec_feed_search_and_filter)) })
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            listOf(S.ec_feed_type_all, S.ec_plate_expense, S.ec_plate_income, S.ec_feed_type_transfer).forEachIndexed { i, name ->
-                FilterChip(type == i, { type = i }, { Text(stringResource(name)) }, Modifier.padding(end = 4.dp))
-            }
-        }
-    }
+    // Окно «Поиск и фильтр»: тип, статья или счет, сумма от и до (Feed.tsx)
+    var filters by remember { mutableStateOf(false) }
+    var only by remember { mutableStateOf<String?>(null) }
+    var from by remember { mutableStateOf("") }
+    var to by remember { mutableStateOf("") }
     val names = items.keys.associateWith { label(it) }
+    val low = amountOf(from) ?: 0L
+    val high = amountOf(to) ?: Long.MAX_VALUE
+    fun kindOf(row: Entry) = when { items[row.sourceId]?.kind == Kind.income -> 2; items[row.targetId]?.kind == Kind.expense -> 1; else -> 3 }
     val filtered = statement.rows.filter { row ->
-        val kind = when { items[row.sourceId]?.kind == Kind.income -> 2; items[row.targetId]?.kind == Kind.expense -> 1; else -> 3 }
-        (type == 0 || type == kind) && (query.isBlank() || (listOf(row.note, names[row.sourceId], names[row.targetId],
+        val kind = kindOf(row)
+        (type == 0 || type == kind) && (only == null || row.sourceId == only || row.targetId == only) &&
+            row.amount in low..high && (query.isBlank() || (listOf(row.note, names[row.sourceId], names[row.targetId],
             money(row.amount, true, currency = items.getValue(if (kind == 2) row.targetId else row.sourceId).currency)) +
             row.tagIds.mapNotNull { book.tags[it] }).any { it?.contains(query.trim(), true) == true })
+    }
+    Column(Modifier.padding(8.dp).background(Ink.surface, RoundedCornerShape(18.dp)).padding(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                label = { Text(stringResource(S.ec_feed_search_and_filter)) })
+            val active = type != 0 || only != null || from.isNotBlank() || to.isNotBlank()
+            IconButton({ filters = true }, Modifier.padding(start = 4.dp).background(if (active) Ink.accentSoft else Ink.surface2, CircleShape)) {
+                Icon(Icons.Outlined.Menu, stringResource(S.ec_feed_search_and_filter), tint = if (active) Ink.accent else Ink.fg2)
+            }
+        }
+        only?.let { id ->
+            AssistChip({ only = null }, { Text(label(id)) }, Modifier.padding(top = 6.dp),
+                trailingIcon = { Icon(Icons.Outlined.Close, stringResource(S.ec_feed_remove_filter), Modifier.size(16.dp)) })
+        }
+    }
+    if (filters) ModalBottomSheet(onDismissRequest = { filters = false }, sheetState = rememberModalBottomSheetState(true),
+        containerColor = Ink.surface) {
+        var expanded by remember { mutableStateOf(setOf<Kind>()) }
+        val counts = statement.rows.flatMap { listOf(it.sourceId, it.targetId) }.groupingBy { it }.eachCount()
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(S.ec_feed_type), color = Ink.fg2, fontSize = 13.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                listOf(S.ec_feed_type_all, S.ec_home_expenses, S.ec_home_incomes, S.ec_feed_type_transfer).forEachIndexed { i, name ->
+                    FilterChip(type == i, { type = i }, { Text(stringResource(name)) }, Modifier.padding(end = 4.dp))
+                }
+            }
+            // У расходов — расходы и счета, у переводов — только счета
+            val groups = listOfNotNull(
+                (Kind.expense to S.ec_home_expenses).takeIf { type == 0 || type == 1 },
+                (Kind.income to S.ec_home_incomes).takeIf { type == 0 || type == 2 },
+                Kind.account to S.ec_home_accounts)
+            for ((kind, title) in groups) {
+                val rows = statement.items.filter { it.kind == kind && (!it.archived || (counts[it.id] ?: 0) > 0) }
+                    .sortedByDescending { counts[it.id] ?: 0 }
+                if (rows.isEmpty()) continue
+                val shown = if (kind in expanded) rows else rows.filter { (counts[it.id] ?: 0) > 0 || it.id == only }.take(8)
+                Text(stringResource(title), color = Ink.fg2, fontSize = 13.sp)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shown.forEach { item ->
+                        FilterChip(item.id == only, { only = if (item.id == only) null else item.id }, { Text(label(item.id)) },
+                            leadingIcon = { Box(Modifier.size(8.dp).background(when (kind) {
+                                Kind.expense -> Ink.positive; Kind.income -> Ink.income; Kind.account -> Ink.account }, CircleShape)) })
+                    }
+                    if (rows.size > shown.size) AssistChip({ expanded = expanded + kind },
+                        { Text(stringResource(S.ec_feed_more).replace("{{count}}", (rows.size - shown.size).toString())) })
+                }
+            }
+            Text(stringResource(S.ec_feed_amount).replace("₽", sign(book.currency)), color = Ink.fg2, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(from, { from = it }, Modifier.weight(1f), singleLine = true, isError = from.isNotBlank() && amountOf(from) == null,
+                    placeholder = { Text(stringResource(S.ec_feed_from)) }, label = { Text(stringResource(S.ec_feed_amount_from)) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                Text("–", Modifier.padding(horizontal = 8.dp))
+                OutlinedTextField(to, { to = it }, Modifier.weight(1f), singleLine = true, isError = to.isNotBlank() && amountOf(to) == null,
+                    placeholder = { Text(stringResource(S.ec_feed_to)) }, label = { Text(stringResource(S.ec_feed_amount_to)) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton({ type = 0; only = null; from = ""; to = ""; query = ""; expanded = emptySet() }) {
+                    Text(stringResource(S.ec_common_reset))
+                }
+                Button({ filters = false }, Modifier.weight(1f)) { Text(plural("feed.show", filtered.size)) }
+            }
+        }
     }
     if (filtered.isEmpty()) Text(stringResource(S.ec_feed_empty), Modifier.padding(24.dp), color = Ink.accentFg)
     filtered.groupBy { it.date }.forEach { (date, rows) ->
@@ -463,23 +510,6 @@ private fun symbol(id: String): ImageVector = when (id) {
     }
 }
 
-@Composable private fun Stats(statement: Statement) {
-    for (kind in listOf(Kind.expense, Kind.income)) {
-        val total = if (kind == Kind.expense) statement.expense else statement.income
-        Text(stringResource(if (kind == Kind.expense) S.ec_home_expenses else S.ec_home_incomes), Modifier.padding(18.dp), fontSize = 22.sp)
-        if (total == 0L) Text(money(0, currency = statement.currency), Modifier.padding(horizontal = 18.dp))
-        statement.items.filter { it.kind == kind && statement.value(it) > 0 }
-            .sortedByDescending { statement.value(it) }.forEach { item ->
-                val amount = statement.value(item)
-                Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
-                    Row { Text(label(item.id), Modifier.weight(1f)); Text(money(amount, true, currency = statement.currency)) }
-                    LinearProgressIndicator(progress = { amount.toFloat() / total },
-                        modifier = Modifier.fillMaxWidth().padding(top = 7.dp), color = Ink.accent, trackColor = Ink.line)
-                }
-            }
-    }
-}
-
 // Сообщение островком над нижним меню: значок слева, текст, «Отменить» зеленой кнопкой; исчезает само
 @Composable private fun Notice(toast: Toast, close: () -> Unit) {
     LaunchedEffect(toast) {
@@ -491,7 +521,7 @@ private fun symbol(id: String): ImageVector = when (id) {
         verticalAlignment = Alignment.CenterVertically) {
         Icon(if (toast.undo != null) Icons.Outlined.Delete else Icons.Outlined.Info, null,
             Modifier.size(32.dp).background(Ink.surface2, CircleShape).padding(6.dp), Ink.fg2)
-        Text(stringResource(toast.text), Modifier.weight(1f).padding(horizontal = 10.dp))
+        Text(toast.plain ?: stringResource(toast.text), Modifier.weight(1f).padding(horizontal = 10.dp))
         toast.undo?.let { undo ->
             Button({ close(); undo() }, Modifier.heightIn(min = 40.dp)) { Text(stringResource(S.ec_app_undo)) }
         }

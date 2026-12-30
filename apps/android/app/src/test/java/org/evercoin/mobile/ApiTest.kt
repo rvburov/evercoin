@@ -20,8 +20,8 @@ class ApiTest {
             else { sent += "$method $path" to JSONObject(body!!); Reply(200, "{}") }
         }
         api.authenticate(AuthStep.login, "test", "test", "")
-        api.item(book, id, Kind.account, "Cash", true, -300L, "GBP", false, true)
-        api.item(book, id, Kind.account, "New", false, 0, "RUB", true, true)
+        api.item(book, id, Kind.account, "Cash", true, -300L, "GBP", false, "cash", "wallet", null)
+        api.item(book, id, Kind.account, "New", false, 0, "RUB", true, "cash", "wallet", null)
         api.budget(book, id, 0)
         api.archive(book, Item(id, Kind.expense, archived = true))
         api.tag(book, id, "Blue", true)
@@ -29,12 +29,43 @@ class ApiTest {
         assertEquals("POST /books/$id/items", sent[0].first)
         assertEquals(-300L, sent[0].second.getLong("opening"))
         assertEquals("cash", sent[0].second.getString("accountType"))
-        assertEquals(setOf("name", "included"), sent[1].second.keys().asSequence().toSet())
+        assertEquals(setOf("name", "icon", "included", "accountType"), sent[1].second.keys().asSequence().toSet())
         assertTrue(sent[2].first.startsWith("PUT /books/$id/items/$id/budgets/"))
         assertEquals(0L, sent[2].second.getLong("amount"))
         assertFalse(sent[3].second.getBoolean("archived"))
         assertEquals("Blue", sent[4].second.getString("name"))
         assertEquals("PATCH /me/settings", sent[5].first)
+        // Расход с цветом, перенос остатка с «Отменить», метка: удаление, возврат и статья
+        api.item(book, id, Kind.expense, "Food", true, 500L, "RUB", true, "current", "cart", "s3")
+        assertEquals("s3", sent[6].second.getString("color"))
+        assertEquals(500L, sent[6].second.getLong("budget"))
+        assertFalse(sent[6].second.has("accountType"))
+        val other = "00000000-0000-4000-8000-000000000008"
+        val operation = "00000000-0000-4000-8000-000000000009"
+        val closing = Api { path, method, body, _ ->
+            if (path == "/auth/login") Reply(200, """{"status":"ok","user":{"id":7}}""", "evercoin_session=fixture")
+            else {
+                sent += "$method $path" to (body?.let(::JSONObject) ?: JSONObject())
+                when {
+                    path.endsWith("/close") -> Reply(200, """{"item":{"rev":42},"operation":{}}""")
+                    method == "DELETE" -> Reply(200, """{"rev":43}""")
+                    else -> Reply(200, "{}")
+                }
+            }
+        }
+        closing.authenticate(AuthStep.login, "test", "test", "")
+        assertEquals(42L, closing.close(book, id, other, operation, -1500, "2026-12-30", "Остаток"))
+        assertEquals("POST /books/$id/items/$id/close", sent[7].first)
+        assertEquals(other, sent[7].second.getString("targetId"))
+        assertEquals(-1500L, sent[7].second.getLong("expectedRest"))
+        closing.undoClose(book, id, operation, 42)
+        assertEquals(42L, sent[8].second.getLong("rev"))
+        assertEquals(43L, closing.deleteTag(book, id))
+        assertEquals("DELETE /books/$id/tags/$id?undo=1", sent[9].first)
+        closing.restoreTag(book, id, 43)
+        assertEquals("POST /books/$id/tags/$id/restore", sent[10].first)
+        closing.bindTag(book, id, null)
+        assertTrue(sent[11].second.isNull("itemId"))
         assertNull(catalogAmount("-1", false))
         assertEquals(-123L, catalogAmount("-1,23", true))
         assertEquals(0L, catalogAmount("0.00", false))
@@ -134,5 +165,45 @@ class ApiTest {
         assertEquals("Kiosk", JSONObject(sent[2].third!!).getString("name"))
         assertEquals(tag.id, JSONObject(sent[3].third!!).getJSONArray("tagIds").getString(0))
         assertEquals(42L, JSONObject(sent[5].third!!).getLong("rev"))
+    }
+
+    // Карточка счета → что уходит на сервер: как settle и accountFrom в apps/web/src/accounts.ts
+    @Test fun accountTermsLikeTheWeb() {
+        val today = "2026-11-25"
+        val loan = TermsForm(view = "bank-loan", sum = "500000", rate = "18", count = "36", start = today, payFromId = "card")
+            .settle("loan", today)
+        assertEquals(1807620L, loan.payment)
+        assertEquals("2029-11-25", loan.until)
+        assertEquals(-50000000L, loan.opening)
+        assertEquals(36, loan.rows.size)
+        assertEquals("annuity", loan.terms!!.getString("method"))
+        assertEquals(36, loan.terms!!.getJSONObject("term").getInt("count"))
+        assertEquals(setOf("rate", "day", "until", "payment", "payFromId"), loan.interest!!.keys().asSequence().toSet())
+        assertEquals(1800, loan.interest!!.getInt("rate"))
+        // Без счета оплаты — только напоминание; у банковского кредита — в сам день платежа
+        val remind = TermsForm(view = "bank-loan", sum = "500000", rate = "18", count = "36", start = today).settle("loan", today)
+        assertEquals("reminder", remind.interest!!.getString("mode"))
+        assertEquals(0, remind.terms!!.getInt("before"))
+        // Займ человеку без ставки — все в конце срока
+        val lent = TermsForm(view = "person-lent", who = "Аня", sum = "10000", count = "6", start = today).settle("loan", today)
+        assertEquals("end", lent.method)
+        assertEquals(1000000L, lent.opening)
+        assertEquals("Аня", lent.terms!!.getString("who"))
+        // Вклад: проценты на этот счет, срок полгода
+        val deposit = TermsForm(sum = "300000", rate = "14", count = "6", start = today).settle("deposit", today)
+        assertEquals("2027-05-25", deposit.until)
+        assertEquals(2143907L, deposit.rows.sumOf { it.interest })
+        assertFalse(deposit.interest!!.has("payoutId"))
+        assertEquals(3, deposit.terms!!.getInt("before"))
+        // Кредитка: день платежа — расписание без ставки
+        val card = TermsForm(view = "credit-card", limit = "100000", grace = "55", day = 10).settle("loan", today)
+        assertEquals(10000000L, card.terms!!.getLong("limit"))
+        assertEquals(0, card.interest!!.getInt("rate"))
+        assertEquals("reminder", card.interest!!.getString("mode"))
+        // Долги — только вид; неверная ставка не сохраняется
+        assertNull(TermsForm(view = "debts").settle("loan", today).interest)
+        assertTrue(TermsForm(rate = "1000").settle("deposit", today).invalid)
+        assertNull(TermsForm().settle("current", today).terms)
+        assertEquals(1650, rateOf("16,5"))
     }
 }
