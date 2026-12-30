@@ -16,29 +16,40 @@ struct ItemCircle: View {
 // Иконка из каталога: «item-money»; неизвестная — деньги
 func itemImage(_ item: Item) -> String { "item-" + (itemIcons.contains(item.icon ?? "") ? item.icon! : "money") }
 
-private func tint(_ slice: Slice) -> Color { slice.id == "rest" ? Ink.idle : Ink.of(slice.color) }
+// Цвет доли: «Остальное» серым. Не tint: внутри View это имя занято модификатором SwiftUI
+private func sliceColor(_ slice: Slice) -> Color { slice.id == "rest" ? Ink.idle : Ink.of(slice.color) }
 
 // Кольцо: доли с узким зазором; одна доля или пусто — целое кольцо
 private struct Donut: View {
     let parts: [Slice]
     let size: CGFloat
+
     var body: some View {
-        let total = parts.reduce(0) { $0 + $1.value }
         let width = size * 0.1
         ZStack {
             if parts.count < 2 {
-                Circle().stroke(total == 0 ? Ink.surface2 : tint(parts[0]), lineWidth: width)
+                Circle().stroke(parts.first.map(sliceColor) ?? Ink.surface2, lineWidth: width)
             } else {
-                let gap = 0.004
-                ForEach(parts.indices, id: \.self) { i in
-                    let before = parts[..<i].reduce(0) { $0 + $1.value }
-                    let from = Double(before) / Double(total), to = Double(before + parts[i].value) / Double(total)
-                    Circle().trim(from: from + gap, to: max(from + gap + 0.001, to - gap))
-                        .stroke(tint(parts[i]), lineWidth: width).rotationEffect(.degrees(-90))
+                ForEach(arcs.indices, id: \.self) { i in
+                    Circle().trim(from: arcs[i].from, to: arcs[i].to)
+                        .stroke(sliceColor(parts[i]), lineWidth: width).rotationEffect(.degrees(-90))
                 }
             }
         }
         .padding(width / 2).frame(width: size, height: size).accessibilityHidden(true)
+    }
+
+    // Начало и конец каждой доли от 0 до 1
+    private var arcs: [(from: Double, to: Double)] {
+        let total = Double(parts.reduce(Int64(0)) { $0 + $1.value })
+        let gap = 0.004
+        var before: Int64 = 0
+        return parts.map { part in
+            let from = Double(before) / total
+            before += part.value
+            let to = Double(before) / total
+            return (from: from + gap, to: max(from + gap + 0.001, to - gap))
+        }
     }
 }
 
@@ -53,61 +64,76 @@ struct StatsView: View {
     @State private var open: String?
 
     var body: some View {
-        let rings = [-1, 0, 1].map { step in
-            let part = step == 0 ? span : span.shift(step)
-            return categoryRows(book.items, book.entries, kind: kind, from: part.first, to: part.last, currency: book.currency, rates: book.rates)
-        }
-        let rows = rings[1]
-        let total = rows.reduce(0) { $0 + $1.amount }
-        let ring = slices(rows)
-        let later = span.last < Dates.day()
+        let rings: [[CategoryRow]] = [-1, 0, 1].map { rows($0) }
         VStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(tr("stats.categories")).font(.headline)
-                    Spacer()
-                    Text(plural("stats.categoriesCount", rows.count)).font(.footnote).foregroundStyle(Ink.fg3)
-                }
-                // Соседние периоды по краям, меньше и бледнее: нажатие или свайп листают период
-                HStack {
-                    Button { shift(-1) } label: { Donut(parts: slices(rings[0]), size: 56).opacity(0.45) }
-                        .accessibilityLabel(arrowLabel(span, -1))
-                    Spacer()
-                    Button(action: browse) {
-                        ZStack {
-                            Donut(parts: ring, size: 190)
-                            VStack(spacing: 2) {
-                                Text(kind == .expense ? tr("home.expenses") : tr("home.incomes")).font(.footnote).foregroundStyle(Ink.fg2)
-                                Text(money(total, currency: book.currency)).font(total >= 100_000_000 ? .title3.bold() : .title2.bold())
-                                    .foregroundStyle(Ink.fg).minimumScaleFactor(0.6).lineLimit(1)
-                            }.frame(width: 140)
-                        }
-                    }.accessibilityHint(tr("plate.browseBy"))
-                    Spacer()
-                    Button { shift(1) } label: { Donut(parts: slices(rings[2]), size: 56).opacity(later ? 0.45 : 0.15) }
-                        .disabled(!later).accessibilityLabel(arrowLabel(span, 1))
-                }
-                .buttonStyle(.plain)
-                .gesture(DragGesture(minimumDistance: 30).onEnded { value in
-                    guard abs(value.translation.width) > 80, abs(value.translation.width) > abs(value.translation.height) else { return }
-                    if value.translation.width > 0 { shift(-1) } else if later { shift(1) }
-                })
-                Picker(tr("stats.whatToShow"), selection: $kind) {
-                    Text(tr("plate.expense")).tag(Kind.expense)
-                    Text(tr("plate.income")).tag(Kind.income)
-                }.pickerStyle(.segmented).onChange(of: kind) { _, _ in all = false; open = nil }
-                if rows.isEmpty { Text(tr("stats.empty")).foregroundStyle(Ink.fg2).padding(.vertical, 12) }
-                ForEach(Array((all ? rows : Array(rows.prefix(ringTop))).enumerated()), id: \.element.item.id) { _, row in
-                    category(row, total: total, color: ring.first { $0.id == row.item.id }.map(tint) ?? Ink.idle)
-                }
-                if rows.count > ringTop {
-                    Button(all ? tr("stats.collapse") : plural("stats.showAll", rows.count)) { all.toggle() }
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(14).background(Ink.surface, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 8).padding(.top, 8)
+            categories(rings)
             if let parts = span.parts() { PartsView(book: book, span: span, statement: statement, unit: parts.0, ranges: parts.1) }
         }
+    }
+
+    // Статьи периода: step 0 — текущий, -1 и 1 — соседние
+    private func rows(_ step: Int) -> [CategoryRow] {
+        let part = step == 0 ? span : span.shift(step)
+        return categoryRows(book.items, book.entries, kind: kind, from: part.first, to: part.last, currency: book.currency, rates: book.rates)
+    }
+
+    private func categories(_ rings: [[CategoryRow]]) -> some View {
+        let rows = rings[1]
+        let total = rows.reduce(Int64(0)) { $0 + $1.amount }
+        let ring = slices(rows)
+        let colors = Dictionary(ring.map { ($0.id, sliceColor($0)) }, uniquingKeysWith: { first, _ in first })
+        let shown = all ? rows : Array(rows.prefix(ringTop))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(tr("stats.categories")).font(.headline)
+                Spacer()
+                Text(plural("stats.categoriesCount", rows.count)).font(.footnote).foregroundStyle(Ink.fg3)
+            }
+            carousel(rings, ring: ring, total: total)
+            Picker(tr("stats.whatToShow"), selection: $kind) {
+                Text(tr("plate.expense")).tag(Kind.expense)
+                Text(tr("plate.income")).tag(Kind.income)
+            }.pickerStyle(.segmented).onChange(of: kind) { _, _ in all = false; open = nil }
+            if rows.isEmpty { Text(tr("stats.empty")).foregroundStyle(Ink.fg2).padding(.vertical, 12) }
+            ForEach(shown, id: \.item.id) { row in
+                category(row, total: total, color: colors[row.item.id] ?? Ink.idle)
+            }
+            if rows.count > ringTop {
+                Button(all ? tr("stats.collapse") : plural("stats.showAll", rows.count)) { all.toggle() }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(14).background(Ink.surface, in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 8).padding(.top, 8)
+    }
+
+    // Соседние периоды по краям, меньше и бледнее: нажатие или свайп листают период
+    private func carousel(_ rings: [[CategoryRow]], ring: [Slice], total: Int64) -> some View {
+        let later = span.last < Dates.day()
+        let font: Font = total >= 100_000_000 ? Font.title3.bold() : Font.title2.bold()
+        return HStack {
+            Button { shift(-1) } label: { Donut(parts: slices(rings[0]), size: 56).opacity(0.45) }
+                .accessibilityLabel(arrowLabel(span, -1))
+            Spacer()
+            Button(action: browse) {
+                ZStack {
+                    Donut(parts: ring, size: 190)
+                    VStack(spacing: 2) {
+                        Text(kind == .expense ? tr("home.expenses") : tr("home.incomes")).font(.footnote).foregroundStyle(Ink.fg2)
+                        Text(money(total, currency: book.currency)).font(font)
+                            .foregroundStyle(Ink.fg).minimumScaleFactor(0.6).lineLimit(1)
+                    }.frame(width: 140)
+                }
+            }.accessibilityHint(tr("plate.browseBy"))
+            Spacer()
+            Button { shift(1) } label: { Donut(parts: slices(rings[2]), size: 56).opacity(later ? 0.45 : 0.15) }
+                .disabled(!later).accessibilityLabel(arrowLabel(span, 1))
+        }
+        .buttonStyle(.plain)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { value in
+            let x = value.translation.width, y = value.translation.height
+            guard abs(x) > 80, abs(x) > abs(y) else { return }
+            if x > 0 { shift(-1) } else if later { shift(1) }
+        })
     }
 
     private func category(_ row: CategoryRow, total: Int64, color: Color) -> some View {
