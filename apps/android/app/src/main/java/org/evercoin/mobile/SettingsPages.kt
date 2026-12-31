@@ -87,7 +87,7 @@ import org.json.JSONObject
     }
 }
 
-@Composable private fun Note(text: String) {
+@Composable internal fun Note(text: String) {
     Text(text, Modifier.padding(horizontal = 26.dp, vertical = 6.dp), color = Ink.fg2, fontSize = 13.sp)
 }
 
@@ -113,6 +113,7 @@ internal fun settingsParent(page: String) = when {
     page == "pin" -> stringResource(S.ec_passcode_set_button)
     page == "pin-change" -> stringResource(S.ec_passcode_change)
     page == "recurring" -> stringResource(S.ec_plans_all)
+    page == "access" -> stringResource(S.ec_access_title)
     else -> stringResource(S.ec_nav_settings)
 }
 
@@ -136,7 +137,7 @@ internal fun Context.localized(): Context {
     return createConfigurationContext(config)
 }
 
-private fun copy(context: Context, text: String, secret: Boolean) {
+internal fun copy(context: Context, text: String, secret: Boolean) {
     val clip = ClipData.newPlainText("Evercoin", text)
     if (secret && Build.VERSION.SDK_INT >= 33)
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
@@ -153,6 +154,7 @@ internal fun SettingsTab(session: MobileSession, book: Book, page: String, open:
         page.startsWith("connect") -> ConnectPage(session, page.substringAfter(':', "")) { open("assistant") }
         page.startsWith("key:") -> KeyPage(session, page.removePrefix("key:"), open)
         page == "memory" -> MemoryPage(session, book)
+        page == "access" -> AccessPage(session)
         page == "sms" -> SmsPage(session, open)
         page.startsWith("sms:") -> SmsGuide(page.removePrefix("sms:"))
         page == "help" -> HelpPage(book, go, open)
@@ -172,6 +174,9 @@ internal fun SettingsTab(session: MobileSession, book: Book, page: String, open:
 private fun SettingsHome(session: MobileSession, book: Book, open: (String) -> Unit, go: (String) -> Unit, reset: () -> Unit) {
     val context = LocalContext.current
     var profile by remember { mutableStateOf<JSONObject?>(null) }
+    // Администратору — строка «Доступ»: участники, приглашения и коды
+    var admin by remember { mutableStateOf(false) }
+    if (!book.demo) LaunchedEffect(Unit) { admin = session.isAdmin() }
     var templates by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<String?>(null) }
     var export by remember { mutableStateOf(false) }
@@ -182,6 +187,7 @@ private fun SettingsHome(session: MobileSession, book: Book, open: (String) -> U
     Text(book.name, Modifier.padding(start = 20.dp, top = 16.dp), fontSize = 22.sp, fontWeight = FontWeight.Medium)
     if (!book.demo) Group {
         Line(stringResource(S.ec_profile_title), click = { session.fetch({ JSONObject(it.request("/me").body) }) { profile = it } })
+        if (admin) Line(stringResource(S.ec_access_title), stringResource(S.ec_access_summary), click = { open("access") })
         UpdatePanel(session)
     }
     profile?.let { Profile(session, it) { profile = null } }
@@ -321,7 +327,14 @@ private val confirmDefaults = setOf("editOne", "editMany", "deleteOps", "itemDel
 @Composable
 private fun AssistantPage(session: MobileSession, book: Book, open: (String) -> Unit) {
     var status by remember { mutableStateOf<JSONObject?>(null) }
-    if (!book.demo) LaunchedEffect(Unit) { session.fetch({ it.ai() }) { status = it } }
+    // У администратора еще расход на его ключах по людям: у него поля admin в ответе нет
+    var team by remember { mutableStateOf<List<AiPerson>?>(null) }
+    if (!book.demo) LaunchedEffect(Unit) {
+        session.fetch({ api -> api.ai().let { it to if (it.isNull("admin")) api.team() else null } }) { (ai, people) ->
+            status = ai
+            team = people
+        }
+    }
     Caption(stringResource(S.ec_settings_center_button))
     Group {
         Choice(stringResource(S.ec_settings_center_assistant), stringResource(S.ec_settings_center_assistant_hint), book.useAssistant) {
@@ -350,6 +363,17 @@ private fun AssistantPage(session: MobileSession, book: Book, open: (String) -> 
                 value = ai.optJSONObject("active")?.text("model").orEmpty())
             Line(stringResource(if (keys.isEmpty()) S.ec_ai_connect_key else S.ec_ai_connect_service), stringResource(S.ec_ai_own_key_hint),
                 click = { open("connect") })
+        }
+        ai.optJSONObject("admin")?.let { SharedKeys(it) }
+    }
+    team?.let { people ->
+        val saved = stringResource(S.ec_common_saved)
+        val shut = stringResource(S.ec_ai_closed_for)
+        TeamSpend(people, session.busy) { person, open, limit ->
+            session.fetch({ api -> api.aiAccess(person.userId, open, limit); api.team() }) {
+                team = it
+                session.toast = Toast(0, plain = if (open) saved else shut.replace("{{name}}", person.name))
+            }
         }
     }
     Caption(stringResource(S.ec_settings_confirm_caption))

@@ -231,6 +231,11 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
         reloadAfterWrite(current.id)
     }
 
+    // Администратор ли вошедший — для строки «Доступ» в настройках; без связи строки просто нет
+    suspend fun isAdmin(): Boolean = book?.demo == false && try {
+        withContext(Dispatchers.IO) { JSONObject(api.request("/me").body).optString("role") == "admin" }
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+
     internal fun <T> fetch(load: (Api) -> T, receive: (T) -> Unit) = run {
         require(book?.demo == false)
         receive(withContext(Dispatchers.IO) { load(api) })

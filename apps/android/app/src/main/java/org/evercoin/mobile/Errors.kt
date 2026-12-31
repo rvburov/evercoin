@@ -18,6 +18,10 @@ fun apiMessage(key: String) = when (key) {
     "errors.auth.unauthorized" -> R.string.ec_errors_auth_unauthorized
     "errors.auth.forbidden" -> R.string.ec_errors_auth_forbidden
     "errors.auth.origin" -> R.string.ec_errors_auth_origin
+    "errors.admin.login_taken" -> R.string.ec_errors_admin_login_taken
+    "errors.admin.not_member" -> R.string.ec_errors_admin_not_member
+    "errors.admin.terminal_only" -> R.string.ec_errors_admin_terminal_only
+    "errors.admin.delete_terminal" -> R.string.ec_errors_admin_delete_terminal
     "errors.ledger.direction" -> R.string.ec_errors_ledger_direction
     "errors.ledger.item_missing" -> R.string.ec_errors_ledger_item_missing
     "errors.ledger.account_changed" -> R.string.ec_errors_ledger_account_changed

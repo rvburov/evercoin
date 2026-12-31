@@ -6,7 +6,7 @@ func providerName(_ id: String) -> String {
 }
 
 // Ключ — только на устройстве и ненадолго: не уходит на другие устройства и стирается через две минуты
-private func copy(_ text: String, secret: Bool) {
+func copy(_ text: String, secret: Bool) {
     if secret {
         UIPasteboard.general.setItems([[UTType.plainText.identifier: text]],
                                       options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
@@ -37,6 +37,7 @@ struct SettingsTab: View {
                         case "sms": SmsPage(session: session) { path.append($0) }
                         case "help": HelpPage(book: current, go: go) { path.append($0) }
                         case "passcode": PasscodePage(session: session)
+                        case "access": AccessPage(session: session)
                         case "archive":
                             List { ArchiveList(book: current) { request = .archived($0) } }.navigationTitle(tr("archive.title"))
                         case "tags":
@@ -81,6 +82,8 @@ private struct SettingsHome: View {
     let reset: () -> Void
     let open: (String) -> Void
     @State private var member: Member?
+    // Администратору — строка «Доступ»: участники, приглашения и коды
+    @State private var admin = false
     @State private var templates = false
     @State private var chosen = ""
     @State private var applying = false
@@ -91,6 +94,9 @@ private struct SettingsHome: View {
             Section {
                 if !book.demo {
                     Button(tr("profile.title")) { session.fetch({ try await $0.member() }) { member = $0 } }
+                    if admin {
+                        Button { open("access") } label: { row(SettingText(tr("access.title"), tr("access.summary"))) }
+                    }
                 }
             } header: { Text(book.name).font(.title2).foregroundStyle(Ink.fg).textCase(nil) }
             Section {
@@ -160,6 +166,7 @@ private struct SettingsHome: View {
         .navigationTitle(tr("nav.settings"))
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 84) }
+        .task { if !book.demo { admin = await session.isAdmin() } }
         .sheet(isPresented: Binding(get: { member != nil }, set: { if !$0 { member = nil } })) {
             if let member { Profile(session: session, member: member).modifier(SessionStatus(session: session)) }
         }
@@ -198,9 +205,9 @@ private var versionLine: String {
 }
 
 // Строка списка: название слева, значение и стрелка справа
-private func row(_ title: String, value: String = "") -> some View { row(SettingText(title), value: value) }
+func row(_ title: String, value: String = "") -> some View { row(SettingText(title), value: value) }
 
-private func row(_ title: some View, value: String = "") -> some View {
+func row(_ title: some View, value: String = "") -> some View {
     HStack {
         title
         Spacer()
@@ -218,6 +225,9 @@ private struct AssistantPage: View {
     let book: Book
     let open: (String) -> Void
     @State private var status: Fields?
+    // У администратора еще расход на его ключах по людям: у него поля admin в ответе нет
+    @State private var team: [AiPerson]?
+    @State private var limitFor: AiPerson?
 
     var body: some View {
         List {
@@ -252,6 +262,7 @@ private struct AssistantPage: View {
                     }
                 }
             }
+            spend
             Section {
                 let values = Dictionary(uniqueKeysWithValues: confirmKeys.map { key in
                     (key, confirmRequired.contains(key) || (book.prefs.confirm[key] ?? confirmDefaults.contains(key)))
@@ -283,11 +294,42 @@ private struct AssistantPage: View {
             }
         }
         .navigationTitle(tr("nav.assistant"))
-        .task { if !book.demo { session.fetch({ try await $0.ai() }) { status = $0 } } }
+        .task { if !book.demo { load() } }
+        .sheet(item: $limitFor) { person in LimitSheet(person: person) { open, limit in access(person, open: open, limit: limit) } }
+    }
+
+    private func load() {
+        session.fetch({ api -> (Fields, [AiPerson]?) in
+            let ai = try await api.ai()
+            if ai["admin"] as? Fields != nil { return (ai, nil) }
+            let people = try await api.team()
+            return (ai, people)
+        }) { result in
+            status = result.0
+            team = result.1
+        }
+    }
+
+    // Ключи администратора у участника; у администратора — расход всех на его ключах
+    @ViewBuilder private var spend: some View {
+        if let shared = status?["admin"] as? Fields { SharedKeys(admin: shared) }
+        if let team { TeamSpend(team: team) { limitFor = $0 } }
+    }
+
+    private func access(_ person: AiPerson, open: Bool, limit: Int64) {
+        limitFor = nil
+        session.fetch({ api -> [AiPerson] in
+            try await api.aiAccess(person.userId, open: open, limitMicro: limit)
+            return try await api.team()
+        }) { people in
+            team = people
+            session.toast = Toast(text: "common.saved", plain: open ? tr("common.saved")
+                                  : tr("ai.closedFor").replacingOccurrences(of: "{{name}}", with: person.name))
+        }
     }
 }
 
-private func choice(_ label: some View, _ on: Bool) -> some View {
+func choice(_ label: some View, _ on: Bool) -> some View {
     HStack {
         label
         Spacer()

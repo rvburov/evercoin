@@ -282,6 +282,12 @@ final class MobileSession: ObservableObject {
         }
     }
 
+    // Администратор ли вошедший — для строки «Доступ» в настройках; без связи строки просто нет
+    func isAdmin() async -> Bool {
+        guard book?.demo == false else { return false }
+        return (try? await api.isAdmin()) ?? false
+    }
+
     func fetch<T>(_ work: @escaping (API) async throws -> T, then: @escaping (T) -> Void) {
         guard book?.demo == false else { return }
         run { [self] in then(try await work(api)) }

@@ -23,4 +23,5 @@ val pluralKeys = mapOf(
     "acc.card.daysLeft" to intArrayOf(R.string.ec_acc_card_days_left_one, R.string.ec_acc_card_days_left_few, R.string.ec_acc_card_days_left_many, R.string.ec_acc_card_days_left_other),
     "acc.card.graceDays" to intArrayOf(R.string.ec_acc_card_grace_days_one, R.string.ec_acc_card_grace_days_few, R.string.ec_acc_card_grace_days_many, R.string.ec_acc_card_grace_days_other),
     "acc.debts.closedSub" to intArrayOf(R.string.ec_acc_debts_closed_sub_one, R.string.ec_acc_debts_closed_sub_few, R.string.ec_acc_debts_closed_sub_many, R.string.ec_acc_debts_closed_sub_other),
+    "access.summaryCount" to intArrayOf(R.string.ec_access_summary_count_one, R.string.ec_access_summary_count_few, R.string.ec_access_summary_count_many, R.string.ec_access_summary_count_other),
 )

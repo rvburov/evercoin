@@ -41,18 +41,19 @@ def resource(key):
 def verify_api():
     api = read("openapi.json")
     endpoints = {
-        "get": ("me/updates/android/{channel} me/updates/android/{channel}/package books books/{bookId}/changes me/settings rates me me/chat templates "
+        "get": ("admin/people admin/ai me/updates/android/{channel} me/updates/android/{channel}/package books books/{bookId}/changes me/settings rates me me/chat templates "
                 "books/{bookId}/export.csv books/{bookId}/export.json ai/actions/{id}/file ai ai/keys/{provider}/models import/sms/key"),
         "post": ("me/password me/chat/files ai/transcribe books/{bookId}/assistant ai/actions/{id}/confirm "
                  "ai/actions/{id}/undo ai/actions/{id}/cancel ai/actions/{id}/answer books/{bookId}/repeats/{repeatId}/done "
                  "auth/login auth/register auth/reset auth/totp auth/totp/setup auth/totp/enable auth/logout "
                  "books/{bookId}/items books/{bookId}/tags books/{bookId}/operations books/{bookId}/templates/{templateId}/apply "
                  "books/{bookId}/operations/{operationId}/restore books/{bookId}/items/{itemId}/close "
+                 "admin/invites admin/invites/{id}/renew admin/users/{id}/reset-code admin/users/{id}/block admin/users/{id}/unblock "
                  "books/{bookId}/items/{itemId}/undo-close books/{bookId}/tags/{tagId}/restore books/{bookId}/memories ai/check import/sms/key"),
         "patch": ("me/profile me/settings books/{bookId}/items/{itemId} books/{bookId}/tags/{tagId} "
-                  "books/{bookId}/operations/{operationId} ai/keys/{provider}"),
-        "put": "me/chat books/{bookId}/items/{itemId}/budgets/{month} ai/keys/{provider}",
-        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId} books/{bookId}/tags/{tagId} ai/keys/{provider} import/sms/key",
+                  "books/{bookId}/operations/{operationId} ai/keys/{provider} admin/users/{id}"),
+        "put": "me/chat books/{bookId}/items/{itemId}/budgets/{month} ai/keys/{provider} admin/ai/users/{id}",
+        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId} books/{bookId}/tags/{tagId} ai/keys/{provider} import/sms/key admin/invites/{id} admin/users/{id}",
     }
     for method, paths in endpoints.items():
         for path in paths.split():
@@ -62,7 +63,8 @@ def verify_api():
     required = {
         "Changes": "book items tags operations repeats memories",
         "Memory": "id kind name names itemId ask manual createdAt deleted",
-        "User": "id",
+        "User": "id login name role status createdAt",
+        "Invite": "id login name expiresAt",
         "Book": "id name timezone",
         "Settings": "currency period plannedInFeed colorOverspend center language startDate voiceOnOpen memoryCards aiProvider confirm",
         "Item": "id kind name icon color currency opening included archived budget deleted accountType interest terms rev position",
@@ -358,13 +360,18 @@ for group in 'screen card deposit invest debts early end close lostSheet schedul
 for key in ('acc.ofCount acc.splitName acc.add acc.growsDebt app.noServer interest.growth common.done '
             'acc.moneyFrom acc.moneyIn acc.moneyOut acc.buyNow acc.notRecord acc.moneyNote acc.buyNote').split():
     labels[key] = key
+# Администратор: «Доступ» — участники, приглашения и коды, как страница access в Settings.tsx
+for key in flat(source['access'], 'access.'):
+    labels[key] = key
+for key in 'people.until auth.inviteCode stats.ofPlan'.split():
+    labels[key] = key
 for key in ('app.centerAdd feed.transfer nav.assistant archive.title plans.all plate.period app.export profile.title common.back '
             'common.copy common.done common.onOne common.onMany common.offMany common.saved common.failed').split():
     labels[key] = key
 # Тексты с числом: формы one, few, many, other; Android берет их через pluralKeys
 plurals = ('stats.operations stats.showAll stats.categoriesCount feed.show tags.count tags.deleteHint tags.deleted '
            'lock.wrong memory.times memory.forgotMany assistant.card.more assistant.card.feed assistant.card.rankRest '
-           'assistant.card.ops ai.tokensCount ai.requestsCount plans.before acc.card.daysLeft acc.card.graceDays acc.debts.closedSub').split()
+           'assistant.card.ops ai.tokensCount ai.requestsCount plans.before acc.card.daysLeft acc.card.graceDays acc.debts.closedSub access.summaryCount').split()
 for base in plurals:
     for form in ('one', 'few', 'many', 'other'):
         labels[f'{base}_{form}'] = f'{base}_{form}'
@@ -373,7 +380,7 @@ for unit in ('day', 'week', 'month', 'year'):
     labels[f'repeat.everyOne.{unit}'] = f'repeat.everyOne.{unit}'
     for form in ('one', 'few', 'many', 'other'):
         labels[f'repeat.everyN.{unit}_{form}'] = f'repeat.everyN.{unit}_{form}'
-for group in ('auth', 'ledger', 'ai', 'files'):
+for group in ('auth', 'admin', 'ledger', 'ai', 'files'):
     for code in read('strings/ru.json')['errors'][group]:
         labels[f'errors.{group}.{code}'] = f'errors.{group}.{code}'
 errors = [key for key in labels if key.startswith('errors.')]
