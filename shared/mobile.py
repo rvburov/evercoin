@@ -34,21 +34,25 @@ def camel(name):
 
 # These are the server surfaces consumed by both native clients. Fail generation
 # when the checked-in OpenAPI contract loses a route or a required response field.
+def resource(key):
+    return 'ec_' + re.sub(r'([A-Z])', r'_\1', key).lower().replace('.', '_').replace('-', '_')
+
+
 def verify_api():
     api = read("openapi.json")
     endpoints = {
         "get": ("me/updates/android/{channel} me/updates/android/{channel}/package books books/{bookId}/changes me/settings rates me me/chat templates "
-                "books/{bookId}/export.csv books/{bookId}/export.json ai/actions/{id}/file"),
+                "books/{bookId}/export.csv books/{bookId}/export.json ai/actions/{id}/file ai ai/keys/{provider}/models import/sms/key"),
         "post": ("me/password me/chat/files ai/transcribe books/{bookId}/assistant ai/actions/{id}/confirm "
                  "ai/actions/{id}/undo ai/actions/{id}/cancel ai/actions/{id}/answer books/{bookId}/repeats/{repeatId}/done "
                  "auth/login auth/register auth/reset auth/totp auth/totp/setup auth/totp/enable auth/logout "
                  "books/{bookId}/items books/{bookId}/tags books/{bookId}/operations books/{bookId}/templates/{templateId}/apply "
                  "books/{bookId}/operations/{operationId}/restore books/{bookId}/items/{itemId}/close "
-                 "books/{bookId}/items/{itemId}/undo-close books/{bookId}/tags/{tagId}/restore"),
+                 "books/{bookId}/items/{itemId}/undo-close books/{bookId}/tags/{tagId}/restore books/{bookId}/memories ai/check import/sms/key"),
         "patch": ("me/profile me/settings books/{bookId}/items/{itemId} books/{bookId}/tags/{tagId} "
-                  "books/{bookId}/operations/{operationId}"),
-        "put": "me/chat books/{bookId}/items/{itemId}/budgets/{month}",
-        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId} books/{bookId}/tags/{tagId}",
+                  "books/{bookId}/operations/{operationId} ai/keys/{provider}"),
+        "put": "me/chat books/{bookId}/items/{itemId}/budgets/{month} ai/keys/{provider}",
+        "delete": "books/{bookId}/operations/{operationId} books/{bookId}/repeats/{repeatId} books/{bookId}/tags/{tagId} ai/keys/{provider} import/sms/key",
     }
     for method, paths in endpoints.items():
         for path in paths.split():
@@ -56,13 +60,14 @@ def verify_api():
                 raise SystemExit(f"Missing mobile API: {method.upper()} {path}")
     operation = "id sourceId targetId amount targetAmount note tagIds deleted "
     required = {
-        "Changes": "book items tags operations repeats",
+        "Changes": "book items tags operations repeats memories",
+        "Memory": "id kind name names itemId ask manual createdAt deleted",
         "User": "id",
         "Book": "id name timezone",
-        "Settings": "currency period plannedInFeed colorOverspend center",
-        "Item": "id kind name icon color currency opening included archived budget deleted accountType interest terms rev",
+        "Settings": "currency period plannedInFeed colorOverspend center language startDate voiceOnOpen memoryCards aiProvider confirm",
+        "Item": "id kind name icon color currency opening included archived budget deleted accountType interest terms rev position",
         "Tag": "id name itemId deleted",
-        "Operation": operation + "date origin repeatRuleId createdAt",
+        "Operation": operation + "date origin repeatRuleId createdAt place card",
         "Repeat": operation + "nextDate unit every days anchor until mode",
     }
     for name, fields in required.items():
@@ -224,6 +229,34 @@ swift += ']\n\nfunc demoEntries(_ date: String) -> [Entry] { [\n'
 for source, target, amount in entries:
     kt += f'    Entry("{source}", "{target}", {amount}, date),\n'
     swift += f'    Entry(sourceId: "{source}", targetId: "{target}", amount: {amount}, date: date),\n'
+# Что запомнил помощник в демо, как demoMemories в apps/web/src/data.ts: имя для человека — из строк
+demo_places = {'food': 'PRODUKTY U DOMA|RYNOK|SVEZHIY HLEB|FERMA|OVOSHI 24',
+               'cafe': 'KOFE I TOCHKA|STOLOVAYA 5|PEKARNYA|PIZZA NA UGLU|CHAYHANA|BLINY', 'fuel': 'AZS SEVER|AZS 12',
+               'health': 'APTEKA 1|KLINIKA', 'transport': 'METRO|TAXI', 'household': 'HOZMAG', 'clothes': 'OBUV',
+               'salary': 'OOO PRIMER'}
+memories = [('memory-card', 'account', None, 'MIR-0001', 'card', False, False, '2026-10-01T09:00:00.000Z'),
+            ('memory-card-2', 'account', None, 'VISA-0002', 'credit-card', False, False, '2026-10-01T09:00:00.000Z')]
+for item, places in demo_places.items():
+    for index, place in enumerate(places.split('|')):
+        key = 'demo.memory.places.' + place.replace(' ', '_')
+        labels[key] = key
+        memories.append((f'memory-{item}-{index}', 'income' if item == 'salary' else 'expense', key, place, item, False, False,
+                         f'2026-09-{1 + index * 3:02d}T00:00:00.000Z'))
+for key in ('demo.memory.word', 'demo.memory.market'):
+    labels[key] = key
+memories += [('memory-coffee', 'expense', 'demo.memory.word', None, 'cafe', False, True, '2026-10-01T09:00:00.000Z'),
+             ('memory-market', 'expense', 'demo.memory.market', 'MARKET', None, True, True, '2026-10-01T09:00:00.000Z')]
+kt += ')\n\nfun demoMemories(text: (Int) -> String) = listOf(\n'
+swift += '] }\n\nfunc demoMemories(_ text: (String) -> String) -> [MemoryEntry] { [\n'
+for id, kind, key, bank, item, ask, manual, created in memories:
+    name_kt = f'text(R.string.{resource(key)})' if key else f'"{bank}"'
+    name_swift = f'text("{key}")' if key else f'"{bank}"'
+    names = f'"{bank}"' if bank else ''
+    owner = f'"{item}"' if item else 'null'
+    kt += (f'    MemoryEntry("{id}", Kind.{kind}, {name_kt}, listOf({names}), {owner}, {str(ask).lower()}, '
+           f'{str(manual).lower()}, "{created}"),\n')
+    swift += (f'    MemoryEntry(id: "{id}", kind: .{kind}, name: {name_swift}, names: [{names}], itemId: {owner.replace("null", "nil")}, '
+              f'ask: {str(ask).lower()}, manual: {str(manual).lower()}, createdAt: "{created}"),\n')
 write(KOTLIN / 'Demo.kt', kt + ')\n')
 write(IOS / 'Domain/Demo.swift', swift + '] }\n')
 
@@ -297,8 +330,26 @@ for color in ('s1', 's2', 's3', 's4', 'sky', 's6', 's7', 's8', 'brown', 'graphit
     labels[f'item.color.{color}'] = f'item.color.{color}'
 for group in ('money', 'shopping', 'home', 'travel', 'health', 'leisure', 'other'):
     labels[f'item.iconGroup.{group}'] = f'item.iconGroup.{group}'
+# Настройки, код-пароль, «Помощь», память и ключи помощника, импорт SMS и карточки ответа — группами целиком
+def flat(node, prefix):
+    for key, value in node.items():
+        if isinstance(value, dict):
+            yield from flat(value, f'{prefix}{key}.')
+        else:
+            yield prefix + key
+
+
+source = read('strings/ru.json')
+for group in 'settings passcode lock help tour memory ai sms fact assistant'.split():
+    for key in flat(source[group], group + '.'):
+        labels[key] = key
+for key in ('app.centerAdd feed.transfer nav.assistant archive.title plans.all plate.period app.export profile.title common.back '
+            'common.copy common.done common.onOne common.onMany common.offMany common.saved common.failed').split():
+    labels[key] = key
 # Тексты с числом: формы one, few, many, other; Android берет их через pluralKeys
-plurals = 'stats.operations stats.showAll stats.categoriesCount feed.show tags.count tags.deleteHint tags.deleted'.split()
+plurals = ('stats.operations stats.showAll stats.categoriesCount feed.show tags.count tags.deleteHint tags.deleted '
+           'lock.wrong memory.times memory.forgotMany assistant.card.more assistant.card.feed assistant.card.rankRest '
+           'assistant.card.ops ai.tokensCount ai.requestsCount').split()
 for base in plurals:
     for form in ('one', 'few', 'many', 'other'):
         labels[f'{base}_{form}'] = f'{base}_{form}'
@@ -319,10 +370,6 @@ write(KOTLIN / 'Errors.kt', header + 'package org.evercoin.mobile\n\nfun apiMess
       + '    "app.sessionEnded" -> R.string.ec_app_session_ended\n'
       + '    "app.noServer" -> R.string.ec_app_no_server\n'
       + '    else -> R.string.ec_auth_generic_error\n}\n')
-def resource(key):
-    return 'ec_' + re.sub(r'([A-Z])', r'_\1', key).lower().replace('.', '_').replace('-', '_')
-
-
 write(KOTLIN / 'Plurals.kt', header + 'package org.evercoin.mobile\n\n// Формы one, few, many, other текстов с числом\n'
       'val pluralKeys = mapOf(\n' + ''.join(
           f'    "{base}" to intArrayOf({", ".join("R.string." + resource(base + "_" + form) for form in ("one", "few", "many", "other"))}),\n'
@@ -373,6 +420,10 @@ native = {
     'mobile.archiveWarning': ('При переносе счета в архив начисление процентов прекращается. После возврата ставку нужно задать заново.', 'Archiving stops interest accrual. Set the rate again after restoring this account.'),
 }
 labels.update({key: key for key in native})
+names = {}
+for key in labels:
+    if names.setdefault(resource(key), key) != key:
+        raise SystemExit(f'Same Android name: {key} {names[resource(key)]}')
 catalog = {}
 for locale in ('ru', 'en'):
     strings = read(f'strings/{locale}.json')
@@ -386,7 +437,10 @@ for locale in ('ru', 'en'):
                 if part not in value and re.fullmatch(r'.+_(few|many)', part):
                     part = part.rsplit('_', 1)[0] + '_other'
                 value = value[part]
-        safe = escape(value).replace("'", "\\'").replace('"', '\\"')
+        # Переносы строк в памятках SMS: XML Android иначе склеит их в пробел
+        safe = escape(value).replace("'", "\\'").replace('"', '\\"').replace('\n', '\\n')
+        if safe[:1] in ('@', '?'):
+            safe = '\\' + safe
         xml.append(f'    <string name="{resource(key)}">{safe}</string>')
         catalog.setdefault(key, {'extractionState': 'manual', 'localizations': {}})['localizations'][locale] = {
             'stringUnit': {'state': 'translated', 'value': value}}

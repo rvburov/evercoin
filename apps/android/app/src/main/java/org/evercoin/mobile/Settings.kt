@@ -19,60 +19,8 @@ internal fun Step.label() = when (this) {
     Step.year -> S.ec_period_step_year
 }
 
-@Composable
-internal fun AccountTools(session: MobileSession, book: Book, assistant: () -> Unit, add: () -> Unit) {
-    var profile by remember { mutableStateOf<JSONObject?>(null) }
-    var templates by remember { mutableStateOf(false) }
-    var chosen by remember { mutableStateOf<String?>(null) }
-    var export by remember { mutableStateOf(false) }
-    TextButton({ session.fetch({ JSONObject(it.request("/me").body) }) { profile = it } }) { Text(stringResource(S.ec_profile_title)) }
-    profile?.let { Profile(session, it) { profile = null } }
-    UpdatePanel(session)
-    TextButton(assistant) { Text(stringResource(S.ec_nav_assistant)) }
-    TextButton(add) { Text(stringResource(S.ec_nav_add_operation)) }
-    fun toggle(key: String, value: Any) = session.update({ api, _ ->
-        api.request("/me/settings", "PATCH", JSONObject().put(key, value))
-    }) {}
-    Text(stringResource(S.ec_settings_period), Modifier.padding(horizontal = 12.dp))
-    Row {
-        for (step in listOf(Step.week, Step.month, Step.year)) {
-            FilterChip(book.defaultStep == step, { toggle("period", step.name) },
-                label = { Text(stringResource(step.label())) }, modifier = Modifier.padding(horizontal = 4.dp))
-        }
-    }
-    Preference(S.ec_settings_center_assistant, book.useAssistant) { toggle("center", if (it) "assistant" else "add") }
-    Preference(S.ec_plans_in_feed, book.plannedInFeed) { toggle("plannedInFeed", it) }
-    Preference(S.ec_settings_color_over, book.colorOver) { toggle("colorOverspend", it) }
-    TextButton({ templates = !templates }) { Text(stringResource(S.ec_settings_templates)) }
-    if (templates) {
-        val options = listOf("base" to S.ec_templates_base_name, "family" to S.ec_templates_family_name,
-            "student" to S.ec_templates_student_name, "business" to S.ec_templates_business_name, "full" to S.ec_templates_full_name)
-        for ((id, name) in options) TextButton({ chosen = id }, Modifier.padding(start = 16.dp)) { Text(stringResource(name)) }
-        chosen?.let { key ->
-            AlertDialog(onDismissRequest = { chosen = null },
-                title = { Text(stringResource(options.first { it.first == key }.second)) },
-                text = { Text(stringResource(S.ec_templates_apply_note)) },
-                confirmButton = { Button({ session.update({ api, value -> api.template(value, key) }) { chosen = null; templates = false } }) {
-                    Text(stringResource(S.ec_templates_apply))
-                } }, dismissButton = { TextButton({ chosen = null }) { Text(stringResource(S.ec_common_cancel)) } })
-        }
-    }
-    TextButton({ export = !export }) { Text(stringResource(S.ec_app_export)) }
-    if (export) {
-        ExportButton(session, book, "csv", S.ec_app_export_csv)
-        ExportButton(session, book, "json", S.ec_app_export_json)
-    }
-}
-
-@Composable private fun Preference(label: Int, value: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(label), Modifier.weight(1f))
-        Switch(value, change)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun Profile(session: MobileSession, data: JSONObject, close: () -> Unit) {
+@Composable internal fun Profile(session: MobileSession, data: JSONObject, close: () -> Unit) {
     val oldLogin = data.getString("login")
     var login by remember { mutableStateOf(oldLogin) }
     var name by remember { mutableStateOf(data.getString("name")) }

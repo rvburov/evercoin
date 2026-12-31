@@ -22,7 +22,7 @@ import org.evercoin.mobile.R.string as S
 private enum class Panel { repeat, tags, scope }
 
 @Composable
-internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, submit: (Change) -> Unit) {
+internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pair: Pair<String, String>? = null, submit: (Change) -> Unit) {
     val book = LocalBook.current
     val active = book.active
     val first = active.first { it.id == initial }
@@ -30,12 +30,14 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, sub
     val expense = active.firstOrNull { it.kind == Kind.expense }?.id.orEmpty()
     val income = active.firstOrNull { it.kind == Kind.income }?.id.orEmpty()
     val id = remember { original?.id ?: UUID.randomUUID().toString() }
-    var source by remember { mutableStateOf(original?.sourceId ?: if (first.kind == Kind.expense) account else initial) }
-    var target by remember { mutableStateOf(original?.targetId ?: when (first.kind) {
+    // Плитку перетащили на плитку: откуда и куда уже известны
+    var source by remember { mutableStateOf(original?.sourceId ?: pair?.first ?: if (first.kind == Kind.expense) account else initial) }
+    var target by remember { mutableStateOf(original?.targetId ?: pair?.second ?: when (first.kind) {
         Kind.income -> account; Kind.expense -> initial; Kind.account -> expense
     }) }
     var mode by remember { mutableIntStateOf(when {
         first.kind == Kind.income -> 1
+        pair != null && active.any { it.id == pair.second && it.kind == Kind.account } -> 2
         original != null && active.any { it.id == target && it.kind == Kind.account } -> 2
         else -> 0
     }) }

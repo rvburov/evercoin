@@ -32,9 +32,13 @@ internal fun defaultColor(kind: Kind, index: Int) = when (kind) {
     Kind.expense -> listOf("s3", "s2", "s7", "s1", "sky", "s6", "s8", "s4", "brown", "graphite")[index % 10]
 }
 
+// Запрос с главной в режиме правки: изменить, удалить или добавить статью — окна те же, что в настройках
+// plan — окно «План на месяц» статьи
+data class CatalogRequest(val kind: Kind, val item: Item?, val delete: Boolean = false, val plan: Boolean = false)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Catalog(session: MobileSession, book: Book) {
+fun Catalog(session: MobileSession, book: Book, request: CatalogRequest? = null, sheetsOnly: Boolean = false, consumed: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
     var tags by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf<Editor?>(null) }
@@ -50,31 +54,22 @@ fun Catalog(session: MobileSession, book: Book) {
         archived = null
         if (target.kind == Kind.account && restOf(book, target) != 0L) remainder = target else deleting = target
     }
-    TextButton({ editor = Editor(Field.currency) }) { Text(stringResource(S.ec_settings_main_currency) + " · " + book.currency) }
-    TextButton({ open = !open }) { Text(stringResource(S.ec_settings_edit_home)) }
-    if (open) {
-        Kind.entries.forEach { kind ->
-            val add = when (kind) {
-                Kind.income -> S.ec_home_add_income
-                Kind.account -> S.ec_home_add_account
-                Kind.expense -> S.ec_home_add_expense
-            }
-            OutlinedButton({ item = Open(kind, null) }, Modifier.padding(horizontal = 12.dp)) { Text("+ " + stringResource(add)) }
-            book.active.filter { it.kind == kind }.forEach { row ->
-                Row(Modifier.fillMaxWidth().clickable { item = Open(kind, row) }.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    ItemCircle(row, if (kind == Kind.account) Ink.account else Ink.of(row.color), 34.dp)
-                    Text(names.getValue(row.id), Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (kind != Kind.account) TextButton({ editor = Editor(Field.plan, kind, row) }) {
-                        Text(money(row.plan, true, currency = book.currency))
-                    }
-                }
-            }
+    LaunchedEffect(request) {
+        val asked = request ?: return@LaunchedEffect
+        when {
+            asked.delete && asked.item != null -> remove(asked.item)
+            asked.plan && asked.item != null && asked.kind != Kind.account -> editor = Editor(Field.plan, asked.kind, asked.item)
+            else -> item = Open(asked.kind, asked.item)
         }
+        consumed()
+    }
+    if (!sheetsOnly) TextButton({ editor = Editor(Field.currency) }) { Text(stringResource(S.ec_settings_main_currency) + " · " + book.currency) }
+    if (!sheetsOnly) TextButton({ open = !open }) { Text(stringResource(S.ec_archive_title)) }
+    if (open && !sheetsOnly) {
         Archive(book, names) { archived = it }
     }
-    TextButton({ tags = !tags }) { Text(stringResource(S.ec_settings_tags)) }
-    if (tags) {
+    if (!sheetsOnly) TextButton({ tags = !tags }) { Text(stringResource(S.ec_settings_tags)) }
+    if (tags && !sheetsOnly) {
         OutlinedButton({ editor = Editor(Field.tag) }, Modifier.padding(horizontal = 12.dp)) { Text("+ " + stringResource(S.ec_tags_edit)) }
         Tags(book) { tag = it }
     }

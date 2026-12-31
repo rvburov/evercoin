@@ -13,9 +13,16 @@ final class MobileSession: ObservableObject {
     @Published var rememberLogin = false
     @Published private(set) var chat = ChatPage()
     private var pending: [ChatRow] = []
+    // Код-пароль: у демо и у аккаунта свой; locked — показать экран кода поверх приложения
+    let lock = Lock(store: .standard, hash: pinHash)
+    @Published var locked = false
+    private var leftAt: TimeInterval = 0
+    var lockScope: String { book?.demo == false ? "account" : "demo" }
+    private let demoStore = UserDefaults.standard
 
     init() {
         guard let saved = SessionVault.read() else { return }
+        locked = lock.has("account")
         run { [self] in
             do { try await api.resume(saved) }
             catch { SessionVault.remove(); throw APIFailure(key: "mobile.sessionError") }
@@ -30,6 +37,8 @@ final class MobileSession: ObservableObject {
         pending = []
         rememberLogin = false
         SessionVault.remove()
+        lock.remove("account")
+        locked = false
     }
 
     func select(_ next: AuthStep) {
@@ -74,23 +83,145 @@ final class MobileSession: ObservableObject {
     }
 
     private func saveDemo(_ journal: [Entry]) throws {
-        UserDefaults.standard.set(try JSONEncoder().encode(journal), forKey: "demo-v1")
-        book = Book(items: demoItems, entries: journal)
+        demoStore.set(try JSONEncoder().encode(journal), forKey: "demo-v1")
+        book = demoBook(journal)
+    }
+
+    // Демо на устройстве: порядок плиток, память помощника и настройки — свои, журнал — в demo-v1
+    private func demoBook(_ journal: [Entry]) -> Book {
+        let order = demoStore.stringArray(forKey: "demo-order") ?? []
+        func rank(_ index: Int, _ item: Item) -> Int { order.firstIndex(of: item.id) ?? order.count + index }
+        var positions: [Kind: Int] = [:]
+        let items = demoItems.enumerated().sorted { rank($0.offset, $0.element) < rank($1.offset, $1.element) }.map { pair in
+            var item = pair.element
+            item.position = positions[item.kind, default: 0]
+            positions[item.kind] = item.position + 1
+            return item
+        }
+        var next = Book(items: items, entries: journal)
+        let saved = demoStore.data(forKey: "demo-memories").flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Fields] }
+        next.memories = saved?.compactMap(memoryOf) ?? demoMemories(tr)
+        return next.withSettings(demoSettings())
+    }
+
+    private func demoSettings() -> Fields {
+        demoStore.data(forKey: "demo-settings").flatMap { try? JSONSerialization.jsonObject(with: $0) as? Fields } ?? [:]
     }
 
     func demo(reset: Bool = false) {
         select(.login)
+        if reset { clearDemo() }
         do {
-            if !reset, let saved = UserDefaults.standard.data(forKey: "demo-v1") {
+            if !reset, let saved = demoStore.data(forKey: "demo-v1") {
                 try saveDemo(JSONDecoder().decode([Entry].self, from: saved))
             } else { try saveDemo(demoEntries(Dates.day())) }
         } catch { notice = "auth.genericError" }
+        let rows = demoStore.data(forKey: "demo-chat").flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Fields] } ?? []
+        chat = ChatPage(rows: rows.map { ChatRow(raw: $0) })
+        locked = lock.has("demo")
+    }
+
+    // «Восстановить демо»: настройки, память, порядок плиток и переписка — как в начале
+    private func clearDemo() {
+        for key in ["demo-settings", "demo-memories", "demo-order", "demo-chat"] { demoStore.removeObject(forKey: key) }
+    }
+
+    // Свернули приложение — запомнить время; вернулись позже трех минут или без «3 минуты без кода» — спросить код
+    func away() { if book != nil { leftAt = max(1, ProcessInfo.processInfo.systemUptime) } }
+    func back() {
+        let scope = lockScope
+        defer { leftAt = 0 }
+        guard book != nil, leftAt > 0, lock.has(scope) else { return }
+        if !lock.grace(scope) || (ProcessInfo.processInfo.systemUptime - leftAt) * 1000 > Double(Lock.graceMs) { locked = true }
+    }
+    func unlock() { locked = false }
+    // «Забыли код?»: в демо код сбрасывается, в аккаунте — выход
+    func forgotPin() {
+        lock.remove(lockScope)
+        locked = false
+        if book?.demo == false { logout() }
+    }
+
+    // Настройка: на сервере или в демо на устройстве
+    func preference(_ key: String, _ value: Any, done: @escaping () -> Void = {}) {
+        guard let current = book else { return }
+        if current.demo {
+            var settings = demoSettings()
+            settings[key] = value
+            if let data = try? JSONSerialization.data(withJSONObject: settings) { demoStore.set(data, forKey: "demo-settings") }
+            book = current.withSettings(settings)
+            done()
+        } else { modify({ api, _ in try await api.preference(key, value) }, then: done) }
+    }
+
+    // Память помощника: сохранить и забыть; в демо — на устройстве
+    func memories(save: [MemoryEntry], forget: [String] = [], done: @escaping () -> Void = {}) {
+        guard let current = book else { return }
+        if !current.demo { return modify({ api, value in try await api.memories(value, save: save, forget: forget) }, then: done) }
+        let fresh = Dictionary(save.map { ($0.id, $0) }) { first, _ in first }
+        let known = Set(current.memories.map(\.id))
+        let next = current.memories.filter { !forget.contains($0.id) }.map { fresh[$0.id] ?? $0 } + save.filter { !known.contains($0.id) }
+        if let data = try? JSONSerialization.data(withJSONObject: next.map(memoryFields)) { demoStore.set(data, forKey: "demo-memories") }
+        var updated = current
+        updated.memories = next
+        book = updated
+        done()
+    }
+
+    // Новый порядок плиток одного вида: на сервер уходят только сдвинутые
+    func reorder(_ kind: Kind, _ ids: [String]) {
+        guard let current = book else { return }
+        let moved = current.items.filter { $0.kind == kind }
+        let ordered = ids.compactMap { id in moved.first { $0.id == id } } + moved.filter { !ids.contains($0.id) }
+        var positions: [String: Int] = [:]
+        let placed = ordered.enumerated().map { index, item in
+            var next = item
+            if item.position != index { positions[item.id] = index }
+            next.position = index
+            return next
+        }
+        var updated = current
+        updated.items = Kind.allCases.flatMap { k in k == kind ? placed : current.items.filter { $0.kind == k } }
+        if current.demo {
+            demoStore.set(updated.items.map(\.id), forKey: "demo-order")
+            book = updated
+        } else if !positions.isEmpty {
+            book = updated
+            modify { api, value in try await api.reorder(value, positions) }
+        }
+    }
+
+    // Помощник в демо: ответ правилами на устройстве, операция — в журнал демо, магазин — в память
+    func demoTalk(_ phrase: String) {
+        guard let current = book, current.demo else { return }
+        let text = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let names = Dictionary(current.items.map { ($0.id, $0.title) }) { first, _ in first }
+        let words = DemoWords(text: tr, plural: plural, money: { money($0, exact: $1, currency: $2) }, lang: tr("mobile.lang"))
+        let result = demoReply(current, names: names, history: chat.rows, text: text, today: Dates.day(), words: words)
+        if let entry = result.entry {
+            do { try saveDemo(current.entries + [entry]) } catch { notice = "auth.genericError"; return }
+        }
+        if let learned = result.learned, let now = book {
+            let (save, forget) = saveMemory(now.memories, learned)
+            memories(save: save, forget: forget)
+        }
+        demoChat(chat.rows + [ChatRow.new("me", ["text": text]), ChatRow.new("bot", result.body)])
+    }
+
+    // Переписка демо: на устройстве, последние 200 сообщений
+    private func demoChat(_ rows: [ChatRow]) {
+        let kept = Array(rows.suffix(200))
+        chat = ChatPage(rows: kept)
+        if let data = try? JSONSerialization.data(withJSONObject: kept.map(\.raw)) { demoStore.set(data, forKey: "demo-chat") }
     }
 
     func logout() {
         run { [self] in
             if step == .ready { forget() }
             book = nil
+            chat = ChatPage()
+            locked = false
             step = .login
             setupKey = nil
             try await api.logout()
@@ -329,14 +460,25 @@ struct Toast: Identifiable {
 
 struct AccountRoot: View {
     @StateObject private var session = MobileSession()
+    @Environment(\.scenePhase) private var phase
+    // Смена языка в настройках перестраивает экран целиком
+    @AppStorage(Language.key) private var language = ""
     var body: some View {
         Group {
             if let book = session.book {
                 Dashboard(session: session, book: book).id(book.id)
+                    .accessibilityHidden(session.locked)
+                    .overlay { if session.locked { LockScreen(session: session) } }
             } else { SignIn(session: session) }
         }
+        .id(language)
+        .environment(\.locale, Locale(identifier: tr("mobile.lang") == "en" ? "en_GB" : "ru_RU"))
         .tint(Ink.accent)
         .modifier(SessionStatus(session: session))
+        .onChange(of: phase) { _, next in
+            if next == .background { session.away() }
+            if next == .active { session.back() }
+        }
     }
 }
 

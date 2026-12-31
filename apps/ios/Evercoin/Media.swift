@@ -125,6 +125,8 @@ private enum Attachment {
 struct MediaButtons: View {
     @ObservedObject var session: MobileSession
     @Binding var attachment: Fields?
+    // «Слушать сразу при открытии» из настроек помощника
+    var listenAtOnce = false
     let heard: (String, String?) -> Void
     @StateObject private var voice = Voice()
     @State private var picker = false
@@ -153,6 +155,10 @@ struct MediaButtons: View {
             }
         }
         .onChange(of: phase) { _, next in if next == .background { permission?.cancel(); voice.cancel() } }
+        .task {
+            guard listenAtOnce, !voice.recording, attachment == nil else { return }
+            permission = Task { await voice.start(session, finish: stop) }
+        }
         .onDisappear { permission?.cancel(); voice.cancel() }
         .fileImporter(isPresented: $picker, allowedContentTypes: [.image, .pdf]) { result in
             guard case let .success(url) = result else { return }

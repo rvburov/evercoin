@@ -21,15 +21,16 @@ struct Composer: View {
     let book: Book
     let submit: (Change) -> Void
 
-    init(initial: Item, original: Entry?, book: Book, submit: @escaping (Change) -> Void) {
+    // pair — плитку перетащили на другую: откуда и куда уже выбраны
+    init(initial: Item, original: Entry?, book: Book, pair: (String, String)? = nil, submit: @escaping (Change) -> Void) {
         self.book = book
         self.original = original
         let account = book.active.first { $0.kind == .account }?.id ?? ""
         let expense = book.active.first { $0.kind == .expense }?.id ?? ""
-        let to = original?.targetId ?? (initial.kind == .income ? account : (initial.kind == .expense ? initial.id : expense))
+        let to = original?.targetId ?? pair?.1 ?? (initial.kind == .income ? account : (initial.kind == .expense ? initial.id : expense))
         let transfer = initial.kind == .account && book.active.contains { $0.kind == .account && $0.id == to }
         _mode = State(initialValue: initial.kind == .income ? 1 : (transfer ? 2 : 0))
-        _source = State(initialValue: original?.sourceId ?? (initial.kind == .expense ? account : initial.id))
+        _source = State(initialValue: original?.sourceId ?? pair?.0 ?? (initial.kind == .expense ? account : initial.id))
         _target = State(initialValue: to)
         _date = State(initialValue: original.flatMap { Dates.iso.date(from: $0.date) } ?? Date())
         _tags = State(initialValue: original?.tagIds ?? [])

@@ -15,7 +15,9 @@ data class Book(
     val plannedInFeed: Boolean = false, val useAssistant: Boolean = false,
     val colorOver: Boolean = true, val defaultStep: Step = Step.month,
     // Расписания живых повторов и статьи меток (метка без статьи — общая)
-    val schedules: Map<String, Schedule> = emptyMap(), val tagOwners: Map<String, String> = emptyMap()
+    val schedules: Map<String, Schedule> = emptyMap(), val tagOwners: Map<String, String> = emptyMap(),
+    // Что запомнил помощник: магазины, отправители и карты; настройки человека с сервера
+    val memories: List<MemoryEntry> = emptyList(), val prefs: Prefs = Prefs()
 ) {
     val active = items.filterNot { it.archived }
     val demo get() = id.isEmpty()
@@ -27,6 +29,44 @@ data class Book(
     // Статья метки, если она еще есть и это доход или расход
     fun tagOwner(tag: String) = tagOwners[tag]?.takeIf { id -> items.any { it.id == id && it.kind != Kind.account } }
 }
+
+// Настройки с сервера или из демо: что показывает главная, лента и помощник
+internal fun Book.withSettings(settings: JSONObject): Book {
+    val confirm = settings.optJSONObject("confirm")
+    return copy(plannedInFeed = settings.optBoolean("plannedInFeed"), useAssistant = settings.optString("center") == "assistant",
+        colorOver = settings.optBoolean("colorOverspend", true),
+        defaultStep = runCatching { Step.valueOf(settings.optString("period", "month")) }.getOrDefault(Step.month),
+        prefs = Prefs(settings.optString("language", "ru"), settings.optString("startDate", "2025-01-01"),
+            settings.optBoolean("voiceOnOpen"), settings.optBoolean("memoryCards", true), settings.optString("aiProvider"),
+            confirm?.keys()?.asSequence()?.associateWith { confirm.optBoolean(it) }.orEmpty()))
+}
+
+internal fun memoryOf(json: JSONObject): MemoryEntry {
+    val names = json.optJSONArray("names")
+    return MemoryEntry(json.getString("id"), Kind.valueOf(json.getString("kind")), json.getString("name"),
+        List(names?.length() ?: 0) { names!!.getString(it) }, if (json.isNull("itemId")) null else json.optString("itemId").ifEmpty { null },
+        json.optBoolean("ask"), json.optBoolean("manual"), json.optString("createdAt"))
+}
+
+internal fun memoryJson(entry: MemoryEntry, id: (String) -> String = { it }): JSONObject =
+    JSONObject().put("id", id(entry.id)).put("kind", entry.kind.name).put("name", entry.name)
+        .put("names", JSONArray(entry.names)).put("itemId", entry.itemId?.let(id) ?: JSONObject.NULL)
+        .put("ask", entry.ask).put("manual", entry.manual).put("createdAt", entry.createdAt)
+
+// Настройки человека (/me/settings), которые телефон показывает и меняет
+data class Prefs(
+    val language: String = "ru", val startDate: String = "2025-01-01", val voiceOnOpen: Boolean = false,
+    val memoryCards: Boolean = true, val aiProvider: String = "", val confirm: Map<String, Boolean> = emptyMap(),
+)
+
+// Что помощник делает только после «Подтвердить»: как CONFIRM_KEYS в apps/web/src/data.ts.
+// Правка, удаление и объединение меток подтверждаются всегда
+val CONFIRM_KEYS = listOf("record", "editOne", "editMany", "deleteOps", "itemNew", "itemEdit", "itemDelete", "tagEdit",
+    "tagMerge", "repeat", "settings", "template")
+val CONFIRM_REQUIRED = setOf("editOne", "editMany", "deleteOps", "itemDelete", "tagMerge", "template")
+
+const val API_ROOT = "https://evercoin.duckdns.org/api/v1"
+val AI_PROVIDERS = listOf("deepseek", "openai", "anthropic", "google")
 
 data class NewTag(val id: String, val name: String, val itemId: String?)
 // Проценты и условия счета для записи: null — убрать
@@ -48,7 +88,7 @@ private object Https : Transport {
         exchange(path, "POST", bytes, "audio/mp4", headers)
 
     private fun exchange(path: String, method: String, bytes: ByteArray?, type: String, headers: Map<String, String>): Reply {
-        val connection = URL("https://evercoin.duckdns.org/api/v1$path").openConnection() as HttpsURLConnection
+        val connection = URL(API_ROOT + path).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
@@ -165,12 +205,14 @@ class Api(private val transport: Transport = Https) {
         require(book.getString("id") == id)
         val settings = JSONObject(request("/me/settings").body)
         val currency = settings.getString("currency")
+        // Плитки по порядку, как в вебе: position внутри вида
         val items = snapshot.getJSONArray("items").objects().filterNot { it.getBoolean("deleted") }.map {
             Item(it.getString("id"), Kind.valueOf(it.getString("kind")), it.getLong("opening"),
                 it.getLong("budget"), it.getBoolean("included"), it.str("currency") ?: "RUB",
                 it.getString("name"), it.getBoolean("archived"), it.getString("icon"), it.str("color"),
-                it.optString("accountType").ifEmpty { "current" }, it.optJSONObject("interest")?.toString(), it.optJSONObject("terms")?.toString())
-        }
+                it.optString("accountType").ifEmpty { "current" }, it.optJSONObject("interest")?.toString(),
+                it.optJSONObject("terms")?.toString(), it.optInt("position"))
+        }.sortedBy { it.position }
         val ids = items.map { it.id }.toSet()
         require(ids.size == items.size)
         val today = LocalDate.now(java.time.ZoneId.of(book.optString("timezone", java.time.ZoneId.systemDefault().id))).toString()
@@ -193,11 +235,10 @@ class Api(private val transport: Transport = Https) {
                 Rate(row.getString("date"), values.keys().asSequence().associateWith { values.getDouble(it) })
             }.sortedBy { it.date }
         } else emptyList()
+        val memories = snapshot.optJSONArray("memories")?.objects().orEmpty().filterNot { it.optBoolean("deleted") }.map(::memoryOf)
         return Book(items, operations.filter { it.date <= today }, id, book.getString("name"), currency,
             rates, tags, (repeats + operations.filter { it.date > today }).sortedBy { it.date },
-            repeats.map { it.id }.toSet(), settings.optBoolean("plannedInFeed"), settings.optString("center") == "assistant",
-            settings.optBoolean("colorOverspend", true), Step.valueOf(settings.optString("period", "month")),
-            schedules, owners)
+            repeats.map { it.id }.toSet(), schedules = schedules, tagOwners = owners, memories = memories).withSettings(settings)
     }
 
     private fun JSONObject.entry(dateKey: String): Entry {
@@ -205,7 +246,7 @@ class Api(private val transport: Transport = Https) {
         return Entry(getString("sourceId"), getString("targetId"), getLong("amount"),
             LocalDate.parse(getString(dateKey)).toString(), if (isNull("targetAmount")) null else getLong("targetAmount"),
             getString("id"), getString("note"), List(tags.length()) { tags.getString(it) }, optString("origin", "manual"),
-            str("repeatRuleId"))
+            str("repeatRuleId"), if (has("place")) str("place") else null, if (has("card")) str("card") else null)
     }
 
     // Новая операция или правка. В правке уходят только измененные поля: при «Эту и следующие»
@@ -324,6 +365,36 @@ class Api(private val transport: Transport = Https) {
         request("/books/" + uuid(book.id) + "/tags/" + uuid(id), "PATCH",
             JSONObject().put("itemId", itemId?.let(::uuid) ?: JSONObject.NULL))
     }
+
+    // Порядок плиток: новое место у статей, которые сдвинулись
+    fun reorder(book: Book, positions: Map<String, Int>) {
+        for ((id, position) in positions) request("/books/" + uuid(book.id) + "/items/" + uuid(id), "PATCH",
+            JSONObject().put("position", position))
+    }
+
+    // Память помощника: сохранить и забыть. Названия, ушедшие к другой записи, сервер снимает сам
+    fun memories(book: Book, save: List<MemoryEntry>, forget: List<String> = emptyList()) {
+        val rows = JSONArray(save.map { memoryJson(it, ::uuid).apply { remove("createdAt") } })
+        request("/books/" + uuid(book.id) + "/memories", "POST", JSONObject().put("save", rows).put("forget", JSONArray(forget.map(::uuid))))
+    }
+
+    // Ключи ИИ: проверка у сервиса, сохранение, модель, отключение
+    fun ai() = JSONObject(request("/ai").body)
+    fun aiCheck(provider: String, key: String) = JSONObject(request("/ai/check", "POST", JSONObject().put("provider", provider).put("key", key)).body)
+    fun aiSave(provider: String, key: String, model: String) {
+        request("/ai/keys/" + aiProvider(provider), "PUT", JSONObject().put("key", key).put("model", model))
+    }
+    fun aiModels(provider: String) = JSONObject(request("/ai/keys/" + aiProvider(provider) + "/models").body)
+    fun aiModel(provider: String, model: String) {
+        request("/ai/keys/" + aiProvider(provider), "PATCH", JSONObject().put("model", model))
+    }
+    fun aiRemove(provider: String) { request("/ai/keys/" + aiProvider(provider), "DELETE") }
+    private fun aiProvider(id: String) = id.also { require(it in AI_PROVIDERS) }
+
+    // Импорт из SMS: ключ целиком приходит один раз — при создании
+    fun smsKey(): JSONObject? = JSONObject(request("/import/sms/key").body).optJSONObject("key")
+    fun newSmsKey() = JSONObject(request("/import/sms/key", "POST", JSONObject()).body)
+    fun dropSmsKey() { request("/import/sms/key", "DELETE") }
 
     fun applyBase(book: Book) {
         require(book.items.isEmpty())

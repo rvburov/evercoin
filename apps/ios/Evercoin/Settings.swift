@@ -1,61 +1,7 @@
 import SwiftUI
 
-struct AccountTools: View {
-    @ObservedObject var session: MobileSession
-    let book: Book
-    let assistant: () -> Void
-    let add: () -> Void
-    @State private var member: Member?
-    @State private var selected = ""
-    @State private var applying = false
-
-    private func preference(_ name: String, _ current: Bool) -> Binding<Bool> {
-        Binding(get: { current }, set: { value in
-            session.modify { api, _ in
-                if name == "center" { try await api.preference(name, value ? "assistant" : "add") }
-                else { try await api.preference(name, value) }
-            }
-        })
-    }
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Button(tr("profile.title")) {
-                session.fetch({ try await $0.member() }) { member = $0 }
-            }
-            Button(tr("nav.assistant"), action: assistant)
-            Button(tr("nav.addOperation"), action: add)
-            Picker(tr("settings.period"), selection: Binding(get: { book.defaultStep }, set: { step in
-                session.modify { api, _ in try await api.preference("period", step.rawValue) }
-            })) {
-                ForEach([Step.week, .month, .year], id: \.self) { step in
-                    Text(tr("period.step." + step.rawValue)).tag(step)
-                }
-            }
-            Toggle(tr("settings.centerAssistant"), isOn: preference("center", book.useAssistant))
-            Toggle(tr("plans.inFeed"), isOn: preference("plannedInFeed", book.plannedInFeed))
-            Toggle(tr("settings.colorOver"), isOn: preference("colorOverspend", book.colorOver))
-            DisclosureGroup(tr("settings.templates")) {
-                ForEach(["base", "family", "student", "business", "full"], id: \.self) { key in
-                    Button(tr("templates." + key + ".name")) { selected = key; applying = true }.padding(8)
-                }
-            }
-            DisclosureGroup(tr("app.export")) {
-                ExportButton(session: session, book: book, format: "csv").padding(8)
-                ExportButton(session: session, book: book, format: "json").padding(8)
-            }
-        }.padding()
-        .sheet(isPresented: Binding(get: { member != nil }, set: { if !$0 { member = nil } })) {
-            if let member { Profile(session: session, member: member).modifier(SessionStatus(session: session)) }
-        }
-        .confirmationDialog(tr("templates." + selected + ".name"), isPresented: $applying, titleVisibility: .visible) {
-            Button(tr("templates.apply")) { session.modify { api, current in try await api.template(current, key: selected) } }
-            Button(tr("common.cancel"), role: .cancel) {}
-        } message: { Text(tr("templates.applyNote")) }
-    }
-}
-
-private struct Profile: View {
+// Профиль: имя, логин и смена пароля
+struct Profile: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var session: MobileSession
     let member: Member

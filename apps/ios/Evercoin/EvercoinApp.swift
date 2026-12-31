@@ -7,7 +7,22 @@ struct EvercoinApp: App {
     }
 }
 
-func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+// Язык, выбранный в приложении, поверх языка системы: строки берутся из его папки .lproj
+enum Language {
+    static let key = "language"
+    private(set) static var bundle = load()
+    private static func load() -> Bundle {
+        guard let code = UserDefaults.standard.string(forKey: key),
+              let path = Bundle.main.path(forResource: code, ofType: "lproj"), let found = Bundle(path: path) else { return .main }
+        return found
+    }
+    static func set(_ code: String) {
+        UserDefaults.standard.set(code, forKey: key)
+        bundle = load()
+    }
+}
+
+func tr(_ key: String) -> String { NSLocalizedString(key, bundle: Language.bundle, comment: "") }
 
 func sign(_ currency: String) -> String {
     ["RUB": "₽", "USD": "$", "EUR": "€", "CNY": "¥", "GBP": "£"][currency] ?? currency
@@ -60,8 +75,18 @@ struct Dashboard: View {
         draft = book.active.first { $0.kind == .account }
         if draft == nil { session.notice = "app.addAccountFirst" }
     }
-    @State private var plans = false
-    @State private var tab = 0
+    // Вкладка переживает смену языка: экран перестраивается целиком
+    @SceneStorage("tab") private var tab = 0
+    @State private var editingHome = false
+    @AppStorage("fold") private var fold = ""
+    @StateObject private var drag = HomeDrag()
+    @State private var pair: (String, String)?
+    @State private var feedItem: String?
+    @State private var request: CatalogRequest?
+    // Страница настроек, на которую ведет карточка помощника: «Что запомнил», архив
+    @State private var settingsPage: String?
+    // Что сделать, когда окно помощника закроется: открыть операцию или перейти на экран
+    @State private var afterAssistant: (() -> Void)?
     // Период плашки; nil — шаг из настроек на сегодня. Нажатие на название открывает «Листать по»
     @State private var picked: Span?
     @State private var browsing = false
@@ -71,16 +96,51 @@ struct Dashboard: View {
     private let tabs = ["home", "feed", "add", "stats", "settings"]
     private let symbols = ["square.grid.2x2", "list.bullet.rectangle", "plus", "chart.pie", "gearshape"]
 
+    // Переход из «Помощи» и карточек помощника: вкладка, правка главной, помощник или новая операция
+    private func go(_ target: String) {
+        editingHome = target == "edit-home"
+        switch target {
+        case "home", "edit-home": tab = 0
+        case "feed": feedItem = nil; tab = 1
+        case "stats": tab = 3
+        case "memory", "archive": settingsPage = target; tab = 4
+        case "assistant": assistant = true
+        case "add": addOperation()
+        default: break
+        }
+    }
+
+    // Плитку отпустили на другой: доход → счет, счет → расход или счет; в режиме правки — новое место в папке
+    private func drop(_ from: Item, _ point: CGPoint) {
+        guard let id = drag.under(point, except: from.id), let to = book.active.first(where: { $0.id == id }) else { return }
+        if editingHome {
+            if to.kind == from.kind {
+                session.reorder(from.kind, moveTile(book.active.filter { $0.kind == from.kind }.map(\.id), from.id, to.id))
+            }
+        } else if dropPair(from, to) {
+            pair = (from.id, to.id)
+            draft = from
+        }
+    }
+
     var body: some View {
         let span = span
         let statement = Statement(items: book.items, entries: book.entries, month: String(span.anchor.prefix(7)),
                                   currency: book.currency, rates: book.rates, range: span)
         VStack(spacing: 0) {
             if tab == 4 {
-                Text(tr("nav.settings")).font(.title2).foregroundStyle(Ink.accentFg).padding()
+                SettingsTab(session: session, book: book, start: $settingsPage, go: go) { resetting = true }
             } else {
-                header(statement)
+                if editingHome && tab == 0 {
+                    HStack {
+                        Text(tr("settings.editHome")).font(.headline)
+                        Spacer()
+                        Button(tr("common.done")) { editingHome = false }.buttonStyle(.borderedProminent).tint(Ink.accentFg)
+                            .foregroundStyle(Ink.accent)
+                    }.foregroundStyle(Ink.accentFg).padding(.horizontal).padding(.vertical, 8)
+                } else { header(statement) }
             }
+            if tab != 4 {
             ScrollView {
                 VStack(spacing: 0) {
                     switch tab {
@@ -88,16 +148,23 @@ struct Dashboard: View {
                         if book.items.isEmpty {
                             Button(tr("templates.apply") + " · " + tr("templates.base.name"), action: session.applyBase).padding()
                         }
+                        let editable = editingHome && !book.demo
                         ForEach(Kind.allCases, id: \.self) { kind in
-                            folder(kind, statement)
+                            Folder(kind: kind, book: book, statement: statement, fold: fold, drag: drag, editing: editingHome,
+                                   toggle: { fold = fold == kind.rawValue ? "" : kind.rawValue },
+                                   select: { feedItem = $0.id; tab = 1 }, hold: { editingHome = true }, drop: drop,
+                                   edit: editable ? { request = .item($0.kind, $0) } : nil,
+                                   remove: editable ? { request = .delete($0) } : nil,
+                                   add: editable ? { request = .item(kind, nil) } : nil)
                         }
+                        if !book.demo { Catalog(session: session, book: book, request: $request) }
                     case 1:
                         if book.plannedInFeed {
                             let last = Dates.iso.string(from: Dates.calendar.date(byAdding: .month, value: 1, to: Date()) ?? Date())
                             let due = book.plans.filter { $0.date <= last && $0.date >= statement.span.first && $0.date <= statement.span.last }
                             if !due.isEmpty { PlanList(session: session, book: book, rows: due).background(Ink.surface) }
                         }
-                        Feed(rows: statement.rows, book: book, remove: { row in
+                        Feed(rows: statement.rows, book: book, only: feedItem, remove: { row in
                             if book.ownRepeat(row) != nil { removing = row } else { session.remove(row) }
                         }) { row in
                         guard let source = book.active.first(where: { $0.id == row.sourceId }),
@@ -107,40 +174,25 @@ struct Dashboard: View {
                         }
                         editing = row
                         draft = source
-                    }
+                    }.id(feedItem ?? "")
                     case 3: StatsView(book: book, span: span, statement: statement, shift: { picked = span.shift($0) }) { browsing = true }
-                    default:
-                        Text(book.name).font(.title2).padding()
-                        if book.demo {
-                            Button(tr("settings.restoreDemo")) { resetting = true }.padding()
-                        } else {
-                            Button(tr("settings.sync"), action: session.refresh).padding()
-                            AccountTools(session: session, book: book, assistant: { assistant = true }, add: addOperation)
-                            Catalog(session: session, book: book)
-                            Button(tr("settings.recurring")) { plans.toggle() }.padding()
-                            if plans { PlanList(session: session, book: book, rows: book.plans) }
-                        }
-                        VStack(spacing: 6) {
-                            Text(tr("mobile.channel")).font(.headline)
-                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-                            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-                            Text("Evercoin " + version + " (" + build + ")")
-                            #if DEBUG
-                            Text(tr("mobile.debug"))
-                            #else
-                            Text(tr("mobile.apple"))
-                            #endif
-                        }.font(.footnote).padding()
-                        Button(tr(book.demo ? "settings.exitDemo" : "lock.signOut"), action: session.logout).padding()
+                    default: EmptyView()
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 110)
+                .coordinateSpace(name: "home")
+                .overlay(alignment: .topLeading) {
+                    if let item = drag.item {
+                        Ghost(item: item, book: book, statement: statement).position(drag.point)
+                    }
+                }
             }
             .id(tab)
             .scrollIndicators(.hidden)
             .background(tab == 1 ? Ink.accent : Ink.surface)
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 20))
+            }
         }
         .background(Ink.accent.ignoresSafeArea())
         .foregroundStyle(Ink.fg)
@@ -162,9 +214,22 @@ struct Dashboard: View {
         .tint(Ink.accent)
         .onChange(of: book.defaultStep) { _, step in picked = picked?.withStep(step, today: Dates.day()) }
         .sheet(isPresented: $browsing) { PeriodSheet(span: span) { picked = $0 } }
-        .sheet(isPresented: $assistant) { Assistant(session: session, book: book) }
-        .sheet(item: $draft, onDismiss: { editing = nil }) { initial in
-            Composer(initial: initial, original: editing, book: book) { change in
+        .sheet(isPresented: $assistant, onDismiss: {
+            let next = afterAssistant
+            afterAssistant = nil
+            next?()
+        }) {
+            Assistant(session: session, book: book, open: { target in
+                afterAssistant = { go(target) }
+                assistant = false
+            }) { entry in
+                guard let source = book.active.first(where: { $0.id == entry.sourceId }) else { return }
+                afterAssistant = { editing = entry; draft = source }
+                assistant = false
+            }
+        }
+        .sheet(item: $draft, onDismiss: { editing = nil; pair = nil }) { initial in
+            Composer(initial: initial, original: editing, book: book, pair: pair) { change in
                 session.mutate(change) {
                     picked = span.reveal(change.entry.date)
                     if tab == 4 { tab = 0 }
@@ -211,35 +276,17 @@ struct Dashboard: View {
         }.foregroundStyle(Ink.accentFg).buttonStyle(.plain)
     }
 
-    private func folder(_ kind: Kind, _ statement: Statement) -> some View {
-        let behind = kind == .income ? Ink.accent : (kind == .account ? Ink.infoSoft : Ink.warnSoft)
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(kind.title).font(.caption.weight(.medium)).foregroundStyle(kind.ink)
-                .frame(width: 115, height: 24)
-                .background(kind.paper, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 24))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 15) {
-                ForEach(book.active.filter { $0.kind == kind }) { item in
-                    Button { draft = item } label: {
-                        let unit = item.kind == .account ? item.currency : book.currency
-                        let value = statement.value(item)
-                        let day = statement.span.last
-                        let converted = unit == book.currency ? nil : convert(value, from: unit, to: book.currency, date: day, rates: book.rates)
-                        Tile(item: item, plan: statement.span.plan(item.plan), amount: value, currency: unit, converted: converted, mainCurrency: book.currency, colorOver: book.colorOver)
-                    }.buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 4).padding(.vertical, 13)
-            .background(kind.paper, in: UnevenRoundedRectangle(topTrailingRadius: 20))
-        }.background(behind)
-    }
-
     private var island: some View {
         HStack(spacing: 0) {
             ForEach(tabs.indices, id: \.self) { i in
                 Button {
                     if i == 2 {
                         if book.useAssistant { assistant = true } else { addOperation() }
-                    } else { tab = i }
+                    } else {
+                        if i != 0 { editingHome = false }
+                        if i == 1 && tab != 1 { feedItem = nil }
+                        tab = i
+                    }
                 } label: {
                     VStack(spacing: 3) {
                         if i == 2 {
@@ -261,7 +308,7 @@ struct Dashboard: View {
 
 }
 
-private struct Tile: View {
+struct Tile: View {
     let item: Item
     let plan: Int64
     let amount: Int64
@@ -294,7 +341,7 @@ private struct Tile: View {
     }
 }
 
-private struct PlanList: View {
+struct PlanList: View {
     @ObservedObject var session: MobileSession
     let book: Book
     let rows: [Entry]
@@ -391,6 +438,14 @@ private struct Feed: View {
     let book: Book
     let remove: (Entry) -> Void
     let edit: (Entry) -> Void
+    // only — статья или счет с плитки главной: лента сразу открыта по ней
+    init(rows: [Entry], book: Book, only: String? = nil, remove: @escaping (Entry) -> Void, edit: @escaping (Entry) -> Void) {
+        self.rows = rows
+        self.book = book
+        self.remove = remove
+        self.edit = edit
+        _only = State(initialValue: only)
+    }
     @State private var query = ""
     @State private var type = 0
     // Окно «Поиск и фильтр»: тип, статья или счет, сумма от и до (Feed.tsx)

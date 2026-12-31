@@ -27,9 +27,28 @@ private enum Sheet: Identifiable {
     }
 }
 
+// Что открыть: окно статьи, план, удаление, валюту, статью в архиве, метку
+enum CatalogRequest: Equatable {
+    case item(Kind, Item?), plan(Item), delete(Item), currency, archived(Item), tag(String), newTag
+    private var key: String {
+        switch self {
+        case let .item(kind, item): return "item-" + kind.rawValue + (item?.id ?? "")
+        case let .plan(item): return "plan-" + item.id
+        case let .delete(item): return "delete-" + item.id
+        case .currency: return "currency"
+        case let .archived(item): return "archived-" + item.id
+        case let .tag(id): return "tag-" + id
+        case .newTag: return "new-tag"
+        }
+    }
+    static func == (a: CatalogRequest, b: CatalogRequest) -> Bool { a.key == b.key }
+}
+
+// Окна статей, архива и меток. Сам ничего не рисует: строки в настройках и правка главной присылают request
 struct Catalog: View {
     @ObservedObject var session: MobileSession
     let book: Book
+    @Binding var request: CatalogRequest?
     @State private var sheet: Sheet?
     @State private var deleting: Item?
 
@@ -42,34 +61,20 @@ struct Catalog: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Button(tr("settings.mainCurrency") + " · " + book.currency) { sheet = .currency }
-            DisclosureGroup(tr("settings.editHome")) {
-                ForEach(Kind.allCases, id: \.self) { kind in
-                    Button("+ " + tr("home.add." + kind.rawValue)) { sheet = .item(kind, nil) }
-                        .buttonStyle(.bordered).padding(.top, 10)
-                    ForEach(book.active.filter { $0.kind == kind }) { item in
-                        HStack {
-                            Button { sheet = .item(kind, item) } label: {
-                                HStack(spacing: 10) {
-                                    ItemCircle(item: item, color: kind == .account ? Ink.account : nil, size: 34)
-                                    Text(item.title).lineLimit(1).foregroundStyle(Ink.fg)
-                                }
-                            }
-                            Spacer()
-                            if kind != .account {
-                                Button(money(item.plan, exact: true, currency: book.currency)) { sheet = .plan(item) }
-                            }
-                        }
-                    }
-                }
-                ArchiveList(book: book) { sheet = .archived($0) }
+        Color.clear.frame(width: 0, height: 0)
+        .onChange(of: request, initial: true) { _, asked in
+            guard let asked else { return }
+            request = nil
+            switch asked {
+            case let .item(kind, item): sheet = .item(kind, item)
+            case let .plan(item): sheet = item.kind == .account ? .item(item.kind, item) : .plan(item)
+            case let .delete(item): remove(item)
+            case .currency: sheet = .currency
+            case let .archived(item): sheet = .archived(item)
+            case let .tag(id): sheet = .tag(id)
+            case .newTag: sheet = .newTag
             }
-            DisclosureGroup(tr("settings.tags")) {
-                Button("+ " + tr("tags.edit")) { sheet = .newTag }.buttonStyle(.bordered)
-                TagList(book: book) { sheet = .tag($0) }
-            }
-        }.padding()
+        }
         .sheet(item: $sheet) { current in
             Group {
                 switch current {
@@ -248,14 +253,13 @@ private struct IconPicker: View {
 }
 
 // Архив: счета с остатком не ноль сверху, с суммой, которая входит в баланс
-private struct ArchiveList: View {
+struct ArchiveList: View {
     let book: Book
     let open: (Item) -> Void
     var body: some View {
         let rows = book.items.filter(\.archived)
         let rests = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.kind == .account ? restOf(book, $0) : 0) })
         let loose = rows.filter { rests[$0.id] != 0 }
-        Text(tr("archive.title")).font(.headline).padding(.top)
         if !loose.isEmpty {
             let inBalance = loose.filter(\.included).reduce(Int64(0)) {
                 $0 + (convert(rests[$1.id]!, from: $1.currency, to: book.currency, date: Dates.day(), rates: book.rates) ?? 0)
@@ -365,7 +369,7 @@ private struct Remainder: View {
 }
 
 // Метки по статьям: сначала метки статей, потом «Общие»; число — операции с меткой
-private struct TagList: View {
+struct TagList: View {
     let book: Book
     let open: (String) -> Void
     @State private var query = ""

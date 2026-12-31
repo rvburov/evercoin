@@ -10,4 +10,13 @@ val pluralKeys = mapOf(
     "tags.count" to intArrayOf(R.string.ec_tags_count_one, R.string.ec_tags_count_few, R.string.ec_tags_count_many, R.string.ec_tags_count_other),
     "tags.deleteHint" to intArrayOf(R.string.ec_tags_delete_hint_one, R.string.ec_tags_delete_hint_few, R.string.ec_tags_delete_hint_many, R.string.ec_tags_delete_hint_other),
     "tags.deleted" to intArrayOf(R.string.ec_tags_deleted_one, R.string.ec_tags_deleted_few, R.string.ec_tags_deleted_many, R.string.ec_tags_deleted_other),
+    "lock.wrong" to intArrayOf(R.string.ec_lock_wrong_one, R.string.ec_lock_wrong_few, R.string.ec_lock_wrong_many, R.string.ec_lock_wrong_other),
+    "memory.times" to intArrayOf(R.string.ec_memory_times_one, R.string.ec_memory_times_few, R.string.ec_memory_times_many, R.string.ec_memory_times_other),
+    "memory.forgotMany" to intArrayOf(R.string.ec_memory_forgot_many_one, R.string.ec_memory_forgot_many_few, R.string.ec_memory_forgot_many_many, R.string.ec_memory_forgot_many_other),
+    "assistant.card.more" to intArrayOf(R.string.ec_assistant_card_more_one, R.string.ec_assistant_card_more_few, R.string.ec_assistant_card_more_many, R.string.ec_assistant_card_more_other),
+    "assistant.card.feed" to intArrayOf(R.string.ec_assistant_card_feed_one, R.string.ec_assistant_card_feed_few, R.string.ec_assistant_card_feed_many, R.string.ec_assistant_card_feed_other),
+    "assistant.card.rankRest" to intArrayOf(R.string.ec_assistant_card_rank_rest_one, R.string.ec_assistant_card_rank_rest_few, R.string.ec_assistant_card_rank_rest_many, R.string.ec_assistant_card_rank_rest_other),
+    "assistant.card.ops" to intArrayOf(R.string.ec_assistant_card_ops_one, R.string.ec_assistant_card_ops_few, R.string.ec_assistant_card_ops_many, R.string.ec_assistant_card_ops_other),
+    "ai.tokensCount" to intArrayOf(R.string.ec_ai_tokens_count_one, R.string.ec_ai_tokens_count_few, R.string.ec_ai_tokens_count_many, R.string.ec_ai_tokens_count_other),
+    "ai.requestsCount" to intArrayOf(R.string.ec_ai_requests_count_one, R.string.ec_ai_requests_count_few, R.string.ec_ai_requests_count_many, R.string.ec_ai_requests_count_other),
 )

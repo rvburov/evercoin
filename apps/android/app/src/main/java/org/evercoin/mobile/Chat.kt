@@ -80,7 +80,7 @@ internal fun Api.saveChat(batch: List<ChatRow>) {
     if (messages.length() > 0) request("/me/chat", "PUT", JSONObject().put("messages", messages))
 }
 
-private fun chatRow(who: String, body: JSONObject): ChatRow {
+internal fun chatRow(who: String, body: JSONObject): ChatRow {
     val stamp = Instant.now().toString()
     return ChatRow(JSONObject().put("id", UUID.randomUUID().toString()).put("who", who).put("at", stamp).put("body", body))
 }

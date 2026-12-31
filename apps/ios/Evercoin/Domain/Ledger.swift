@@ -18,6 +18,8 @@ struct Item: Identifiable {
     var type = "current"
     var interest: [String: Any]? = nil
     var terms: [String: Any]? = nil
+    // Место плитки среди статей того же вида
+    var position = 0
 }
 
 struct Entry: Codable, Equatable {
@@ -32,6 +34,9 @@ struct Entry: Codable, Equatable {
     var origin = "manual"
     // Повтор, который операция начала или по которому создана (origin "repeat")
     var repeatRuleId: String? = nil
+    // Магазин и карта, которые помощник взял из фразы или SMS: по ним «Что запомнил» считает встречи
+    var place: String? = nil
+    var card: String? = nil
 
     func valid(in items: [Item] = demoItems) -> Bool {
         guard (1...maxCents).contains(amount), note.utf16.count <= 200, tagIds.count <= 20, sourceId != targetId,

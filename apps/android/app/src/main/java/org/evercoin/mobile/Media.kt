@@ -83,7 +83,7 @@ private class Voice(context: Context) {
 }
 
 @Composable
-internal fun MediaButtons(session: MobileSession, attach: (JSONObject) -> Unit, heard: (String, String?) -> Unit) {
+internal fun MediaButtons(session: MobileSession, attach: (JSONObject) -> Unit, heard: (String, String?) -> Unit, listenAtOnce: Boolean = false) {
     val context = LocalContext.current
     var voice by remember { mutableStateOf<Voice?>(null) }
     fun stop() {
@@ -116,6 +116,8 @@ internal fun MediaButtons(session: MobileSession, attach: (JSONObject) -> Unit, 
         onDispose { lifecycle.removeObserver(observer); voice?.close() }
     }
     LaunchedEffect(voice) { if (voice != null) { kotlinx.coroutines.delay(175000); stop() } }
+    // «Запись с первого нажатия»: чат открылся — запись уже идет
+    LaunchedEffect(Unit) { if (listenAtOnce) permission.launch(android.Manifest.permission.RECORD_AUDIO) }
     if (voice != null) {
         TextButton({ stop() }) { Text(stringResource(S.ec_mobile_record_stop)) }
         TextButton({ voice?.close(); voice = null }) { Text(stringResource(S.ec_common_cancel)) }

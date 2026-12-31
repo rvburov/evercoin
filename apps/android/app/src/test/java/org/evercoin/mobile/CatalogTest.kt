@@ -36,20 +36,21 @@ class CatalogTest {
         listOf(Entry("card", "food", 2_000, day, tagIds = listOf("coffee"))),
         id = "00000000-0000-4000-8000-000000000001", tags = mapOf("coffee" to "Coffee"), tagOwners = mapOf("coffee" to "food"))
 
-    private fun open() {
+    // Окна статьи открывает главная в режиме правки: карандаш, крестик, «+ Добавить»
+    private fun open(request: CatalogRequest? = null) {
         ui.activity.setContent {
             val model = androidx.lifecycle.viewmodel.compose.viewModel<MobileSession>()
             androidx.compose.runtime.CompositionLocalProvider(LocalBook provides book) {
-                Column(Modifier.verticalScroll(rememberScrollState())) { Catalog(model, book) }
+                Column(Modifier.verticalScroll(rememberScrollState())) { Catalog(model, book, request) }
             }
         }
         ui.waitForIdle()
-        tap(S.ec_settings_edit_home)
     }
 
+    private fun item(id: String) = book.items.first { it.id == id }
+
     @Test fun iconAndColorOfAnExpense() {
-        open()
-        click(ui.onNodeWithText("Food"))
+        open(CatalogRequest(Kind.expense, item("food")))
         click(ui.onNodeWithContentDescription(text(S.ec_item_choose_icon)))
         ui.onNodeWithText(text(S.ec_item_pick_icon)).assertExists()
         ui.onNodeWithText(text(S.ec_item_icon_group_leisure)).assertExists()
@@ -62,9 +63,7 @@ class CatalogTest {
     }
 
     @Test fun deletingAnAccountWithMoneyAsksWhereTheRestGoes() {
-        open()
-        click(ui.onNodeWithText("Card"))
-        tap(S.ec_item_delete_account)
+        open(CatalogRequest(Kind.account, item("card"), delete = true))
         ui.onNodeWithText(text(S.ec_remainder_title)).assertExists()
         ui.onNodeWithText(text(S.ec_remainder_to_account)).assertExists()
         ui.onAllNodesWithText("Spare", substring = true).onLast().assertExists()
@@ -74,15 +73,14 @@ class CatalogTest {
     }
 
     @Test fun deletingAnEmptyAccountOnlyAsks() {
-        open()
-        click(ui.onNodeWithText("Spare"))
-        tap(S.ec_item_delete_account)
+        open(CatalogRequest(Kind.account, item("spare"), delete = true))
         ui.onNodeWithText(text(S.ec_app_delete_item_q).replace("{{name}}", "Spare")).assertExists()
         ui.onNodeWithText(text(S.ec_app_delete_item_hint), substring = true).assertExists()
     }
 
     @Test fun archiveZeroesTheRestOfAnAccount() {
         open()
+        tap(S.ec_archive_title)
         ui.onNodeWithText(text(S.ec_archive_not_zero)).assertExists()
         click(ui.onNodeWithText("Old"))
         tap(S.ec_archive_zero)
@@ -112,8 +110,7 @@ class CatalogTest {
     }
 
     @Test fun newLoanShowsThePaymentByTheSchedule() {
-        open()
-        click(ui.onNodeWithText(text(S.ec_home_add_account), substring = true))
+        open(CatalogRequest(Kind.account, null))
         tap(S.ec_item_account_type_loan)
         ui.onNodeWithText(text(S.ec_acc_view_bank_loan)).assertExists()
         ui.onNodeWithText(text(S.ec_acc_sum) + " · ₽").performTextInput("500000")

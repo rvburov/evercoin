@@ -11,7 +11,9 @@ data class Item(
     // Цвет статьи из палитры (Ink.of); у счетов цвет плитки свой
     val color: String? = null,
     // Тип счета (cash, current, deposit, investment, loan), проценты и условия — JSON сервера как есть
-    val type: String = "current", val interest: String? = null, val terms: String? = null
+    val type: String = "current", val interest: String? = null, val terms: String? = null,
+    // Место плитки среди статей того же вида
+    val position: Int = 0
 )
 
 data class Entry(
@@ -19,7 +21,9 @@ data class Entry(
     val targetAmount: Long? = null, val id: String = java.util.UUID.randomUUID().toString(),
     val note: String = "", val tagIds: List<String> = emptyList(), val origin: String = "manual",
     // Повтор, который операция начала или по которому создана (origin "repeat")
-    val repeatRuleId: String? = null
+    val repeatRuleId: String? = null,
+    // Магазин и карта, которые помощник взял из фразы или SMS: по ним «Что запомнил» считает встречи
+    val place: String? = null, val card: String? = null
 )
 
 const val MAX_CENTS = 99_999_999_999L

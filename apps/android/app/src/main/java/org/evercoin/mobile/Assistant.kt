@@ -3,7 +3,6 @@ package org.evercoin.mobile
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,19 +12,38 @@ import androidx.compose.ui.unit.*
 import org.evercoin.mobile.R.string as S
 import org.json.JSONObject
 
-@OptIn(ExperimentalMaterial3Api::class)
+// Переписка с помощником. В демо отвечают правила на устройстве (DemoAssistant.kt), голос и файлы — только с аккаунтом.
+// open — переход из карточки: stats, home, feed, archive, memory; edit — окно операции
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun Assistant(session: MobileSession, book: Book, close: () -> Unit) {
+internal fun Assistant(session: MobileSession, book: Book, save: (List<Entry>) -> Unit, open: (String) -> Unit,
+                       edit: (Entry) -> Unit, close: () -> Unit) {
     val page = session.chat
     var input by remember { mutableStateOf("") }
     var voice by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var file by remember { mutableStateOf<JSONObject?>(null) }
     var search by remember { mutableStateOf("") }
     val list = rememberLazyListState()
-    LaunchedEffect(Unit) { session.loadChat() }
+    val names = book.items.associate { it.id to label(it.id) }
+    fun send(text: String) {
+        if (book.demo) { session.demoTalk(text, names, save); input = ""; search = "" }
+        else session.talk(ChatCommand(text, attachment = file, second = voice?.takeIf { it.first == text }?.second)) {
+            input = ""; file = null; voice = null; search = ""
+        }
+    }
+    if (!book.demo) LaunchedEffect(Unit) { session.loadChat() }
     LaunchedEffect(page.rows.lastOrNull()?.id) {
         if (page.rows.isNotEmpty() && (list.firstVisibleItemIndex == 0 || page.rows.last().who == "me")) list.scrollToItem(0)
     }
+    val actions = CardActions(
+        act = { _, _ -> },
+        option = { option ->
+            if (book.demo) send(option.text("label").removeSuffix("…"))
+        },
+        file = { key -> ExportButton(session, book, "csv", S.ec_assistant_download, key) },
+        open = { target -> close(); open(target) },
+        edit = { entry -> close(); edit(entry) },
+    )
     ModalBottomSheet(onDismissRequest = { if (!session.busy) close() }, sheetState = rememberModalBottomSheetState(true),
         containerColor = Ink.surface, dragHandle = null) {
         Column(Modifier.fillMaxSize().imePadding()) {
@@ -33,96 +51,58 @@ internal fun Assistant(session: MobileSession, book: Book, close: () -> Unit) {
                 Text(stringResource(S.ec_nav_assistant), Modifier.weight(1f), color = Ink.accentFg, fontSize = 22.sp)
                 TextButton(close, enabled = !session.busy) { Text(stringResource(S.ec_common_close), color = Ink.accentFg) }
             }
-            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+            if (page.rows.isNotEmpty()) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                 singleLine = true, label = { Text(stringResource(S.ec_mobile_search)) })
             val rows = page.rows.asReversed().filter { row ->
-                search.isBlank() || (row.lines + row.title).any { it.contains(search.trim(), true) }
+                search.isBlank() || (row.lines + row.title + row.body.text("text")).any { it.contains(search.trim(), true) }
             }
             LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, reverseLayout = true, contentPadding = PaddingValues(10.dp)) {
                 items(rows, key = { it.id }) { row ->
-                    Bubble(row, session, book) { input = it }
+                    val own = if (book.demo) actions else CardActions(
+                        act = { verb, fields -> session.talk(ChatCommand(source = row, verb = verb, fields = fields)) },
+                        option = { option ->
+                            when {
+                                option.has("item") -> session.talk(ChatCommand(source = row, verb = "answer", fields = JSONObject().put("itemId", option.text("item"))))
+                                option.has("value") -> session.talk(ChatCommand(source = row, verb = "answer", fields = JSONObject().put("choice", option.text("value"))))
+                                else -> input = option.text("label").removeSuffix("…")
+                            }
+                        }, file = actions.file, open = actions.open, edit = actions.edit)
+                    Bubble(row, book, session.busy, own)
                 }
                 if (page.more) item { TextButton({ session.loadChat(true) }) { Text(stringResource(S.ec_mobile_older)) } }
+                // Пустая переписка: что умеет помощник, примеры фраз
+                if (page.rows.isEmpty()) item {
+                    Column(Modifier.padding(6.dp)) {
+                        Text(stringResource(S.ec_assistant_skills_title), fontSize = 18.sp)
+                        if (book.demo) Text(stringResource(S.ec_assistant_skills_demo), color = Ink.fg2, modifier = Modifier.padding(vertical = 6.dp))
+                        val samples = if (book.demo) listOf(S.ec_assistant_skills_record1, S.ec_assistant_skills_record2, S.ec_assistant_skills_record3,
+                            S.ec_assistant_skills_ask_demo1, S.ec_assistant_skills_ask_demo2, S.ec_assistant_skills_ask_demo3)
+                        else listOf(S.ec_assistant_skills_record1, S.ec_assistant_skills_record2, S.ec_assistant_skills_ask1,
+                            S.ec_assistant_skills_ask2, S.ec_assistant_skills_items1, S.ec_assistant_skills_export1)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            samples.forEach { id -> val sample = stringResource(id); SuggestionChip({ input = sample }, { Text(sample) }) }
+                        }
+                        if (!book.demo) Text(stringResource(S.ec_assistant_skills_never), color = Ink.fg2, fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
             }
             if (page.pending) Button({ session.loadChat() }, Modifier.padding(10.dp)) { Text(stringResource(S.ec_common_try_again)) }
             else {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                if (!book.demo) Row(Modifier.horizontalScroll(rememberScrollState())) {
                     if (file != null) TextButton({ file = null }) {
                         Text(file!!.text("name") + " · " + stringResource(S.ec_mobile_remove_file))
-                    } else MediaButtons(session, { file = it }) { text, second -> input = text; voice = text to second }
+                    } else MediaButtons(session, { file = it }, { text, second -> input = text; voice = text to second },
+                        listenAtOnce = book.prefs.voiceOnOpen)
                 }
                 Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(input, { if (it.length <= 4000) input = it }, Modifier.weight(1f), maxLines = 4,
                         label = { Text(stringResource(S.ec_assistant_write_message)) })
-                    Button({
-                        val cmd = ChatCommand(input.trim(), attachment = file, second = voice?.takeIf { it.first == input }?.second)
-                        session.talk(cmd) { input = ""; file = null; voice = null; search = "" }
-                    }, enabled = !session.busy && (input.isNotBlank() || file != null)) { Text(stringResource(S.ec_nav_send)) }
-                }
-            }
-        }
-    }
-}
-
-@Composable private fun Bubble(row: ChatRow, session: MobileSession, book: Book, fill: (String) -> Unit) {
-    val mine = row.who == "me"
-    var choices by remember { mutableStateOf(mapOf<String, String>()) }
-    var pick by remember { mutableStateOf("") }
-    val action = { verb: String, fields: JSONObject -> session.talk(ChatCommand(source = row, verb = verb, fields = fields)) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        Column(Modifier.fillMaxWidth(0.92f).background(if (mine) Ink.accentSoft else Ink.surface2, RoundedCornerShape(18.dp)).padding(12.dp)) {
-            if (row.title.isNotBlank()) Text(row.title, style = MaterialTheme.typography.titleMedium)
-            row.lines.forEach { Text(it) }
-            val op = book.entries.firstOrNull { it.id == row.entry }
-            if (op != null) {
-                val from = book.items.firstOrNull { it.id == op.sourceId }
-                val to = book.items.firstOrNull { it.id == op.targetId }
-                Text((from?.name ?: "") + " → " + (to?.name ?: "") + " · " +
-                    money(op.amount, true, currency = if (from?.kind == Kind.account) from.currency else to?.currency ?: book.currency))
-            }
-            if (row.kind == "confirm") {
-                row.choices.forEach { group ->
-                    val key = group.getString("key")
-                    Text(group.text("text"))
-                    group.optJSONArray("groups").records().forEach { options ->
-                        options.optJSONArray("options").records().forEach { option ->
-                            val value = option.text("value")
-                            if (value.isNotEmpty()) FilterChip(choices[key] == value, { choices = choices + (key to value) },
-                                { Text(option.text("label")) })
-                        }
+                    Button({ send(input.trim()) }, enabled = !session.busy && (input.isNotBlank() || file != null)) {
+                        Text(stringResource(S.ec_nav_send))
                     }
                 }
-                if (row.title.isNotBlank() || row.lines.isNotEmpty()) Button({
-                    action("confirm", JSONObject().put("choices", JSONObject(choices)))
-                }, enabled = row.choices.all { choices.containsKey(it.text("key")) }) {
-                    Text(row.card.text("button").ifBlank { stringResource(S.ec_assistant_confirm) })
-                }
             }
-            if (row.kind == "ask") {
-                for (option in row.options) TextButton({
-                    when {
-                        option.has("pick") -> pick = option.text("pick")
-                        option.has("item") -> action("answer", JSONObject().put("itemId", option.text("item")))
-                        option.has("value") -> action("answer", JSONObject().put("choice", option.text("value")))
-                        else -> fill(option.text("label").removeSuffix("…"))
-                    }
-                }) { Text(option.text("label")) }
-                if (pick.isNotEmpty()) book.active.filter { it.kind.name == pick || (pick == "source" && it.kind != Kind.expense) }.forEach {
-                    TextButton({ action("answer", JSONObject().put("itemId", it.id)) }) { Text(it.name.orEmpty()) }
-                }
-            }
-            when (row.kind) {
-                "confirm", "ask" -> TextButton({ action("cancel", JSONObject()) }) { Text(stringResource(S.ec_common_cancel)) }
-                "undo" -> TextButton({ action("undo", JSONObject()) }) { Text(stringResource(S.ec_assistant_undo)) }
-                "file" -> ExportButton(session, book, "csv", S.ec_assistant_download, row.key)
-            }
-            if (row.state.isNotBlank()) Text(stringResource(when (row.state) {
-                "cancelled" -> S.ec_assistant_state_cancelled
-                "undone" -> S.ec_assistant_state_undone
-                else -> S.ec_assistant_state_confirmed
-            }), color = Ink.fg2)
-            Text(runCatching { java.time.Instant.parse(row.at).atZone(java.time.ZoneId.systemDefault())
-                .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")) }.getOrDefault(""), fontSize = 11.sp, color = Ink.fg3)
         }
     }
 }

@@ -20,6 +20,9 @@ struct Book {
     // Расписания живых повторов и статьи меток (метка без статьи — общая)
     var schedules: [String: Schedule] = [:]
     var tagOwners: [String: String] = [:]
+    // Что запомнил помощник: магазины, отправители и карты; настройки человека с сервера
+    var memories: [MemoryEntry] = []
+    var prefs = Prefs()
     var active: [Item] { items.filter { !$0.archived } }
     var demo: Bool { id.isEmpty }
 
@@ -36,6 +39,23 @@ struct Book {
     func tagOwner(_ tag: String) -> String? {
         guard let id = tagOwners[tag], items.contains(where: { $0.id == id && $0.kind != .account }) else { return nil }
         return id
+    }
+}
+
+// Настройки как в /me/settings; в демо они хранятся на устройстве
+extension Book {
+    func withSettings(_ settings: Fields) -> Book {
+        var next = self
+        if let value = settings["plannedInFeed"] as? Bool { next.plannedInFeed = value }
+        if let value = settings["colorOverspend"] as? Bool { next.colorOver = value }
+        if let value = settings["center"] as? String { next.useAssistant = value == "assistant" }
+        if let value = settings["period"] as? String, let step = Step(rawValue: value) { next.defaultStep = step }
+        if let value = settings["language"] as? String { next.prefs.language = value }
+        if let value = settings["startDate"] as? String { next.prefs.startDate = value }
+        if let value = settings["voiceOnOpen"] as? Bool { next.prefs.voiceOnOpen = value }
+        if let value = settings["memoryCards"] as? Bool { next.prefs.memoryCards = value }
+        if let value = settings["confirm"] as? [String: Bool] { next.prefs.confirm = value }
+        return next
     }
 }
 
@@ -60,6 +80,24 @@ struct Change {
     var dropRepeat: String? = nil
 }
 
+// Настройки человека (/me/settings), которые телефон показывает и меняет
+struct Prefs: Equatable {
+    var language = "ru"
+    var startDate = "2025-01-01"
+    var voiceOnOpen = false
+    var memoryCards = true
+    var aiProvider = ""
+    var confirm: [String: Bool] = [:]
+}
+
+// Что помощник делает только после «Подтвердить»: как CONFIRM_KEYS в apps/web/src/data.ts.
+// Правка, удаление и объединение меток подтверждаются всегда
+let confirmKeys = ["record", "editOne", "editMany", "deleteOps", "itemNew", "itemEdit", "itemDelete", "tagEdit",
+                   "tagMerge", "repeat", "settings", "template"]
+let confirmRequired: Set<String> = ["editOne", "editMany", "deleteOps", "itemDelete", "tagMerge", "template"]
+let apiRoot = "https://evercoin.duckdns.org/api/v1"
+let aiProviders = ["deepseek", "openai", "anthropic", "google"]
+
 enum AuthStep: String { case login, register, reset, totp, ready }
 struct APIFailure: Error { let key: String }
 struct Reply {
@@ -83,12 +121,19 @@ private struct Snapshot: Decodable {
         let budget, opening: Int64
         let included, archived, deleted: Bool
         let currency, color, accountType: String?
+        let position: Int?
+    }
+    struct Memory: Decodable {
+        let id, kind, name: String
+        let names: [String]?
+        let itemId, createdAt: String?
+        let ask, manual, deleted: Bool?
     }
     struct Tag: Decodable { let id, name: String; let itemId: String?; let deleted: Bool }
     // Операция и повтор: у повтора есть расписание, у операции — repeatRuleId
     struct Operation: Decodable {
         let sourceId, targetId, id, note: String
-        let date, nextDate, origin, createdAt, repeatRuleId: String?
+        let date, nextDate, origin, createdAt, repeatRuleId, place, card: String?
         let unit, anchor, until: String?
         let every: Int?
         let days: [Int]?
@@ -100,13 +145,14 @@ private struct Snapshot: Decodable {
         func entry(_ day: String) -> Entry {
             Entry(sourceId: sourceId, targetId: targetId, amount: amount, date: day,
                   targetAmount: targetAmount, id: id, note: note, tagIds: tagIds, origin: origin ?? "manual",
-                  repeatRuleId: repeatRuleId)
+                  repeatRuleId: repeatRuleId, place: place, card: card)
         }
     }
     let book: Header
     let items: [Row]
     let operations, repeats: [Operation]
     let tags: [Tag]
+    let memories: [Memory]?
 }
 
 // A session is scoped to one account in memory. No shared cookie store or URL cache.
@@ -154,7 +200,7 @@ actor API {
 
     func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
                          signed: Bool = true, audio: Data? = nil) async throws -> Reply {
-        guard let url = URL(string: "https://evercoin.duckdns.org/api/v1" + path) else { throw invalid }
+        guard let url = URL(string: apiRoot + path) else { throw invalid }
         var request = URLRequest(url: url)
         request.httpMethod = method
         if signed {
@@ -234,7 +280,12 @@ actor API {
 
     func load(_ expected: String? = nil) async throws -> Book {
         struct Reference: Decodable { let id: String }
-        struct Settings: Decodable { let currency: String; let center, period: String?; let plannedInFeed, colorOverspend: Bool? }
+        struct Settings: Decodable {
+            let currency: String
+            let center, period, language, startDate, aiProvider: String?
+            let plannedInFeed, colorOverspend, voiceOnOpen, memoryCards: Bool?
+            let confirm: [String: Bool]?
+        }
         struct Rates: Decodable { let rates: [Rate] }
         let decoder = JSONDecoder()
         var selected = expected
@@ -255,8 +306,8 @@ actor API {
             Item(id: $0.id, kind: $0.kind, opening: $0.opening, plan: $0.budget, included: $0.included,
                  currency: $0.currency ?? "RUB", name: $0.name, archived: $0.archived, icon: $0.icon, color: $0.color,
                  type: $0.accountType ?? "current", interest: conditions[$0.id]?["interest"] as? [String: Any],
-                 terms: conditions[$0.id]?["terms"] as? [String: Any])
-        }
+                 terms: conditions[$0.id]?["terms"] as? [String: Any], position: $0.position ?? 0)
+        }.enumerated().sorted { ($0.element.position, $0.offset) < ($1.element.position, $1.offset) }.map(\.element)
         let ids = Set(items.map(\.id))
         guard ids.count == items.count else { throw invalid }
         let formatter = Dates.iso.copy() as! DateFormatter
@@ -290,7 +341,15 @@ actor API {
                     rates: rates, tags: tags, plans: plans.sorted { $0.date < $1.date }, rules: rules,
                     plannedInFeed: settings.plannedInFeed ?? false, useAssistant: settings.center == "assistant",
                     colorOver: settings.colorOverspend ?? true, defaultStep: Step(rawValue: settings.period ?? "") ?? .month,
-                    schedules: schedules, tagOwners: owners)
+                    schedules: schedules, tagOwners: owners,
+                    memories: (snapshot.memories ?? []).filter { $0.deleted != true }.compactMap { row in
+                        Kind(rawValue: row.kind).map { MemoryEntry(id: row.id, kind: $0, name: row.name, names: row.names ?? [],
+                                                                  itemId: row.itemId, ask: row.ask ?? false, manual: row.manual ?? false,
+                                                                  createdAt: row.createdAt ?? "") }
+                    },
+                    prefs: Prefs(language: settings.language ?? "ru", startDate: settings.startDate ?? "2025-01-01",
+                                 voiceOnOpen: settings.voiceOnOpen ?? false, memoryCards: settings.memoryCards ?? true,
+                                 aiProvider: settings.aiProvider ?? "", confirm: settings.confirm ?? [:]))
     }
 
     func update(_ book: Book, _ change: CatalogChange) async throws {
@@ -334,6 +393,52 @@ actor API {
             _ = try await request(prefix + "/tags/" + uuid(raw), method: "PATCH", body: ["itemId": try item.map(uuid) ?? NSNull()])
         }
     }
+
+    // Ответ как словарь: у ключей ИИ и SMS поля читает экран
+    func json(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
+        let reply = try await request(path, method: method, body: body)
+        return (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any] ?? [:]
+    }
+
+    // Порядок плиток: новое место у статей, которые сдвинулись
+    func reorder(_ book: Book, _ positions: [String: Int]) async throws {
+        for (id, position) in positions.sorted(by: { $0.key < $1.key }) {
+            _ = try await request("/books/" + uuid(book.id) + "/items/" + uuid(id), method: "PATCH", body: ["position": position])
+        }
+    }
+
+    // Память помощника: сохранить и забыть. Названия, ушедшие к другой записи, сервер снимает сам
+    func memories(_ book: Book, save: [MemoryEntry], forget: [String] = []) async throws {
+        let rows: [[String: Any]] = try save.map { entry in
+            ["id": try uuid(entry.id), "kind": entry.kind.rawValue, "name": entry.name, "names": entry.names,
+             "itemId": try entry.itemId.map(uuid) ?? NSNull(), "ask": entry.ask, "manual": entry.manual]
+        }
+        _ = try await request("/books/" + uuid(book.id) + "/memories", method: "POST",
+                              body: ["save": rows, "forget": try forget.map(uuid)])
+    }
+
+    // Ключи ИИ: проверка у сервиса, сохранение, модель, отключение
+    private func provider(_ id: String) throws -> String {
+        guard aiProviders.contains(id) else { throw invalid }
+        return id
+    }
+    func ai() async throws -> [String: Any] { try await json("/ai") }
+    func aiCheck(_ id: String, key: String) async throws -> [String: Any] {
+        try await json("/ai/check", method: "POST", body: ["provider": try provider(id), "key": key])
+    }
+    func aiSave(_ id: String, key: String, model: String) async throws {
+        _ = try await request("/ai/keys/" + provider(id), method: "PUT", body: ["key": key, "model": model])
+    }
+    func aiModels(_ id: String) async throws -> [String: Any] { try await json("/ai/keys/" + provider(id) + "/models") }
+    func aiModel(_ id: String, model: String) async throws {
+        _ = try await request("/ai/keys/" + provider(id), method: "PATCH", body: ["model": model])
+    }
+    func aiRemove(_ id: String) async throws { _ = try await request("/ai/keys/" + provider(id), method: "DELETE") }
+
+    // Импорт из SMS: ключ целиком приходит один раз — при создании
+    func smsKey() async throws -> [String: Any]? { try await json("/import/sms/key")["key"] as? [String: Any] }
+    func newSmsKey() async throws -> [String: Any] { try await json("/import/sms/key", method: "POST", body: [:]) }
+    func dropSmsKey() async throws { _ = try await request("/import/sms/key", method: "DELETE") }
 
     // Остаток или долг счета одной операцией уходит на target, счет — в архив; уже в архиве — только остаток.
     // rev нужен для «Отменить»

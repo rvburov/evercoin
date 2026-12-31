@@ -15,6 +15,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import org.evercoin.mobile.R.string as S
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MobileSession(application: android.app.Application) : androidx.lifecycle.AndroidViewModel(application) {
     private val vault = SessionVault(application)
@@ -34,6 +36,14 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
     // Островок снизу: «Операция удалена · Отменить» и другие короткие сообщения
     var toast by mutableStateOf<Toast?>(null)
     val setupKey get() = api.setupKey
+    // Код-пароль: у демо и аккаунта свой; при выходе из аккаунта стирается
+    val lock = Lock(application)
+    var locked by mutableStateOf(false)
+        private set
+    private var leftAt = 0L
+    val lockScope get() = if (book?.demo == false) "account" else "demo"
+    // Демо хранит настройки, память помощника, порядок плиток и переписку на устройстве
+    private val demoStore = application.getSharedPreferences("demo-v1", android.content.Context.MODE_PRIVATE)
 
     init {
         if (vault.present()) run {
@@ -43,12 +53,15 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
             if (success) {
                 step = AuthStep.ready
                 rememberLogin = true
+                locked = lock.has("account")
                 book = withContext(Dispatchers.IO) { api.load() }
             } else message = S.ec_mobile_session_error
         }
     }
 
     private fun forget() {
+        lock.remove("account")
+        locked = false
         chat = ChatPage()
         pending = emptyList()
         rememberLogin = false
@@ -94,11 +107,99 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
 
     fun demo(entries: List<Entry>) {
         select(AuthStep.login)
-        book = Book(demoItems, entries)
+        val order = demoStore.getString("order", null)?.split(',').orEmpty()
+        val items = demoItems.sortedBy { item -> order.indexOf(item.id).let { if (it < 0) order.size + demoItems.indexOf(item) else it } }
+        val memories = demoStore.getString("memories", null)?.let { saved -> JSONArray(saved).let { List(it.length()) { i -> memoryOf(it.getJSONObject(i)) } } }
+        book = Book(items, entries, memories = memories ?: demoMemories(::text)).withSettings(demoSettings())
+        chat = ChatPage(demoStore.getString("chat", null)?.let { saved -> JSONArray(saved).records().map(::ChatRow) }.orEmpty())
+        locked = lock.has("demo")
+    }
+
+    private fun demoSettings() = JSONObject(demoStore.getString("settings", null) ?: "{\"memoryCards\":true}")
+
+    // Свернули приложение — запомнить время; вернулись позже трех минут или без «3 минуты без кода» — спросить код
+    fun away() { if (book != null) leftAt = maxOf(1L, android.os.SystemClock.elapsedRealtime()) }
+    fun back() {
+        val scope = lockScope
+        if (book == null || leftAt == 0L || !lock.has(scope)) return
+        if (!lock.grace(scope) || android.os.SystemClock.elapsedRealtime() - leftAt > Lock.GRACE_MS) locked = true
+        leftAt = 0L
+    }
+    fun unlock() { locked = false }
+    // «Забыли код?»: в демо код сбрасывается, в аккаунте — выход
+    fun forgotPin() {
+        lock.remove(lockScope)
+        locked = false
+        if (book?.demo == false) logout()
+    }
+
+    // Настройка: на сервере или в демо на устройстве
+    fun preference(key: String, value: Any, done: () -> Unit = {}) {
+        val current = book ?: return
+        if (current.demo) {
+            val settings = demoSettings().put(key, value)
+            demoStore.edit().putString("settings", settings.toString()).apply()
+            book = current.withSettings(settings)
+            done()
+        } else update({ api, _ -> api.request("/me/settings", "PATCH", JSONObject().put(key, value)) }, done)
+    }
+
+    // Память помощника: сохранить и забыть; в демо — на устройстве
+    fun memories(save: List<MemoryEntry>, forget: List<String> = emptyList(), done: () -> Unit = {}) {
+        val current = book ?: return
+        if (!current.demo) return update({ api, value -> api.memories(value, save, forget) }, done)
+        val fresh = save.associateBy { it.id }
+        val next = current.memories.filterNot { it.id in forget }.map { fresh[it.id] ?: it } +
+            save.filter { entry -> current.memories.none { it.id == entry.id } }
+        demoStore.edit().putString("memories", JSONArray(next.map { memoryJson(it) }).toString()).apply()
+        book = current.copy(memories = next)
+        done()
+    }
+
+    // Новый порядок плиток одного вида: на сервер уходят только сдвинутые
+    fun reorder(kind: Kind, ids: List<String>) {
+        val current = book ?: return
+        val moved = current.items.filter { it.kind == kind }.associateBy { it.id }
+        val ordered = ids.mapNotNull { moved[it] } + moved.values.filter { it.id !in ids }
+        val positions = ordered.mapIndexedNotNull { index, item -> if (item.position != index) item.id to index else null }.toMap()
+        val placed = ordered.mapIndexed { index, item -> item.copy(position = index) }
+        val items = Kind.entries.flatMap { k -> if (k == kind) placed else current.items.filter { it.kind == k } }
+        if (current.demo) {
+            demoStore.edit().putString("order", items.joinToString(",") { it.id }).apply()
+            book = current.copy(items = items)
+        } else if (positions.isNotEmpty()) {
+            book = current.copy(items = items)
+            update({ api, value -> api.reorder(value, positions) }) {}
+        }
+    }
+
+    // Помощник в демо: ответ правилами на устройстве, операция — в журнал демо, магазин — в память
+    fun demoTalk(phrase: String, names: Map<String, String>, saveDemo: (List<Entry>) -> Unit) {
+        val current = book ?: return
+        if (!current.demo || phrase.isBlank()) return
+        val result = demoReply(current, names, chat.rows, phrase.trim(), java.time.LocalDate.now(), DemoWords(::text, ::plural, text(S.ec_mobile_lang)))
+        var next = current
+        result.entry?.let { entry -> next = next.copy(entries = next.entries + entry); saveDemo(next.entries) }
+        book = next
+        result.learned?.let { learned -> saveMemory(next.memories, learned).let { (save, forget) -> memories(save, forget) } }
+        demoChat(chat.rows + chatRow("me", JSONObject().put("text", phrase.trim())) + chatRow("bot", result.body))
+    }
+
+    // «Восстановить демо»: настройки, память, порядок плиток и переписка — как в начале
+    fun clearDemo() {
+        demoStore.edit().remove("settings").remove("memories").remove("order").remove("chat").apply()
+    }
+
+    // Переписка демо: на устройстве, последние 200 сообщений
+    fun demoChat(rows: List<ChatRow>) {
+        val kept = rows.takeLast(200)
+        chat = ChatPage(kept)
+        demoStore.edit().putString("chat", JSONArray(kept.map { it.raw }).toString()).apply()
     }
 
     fun logout() = run {
         if (step == AuthStep.ready) forget()
+        chat = ChatPage()
         book = null
         step = AuthStep.login
         withContext(Dispatchers.IO) { api.logout() }
@@ -233,7 +334,8 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
         update({ api, current -> api.deleteRepeat(current, id) }) { toast = Toast(S.ec_app_repeat_deleted) }
     }
 
-    private fun text(id: Int): String = getApplication<android.app.Application>().getString(id)
+    // Тексты на языке, выбранном в приложении
+    private fun text(id: Int): String = getApplication<android.app.Application>().localized().getString(id)
     private fun plural(key: String, count: Int): String {
         val form = pluralForm(count, text(S.ec_mobile_lang))
         return text(pluralKeys.getValue(key)[listOf("one", "few", "many", "other").indexOf(form)]).replace("{{count}}", count.toString())
