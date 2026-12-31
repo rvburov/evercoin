@@ -5,7 +5,8 @@ import Foundation
 // side — debt у взятого кредита, asset у вклада, вложений и выданного займа.
 // date — ближайший день начисления или платежа, просроченный — последний из них; interest — примерно, до рубля.
 // payer — счет оплаты: payment спишется с него, principal уйдет в долг. item — статья процентов, payout — куда приходят проценты
-struct InterestPlan {
+struct InterestPlan: Identifiable {
+    var id: String { account.id + ":" + date }
     let account: Item
     let mode: String
     let side: String
@@ -175,4 +176,19 @@ extension API {
     func interestDone(_ book: Book, account: String, date: String) async throws {
         _ = try await request("/books/" + uuid(book.id) + "/items/" + uuid(account) + "/interest/done", method: "POST", body: ["date": date])
     }
+}
+
+// Запланированное в ленте: с сегодня и не дальше месяца вперед, ближайшие даты строк
+// и проценты с платежами, которые запишутся сами, как plannedEntries в вебе
+func plannedFeed(_ book: Book, from: String, to: String, today: String = Dates.day()) -> [Entry] {
+    let month = Dates.iso.string(from: Dates.calendar.date(byAdding: .month, value: 1, to: Dates.iso.date(from: today) ?? Date()) ?? Date())
+    func shown(_ date: String) -> Bool { date <= month && date >= from && date <= to }
+    var rows = book.plans.filter { shown($0.date) }
+    for row in interestPlans(book, today: today) where row.mode == "operation" && row.date >= today && shown(row.date) {
+        for (index, part) in interestEntries(row).enumerated() {
+            rows.append(Entry(sourceId: part.entry.sourceId, targetId: part.entry.targetId, amount: part.entry.amount,
+                              date: part.entry.date, id: "interest:" + row.account.id + ":" + String(index)))
+        }
+    }
+    return rows.sorted { $0.date < $1.date }
 }

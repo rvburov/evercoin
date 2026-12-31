@@ -173,6 +173,42 @@ struct Dashboard: View {
         draft = item
     }
 
+    // Над лентой: наступившие напоминания (как в вебе — без отбора и за период с сегодняшним днем)
+    // и запланированное, если его показывают в ленте
+    @ViewBuilder private func planned(_ span: Span) -> some View {
+        let today = Dates.day()
+        if feedItem == nil && span.first <= today && span.last >= today {
+            ReminderCards(book: book, record: recordPlan, skip: { session.skipPlan($0) }, recordInterest: recordInterest,
+                          skipInterest: { session.skipInterest($0) })
+        }
+        if book.plannedInFeed {
+            let due: [Entry] = plannedFeed(book, from: span.first, to: span.last)
+            if !due.isEmpty { PlanList(session: session, book: book, rows: due).background(Ink.surface) }
+        }
+    }
+
+    private func composer(_ initial: Item) -> some View {
+        Composer(initial: initial, original: editing, book: book, pair: pair, template: template, settle: settle,
+                 plan: planning?.plan, planNew: planning?.new ?? false,
+                 savePlan: { change, text in session.plan(change, text: text) { draft = nil } }) { change in
+            session.mutate(change) {
+                picked = span.reveal(change.entry.date)
+                if tab == 4 { tab = 0 }
+                draft = nil
+            }
+        }
+        .interactiveDismissDisabled(session.busy)
+        .modifier(SessionStatus(session: session))
+    }
+
+    private func payment(_ row: InterestPlan) -> some View {
+        PaymentSheet(book: book, row: row, skip: { session.skipInterest(row) { paying = nil } }) { parts in
+            session.payInterest(row, parts) { paying = nil }
+        }
+        .interactiveDismissDisabled(session.busy)
+        .modifier(SessionStatus(session: session))
+    }
+
     // Плитку отпустили на другой: доход → счет, счет → расход или счет; в режиме правки — новое место в папке
     private func drop(_ from: Item, _ point: CGPoint) {
         guard let id = drag.under(point, except: from.id), let to = book.active.first(where: { $0.id == id }) else { return }
@@ -223,25 +259,7 @@ struct Dashboard: View {
                         }
                         if !book.demo { Catalog(session: session, book: book, request: $request) }
                     case 1:
-                        // Как в вебе: наступившие напоминания — в ленте без отбора за период с сегодняшним днем
-                        if feedItem == nil && statement.span.first <= Dates.day() && statement.span.last >= Dates.day() {
-                            ReminderCards(book: book, record: recordPlan, skip: { session.skipPlan($0) }, recordInterest: recordInterest) {
-                                session.skipInterest($0)
-                            }
-                        }
-                        if book.plannedInFeed {
-                            let last = Dates.iso.string(from: Dates.calendar.date(byAdding: .month, value: 1, to: Date()) ?? Date())
-                            let today = Dates.day()
-                            func shown(_ date: String) -> Bool { date <= last && date >= statement.span.first && date <= statement.span.last }
-                            // И проценты с платежами, которые запишутся сами, как plannedEntries в вебе
-                            let interest = interestPlans(book, today: today).filter { $0.mode == "operation" && $0.date >= today && shown($0.date) }
-                                .flatMap { row in interestEntries(row).enumerated().map { index, part in
-                                    Entry(sourceId: part.entry.sourceId, targetId: part.entry.targetId, amount: part.entry.amount,
-                                          date: part.entry.date, id: "interest:" + row.account.id + ":" + String(index))
-                                } }
-                            let due = (book.plans.filter { shown($0.date) } + interest).sorted { $0.date < $1.date }
-                            if !due.isEmpty { PlanList(session: session, book: book, rows: due).background(Ink.surface) }
-                        }
+                        planned(statement.span)
                         Feed(rows: statement.rows, book: book, only: feedItem, remove: { row in
                             if book.ownRepeat(row) != nil { removing = row } else { session.remove(row) }
                         }) { row in
@@ -334,27 +352,9 @@ struct Dashboard: View {
             }
         }
         .sheet(item: $draft, onDismiss: { editing = nil; pair = nil; template = nil; settle = nil; planning = nil }) { initial in
-            Composer(initial: initial, original: editing, book: book, pair: pair, template: template, settle: settle,
-                     plan: planning?.plan, planNew: planning?.new ?? false,
-                     savePlan: { change, text in session.plan(change, text: text) { draft = nil } }) { change in
-                session.mutate(change) {
-                    picked = span.reveal(change.entry.date)
-                    if tab == 4 { tab = 0 }
-                    draft = nil
-                }
-            }
-            .interactiveDismissDisabled(session.busy)
-            .modifier(SessionStatus(session: session))
+            composer(initial)
         }
-        .sheet(isPresented: Binding(get: { paying != nil }, set: { if !$0 { paying = nil } })) {
-            if let row = paying {
-                PaymentSheet(book: book, row: row, skip: { session.skipInterest(row) { paying = nil } }) { parts in
-                    session.payInterest(row, parts) { paying = nil }
-                }
-                .interactiveDismissDisabled(session.busy)
-                .modifier(SessionStatus(session: session))
-            }
-        }
+        .sheet(item: $paying) { row in payment(row) }
         .confirmationDialog(tr("app.resetQ"), isPresented: $resetting, titleVisibility: .visible) {
             Button(tr("common.reset"), role: .destructive) {
                 session.demo(reset: true)
