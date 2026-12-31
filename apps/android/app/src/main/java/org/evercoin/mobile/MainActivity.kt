@@ -155,6 +155,32 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
     var browsing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Entry?>(null) }
+    // Новая операция с готовыми полями и что отметить вместе с ней: «Записать» по напоминанию
+    var template by remember { mutableStateOf<Entry?>(null) }
+    var settle by remember { mutableStateOf<Settle?>(null) }
+    // Окно строки «Запланировано»: сама строка и новая ли она
+    var planning by remember { mutableStateOf<Pair<Plan, Boolean>?>(null) }
+    fun openPlan(plan: Plan?, mode: String) {
+        val accountId = book.active.firstOrNull { it.kind == Kind.account }?.id
+        if (accountId == null) { session.message = S.ec_app_add_account_first; return }
+        // Новая строка: сразу «Каждый месяц» с сегодняшнего дня, как в вебе
+        val today = LocalDate.now().toString()
+        val row = plan ?: Plan(java.util.UUID.randomUUID().toString(), accountId,
+            book.active.firstOrNull { it.kind == Kind.expense }?.id.orEmpty(), 0, mode = mode,
+            repeat = Schedule("month", 1, anchor = today), date = today, time = book.planTime)
+        planning = row to (plan == null)
+        draft = row.sourceId.takeIf { id -> book.active.any { it.id == id } } ?: accountId
+    }
+    // «Записать» у напоминания: операция сегодня с полями строки, вместе с ней отмечается дата
+    fun recordPlan(plan: Plan) {
+        if (book.active.none { it.id == plan.sourceId } || book.active.none { it.id == plan.targetId }) {
+            session.message = S.ec_errors_ledger_account_archived
+            return
+        }
+        template = plan.entry(LocalDate.now().toString()).copy(id = java.util.UUID.randomUUID().toString())
+        settle = Settle(plan.target, plan.id, plan.date)
+        draft = plan.sourceId
+    }
     var assistant by remember { mutableStateOf(false) }
     fun add() {
         draft = book.active.firstOrNull { it.kind == Kind.account }?.id
@@ -278,6 +304,11 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                         if (!book.demo) Catalog(session, book, request, sheetsOnly = true) { request = null }
                     }
                     1 -> {
+                        // Как в вебе: наступившие напоминания — в ленте без отбора за период с сегодняшним днем
+                        val today = LocalDate.now().toString()
+                        if (feedItem == null && today in span.first.toString()..statement.end) {
+                            ReminderCards(book, ::recordPlan) { session.skipPlan(it) }
+                        }
                         if (book.plannedInFeed) {
                             val until = LocalDate.now().plusMonths(1).toString()
                             val next = book.plans.filter { it.date <= until && it.date in span.first.toString()..statement.end }
@@ -294,7 +325,7 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                     }
                     }
                     3 -> Stats(book, span, statement, { show(span.shift(it)) }) { browsing = true }
-                    4 -> SettingsTab(session, book, page, { page = it }, ::go) { resetting = true }
+                    4 -> SettingsTab(session, book, page, { page = it }, ::go, ::openPlan) { resetting = true }
                 }
                 Spacer(Modifier.fillMaxWidth().height(122.dp).background(if (tab == 1) Ink.accent else Ink.surface))
             }
@@ -337,10 +368,11 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
         Box(Modifier.offset { (drag.point - origin - Offset(70f, 70f)).round() }.size(56.dp)) { Ghost(item, statement) }
     }
     draft?.let { initial ->
-        val close = { draft = null; editing = null; pair = null }
+        val close = { draft = null; editing = null; pair = null; template = null; settle = null; planning = null }
         ModalBottomSheet(onDismissRequest = { if (!session.busy) close() }, sheetState = rememberModalBottomSheetState(true),
             containerColor = Ink.accent, dragHandle = null) {
-            Composer(initial, editing, close, pair) { change ->
+            Composer(initial, editing, close, pair, template, settle, planning?.first, planning?.second == true,
+                { change, text -> session.plan(change, text) { close() } }) { change ->
                 session.mutate(change, save) {
                     show(span.reveal(LocalDate.parse(change.entry.date)))
                     if (tab == 4) tab = 0

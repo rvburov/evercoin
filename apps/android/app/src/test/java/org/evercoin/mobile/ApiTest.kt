@@ -177,6 +177,90 @@ class ApiTest {
         assertEquals(42L, JSONObject(sent[5].third!!).getLong("rev"))
     }
 
+    // «Запланировано», как plansOfSnap и server.ts в вебе: напоминания не в ленте, правка — только измененные поля
+    @Test fun plansRemindersAndSettlementsLikeTheWeb() {
+        val snapshot = JSONObject(javaClass.getResourceAsStream("/mobile.json")!!.bufferedReader().use { it.readText() })
+        val id = snapshot.getJSONObject("book").getString("id")
+        val rent = "00000000-0000-4000-8000-000000000021"
+        snapshot.getJSONArray("repeats").put(JSONObject("""{"id":"$rent","kind":"expense","sourceId":"a","targetId":"e","amount":0,
+            "targetAmount":null,"note":"Аренда","tagIds":[],"mode":"reminder","before":2,"unit":"month","every":1,"days":null,
+            "anchor":"2099-02-10","startDate":"2099-02-10","until":null,"time":"10:00","nextDate":"2099-02-10","next":[],
+            "who":null,"whoKind":null,"rev":3,"deleted":false}"""))
+        val sent = mutableListOf<Triple<String, String, String?>>()
+        val api = Api { path, method, body, _ ->
+            if (path == "/auth/login") Reply(200, """{"status":"ok","user":{"id":7}}""", "evercoin_session=fixture")
+            else when (path) {
+                "/books" -> Reply(200, """[{"id":"$id"}]""")
+                "/books/$id/changes?since=0" -> Reply(200, snapshot.toString())
+                "/me/settings" -> Reply(200, """{"currency":"RUB","repeatTime":"08:30"}""")
+                "/rates" -> Reply(200, """{"rates":[]}""")
+                else -> { sent += Triple(method, path, body); Reply(200, "{}") }
+            }
+        }
+        api.authenticate(AuthStep.login, "test", "test", "")
+        val book = api.load()
+        assertEquals("08:30", book.planTime)
+        assertEquals(3, book.planned.size)
+        // В ленте и карточках — только то, что запишется само
+        assertEquals(2, book.plans.size)
+        assertFalse(book.plans.any { it.id == rent })
+        val reminder = book.planned.first { it.id == rent }
+        assertEquals(Plan(rent, "a", "e", 0, note = "Аренда", mode = "reminder", before = 2,
+            repeat = Schedule("month", 1, null, "2099-02-10", null), date = "2099-02-10", time = "10:00"), reminder)
+        assertTrue(reminder.isDue("2099-02-08"))
+        assertFalse(reminder.isDue("2099-02-07"))
+        assertEquals("repeat", reminder.target)
+        val future = book.planned.first { it.op == it.id }
+        assertEquals("00000000-0000-4000-8000-000000000013", future.id)
+        assertEquals("future", future.target)
+        assertNull(future.repeat)
+        assertEquals(listOf("2099-01-01", "2099-01-05", "2099-02-10"), book.planned.map { it.date })
+
+        // Новая строка: расписание и первая дата; правка суммы — только сумма; новая дата — с расписанием
+        val fresh = reminder.copy(id = "00000000-0000-4000-8000-000000000022", amount = 150_000)
+        api.savePlan(book, fresh, null, emptyList())
+        api.savePlan(book, reminder.copy(amount = 99_000), reminder, emptyList())
+        api.savePlan(book, reminder.copy(date = "2099-03-10", repeat = scheduleAt(reminder.repeat!!, "2099-03-10")), reminder, emptyList())
+        // Будущая операция книги становится новой строкой: операция уходит
+        api.savePlan(book, future.copy(mode = "reminder", before = 1), future, emptyList())
+        api.deletePlan(book, reminder)
+        api.deletePlan(book, future)
+        // «Записать» по напоминанию: операция и отметка даты одной транзакцией
+        api.write(book, Change(reminder.entry("2099-02-08").copy(amount = 120_000, id = "00000000-0000-4000-8000-000000000023"),
+            false, settle = Settle(reminder.target, reminder.id, reminder.date)))
+        api.skip(book, reminder.entry())
+
+        val path = "/books/$id"
+        assertEquals(listOf("POST $path/repeats", "PATCH $path/repeats/$rent", "PATCH $path/repeats/$rent",
+            "DELETE $path/operations/${future.id}", "POST $path/repeats", "DELETE $path/repeats/$rent",
+            "DELETE $path/operations/${future.id}", "POST $path/settlements", "POST $path/repeats/$rent/done"),
+            sent.map { it.first + " " + it.second })
+        val created = JSONObject(sent[0].third!!)
+        assertEquals(listOf("reminder", "month", "2099-02-10", "2099-02-10"),
+            listOf(created.getString("mode"), created.getString("unit"), created.getString("anchor"), created.getString("date")))
+        assertEquals(2, created.getInt("before"))
+        assertEquals(150_000L, created.getLong("amount"))
+        assertEquals(setOf("amount"), JSONObject(sent[1].third!!).keys().asSequence().toSet())
+        val moved = JSONObject(sent[2].third!!)
+        assertEquals(setOf("date", "unit", "every", "until", "anchor"), moved.keys().asSequence().toSet())
+        // Число месяца то же — расписание отсчитывается от прежней даты
+        assertEquals("2099-02-10", moved.getString("anchor"))
+        assertEquals("2099-03-10", moved.getString("date"))
+        val again = JSONObject(sent[4].third!!)
+        assertNotEquals(future.id, again.getString("id"))
+        assertEquals("once", again.getString("unit"))
+        assertEquals(1, again.getInt("before"))
+        val settled = JSONObject(sent[7].third!!)
+        assertEquals("repeat", settled.getJSONObject("target").getString("kind"))
+        assertEquals(rent, settled.getJSONObject("target").getString("id"))
+        assertEquals("2099-02-10", settled.getJSONObject("target").getString("date"))
+        assertEquals(120_000L, settled.getJSONArray("operations").getJSONObject(0).getLong("amount"))
+        assertEquals("2099-02-08", settled.getJSONArray("operations").getJSONObject(0).getString("date"))
+        assertEquals("2099-02-10", JSONObject(sent[8].third!!).getString("date"))
+        // Запланированная операция без суммы не уходит
+        assertThrows(IllegalArgumentException::class.java) { api.savePlan(book, reminder.copy(mode = "operation"), reminder, emptyList()) }
+    }
+
     // Карточка счета → что уходит на сервер: как settle и accountFrom в apps/web/src/accounts.ts
     @Test fun accountTermsLikeTheWeb() {
         val today = "2026-11-25"

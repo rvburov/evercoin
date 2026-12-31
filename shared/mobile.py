@@ -344,7 +344,7 @@ def flat(node, prefix):
 
 
 source = read('strings/ru.json')
-for group in 'settings passcode lock help tour memory ai sms fact assistant'.split():
+for group in 'settings passcode lock help tour memory ai sms fact assistant plans'.split():
     for key in flat(source[group], group + '.'):
         labels[key] = key
 for key in ('app.centerAdd feed.transfer nav.assistant archive.title plans.all plate.period app.export profile.title common.back '
@@ -353,7 +353,7 @@ for key in ('app.centerAdd feed.transfer nav.assistant archive.title plans.all p
 # Тексты с числом: формы one, few, many, other; Android берет их через pluralKeys
 plurals = ('stats.operations stats.showAll stats.categoriesCount feed.show tags.count tags.deleteHint tags.deleted '
            'lock.wrong memory.times memory.forgotMany assistant.card.more assistant.card.feed assistant.card.rankRest '
-           'assistant.card.ops ai.tokensCount ai.requestsCount').split()
+           'assistant.card.ops ai.tokensCount ai.requestsCount plans.before').split()
 for base in plurals:
     for form in ('one', 'few', 'many', 'other'):
         labels[f'{base}_{form}'] = f'{base}_{form}'

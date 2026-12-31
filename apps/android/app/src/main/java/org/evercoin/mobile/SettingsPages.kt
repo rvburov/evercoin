@@ -144,7 +144,8 @@ private fun copy(context: Context, text: String, secret: Boolean) {
 }
 
 @Composable
-internal fun SettingsTab(session: MobileSession, book: Book, page: String, open: (String) -> Unit, go: (String) -> Unit, reset: () -> Unit) {
+internal fun SettingsTab(session: MobileSession, book: Book, page: String, open: (String) -> Unit, go: (String) -> Unit,
+                         plan: (Plan?, String) -> Unit = { _, _ -> }, reset: () -> Unit) {
     BackHandler(page.isNotEmpty()) { open(settingsParent(page)) }
     when {
         page == "" -> SettingsHome(session, book, open, go, reset)
@@ -157,7 +158,7 @@ internal fun SettingsTab(session: MobileSession, book: Book, page: String, open:
         page == "help" -> HelpPage(book, go, open)
         page == "passcode" -> PasscodePage(session, open)
         page.startsWith("pin") -> PinPage(session, page == "pin-change") { open("passcode") }
-        page == "recurring" -> PlanRows(book, session, book.plans)
+        page == "recurring" -> PlanPage(book, plan)
     }
 }
 
@@ -202,7 +203,7 @@ private fun SettingsHome(session: MobileSession, book: Book, open: (String) -> U
     }
     if (!book.demo) {
         Caption(stringResource(S.ec_settings_recurring))
-        Group { Line(stringResource(S.ec_plans_all), value = book.plans.size.toString(), click = { open("recurring") }) }
+        Group { Line(stringResource(S.ec_plans_all), value = book.planned.size.toString(), click = { open("recurring") }) }
     }
     Caption(stringResource(S.ec_settings_main))
     Group {

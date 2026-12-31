@@ -296,6 +296,27 @@ final class MobileSession: ObservableObject {
         }
     }
 
+    // «Запланировано»: сохранить или удалить строку; record — сразу записать операцию сегодня с отметкой даты.
+    // text — что показать после: «Запланировано. Запишется 22 декабря в 09:00», «Повтор удален»
+    func plan(_ change: PlanChange, text: String, done: @escaping () -> Void) {
+        guard let current = book, !current.demo else { return }
+        run { [self] in
+            if change.delete { try await api.deletePlan(current, change.plan) }
+            else { try await api.savePlan(current, change.plan, old: change.old, tags: change.tags) }
+            if let record = change.record { try await api.write(current, record) }
+            done()
+            toast = Toast(text: "common.saved", plain: text)
+            try await reloadAfterWrite(current.id)
+        }
+    }
+
+    // «Пропустить» у напоминания: ближайшей становится следующая дата, разовое уходит из списка
+    func skipPlan(_ plan: Plan) {
+        modify({ api, current in try await api.skip(current, row: plan.entry()) }) { [weak self] in
+            self?.toast = Toast(text: "plans.skipped")
+        }
+    }
+
     func loadChat(older: Bool = false) {
         guard book?.demo == false else { return }
         run { [self] in

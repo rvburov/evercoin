@@ -23,8 +23,12 @@ import org.evercoin.mobile.R.string as S
 
 private enum class Panel { repeat, tags, scope }
 
+// Окно операции. template — новая операция с готовыми полями, settle — что отметить вместе с ней («Записать» по напоминанию).
+// plan — строка «Запланировано»: ближайшая дата, повтор или один раз, записать или напомнить; planNew — новая строка
 @Composable
-internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pair: Pair<String, String>? = null, submit: (Change) -> Unit) {
+internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pair: Pair<String, String>? = null,
+                      template: Entry? = null, settle: Settle? = null, plan: Plan? = null, planNew: Boolean = false,
+                      savePlan: (PlanChange, String) -> Unit = { _, _ -> }, submit: (Change) -> Unit) {
     val book = LocalBook.current
     val active = book.active
     val first = active.first { it.id == initial }
@@ -32,36 +36,46 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
     val expense = active.firstOrNull { it.kind == Kind.expense }?.id.orEmpty()
     val income = active.firstOrNull { it.kind == Kind.income }?.id.orEmpty()
     val id = remember { original?.id ?: UUID.randomUUID().toString() }
+    // Поля, с которых окно начинается: правка, готовая операция или строка «Запланировано»
+    val seed = original ?: template ?: plan?.entry()?.takeIf { !planNew || it.sourceId.isNotEmpty() && it.targetId.isNotEmpty() }
     // Плитку перетащили на плитку: откуда и куда уже известны
-    var source by remember { mutableStateOf(original?.sourceId ?: pair?.first ?: if (first.kind == Kind.expense) account else initial) }
-    var target by remember { mutableStateOf(original?.targetId ?: pair?.second ?: when (first.kind) {
+    var source by remember { mutableStateOf(seed?.sourceId ?: pair?.first ?: if (first.kind == Kind.expense) account else initial) }
+    var target by remember { mutableStateOf(seed?.targetId ?: pair?.second ?: when (first.kind) {
         Kind.income -> account; Kind.expense -> initial; Kind.account -> expense
     }) }
     var mode by remember { mutableIntStateOf(when {
         first.kind == Kind.income -> 1
         pair != null && active.any { it.id == pair.second && it.kind == Kind.account } -> 2
-        original != null && active.any { it.id == target && it.kind == Kind.account } -> 2
+        seed != null && active.any { it.id == target && it.kind == Kind.account } -> 2
         else -> 0
     }) }
     var choosing by remember { mutableIntStateOf(0) }
     fun raw(n: Long?) = n?.let { java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString().replace('.', ',') } ?: ""
-    var amount by remember { mutableStateOf(raw(original?.amount)) }
+    var amount by remember { mutableStateOf(raw(seed?.amount?.takeIf { it > 0 })) }
     var credited by remember(source, target) {
-        mutableStateOf(if (original?.sourceId == source && original.targetId == target) raw(original.targetAmount) else "")
+        mutableStateOf(if (seed?.sourceId == source && seed.targetId == target) raw(seed.targetAmount) else "")
     }
-    var date by remember { mutableStateOf(original?.date ?: LocalDate.now().toString()) }
-    var note by remember { mutableStateOf(original?.note.orEmpty()) }
-    var tags by remember { mutableStateOf(original?.tagIds.orEmpty()) }
+    var date by remember { mutableStateOf(seed?.date ?: LocalDate.now().toString()) }
+    var note by remember { mutableStateOf(seed?.note.orEmpty()) }
+    var tags by remember { mutableStateOf(seed?.tagIds.orEmpty()) }
     var newTags by remember { mutableStateOf(listOf<NewTag>()) }
-    // Повтор, начатый этой операцией; у новой операции — выбранный в окне «Повтор»
+    // Повтор, начатый этой операцией; у новой операции — выбранный в окне «Повтор»; у строки «Запланировано» — ее
     val own = original?.let { book.ownRepeat(it) }
-    var repeat by remember { mutableStateOf(own) }
+    var repeat by remember { mutableStateOf(if (plan != null) plan.repeat else own) }
+    // «Запланировано»: записать операцию или напомнить и за сколько дней
+    var planMode by remember { mutableStateOf(plan?.mode ?: "operation") }
+    var before by remember { mutableIntStateOf(plan?.before ?: 0) }
+    val reminder = plan != null && planMode == "reminder"
     var panel by remember { mutableStateOf<Panel?>(null) }
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val titles = if (original == null) listOf(S.ec_composer_new_expense, S.ec_composer_new_income, S.ec_composer_new_transfer)
         else listOf(S.ec_composer_edit_expense, S.ec_composer_edit_income, S.ec_composer_edit_transfer)
-    val title = titles[mode]
+    // Строка «Запланировано»: новый повтор, новая операция или напоминание
+    val planKind = if (reminder) 2 else if (repeat != null) 0 else 1
+    val title = if (plan == null) titles[mode]
+        else (if (planNew) listOf(S.ec_plans_new_repeat, S.ec_plans_new_once, S.ec_plans_new_reminder)
+            else listOf(S.ec_plans_edit_repeat, S.ec_plans_edit_once, S.ec_plans_edit_reminder))[planKind]
     val options = listOf(S.ec_plate_expense, S.ec_plate_income, S.ec_add_kind_transfer_name)
     val from = if (mode == 1) Kind.income else Kind.account
     val to = if (mode == 0) Kind.expense else Kind.account
@@ -76,7 +90,9 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
     val credit = if (!fx) null else if (credited.isBlank()) suggested else cents(credited)
     val candidate = Entry(source, target, debit ?: 0, date, credit, id, note, tags)
     val today = LocalDate.now().toString()
-    val valid = validEntry(candidate, active) && date <= today
+    // У напоминания суммы может не быть; запланированная операция — не задним числом
+    val probe = if (reminder && (debit ?: 0) == 0L) candidate.copy(amount = 1, targetAmount = if (fx) 1 else null) else candidate
+    val valid = validEntry(probe, active) && (if (plan == null) date <= today else reminder || date >= today)
     val locked = original?.origin == "interest"
     // Метки статьи — ее подгруппы: доход или расход операции, у перевода статьи нет
     val category = when {
@@ -85,8 +101,41 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
         else -> null
     }
     val names = book.tags + newTags.associate { it.id to it.name }
-    fun save(scope: String) = submit(Change(candidate, original != null, repeat = repeat, before = original,
-        repeatChanged = original != null && repeat != own, scope = scope, tags = newTags))
+    fun save(scope: String) = submit(Change(candidate, original != null, repeat = if (settle != null) null else repeat, before = original,
+        repeatChanged = original != null && repeat != own, scope = scope, tags = newTags, settle = settle))
+    val planTime = plan?.time ?: book.planTime
+    val late = runCatching { java.time.LocalTime.now() >= java.time.LocalTime.parse(planTime) }.getOrDefault(true)
+    val whenText = planWhen(planMode, before, date, planTime, late, today)
+    // Новая ближайшая дата — расписание считается от нее
+    fun moveTo(day: String) {
+        date = day
+        if (plan != null) repeat = repeat?.let { scheduleAt(it, day) }
+    }
+    fun savePlanNow() {
+        plan ?: return
+        val next = plan.copy(sourceId = source, targetId = target, amount = debit ?: 0, targetAmount = credit, note = note,
+            tagIds = tags, mode = planMode, before = if (reminder) before else 0, repeat = repeat, date = date)
+        when {
+            // Первая дата — сегодня и время прошло: новая операция записывается сразу, повтор — от нее
+            !reminder && date <= today && late && planNew ->
+                submit(Change(candidate.copy(date = today), false, repeat = repeat, tags = newTags))
+            else -> savePlan(PlanChange(next, plan.takeUnless { planNew }, tags = newTags,
+                record = if (!reminder && date <= today && late && plan.op != plan.id)
+                    Change(candidate.copy(date = today), false, tags = newTags, settle = Settle(next.target, next.id, next.date)) else null),
+                whenText)
+        }
+    }
+    if (deleting && plan != null && !planNew) {
+        val kind = listOf("repeat", "once", "reminder")[if (plan.reminder) 2 else if (plan.repeat != null) 0 else 1]
+        val deleted = planText("deleted", kind)
+        AlertDialog(onDismissRequest = { deleting = false },
+            title = { Text(planText("deleteQ", kind)) }, text = { Text(planText("deleteHint", kind)) },
+            confirmButton = { TextButton({
+                deleting = false
+                savePlan(PlanChange(plan, plan, delete = true), deleted)
+            }) { Text(stringResource(S.ec_common_delete), color = Ink.expenseInk) } },
+            dismissButton = { TextButton({ deleting = false }) { Text(stringResource(S.ec_common_cancel)) } })
+    }
     if (deleting && original != null) {
         // Операция начала повтор и он не снят в окне «Повтор»: удаляется только повтор
         val dropOnly = own != null && repeat != null
@@ -99,13 +148,21 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
             }) { Text(stringResource(S.ec_common_delete), color = Ink.expenseInk) } },
             dismissButton = { TextButton({ deleting = false }) { Text(stringResource(S.ec_common_cancel)) } })
     }
-    if (picking) DateDialog(date, max = today, close = { picking = false }) { date = it; picking = false }
+    if (picking && plan != null) DateDialog(date.takeIf { it >= today } ?: today, min = today, close = { picking = false }) {
+        moveTo(it)
+        picking = false
+    } else if (picking) DateDialog(date, max = today, close = { picking = false }) { date = it; picking = false }
     Text(stringResource(if (panel == Panel.scope) S.ec_composer_scope_q else title), Modifier.padding(18.dp), color = Ink.accentFg, fontSize = 22.sp)
     Column(Modifier.fillMaxWidth().background(Ink.surface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
         .verticalScroll(rememberScrollState()).padding(16.dp)) {
         when (panel) {
             Panel.repeat -> {
-                RepeatPanel(date, repeat, { panel = null }) { repeat = it; panel = null }
+                RepeatPanel(date, repeat, { panel = null }, none = if (plan != null) S.ec_plans_once else S.ec_repeat_none) {
+                    // Расписание поменяли — ближайшая дата по нему, с сегодня
+                    if (plan != null && it != null && it != repeat) date = planDate(it, date, today)
+                    repeat = it
+                    panel = null
+                }
                 return@Column
             }
             Panel.tags -> {
@@ -206,8 +263,45 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
             // Операцию записал помощник: проверить перед сохранением
             if (original?.origin == "assistant") Text(stringResource(S.ec_composer_draft), Modifier.align(Alignment.CenterHorizontally),
                 color = Ink.fg3, fontSize = 13.sp)
+            if (reminder && (debit ?: 0) == 0L) Text(stringResource(S.ec_plans_no_amount), Modifier.align(Alignment.CenterHorizontally),
+                color = Ink.fg3, fontSize = 13.sp)
         }
         if (account.isEmpty() || source.isEmpty() || target.isEmpty()) Text(stringResource(S.ec_app_add_account_first))
+        if (plan != null) {
+            // Когда наступит день: записать операцию или напомнить
+            Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("operation" to S.ec_plans_mode_operation, "reminder" to S.ec_plans_mode_reminder).forEach { (value, name) ->
+                    FilterChip(planMode == value, {
+                        planMode = value
+                        // Просроченное напоминание стало операцией: задним числом она не запишется
+                        if (value == "operation" && date < today) moveTo(today)
+                    }, { Text(stringResource(name)) })
+                }
+            }
+            val nearest = stringResource(S.ec_plans_date_label).replace("{{date}}", dayMonth(date))
+            Row(Modifier.fillMaxWidth().clickable { picking = true }.heightIn(min = 48.dp).semantics { contentDescription = nearest },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(S.ec_plans_nearest), Modifier.weight(1f), color = Ink.fg2)
+                Text((if (date.take(4) == today.take(4)) dayMonth(date) else shortDate(date)) + "  ›", color = Ink.accent)
+            }
+            Row(Modifier.fillMaxWidth().clickable { panel = Panel.repeat }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(S.ec_composer_repeat), Modifier.weight(1f), color = Ink.fg2)
+                Text((repeat?.let { repeatSummary(it) } ?: stringResource(S.ec_plans_once)) + "  ›", color = Ink.accent,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (reminder) {
+                Text(stringResource(S.ec_plans_when), color = Ink.fg2)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PLAN_BEFORE.forEach { days -> FilterChip(before == days, { before = days }, { Text(beforeText(days)) }) }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(whenText, Modifier.weight(1f), color = Ink.fg2, fontSize = 13.sp)
+                if (!planNew) TextButton({
+                    submit(Change(candidate.copy(date = today), false, tags = newTags, settle = Settle(plan.target, plan.id, plan.date)))
+                }, enabled = validEntry(candidate.copy(date = today), active)) { Text(stringResource(S.ec_plans_record_now)) }
+            }
+        } else {
         // Вчера | Сегодня | Дата: другой день — на третьей кнопке, другого года — дд.мм.гггг
         val yesterday = LocalDate.now().minusDays(1).toString()
         Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,6 +309,7 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
             FilterChip(date == today, { date = today }, { Text(stringResource(S.ec_plate_today)) })
             val other = date != yesterday && date != today
             FilterChip(other, { picking = true }, { Text(if (other) shortDate(date) else stringResource(S.ec_composer_date)) })
+        }
         }
         "123456789,0⌫".chunked(3).forEach { line ->
             Row {
@@ -239,31 +334,59 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
         }
         OutlinedTextField(note, { if (it.length <= 200) note = it }, Modifier.fillMaxWidth(),
             label = { Text(stringResource(S.ec_sheets_note)) })
-        // Повтор: у новой операции и у начавшей повтор; операция из повтора и проценты — без него
-        if (!book.demo && !locked && original?.origin != "repeat") {
+        // Повтор: у новой операции и у начавшей повтор; операция из повтора, проценты и запись по напоминанию — без него
+        if (!book.demo && !locked && original?.origin != "repeat" && plan == null && settle == null) {
             val summary = repeat?.let { repeatSummary(it) }
             FilterChip(repeat != null, { panel = Panel.repeat }, {
                 Text(summary?.let { stringResource(S.ec_composer_repeat) + ": " + it } ?: stringResource(S.ec_composer_repeat),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }, Modifier.padding(top = 6.dp))
         }
-        if (original != null) TextButton({ deleting = true }) { Text(stringResource(S.ec_common_delete), color = Ink.expenseInk) }
+        if (original != null || (plan != null && !planNew)) TextButton({ deleting = true }) {
+            Text(stringResource(S.ec_common_delete), color = Ink.expenseInk)
+        }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(cancel, Modifier.weight(1f).heightIn(min = 48.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Ink.surface2, contentColor = Ink.fg)) {
                 Text(stringResource(S.ec_common_cancel))
             }
             Button({
+                if (plan != null) return@Button savePlanNow()
                 // Правка операции повтора: поменяли что-то кроме самого повтора — спросить
                 val changed = original != null &&
                     candidate.copy(origin = original.origin, repeatRuleId = original.repeatRuleId) != original
                 if (original != null && book.inRepeat(original) && changed && repeat == own) panel = Panel.scope
                 else save("one")
             }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = valid) {
-                Text(stringResource(if (original == null) S.ec_common_add else S.ec_common_save))
+                Text(stringResource(if (original == null && (plan == null || planNew)) S.ec_common_add else S.ec_common_save))
             }
         }
     }
+}
+
+// «22 декабря»
+@Composable internal fun dayMonth(date: String): String =
+    date.substring(8).toInt().toString() + " " + stringResource(S.ec_format_months_gen).split(",")[date.substring(5, 7).toInt() - 1]
+
+// «В этот же день», «За 1 день»
+@Composable internal fun beforeText(days: Int) = if (days == 0) stringResource(S.ec_plans_same_day) else plural("plans.before", days)
+
+// Тексты строки «Запланировано» по виду: repeat, once или reminder
+private val planTexts = mapOf(
+    "deleteQ" to listOf(S.ec_plans_delete_q_repeat, S.ec_plans_delete_q_once, S.ec_plans_delete_q_reminder),
+    "deleteHint" to listOf(S.ec_plans_delete_hint_repeat, S.ec_plans_delete_hint_once, S.ec_plans_delete_hint_reminder),
+    "deleted" to listOf(S.ec_plans_deleted_repeat, S.ec_plans_deleted_once, S.ec_plans_deleted_reminder),
+)
+@Composable internal fun planText(key: String, kind: String): String =
+    stringResource(planTexts.getValue(key)[listOf("repeat", "once", "reminder").indexOf(kind)])
+
+// «Запишется 22 декабря в 09:00», «Напомним сегодня в 09:00», «Запишется сразу»
+@Composable internal fun planWhen(mode: String, before: Int, date: String, time: String, late: Boolean, today: String): String {
+    val reminder = mode == "reminder"
+    val day = if (reminder) plusDays(date, -before.toLong()) else date
+    if (day < today || (day == today && late)) return stringResource(if (reminder) S.ec_plans_remind_now else S.ec_plans_write_now)
+    return stringResource(if (reminder) S.ec_plans_remind_at else S.ec_plans_write_at)
+        .replace("{{date}}", if (day == today) stringResource(S.ec_plans_today) else dayMonth(day)).replace("{{time}}", time)
 }
 
 // Текст подсказки под «Откуда» и «Куда» и нужна ли красная: перерасход плана или не хватает лимита карты
@@ -347,7 +470,9 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
 
 // Окно «Повтор»: Нет | День | Неделя | Месяц | Год, периодичность, дни, дата, «Повторять до»
 // и три ближайшие даты. Как RepeatSheet.tsx, без напоминаний
-@Composable private fun RepeatPanel(date: String, value: Schedule?, close: () -> Unit, save: (Schedule?) -> Unit) {
+// none — подпись первой вкладки: «Нет» у операции, «Один раз» у строки «Запланировано»
+@Composable private fun RepeatPanel(date: String, value: Schedule?, close: () -> Unit, none: Int = S.ec_repeat_none,
+                                    save: (Schedule?) -> Unit) {
     var rule by remember { mutableStateOf(value?.copy(until = null)) }
     var until by remember { mutableStateOf(value?.until?.takeIf { it.isNotEmpty() }) }
     var window by remember { mutableStateOf("") }
@@ -364,7 +489,7 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
         return
     }
     Row {
-        listOf("none" to S.ec_repeat_none, "day" to S.ec_period_step_day, "week" to S.ec_period_step_week,
+        listOf("none" to none, "day" to S.ec_period_step_day, "week" to S.ec_period_step_week,
             "month" to S.ec_period_step_month, "year" to S.ec_period_step_year).forEach { (unit, name) ->
             val on = (current?.unit ?: "none") == unit
             FilterChip(on, { if (!on) rule = if (unit == "none") null else startSchedule(unit, date) },

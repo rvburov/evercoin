@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.evercoin.mobile.R.string as S
 import org.json.JSONObject
 
@@ -76,5 +77,100 @@ internal fun Step.label() = when (this) {
             confirmButton = { Button({ session.update({ api, current -> api.skip(current, row) }) { skip = null } }) {
                 Text(stringResource(S.ec_plans_skip))
             } }, dismissButton = { TextButton({ skip = null }) { Text(stringResource(S.ec_common_cancel)) } })
+    }
+}
+
+// Название строки «Запланировано»: заметка напоминания или статья; у перевода — счет, куда
+internal fun planItem(book: Book, plan: Plan): Item? {
+    val source = book.items.firstOrNull { it.id == plan.sourceId }
+    return if (source?.kind == Kind.income) source else book.items.firstOrNull { it.id == plan.targetId }
+}
+@Composable internal fun planName(book: Book, plan: Plan) =
+    plan.note.takeIf { plan.reminder && it.isNotEmpty() } ?: planItem(book, plan)?.let { label(it.id) }.orEmpty()
+
+// «Каждый месяц, за 1 день» или «Один раз»
+@Composable internal fun planSummary(plan: Plan) = (plan.repeat?.let { repeatSummary(it) } ?: stringResource(S.ec_plans_once)) +
+    if (plan.reminder && plan.before > 0) ", " + beforeText(plan.before).lowercase() else ""
+
+// «Запланировано»: вкладки «Операции» и «Напоминания», ближайшие сверху, внизу «Добавить …».
+// open — окно строки: (строка, вид) или (null, вид) для новой
+@Composable internal fun PlanPage(book: Book, open: (Plan?, String) -> Unit) {
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("operation") }
+    val rows = planRows(book.planned, tab)
+    val today = java.time.LocalDate.now()
+    Column(Modifier.padding(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("operation" to S.ec_plans_tab_operation, "reminder" to S.ec_plans_tab_reminder).forEach { (value, name) ->
+                FilterChip(tab == value, { tab = value }, { Text(stringResource(name)) })
+            }
+        }
+        if (tab == "operation" && rows.isNotEmpty()) {
+            // Что запишется в следующем месяце: напоминания денег не меняют
+            val next = java.time.YearMonth.from(today).plusMonths(1)
+            val (income, expense) = plannedTotals(book, next.atDay(1).toString(), next.atEndOfMonth().toString())
+            val month = stringResource(S.ec_format_months_in).split(',')[next.monthValue - 1]
+            Row(Modifier.padding(vertical = 8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(S.ec_settings_income_in).replace("{{month}}", month), color = Ink.fg2)
+                    Text("+" + money(Math.round(income / 100.0) * 100, currency = book.currency), color = Ink.positiveInk)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(S.ec_settings_expense_in).replace("{{month}}", month), color = Ink.fg2)
+                    Text("−" + money(Math.round(expense / 100.0) * 100, currency = book.currency), color = Ink.expenseInk)
+                }
+            }
+        }
+        if (rows.isNotEmpty()) Text(stringResource(S.ec_settings_upcoming), Modifier.padding(top = 8.dp), color = Ink.fg3)
+        rows.forEach { plan ->
+            val source = book.items.firstOrNull { it.id == plan.sourceId }
+            val target = book.items.firstOrNull { it.id == plan.targetId }
+            val income = source?.kind == Kind.income
+            val expense = target?.kind == Kind.expense
+            val currency = (if (income) target else source)?.currency ?: book.currency
+            val sign = if (plan.reminder) "" else if (income) "+" else if (expense) "−" else ""
+            Row(Modifier.fillMaxWidth().clickable { open(plan, plan.mode) }.heightIn(min = 56.dp).padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(planName(book, plan))
+                    Text(planSummary(plan), color = Ink.fg3, fontSize = 13.sp)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(if (plan.amount > 0) sign + money(plan.amount, true, currency = currency) else stringResource(S.ec_plans_no_amount),
+                        color = if (plan.reminder) Ink.fg else if (income) Ink.positiveInk else if (expense) Ink.expenseInk else Ink.fg)
+                    Text(if (plan.date.take(4) == today.year.toString()) dayMonth(plan.date) else shortDate(plan.date, true),
+                        color = Ink.fg3, fontSize = 13.sp)
+                }
+            }
+        }
+        val hint = if (tab == "operation") S.ec_plans_hint_operation else S.ec_plans_hint_reminder
+        val empty = if (tab == "operation") S.ec_plans_empty_operation else S.ec_plans_empty_reminder
+        Text(if (rows.isNotEmpty()) stringResource(hint).replace("{{time}}", book.planTime) else stringResource(empty),
+            Modifier.padding(vertical = 10.dp), color = Ink.fg2, fontSize = 13.sp)
+        // В демо повторов нет: строки «Запланировано» заводятся в рабочей книге
+        if (!book.demo) Button({ open(null, tab) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(stringResource(if (tab == "operation") S.ec_plans_add_operation else S.ec_plans_add_reminder))
+        }
+    }
+}
+
+// Наступившие напоминания над лентой: записать операцию или пропустить эту дату
+@Composable internal fun ReminderCards(book: Book, record: (Plan) -> Unit, skip: (Plan) -> Unit) {
+    val today = java.time.LocalDate.now().toString()
+    book.planned.filter { it.isDue(today) }.sortedBy { it.date }.forEach { plan ->
+        val item = planItem(book, plan)
+        val account = book.items.firstOrNull { it.id == if (item?.id == plan.sourceId) plan.targetId else plan.sourceId }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()
+            .background(Ink.surface, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(12.dp)) {
+            Text(if (plan.date == today) stringResource(S.ec_plans_due_today)
+                else stringResource(S.ec_plans_due_on).replace("{{date}}", dayMonth(plan.date)), color = Ink.fg2, fontSize = 13.sp)
+            Text(planName(book, plan), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+            Text(listOfNotNull(account?.let { label(it.id) },
+                plan.amount.takeIf { it > 0 }?.let { money(it, true, currency = account?.currency ?: book.currency) }).joinToString(" · "),
+                color = Ink.fg3, fontSize = 13.sp)
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({ skip(plan) }) { Text(stringResource(S.ec_plans_skip)) }
+                Button({ record(plan) }) { Text(stringResource(S.ec_plans_record)) }
+            }
+        }
     }
 }

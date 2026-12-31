@@ -73,15 +73,18 @@ private struct Footer: View {
 struct RepeatPanel: View {
     let date: String
     let close: () -> Void
+    // Подпись первой вкладки: «Нет» у операции, «Один раз» у строки «Запланировано»
+    let none: String
     let save: (Schedule?) -> Void
     @State private var rule: Schedule?
     @State private var until: String?
     @State private var window = ""
     @State private var picked = Date()
 
-    init(date: String, value: Schedule?, close: @escaping () -> Void, save: @escaping (Schedule?) -> Void) {
+    init(date: String, value: Schedule?, close: @escaping () -> Void, none: String = "repeat.none", save: @escaping (Schedule?) -> Void) {
         self.date = date
         self.close = close
+        self.none = none
         self.save = save
         var start = value
         start?.until = nil
@@ -119,7 +122,7 @@ struct RepeatPanel: View {
         HStack(spacing: 4) {
             ForEach(["none", "day", "week", "month", "year"], id: \.self) { unit in
                 let on = (rule?.unit ?? "none") == unit
-                Choice(title: tr(unit == "none" ? "repeat.none" : "period.step." + unit), on: on) {
+                Choice(title: tr(unit == "none" ? none : "period.step." + unit), on: on) {
                     if !on { rule = unit == "none" ? nil : startSchedule(unit, date) }
                 }
             }

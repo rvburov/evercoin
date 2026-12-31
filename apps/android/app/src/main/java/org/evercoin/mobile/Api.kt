@@ -17,7 +17,9 @@ data class Book(
     // Расписания живых повторов и статьи меток (метка без статьи — общая)
     val schedules: Map<String, Schedule> = emptyMap(), val tagOwners: Map<String, String> = emptyMap(),
     // Что запомнил помощник: магазины, отправители и карты; настройки человека с сервера
-    val memories: List<MemoryEntry> = emptyList(), val prefs: Prefs = Prefs()
+    val memories: List<MemoryEntry> = emptyList(), val prefs: Prefs = Prefs(),
+    // «Запланировано»: повторы, разовые операции на потом и напоминания; время записи из настроек
+    val planned: List<Plan> = emptyList(), val planTime: String = DEFAULT_PLAN_TIME
 ) {
     val active = items.filterNot { it.archived }
     val demo get() = id.isEmpty()
@@ -34,7 +36,7 @@ data class Book(
 internal fun Book.withSettings(settings: JSONObject): Book {
     val confirm = settings.optJSONObject("confirm")
     return copy(plannedInFeed = settings.optBoolean("plannedInFeed"), useAssistant = settings.optString("center") == "assistant",
-        colorOver = settings.optBoolean("colorOverspend", true),
+        colorOver = settings.optBoolean("colorOverspend", true), planTime = settings.optString("repeatTime", DEFAULT_PLAN_TIME),
         defaultStep = runCatching { Step.valueOf(settings.optString("period", "month")) }.getOrDefault(Step.month),
         prefs = Prefs(settings.optString("language", "ru"), settings.optString("startDate", "2025-01-01"),
             settings.optBoolean("voiceOnOpen"), settings.optBoolean("memoryCards", true), settings.optString("aiProvider"),
@@ -220,12 +222,30 @@ class Api(private val transport: Transport = Https) {
             .sortedBy { it.getString("createdAt") }.map { it.entry("date") }
         require(operations.all { it.sourceId in ids && it.targetId in ids })
         val rules = snapshot.getJSONArray("repeats").objects().filterNot { it.getBoolean("deleted") }
-        val repeats = rules.filterNot { it.isNull("nextDate") }.map { it.entry("nextDate") }
         val schedules = rules.associate { rule ->
             val days = rule.optJSONArray("days")
             rule.getString("id") to Schedule(rule.getString("unit"), rule.optInt("every", 1),
                 days?.let { List(it.length()) { i -> it.getInt(i) } }, rule.str("anchor"), rule.str("until"))
         }
+        // Как plansOfSnap в вебе: будущая операция, с которой начнется повтор, — его ближайшая дата
+        val future = operations.filter { it.date > today }
+        val ahead = future.filter { it.repeatRuleId != null }.groupBy { it.repeatRuleId!! }.mapValues { (_, rows) -> rows.minBy { it.date } }
+        val planned = rules.mapNotNull { rule ->
+            val id = rule.getString("id")
+            val op = ahead[id]
+            val next = rule.str("nextDate")?.let { LocalDate.parse(it).toString() }
+            val date = if (op != null && (next == null || op.date < next)) op.date else next ?: return@mapNotNull null
+            val tags = rule.getJSONArray("tagIds")
+            Plan(id, rule.getString("sourceId"), rule.getString("targetId"), rule.getLong("amount"),
+                if (rule.isNull("targetAmount")) null else rule.getLong("targetAmount").takeIf { it > 0 }, rule.getString("note"),
+                List(tags.length()) { tags.getString(it) }, rule.optString("mode", "operation"), rule.optInt("before"),
+                schedules.getValue(id).takeIf { it.unit != "once" }, date, rule.optString("time", DEFAULT_PLAN_TIME),
+                op?.id?.takeIf { op.date == date })
+        } + future.filter { it.repeatRuleId == null }.map {
+            // Разовая операция на потом, записанная до «Запланировано» или помощником
+            Plan(it.id, it.sourceId, it.targetId, it.amount, it.targetAmount, it.note, it.tagIds, date = it.date, op = it.id)
+        }
+        val plans = planned.filter { it.sourceId in ids && it.targetId in ids }.sortedBy { it.date }
         val liveTags = snapshot.getJSONArray("tags").objects().filterNot { it.getBoolean("deleted") }
         val tags = liveTags.associate { it.getString("id") to it.getString("name") }
         val owners = liveTags.mapNotNull { tag -> tag.str("itemId")?.let { tag.getString("id") to it } }.toMap()
@@ -237,8 +257,10 @@ class Api(private val transport: Transport = Https) {
         } else emptyList()
         val memories = snapshot.optJSONArray("memories")?.objects().orEmpty().filterNot { it.optBoolean("deleted") }.map(::memoryOf)
         return Book(items, operations.filter { it.date <= today }, id, book.getString("name"), currency,
-            rates, tags, (repeats + operations.filter { it.date > today }).sortedBy { it.date },
-            repeats.map { it.id }.toSet(), schedules = schedules, tagOwners = owners, memories = memories).withSettings(settings)
+            // В ленте и карточках — только то, что запишется само: напоминания денег не меняют
+            rates, tags, plans.filterNot { it.reminder }.map { it.entry() },
+            rules.map { it.getString("id") }.toSet(), schedules = schedules, tagOwners = owners, memories = memories,
+            planned = plans).withSettings(settings)
     }
 
     private fun JSONObject.entry(dateKey: String): Entry {
@@ -256,6 +278,7 @@ class Api(private val transport: Transport = Https) {
         require(validEntry(entry, book.active))
         val path = "/books/" + uuid(book.id) + "/operations"
         for (tag in change.tags) if (tag.id in entry.tagIds) tag(book, tag.id, tag.name, true, tag.itemId)
+        change.settle?.let { return settle(book, entry, it) }
         val before = change.before
         if (change.edit && before != null) {
             val body = JSONObject()
@@ -280,12 +303,68 @@ class Api(private val transport: Transport = Https) {
         }
     }
 
-    private fun repeatJson(rule: Schedule): JSONObject {
+    private fun repeatJson(rule: Schedule): JSONObject = scheduleJson(rule).put("mode", "operation").put("before", 0)
+
+    // Расписание строки «Запланировано»; один раз — без повтора
+    private fun scheduleJson(rule: Schedule?): JSONObject {
+        if (rule == null) return JSONObject().put("unit", "once").put("every", 1).put("until", JSONObject.NULL)
         val json = JSONObject().put("unit", rule.unit).put("every", rule.every)
-            .put("until", rule.until?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL).put("mode", "operation").put("before", 0)
+            .put("until", rule.until?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
         if (rule.unit == "week" && !rule.days.isNullOrEmpty()) json.put("days", JSONArray(rule.days))
         if ((rule.unit == "month" || rule.unit == "year") && !rule.anchor.isNullOrEmpty()) json.put("anchor", rule.anchor)
         return json
+    }
+
+    // «Записать» по напоминанию и «Записать сейчас»: операция и отметка даты одной транзакцией
+    private fun settle(book: Book, entry: Entry, target: Settle) {
+        val op = JSONObject().put("id", uuid(entry.id)).put("sourceId", entry.sourceId).put("targetId", entry.targetId)
+            .put("amount", entry.amount).put("date", entry.date).put("note", entry.note).put("tagIds", JSONArray(entry.tagIds))
+            .put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
+        request("/books/" + uuid(book.id) + "/settlements", "POST", JSONObject()
+            .put("target", JSONObject().put("kind", target.kind).put("id", uuid(target.id)).put("date", target.date))
+            .put("operations", JSONArray().put(op)))
+    }
+
+    // Новая строка «Запланировано» или правка, как server.ts в вебе: уходят только измененные поля,
+    // date — новая ближайшая дата, расписание считается от нее
+    fun savePlan(book: Book, plan: Plan, old: Plan?, tags: List<NewTag>) {
+        require(plan.mode == "reminder" || plan.amount in 1..MAX_CENTS)
+        for (tag in tags) if (tag.id in plan.tagIds) tag(book, tag.id, tag.name, true, tag.itemId)
+        val path = "/books/" + uuid(book.id) + "/repeats"
+        val schedule = scheduleJson(plan.repeat)
+        // Разовая операция книги на потом становится новой строкой: сама операция уходит
+        if (old == null || old.op == old.id) {
+            if (old != null) request("/books/" + uuid(book.id) + "/operations/" + uuid(old.id), "DELETE")
+            val body = JSONObject().put("id", uuid(if (old == null) plan.id else java.util.UUID.randomUUID().toString()))
+                .put("sourceId", plan.sourceId).put("targetId", plan.targetId).put("amount", plan.amount)
+                .put("targetAmount", plan.targetAmount ?: JSONObject.NULL).put("note", plan.note).put("mode", plan.mode)
+                .put("before", if (plan.reminder) plan.before else 0).put("tagIds", JSONArray(plan.tagIds)).put("date", plan.date)
+            for (key in schedule.keys()) body.put(key, schedule.get(key))
+            request(path, "POST", body)
+            return
+        }
+        val patch = JSONObject()
+        if (plan.sourceId != old.sourceId) patch.put("sourceId", plan.sourceId)
+        if (plan.targetId != old.targetId) patch.put("targetId", plan.targetId)
+        if (plan.amount != old.amount) patch.put("amount", plan.amount)
+        if (plan.note != old.note) patch.put("note", plan.note)
+        if (plan.mode != old.mode) patch.put("mode", plan.mode)
+        val before = if (plan.reminder) plan.before else 0
+        if (before != old.before) patch.put("before", before)
+        // Сменили сумму или счет — «Зачислено» уже не прежнее
+        if (plan.targetAmount != old.targetAmount || (plan.targetAmount != null && patch.length() > 0))
+            patch.put("targetAmount", plan.targetAmount ?: JSONObject.NULL)
+        if (plan.tagIds != old.tagIds) patch.put("tagIds", JSONArray(plan.tagIds))
+        val moved = plan.date != old.date || schedule.toString() != scheduleJson(old.repeat).toString()
+        if (moved) for (key in schedule.keys()) patch.put(key, schedule.get(key))
+        // С датой сервер убирает и будущую операцию, с которой повтор начинался
+        if (moved || (old.op != null && patch.length() > 0)) patch.put("date", plan.date)
+        if (patch.length() > 0) request("$path/" + uuid(plan.id), "PATCH", patch)
+    }
+
+    // Удалить строку «Запланировано»: прошлые операции остаются в ленте; разовая на потом — сама операция
+    fun deletePlan(book: Book, plan: Plan) {
+        request("/books/" + uuid(book.id) + (if (plan.op == plan.id) "/operations/" else "/repeats/") + uuid(plan.id), "DELETE")
     }
 
     // Удаление с «Отменить»: rev нужен, чтобы вернуть ту же операцию

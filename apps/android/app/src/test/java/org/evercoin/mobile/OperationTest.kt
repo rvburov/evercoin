@@ -149,4 +149,68 @@ class OperationTest {
         assertFalse(fxRate(10_000, 900_000)!!.second)
         assertNull(fxRate(0, 100))
     }
+
+    // Окно строки «Запланировано»: напоминание без суммы, за сколько дней; «Записать сейчас» — операция сегодня с отметкой даты
+    @Test fun planWindowSavesAReminderAndRecordsNow() {
+        val changes = mutableListOf<Change>()
+        val plans = mutableListOf<PlanChange>()
+        val day = LocalDate.now().plusDays(5).toString()
+        val plan = Plan("00000000-0000-4000-8000-000000000040", "a", "e", 0, note = "Rent", mode = "reminder",
+            repeat = Schedule("month", 1, anchor = day), date = day)
+        ui.activity.setContent {
+            CompositionLocalProvider(LocalBook provides book) {
+                Composer("a", null, {}, plan = plan, savePlan = { change, _ -> plans += change }) { changes += it }
+            }
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText(text(S.ec_plans_edit_reminder)).assertExists()
+        ui.onNodeWithText(text(S.ec_plans_no_amount)).assertExists()
+        ui.onNodeWithText(text(S.ec_plans_when)).assertExists()
+        click(ui.onNodeWithText(text(S.ec_plans_before_one).replace("{{count}}", "1")))
+        tap(S.ec_common_save)
+        val saved = plans.single()
+        assertEquals(1, saved.plan.before)
+        assertEquals(0L, saved.plan.amount)
+        assertEquals(plan, saved.old)
+        assertNull(saved.record)
+        "500".forEach { click(ui.onNodeWithContentDescription(it.toString())) }
+        tap(S.ec_plans_record_now)
+        val record = changes.single()
+        assertEquals(Settle("repeat", plan.id, day), record.settle)
+        assertEquals(LocalDate.now().toString(), record.entry.date)
+        assertEquals(50_000L, record.entry.amount)
+        assertNull(record.repeat)
+    }
+
+    // «Запланировано»: вкладки «Операции» и «Напоминания», строка открывает свое окно; наступившее — карточкой над лентой
+    @Test fun plansPageAndReminderCards() {
+        val day = LocalDate.now().plusDays(3).toString()
+        val planned = listOf(Plan("p1", "a", "e", 120_000, repeat = Schedule("month", 1, anchor = day), date = day),
+            Plan("p2", "a", "e", 0, note = "Rent", mode = "reminder", before = 3, date = day))
+        val shown = book.copy(planned = planned)
+        var opened: Pair<Plan?, String>? = null
+        ui.activity.setContent { CompositionLocalProvider(LocalBook provides shown) { PlanPage(shown) { plan, mode -> opened = plan to mode } } }
+        ui.waitForIdle()
+        ui.onNodeWithText("Food").assertExists()
+        ui.onNodeWithText("Rent").assertDoesNotExist()
+        tap(S.ec_plans_tab_reminder)
+        ui.onNodeWithText(text(S.ec_plans_no_amount)).assertExists()
+        click(ui.onNodeWithText("Rent"))
+        assertEquals("p2", opened?.first?.id)
+        tap(S.ec_plans_add_reminder)
+        assertEquals(null to "reminder", opened)
+        // Напоминание за 3 дня пришло сегодня: «Записать» или «Пропустить»
+        var recorded: Plan? = null
+        var skipped: Plan? = null
+        ui.activity.setContent {
+            CompositionLocalProvider(LocalBook provides shown) { ReminderCards(shown, { recorded = it }) { skipped = it } }
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText(text(S.ec_plans_due_on).replace("{{date}}", LocalDate.parse(day).dayOfMonth.toString(), true), substring = true)
+            .assertExists()
+        tap(S.ec_plans_record)
+        assertEquals("p2", recorded?.id)
+        tap(S.ec_plans_skip)
+        assertEquals("p2", skipped?.id)
+    }
 }

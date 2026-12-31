@@ -19,6 +19,8 @@ struct SettingsTab: View {
     let book: Book
     @Binding var start: String?
     let go: (String) -> Void
+    // Окно строки «Запланировано»: (строка, вид) или (nil, вид) для новой
+    var plan: (Plan?, String) -> Void = { _, _ in }
     let reset: () -> Void
     @State private var path: [String] = []
     @State private var request: CatalogRequest?
@@ -43,7 +45,7 @@ struct SettingsTab: View {
                                 TagList(book: current) { request = .tag($0) }
                             }.navigationTitle(tr("settings.tags"))
                         case "recurring":
-                            ScrollView { PlanList(session: session, book: current, rows: current.plans) }
+                            ScrollView { PlanPage(book: current, open: plan) }
                                 .navigationTitle(tr("plans.all"))
                         default:
                             if page.hasPrefix("connect") {
@@ -105,7 +107,7 @@ private struct SettingsHome: View {
             }
             if !book.demo {
                 Section(tr("settings.recurring")) {
-                    Button { open("recurring") } label: { row(tr("plans.all"), value: String(book.plans.count)) }
+                    Button { open("recurring") } label: { row(tr("plans.all"), value: String(book.planned.count)) }
                 }
             }
             Section(tr("settings.main")) {

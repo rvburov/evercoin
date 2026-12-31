@@ -309,6 +309,23 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
         if (!old.demo) reloadAfterWrite(old.id)
     }
 
+    // «Запланировано»: сохранить или удалить строку; record — сразу записать операцию сегодня с отметкой даты.
+    // text — что показать после: «Запланировано. Запишется 22 декабря в 09:00», «Повтор удален»
+    fun plan(change: PlanChange, text: String, done: () -> Unit) = run {
+        val old = checkNotNull(book)
+        require(!old.demo)
+        withContext(Dispatchers.IO) {
+            if (change.delete) api.deletePlan(old, change.plan) else api.savePlan(old, change.plan, change.old, change.tags)
+            change.record?.let { api.write(old, it) }
+        }
+        done()
+        toast = Toast(S.ec_common_saved, plain = text)
+        reloadAfterWrite(old.id)
+    }
+
+    // «Пропустить» у напоминания: ближайшей становится следующая дата, разовое уходит из списка
+    fun skipPlan(plan: Plan) = update({ api, current -> api.skip(current, plan.entry()) }) { toast = Toast(S.ec_plans_skipped) }
+
     // Свайп в ленте: удалить сразу, «Отменить» возвращает ту же операцию с ее повтором
     fun remove(entry: Entry, saveDemo: (List<Entry>) -> Unit) = run {
         val old = checkNotNull(book)
@@ -417,8 +434,17 @@ class Toast(val text: Int, val plain: String? = null, val undo: (() -> Unit)? = 
 data class Change(
     val entry: Entry, val edit: Boolean, val delete: Boolean = false, val repeat: Schedule? = null,
     val before: Entry? = null, val repeatChanged: Boolean = false, val scope: String = "one",
-    val tags: List<NewTag> = emptyList(), val dropRepeat: String? = null
+    val tags: List<NewTag> = emptyList(), val dropRepeat: String? = null,
+    // Записана по напоминанию или «Записать сейчас»: вместе с ней отмечается дата строки «Запланировано»
+    val settle: Settle? = null
 )
+
+// Что отметить вместе с операцией: kind — repeat (дата повтора) или future (разовая операция на потом)
+data class Settle(val kind: String, val id: String, val date: String)
+
+// Запись из окна «Запланировано»: новая строка, правка, удаление или «Записать сейчас» (record — операция сегодня)
+data class PlanChange(val plan: Plan, val old: Plan?, val delete: Boolean = false, val tags: List<NewTag> = emptyList(),
+                      val record: Change? = null)
 
 @Composable
 fun SignIn(session: MobileSession, demo: () -> Unit) {

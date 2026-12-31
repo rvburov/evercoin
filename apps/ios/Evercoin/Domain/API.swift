@@ -23,6 +23,9 @@ struct Book {
     // Что запомнил помощник: магазины, отправители и карты; настройки человека с сервера
     var memories: [MemoryEntry] = []
     var prefs = Prefs()
+    // «Запланировано»: повторы, разовые операции на потом и напоминания; время записи из настроек
+    var planned: [Plan] = []
+    var planTime = defaultPlanTime
     var active: [Item] { items.filter { !$0.archived } }
     var demo: Bool { id.isEmpty }
 
@@ -48,6 +51,7 @@ extension Book {
         var next = self
         if let value = settings["plannedInFeed"] as? Bool { next.plannedInFeed = value }
         if let value = settings["colorOverspend"] as? Bool { next.colorOver = value }
+        if let value = settings["repeatTime"] as? String { next.planTime = value }
         if let value = settings["center"] as? String { next.useAssistant = value == "assistant" }
         if let value = settings["period"] as? String, let step = Step(rawValue: value) { next.defaultStep = step }
         if let value = settings["language"] as? String { next.prefs.language = value }
@@ -78,6 +82,17 @@ struct Change {
     var scope = "one"
     var tags: [NewTag] = []
     var dropRepeat: String? = nil
+    // Записана по напоминанию или «Записать сейчас»: вместе с ней отмечается дата строки «Запланировано»
+    var settle: Settle? = nil
+}
+
+// Запись из окна «Запланировано»: новая строка, правка или удаление; record — сразу записать операцию сегодня
+struct PlanChange {
+    let plan: Plan
+    let old: Plan?
+    var delete = false
+    var tags: [NewTag] = []
+    var record: Change? = nil
 }
 
 // Настройки человека (/me/settings), которые телефон показывает и меняет
@@ -135,8 +150,8 @@ private struct Snapshot: Decodable {
     struct Operation: Decodable {
         let sourceId, targetId, id, note: String
         let date, nextDate, origin, createdAt, repeatRuleId, place, card: String?
-        let unit, anchor, until: String?
-        let every: Int?
+        let unit, anchor, until, mode, time: String?
+        let every, before: Int?
         let days: [Int]?
         let amount: Int64
         let targetAmount: Int64?
@@ -283,7 +298,7 @@ actor API {
         struct Reference: Decodable { let id: String }
         struct Settings: Decodable {
             let currency: String
-            let center, period, language, startDate, aiProvider: String?
+            let center, period, language, startDate, aiProvider, repeatTime: String?
             let plannedInFeed, colorOverspend, voiceOnOpen, memoryCards: Bool?
             let confirm: [String: Bool]?
         }
@@ -317,18 +332,43 @@ actor API {
         let today = formatter.string(from: Date())
         var entries = [Entry]()
         let live = snapshot.repeats.filter { !$0.deleted }
-        var plans = live.compactMap { row in row.nextDate.map { row.entry($0) } }
-        let rules = Set(plans.map(\.id))
+        var plans = [Entry]()
+        let rules = Set(live.map(\.id))
         var schedules: [String: Schedule] = [:]
         for row in live {
             guard let unit = row.unit else { continue }
             schedules[row.id] = Schedule(unit: unit, every: row.every ?? 1, days: row.days, anchor: row.anchor, until: row.until)
         }
         let operations = snapshot.operations.filter { !$0.deleted }.sorted { ($0.createdAt ?? "") < ($1.createdAt ?? "") }
+        var future = [Entry]()
         for row in operations {
             guard let day = row.date, ids.contains(row.sourceId), ids.contains(row.targetId) else { throw invalid }
-            if day > today { plans.append(row.entry(day)) } else { entries.append(row.entry(day)) }
+            if day > today { future.append(row.entry(day)) } else { entries.append(row.entry(day)) }
         }
+        // Как plansOfSnap в вебе: будущая операция, с которой начнется повтор, — его ближайшая дата
+        var ahead: [String: Entry] = [:]
+        for row in future { if let rule = row.repeatRuleId, ahead[rule].map({ row.date < $0.date }) ?? true { ahead[rule] = row } }
+        var planned = live.compactMap { row -> Plan? in
+            let op = ahead[row.id]
+            let date: String
+            if let op, row.nextDate.map({ op.date < $0 }) ?? true { date = op.date }
+            else if let next = row.nextDate { date = next }
+            else { return nil }
+            return Plan(id: row.id, sourceId: row.sourceId, targetId: row.targetId, amount: row.amount,
+                        targetAmount: row.targetAmount.flatMap { $0 > 0 ? $0 : nil }, note: row.note, tagIds: row.tagIds,
+                        mode: row.mode ?? "operation", before: row.before ?? 0,
+                        repeatRule: row.unit == "once" ? nil : schedules[row.id], date: date, time: row.time ?? defaultPlanTime,
+                        op: op?.date == date ? op?.id : nil)
+        }
+        // Разовая операция на потом, записанная до «Запланировано» или помощником
+        planned += future.filter { $0.repeatRuleId == nil }.map {
+            Plan(id: $0.id, sourceId: $0.sourceId, targetId: $0.targetId, amount: $0.amount, targetAmount: $0.targetAmount,
+                 note: $0.note, tagIds: $0.tagIds, date: $0.date, op: $0.id)
+        }
+        planned = planned.filter { ids.contains($0.sourceId) && ids.contains($0.targetId) }.enumerated()
+            .sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+        // В ленте и карточках — только то, что запишется само: напоминания денег не меняют
+        plans = planned.filter { !$0.reminder }.map { $0.entry() }
         var rates = [Rate]()
         if items.contains(where: { $0.kind == .account && $0.currency != currency }) {
             rates = try decoder.decode(Rates.self, from: await request("/rates").body).rates.sorted { $0.date < $1.date }
@@ -340,7 +380,7 @@ actor API {
             if let item = tag.itemId { owners[tag.id] = item }
         }
         return Book(items: items, entries: entries, id: id, name: snapshot.book.name, currency: currency,
-                    rates: rates, tags: tags, plans: plans.sorted { $0.date < $1.date }, rules: rules,
+                    rates: rates, tags: tags, plans: plans, rules: rules,
                     plannedInFeed: settings.plannedInFeed ?? false, useAssistant: settings.center == "assistant",
                     colorOver: settings.colorOverspend ?? true, defaultStep: Step(rawValue: settings.period ?? "") ?? .month,
                     schedules: schedules, tagOwners: owners,
@@ -351,7 +391,8 @@ actor API {
                     },
                     prefs: Prefs(language: settings.language ?? "ru", startDate: settings.startDate ?? "2025-01-01",
                                  voiceOnOpen: settings.voiceOnOpen ?? false, memoryCards: settings.memoryCards ?? true,
-                                 aiProvider: settings.aiProvider ?? "", confirm: settings.confirm ?? [:]))
+                                 aiProvider: settings.aiProvider ?? "", confirm: settings.confirm ?? [:]),
+                    planned: planned, planTime: settings.repeatTime ?? defaultPlanTime)
     }
 
     func update(_ book: Book, _ change: CatalogChange) async throws {
@@ -499,6 +540,7 @@ actor API {
             if let item = tag.itemId { fields["itemId"] = try uuid(item) }
             _ = try await request(prefix + "/tags", method: "POST", body: fields)
         }
+        if let target = change.settle { return try await settle(book, row, target) }
         if change.edit, let before = change.before {
             var body: [String: Any] = [:]
             if row.sourceId != before.sourceId { body["sourceId"] = row.sourceId }

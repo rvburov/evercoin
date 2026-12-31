@@ -19,4 +19,5 @@ val pluralKeys = mapOf(
     "assistant.card.ops" to intArrayOf(R.string.ec_assistant_card_ops_one, R.string.ec_assistant_card_ops_few, R.string.ec_assistant_card_ops_many, R.string.ec_assistant_card_ops_other),
     "ai.tokensCount" to intArrayOf(R.string.ec_ai_tokens_count_one, R.string.ec_ai_tokens_count_few, R.string.ec_ai_tokens_count_many, R.string.ec_ai_tokens_count_other),
     "ai.requestsCount" to intArrayOf(R.string.ec_ai_requests_count_one, R.string.ec_ai_requests_count_few, R.string.ec_ai_requests_count_many, R.string.ec_ai_requests_count_other),
+    "plans.before" to intArrayOf(R.string.ec_plans_before_one, R.string.ec_plans_before_few, R.string.ec_plans_before_many, R.string.ec_plans_before_other),
 )

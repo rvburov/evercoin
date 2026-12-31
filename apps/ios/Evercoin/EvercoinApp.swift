@@ -92,6 +92,10 @@ struct Dashboard: View {
     @State private var browsing = false
     private var span: Span { picked ?? Span(step: book.defaultStep, anchor: Dates.day()) }
     @State private var draft: Item?
+    // «Записать» по напоминанию: готовая операция и что отметить; строка «Запланировано» в окне операции
+    @State private var template: Entry?
+    @State private var settle: Settle?
+    @State private var planning: (plan: Plan, new: Bool)?
     @State private var resetting = false
     private let tabs = ["home", "feed", "add", "stats", "settings"]
     private let symbols = ["square.grid.2x2", "list.bullet.rectangle", "plus", "chart.pie", "gearshape"]
@@ -108,6 +112,43 @@ struct Dashboard: View {
         case "add": addOperation()
         default: break
         }
+    }
+
+    // Окно строки «Запланировано»; новая — со счета на первую статью расходов, каждый месяц с сегодня
+    private func openPlan(_ plan: Plan?, _ mode: String) {
+        let account = book.active.first { $0.kind == .account }
+        if let plan {
+            guard let source = book.active.first(where: { $0.id == plan.sourceId }),
+                  book.active.contains(where: { $0.id == plan.targetId }) else {
+                session.notice = "errors.ledger.account_archived"
+                return
+            }
+            planning = (plan, false)
+            draft = source
+            return
+        }
+        guard let account else {
+            session.notice = "app.addAccountFirst"
+            return
+        }
+        let today = Dates.day()
+        planning = (Plan(id: UUID().uuidString.lowercased(), sourceId: account.id,
+                         targetId: book.active.first { $0.kind == .expense }?.id ?? "", amount: 0, mode: mode,
+                         repeatRule: Schedule(unit: "month", anchor: today), date: today, time: book.planTime), true)
+        draft = account
+    }
+
+    // «Записать» по напоминанию: операция сегодня с полями строки, вместе с ней отмечается ее дата
+    private func recordPlan(_ plan: Plan) {
+        guard let source = book.active.first(where: { $0.id == plan.sourceId }),
+              book.active.contains(where: { $0.id == plan.targetId }) else {
+            session.notice = "errors.ledger.account_archived"
+            return
+        }
+        template = Entry(sourceId: plan.sourceId, targetId: plan.targetId, amount: plan.amount, date: Dates.day(),
+                         targetAmount: plan.targetAmount, note: plan.note, tagIds: plan.tagIds)
+        settle = Settle(kind: plan.target, id: plan.id, date: plan.date)
+        draft = source
     }
 
     // Плитку отпустили на другой: доход → счет, счет → расход или счет; в режиме правки — новое место в папке
@@ -129,7 +170,7 @@ struct Dashboard: View {
                                   currency: book.currency, rates: book.rates, range: span)
         VStack(spacing: 0) {
             if tab == 4 {
-                SettingsTab(session: session, book: book, start: $settingsPage, go: go) { resetting = true }
+                SettingsTab(session: session, book: book, start: $settingsPage, go: go, plan: openPlan) { resetting = true }
             } else {
                 if editingHome && tab == 0 {
                     HStack {
@@ -160,6 +201,10 @@ struct Dashboard: View {
                         }
                         if !book.demo { Catalog(session: session, book: book, request: $request) }
                     case 1:
+                        // Как в вебе: наступившие напоминания — в ленте без отбора за период с сегодняшним днем
+                        if feedItem == nil && statement.span.first <= Dates.day() && statement.span.last >= Dates.day() {
+                            ReminderCards(book: book, record: recordPlan) { session.skipPlan($0) }
+                        }
                         if book.plannedInFeed {
                             let last = Dates.iso.string(from: Dates.calendar.date(byAdding: .month, value: 1, to: Date()) ?? Date())
                             let due = book.plans.filter { $0.date <= last && $0.date >= statement.span.first && $0.date <= statement.span.last }
@@ -256,8 +301,10 @@ struct Dashboard: View {
                 assistant = false
             }
         }
-        .sheet(item: $draft, onDismiss: { editing = nil; pair = nil }) { initial in
-            Composer(initial: initial, original: editing, book: book, pair: pair) { change in
+        .sheet(item: $draft, onDismiss: { editing = nil; pair = nil; template = nil; settle = nil; planning = nil }) { initial in
+            Composer(initial: initial, original: editing, book: book, pair: pair, template: template, settle: settle,
+                     plan: planning?.plan, planNew: planning?.new ?? false,
+                     savePlan: { change, text in session.plan(change, text: text) { draft = nil } }) { change in
                 session.mutate(change) {
                     picked = span.reveal(change.entry.date)
                     if tab == 4 { tab = 0 }
