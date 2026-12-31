@@ -56,14 +56,31 @@ final class MobileSession: ObservableObject {
             defer { busy = false }
             do { try await work() }
             catch let error as APIFailure {
-                if ["app.sessionEnded", "errors.auth.login_token_invalid"].contains(error.key) {
-                    book = nil
-                    forget()
-                    select(.login)
-                }
+                ended(error)
                 notice = tr(error.key) == error.key ? "auth.genericError" : error.key
             } catch is URLError { notice = "app.noServer" }
             catch { notice = "auth.genericError" }
+        }
+    }
+
+    // Вход больше не действует: на экран входа
+    @discardableResult private func ended(_ error: APIFailure) -> Bool {
+        guard ["app.sessionEnded", "errors.auth.login_token_invalid"].contains(error.key) else { return false }
+        book = nil
+        forget()
+        select(.login)
+        return true
+    }
+
+    // Поиск по всей переписке на сервере. Не через run: не занимает экран, новый запрос отменяет прежний.
+    // Сбой — nil и сообщение
+    func findChat(_ search: ChatSearch, before: ChatRow? = nil) async -> ChatPage? {
+        do { return try await api.chatPage(before: before, search: search) }
+        catch is CancellationError { return nil }
+        catch {
+            if Task.isCancelled { return nil }
+            if let failure = error as? APIFailure, ended(failure) { notice = failure.key } else { notice = "assistant.find.failed" }
+            return nil
         }
     }
 

@@ -76,16 +76,21 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
             try { action() }
             catch (e: CancellationException) { throw e }
             catch (e: ApiFailure) {
-                if (e.code in listOf("app.sessionEnded", "errors.auth.login_token_invalid")) {
-                    book = null
-                    forget()
-                    select(AuthStep.login)
-                }
+                ended(e)
                 message = apiMessage(e.code)
             } catch (_: java.io.IOException) { message = S.ec_app_no_server }
             catch (_: Exception) { message = S.ec_auth_generic_error }
             finally { downloaded = null; busy = false }
         }
+    }
+
+    // Вход больше не действует: на экран входа
+    private fun ended(e: ApiFailure): Boolean {
+        if (e.code !in listOf("app.sessionEnded", "errors.auth.login_token_invalid")) return false
+        book = null
+        forget()
+        select(AuthStep.login)
+        return true
     }
 
     fun select(next: AuthStep) {
@@ -239,6 +244,16 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
         val first = if (older) chat.rows.firstOrNull() else null
         val page = withContext(Dispatchers.IO) { api.chatPage(first) }
         chat = if (first == null) page else ChatPage((page.rows + chat.rows).distinctBy { it.id }, page.more)
+    }
+
+    // Поиск по всей переписке на сервере. Не через run: не занимает экран, новый запрос отменяет прежний.
+    // Сбой — null и сообщение
+    suspend fun findChat(search: ChatSearch, before: ChatRow? = null): ChatPage? = try {
+        withContext(Dispatchers.IO) { api.chatPage(before, search) }
+    } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
+        message = if (e is ApiFailure && ended(e)) apiMessage(e.code) else S.ec_assistant_find_failed
+        null
     }
 
     fun talk(command: ChatCommand, accepted: () -> Unit = {}) = run {

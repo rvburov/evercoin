@@ -1,6 +1,8 @@
 package org.evercoin.mobile
 
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,10 +69,54 @@ data class ChatPage(val rows: List<ChatRow> = emptyList(), val more: Boolean = f
 data class ChatCommand(val text: String = "", val source: ChatRow? = null, val verb: String = "",
     val fields: JSONObject = JSONObject(), val attachment: JSONObject? = null, val second: String? = null)
 
-internal fun Api.chatPage(before: ChatRow? = null): ChatPage {
-    val query = if (before == null) "" else "&beforeAt=" + java.net.URLEncoder.encode(before.at, "UTF-8") +
-        "&beforeN=" + before.raw.getLong("n")
-    val json = JSONObject(request("/me/chat?limit=100$query").body)
+// Поиск по переписке (ChatSearch в apps/web/src/chat.ts): строка, вид сообщений и период из окна «Листать по»
+data class ChatSearch(val q: String = "", val kind: String = "all", val span: Span? = null) {
+    val active get() = q.isNotBlank() || kind != "all" || span != null
+}
+// sms — SMS банка и ответы по ним, me — свои, bot — ответы помощника
+val chatKinds = listOf("all", "sms", "me", "bot")
+const val CHAT_QUERY_MAX = 100
+
+// Как на сервере: без регистра и «ё», «1860» находит «−1 860 ₽»
+fun chatSearchable(text: String) = text.lowercase().replace('ё', 'е')
+    .replace(Regex("(\\d)[\\s\u00a0\u202f]+(?=\\d)"), "$1").replace(Regex("[\\s\u00a0\u202f]+"), " ").trim()
+
+// SMS и ответ по ней: «sms-12» и «sms-12-recorded», в демо «sms-demo-1»
+private fun smsRoot(id: String) = Regex("^sms-(?:demo-)?\\d+").find(id)?.value.orEmpty()
+
+internal fun ChatRow.day(zone: ZoneId = ZoneId.systemDefault()): LocalDate? =
+    runCatching { Instant.parse(at).atZone(zone).toLocalDate() }.getOrNull()
+
+// Поиск без сервера — в демо, по переписке на устройстве. SMS находится вместе с ответом по ней
+fun searchLocal(rows: List<ChatRow>, search: ChatSearch, zone: ZoneId = ZoneId.systemDefault()): List<ChatRow> {
+    val q = chatSearchable(search.q)
+    val span = search.span
+    val base = rows.filter { row ->
+        val sms = smsRoot(row.id).isNotEmpty()
+        val kind = when (search.kind) { "sms" -> sms; "me" -> row.who == "me"; "bot" -> row.who == "bot" && !sms; else -> true }
+        kind && (span == null || row.day(zone)?.let { it in span.first..span.last } == true)
+    }
+    if (q.isEmpty()) return base
+    val found = base.filter { row -> chatSearchable((listOf(row.body.text("sender"), row.title) + row.lines).joinToString(" ")).contains(q) }
+        .map { it.id }.toSet()
+    val roots = found.map(::smsRoot).filter { it.isNotEmpty() }.toSet()
+    return base.filter { it.id in found || smsRoot(it.id) in roots }
+}
+
+// Страница переписки раньше before; с поиском — найденное по всей истории, период — с полуночи первого дня до полуночи после последнего
+internal fun Api.chatPage(before: ChatRow? = null, search: ChatSearch = ChatSearch(), zone: ZoneId = ZoneId.systemDefault()): ChatPage {
+    fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
+    val query = buildString {
+        append("limit=100")
+        search.q.trim().take(CHAT_QUERY_MAX).takeIf { it.isNotEmpty() }?.let { append("&q=").append(encode(it)) }
+        if (search.kind != "all") append("&kind=").append(search.kind)
+        search.span?.let { span ->
+            append("&from=").append(encode(span.first.atStartOfDay(zone).toInstant().toString()))
+            append("&to=").append(encode(span.last.plusDays(1).atStartOfDay(zone).toInstant().toString()))
+        }
+        if (before != null) append("&beforeAt=").append(encode(before.at)).append("&beforeN=").append(before.raw.getLong("n"))
+    }
+    val json = JSONObject(request("/me/chat?$query").body)
     return ChatPage(json.getJSONArray("messages").records().map(::ChatRow), json.getBoolean("more"))
 }
 

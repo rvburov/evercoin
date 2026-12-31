@@ -384,7 +384,6 @@ native = {
     'mobile.updatePending': ('Установка еще не подтверждена', 'Installation not yet confirmed'),
     'mobile.updateCancelled': ('Установка прервана. Файл сохранен для повтора.', 'Installation interrupted. File kept for retry.'),
     'mobile.older': ('Ранее', 'Older messages'),
-    'mobile.search': ('Поиск', 'Search'),
     'mobile.chatPending': ('Ответ получен. Сохраните переписку повторно.', 'Reply received. Retry saving the conversation.'),
     'mobile.chatUncertain': ('Ответ не получен. Обновите книгу и проверьте ленту перед повтором.', 'No reply received. Refresh and check the feed before trying again.'),
     'mobile.profileName': ('Имя', 'Name'),

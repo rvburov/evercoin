@@ -74,6 +74,64 @@ struct ChatPage {
     var more = false
     var pending = false
 }
+
+// Поиск по переписке (ChatSearch в apps/web/src/chat.ts): строка, вид сообщений и период из окна «Листать по»
+struct ChatSearch: Equatable {
+    var q = ""
+    // all; sms — SMS банка и ответы по ним, me — свои, bot — ответы помощника
+    var kind = "all"
+    var span: Span? = nil
+    var active: Bool { !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || kind != "all" || span != nil }
+}
+let chatKinds = ["all", "sms", "me", "bot"]
+let chatQueryMax = 100
+
+// Как на сервере: без регистра и «ё», «1860» находит «−1 860 ₽»
+func chatSearchable(_ text: String) -> String {
+    text.lowercased().replacingOccurrences(of: "ё", with: "е")
+        .replacingOccurrences(of: "(\\d)[\\s\u{00a0}\u{202f}]+(?=\\d)", with: "$1", options: .regularExpression)
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespaces)
+}
+
+// SMS и ответ по ней: «sms-12» и «sms-12-recorded», в демо «sms-demo-1»
+private func smsRoot(_ id: String) -> String {
+    id.range(of: "^sms-(?:demo-)?\\d+", options: .regularExpression).map { String(id[$0]) } ?? ""
+}
+
+extension ChatRow {
+    // День сообщения по часам телефона: ГГГГ-ММ-ДД
+    var day: String? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return (formatter.date(from: at) ?? ISO8601DateFormatter().date(from: at)).map { Dates.iso.string(from: $0) }
+    }
+}
+
+// Поиск без сервера — в демо, по переписке на устройстве. SMS находится вместе с ответом по ней
+func searchLocal(_ rows: [ChatRow], _ search: ChatSearch) -> [ChatRow] {
+    let q = chatSearchable(search.q)
+    let base = rows.filter { row in
+        let sms = !smsRoot(row.id).isEmpty
+        let kind: Bool
+        switch search.kind {
+        case "sms": kind = sms
+        case "me": kind = row.who == "me"
+        case "bot": kind = row.who == "bot" && !sms
+        default: kind = true
+        }
+        guard kind else { return false }
+        guard let span = search.span else { return true }
+        guard let day = row.day else { return false }
+        return day >= span.first && day <= span.last
+    }
+    guard !q.isEmpty else { return base }
+    let found = Set(base.filter { row in
+        chatSearchable(([row.body.string("sender"), row.title] + row.lines).joined(separator: " ")).contains(q)
+    }.map(\.id))
+    let roots = Set(found.map(smsRoot).filter { !$0.isEmpty })
+    return base.filter { found.contains($0.id) || roots.contains(smsRoot($0.id)) }
+}
 struct ChatCommand {
     var text = ""
     var source: ChatRow? = nil
@@ -92,12 +150,22 @@ extension API {
         return fields
     }
 
-    func chatPage(before: ChatRow? = nil) async throws -> ChatPage {
-        var query = ""
-        if let before, let n = before.raw["n"] as? Int, let stamp = before.at.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
-            query = "&beforeAt=\(stamp)&beforeN=\(n)"
+    // Страница переписки раньше before; с поиском — найденное по всей истории,
+    // период — с полуночи первого дня до полуночи после последнего по часам телефона
+    func chatPage(before: ChatRow? = nil, search: ChatSearch = ChatSearch()) async throws -> ChatPage {
+        // Только буквы и цифры ASCII: кириллица и «+» в запросе — кодами
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        func encode(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: plain) ?? "" }
+        var query = "limit=100"
+        let q = String(search.q.trimmingCharacters(in: .whitespacesAndNewlines).prefix(chatQueryMax))
+        if !q.isEmpty { query += "&q=" + encode(q) }
+        if search.kind != "all" { query += "&kind=" + search.kind }
+        if let span = search.span, let first = Dates.iso.date(from: span.first), let last = Dates.iso.date(from: addDays(span.last, 1)) {
+            let stamp = ISO8601DateFormatter()
+            query += "&from=" + encode(stamp.string(from: first)) + "&to=" + encode(stamp.string(from: last))
         }
-        let page = try object(await request("/me/chat?limit=100" + query))
+        if let before, let n = before.raw["n"] as? Int { query += "&beforeAt=" + encode(before.at) + "&beforeN=\(n)" }
+        let page = try object(await request("/me/chat?" + query))
         return ChatPage(rows: page.rows("messages").map(ChatRow.init(raw:)), more: page["more"] as? Bool ?? false)
     }
 

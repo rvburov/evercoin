@@ -121,6 +121,31 @@ class SettingsTest {
         ui.onAllNodesWithText("−" + money(35_000, true), substring = true).onFirst().assertExists()
     }
 
+    // Поиск по переписке в демо: поле ввода скрыто, отбор по виду сообщений, «Ничего не нашлось», сброс
+    @Test fun demoChatSearchFiltersByKind() {
+        // Своя фраза: демо-переписка соседних тестов может остаться на устройстве
+        val phrase = "Кофе 410 с карты"
+        settings()
+        tap(S.ec_nav_assistant)
+        click(ui.onNodeWithText(text(S.ec_settings_center_assistant)))
+        ui.onNodeWithContentDescription(text(S.ec_nav_assistant)).performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText(text(S.ec_assistant_write_message)).performTextInput(phrase)
+        tap(S.ec_nav_send)
+        ui.onNodeWithText(text(S.ec_assistant_find_label)).performTextInput("КОФЕ 410")
+        ui.waitForIdle()
+        ui.onNodeWithText(text(S.ec_assistant_write_message)).assertDoesNotExist()
+        ui.onAllNodesWithText(phrase).assertCountEquals(1)
+        click(ui.onAllNodesWithText(text(S.ec_assistant_find_sms)).onLast())
+        ui.onNodeWithText(phrase).assertDoesNotExist()
+        ui.onNodeWithText(text(S.ec_assistant_find_none)).assertExists()
+        click(ui.onAllNodesWithText(text(S.ec_assistant_find_me)).onLast())
+        ui.onNodeWithText(phrase).assertExists()
+        click(ui.onAllNodesWithText(text(S.ec_assistant_find_all)).onLast())
+        click(ui.onNodeWithContentDescription(text(S.ec_assistant_find_clear)))
+        ui.onNodeWithText(text(S.ec_assistant_write_message)).assertExists()
+    }
+
     @Test fun tileShowsItsFeedAndHoldEditsHome() {
         tap(S.ec_auth_view_demo)
         click(ui.onNodeWithText(text(S.ec_food)))

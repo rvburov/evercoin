@@ -19823,23 +19823,6 @@
         }
       }
     },
-    "mobile.search": {
-      "extractionState": "manual",
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search"
-          }
-        }
-      }
-    },
     "mobile.chatPending": {
       "extractionState": "manual",
       "localizations": {

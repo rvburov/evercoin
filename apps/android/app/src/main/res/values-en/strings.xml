@@ -1165,7 +1165,6 @@
     <string name="ec_mobile_update_pending">Installation not yet confirmed</string>
     <string name="ec_mobile_update_cancelled">Installation interrupted. File kept for retry.</string>
     <string name="ec_mobile_older">Older messages</string>
-    <string name="ec_mobile_search">Search</string>
     <string name="ec_mobile_chat_pending">Reply received. Retry saving the conversation.</string>
     <string name="ec_mobile_chat_uncertain">No reply received. Refresh and check the feed before trying again.</string>
     <string name="ec_mobile_profile_name">Name</string>

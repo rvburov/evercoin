@@ -1165,7 +1165,6 @@
     <string name="ec_mobile_update_pending">Установка еще не подтверждена</string>
     <string name="ec_mobile_update_cancelled">Установка прервана. Файл сохранен для повтора.</string>
     <string name="ec_mobile_older">Ранее</string>
-    <string name="ec_mobile_search">Поиск</string>
     <string name="ec_mobile_chat_pending">Ответ получен. Сохраните переписку повторно.</string>
     <string name="ec_mobile_chat_uncertain">Ответ не получен. Обновите книгу и проверьте ленту перед повтором.</string>
     <string name="ec_mobile_profile_name">Имя</string>
