@@ -82,6 +82,9 @@ struct Dashboard: View {
     @StateObject private var drag = HomeDrag()
     @State private var pair: (String, String)?
     @State private var feedItem: String?
+    // Экран счета: кредит, карта с лимитом, вклад, вложения, долги. Счет ушел в архив — экран закрывается
+    @State private var accountId: String?
+    private var opened: Item? { accountId.flatMap { id in book.items.first { $0.id == id && !$0.archived } } }
     @State private var request: CatalogRequest?
     // Страница настроек, на которую ведет карточка помощника: «Что запомнил», архив
     @State private var settingsPage: String?
@@ -138,6 +141,65 @@ struct Dashboard: View {
                          targetId: book.active.first { $0.kind == .expense }?.id ?? "", amount: 0, mode: mode,
                          repeatRule: Schedule(unit: "month", anchor: today), date: today, time: book.planTime), true)
         draft = account
+    }
+
+    // Плитка на главной: у кредита, карты, вклада, вложений и долгов — свой экран, у остальных — лента
+    private func select(_ item: Item) {
+        if hasScreen(item) { accountId = item.id } else {
+            feedItem = item.id
+            tab = 1
+        }
+    }
+
+    @ViewBuilder private var accountLayer: some View {
+        if let account = opened {
+            AccountScreen(session: session, book: book, account: account, actions: accountActions)
+        }
+    }
+
+    private var accountActions: AccountActions {
+        AccountActions(back: { accountId = nil },
+                       edit: book.demo ? nil : { item, extend in request = extend ? .extend(item) : .item(.account, item) },
+                       feed: { id in
+                           accountId = nil
+                           feedItem = id
+                           tab = 1
+                       },
+                       draft: draftFrom, pay: { paying = $0 }, remind: remindDebt, split: book.demo ? nil : splitDebt)
+    }
+
+    // Долг из «Долгов» в отдельный счет: займ на имя человека, деньги — со счета «Долги»
+    private func splitDebt(_ debts: Item, _ one: Debtor) {
+        let view = (one.org ? "org-" : "person-") + (one.sum > 0 ? "lent" : "loan")
+        let terms: [String: Any] = ["view": view, "who": one.name, "sum": NSNumber(value: abs(one.sum))]
+        let draft = Item(id: UUID().uuidString.lowercased(), kind: .account, included: debts.included, currency: debts.currency,
+                         name: tr("acc.splitName").replacingOccurrences(of: "{{name}}", with: one.name), icon: one.org ? "building" : "person",
+                         type: "loan", terms: terms)
+        request = .draft(draft, debts.id)
+    }
+
+    // Окно операции с готовыми полями экрана счета; открывается со стороны, которая есть: счета для денег может не быть
+    private func draftFrom(_ entry: Entry, _ row: InterestPlan?) {
+        guard let first = [entry.sourceId, entry.targetId].lazy.compactMap({ id in book.active.first { $0.id == id } }).first else {
+            session.notice = "app.addAccountFirst"
+            return
+        }
+        var next = entry
+        next.id = UUID().uuidString.lowercased()
+        template = next
+        settle = row.map { Settle(kind: "interest", id: $0.account.id, date: $0.date) }
+        draft = first
+    }
+
+    // «Напомнить о возврате» на экране долгов: напоминание через неделю с именем и суммой
+    private func remindDebt(_ entry: Entry) {
+        guard let source = book.active.first(where: { $0.id == entry.sourceId }), book.active.contains(where: { $0.id == entry.targetId }) else {
+            session.notice = "app.addAccountFirst"
+            return
+        }
+        planning = (Plan(id: UUID().uuidString.lowercased(), sourceId: entry.sourceId, targetId: entry.targetId, amount: entry.amount,
+                         mode: "reminder", date: addDays(Dates.day(), 7), time: book.planTime, who: entry.who, whoKind: entry.whoKind), true)
+        draft = source
     }
 
     // «Записать» по напоминанию: операция сегодня с полями строки, вместе с ней отмечается ее дата
@@ -252,7 +314,7 @@ struct Dashboard: View {
                         ForEach(Kind.allCases, id: \.self) { kind in
                             Folder(kind: kind, book: book, statement: statement, fold: fold, drag: drag, editing: editingHome,
                                    toggle: { fold = fold == kind.rawValue ? "" : kind.rawValue },
-                                   select: { feedItem = $0.id; tab = 1 }, hold: { editingHome = true }, drop: drop,
+                                   select: select, hold: { editingHome = true }, drop: drop,
                                    edit: editable ? { request = .item($0.kind, $0) } : nil,
                                    remove: editable ? { request = .delete($0) } : nil,
                                    add: editable ? { request = .item(kind, nil) } : nil)
@@ -319,12 +381,13 @@ struct Dashboard: View {
         }
         .background(Ink.accent.ignoresSafeArea())
         .foregroundStyle(Ink.fg)
+        .overlay { accountLayer }
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if let toast = session.toast {
                     Notice(toast: toast) { if session.toast?.id == toast.id { session.toast = nil } }
                 }
-                island
+                if opened == nil { island }
             }
         }
         .confirmationDialog(tr("composer.deleteOperationQ"), isPresented: Binding(

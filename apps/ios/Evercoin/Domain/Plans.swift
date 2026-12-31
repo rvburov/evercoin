@@ -20,6 +20,9 @@ struct Plan: Equatable, Identifiable {
     var time = defaultPlanTime
     // Будущая операция книги: разовая строка (op == id) или первая дата повтора
     var op: String? = nil
+    // Счет «Долги»: кто должен
+    var who: String? = nil
+    var whoKind: String? = nil
 
     var reminder: Bool { mode == "reminder" }
     // Напоминание приходит за before дней
@@ -31,7 +34,7 @@ struct Plan: Equatable, Identifiable {
     // Строка ленты или окна операции на эту дату
     func entry(_ day: String? = nil) -> Entry {
         Entry(sourceId: sourceId, targetId: targetId, amount: amount, date: day ?? date, targetAmount: targetAmount,
-              id: id, note: note, tagIds: tagIds)
+              id: id, note: note, tagIds: tagIds, who: who, whoKind: whoKind)
     }
 }
 
@@ -160,6 +163,10 @@ extension API {
                                        "targetAmount": plan.targetAmount.map { $0 as Any } ?? NSNull(), "note": plan.note,
                                        "mode": plan.mode, "before": plan.reminder ? plan.before : 0, "tagIds": plan.tagIds,
                                        "date": plan.date]
+            if let who = plan.who {
+                body["who"] = who
+                body["whoKind"] = plan.whoKind.map { $0 as Any } ?? NSNull()
+            }
             body.merge(schedule) { _, new in new }
             _ = try await request(prefix + "/repeats", method: "POST", body: body)
             return
@@ -177,6 +184,10 @@ extension API {
             patch["targetAmount"] = plan.targetAmount.map { $0 as Any } ?? NSNull()
         }
         if plan.tagIds != old.tagIds { patch["tagIds"] = plan.tagIds }
+        if plan.who != old.who || plan.whoKind != old.whoKind {
+            patch["who"] = plan.who.map { $0 as Any } ?? NSNull()
+            patch["whoKind"] = plan.whoKind.map { $0 as Any } ?? NSNull()
+        }
         let moved = plan.date != old.date || plan.repeatRule != old.repeatRule
         if moved { patch.merge(schedule) { _, new in new } }
         // С датой сервер убирает и будущую операцию, с которой повтор начинался

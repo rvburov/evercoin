@@ -16,6 +16,8 @@ data class Plan(
     val date: String, val time: String = DEFAULT_PLAN_TIME,
     // Будущая операция книги: разовая строка (op == id) или первая дата повтора
     val op: String? = null,
+    // Счет «Долги»: кто должен
+    val who: String? = null, val whoKind: String? = null,
 ) {
     val reminder get() = mode == "reminder"
     // Напоминание приходит за before дней
@@ -23,7 +25,7 @@ data class Plan(
     // Для «Записать»: разовая операция книги или дата повтора
     val target get() = if (op == id) "future" else "repeat"
     // Строка ленты или окна операции на эту дату
-    fun entry(day: String = date) = Entry(sourceId, targetId, amount, day, targetAmount, id, note, tagIds)
+    fun entry(day: String = date) = Entry(sourceId, targetId, amount, day, targetAmount, id, note, tagIds, who = who, whoKind = whoKind)
 }
 
 const val DEFAULT_PLAN_TIME = "09:00"

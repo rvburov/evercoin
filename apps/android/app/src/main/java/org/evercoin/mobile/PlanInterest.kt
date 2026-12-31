@@ -18,8 +18,8 @@ data class InterestPlan(
     fun isDue(today: String) = mode == "reminder" && plusDays(date, -before.toLong()) <= today
 }
 
-private fun JSONObject.textOr(key: String) = if (has(key) && !isNull(key)) getString(key) else null
-private fun JSONObject.number(key: String) = if (has(key) && !isNull(key)) getLong(key) else null
+internal fun JSONObject.textOr(key: String) = if (has(key) && !isNull(key)) getString(key) else null
+internal fun JSONObject.number(key: String) = if (has(key) && !isNull(key)) getLong(key) else null
 
 // Условия счета для графика: terms сервера как есть
 fun termsOf(item: Item): Terms? = item.terms?.let(::JSONObject)?.let { t ->
@@ -40,6 +40,13 @@ fun interestItemOf(items: List<Item>, account: Item): Item? {
         ?: items.firstOrNull { it.role == (if (sideOf(account) == "debt") "loan-interest" else "interest") }
 }
 
+// Расписание процентов и платежей из карточки счета, как payRule в apps/web/src/data.ts
+fun ruleOf(item: Item): PayRule? {
+    val own = item.interest?.let(::JSONObject) ?: return null
+    return PayRule(own.optInt("rate"), own.optInt("day"), own.textOr("since") ?: return null, own.textOr("last"), own.textOr("until"),
+        own.number("payment"))
+}
+
 // Есть расписание начислений или платежей, хотя бы и без процентов
 fun hasRule(item: Item) = item.kind == Kind.account && !item.archived && item.type in setOf("deposit", "investment", "loan") &&
     item.interest != null
@@ -48,8 +55,7 @@ fun interestPlan(book: Book, account: Item, today: String = LocalDate.now().toSt
     if (!hasRule(account)) return null
     val own = JSONObject(account.interest!!)
     val terms = termsOf(account)
-    val rule = PayRule(own.optInt("rate"), own.optInt("day"), own.textOr("since") ?: return null, own.textOr("last"), own.textOr("until"),
-        own.number("payment"))
+    val rule = ruleOf(account) ?: return null
     val after = afterOf(rule)
     fun ahead(to: String) = dueDates(rule, terms, after, to)
     val near = ahead(plusDays(if (today > after) today else after, 62))

@@ -29,6 +29,8 @@ struct Settled {
     var side = "asset", method = "free"
     var left: Int64 = 0, passed = 0
     var credit = false, rate = 0, invalid = false
+    // Платежей по графику еще не было: можно записать, откуда пришли деньги
+    var fresh = false
     // Остаток счета со знаком: у кредита — долг
     var opening: Int64 { side == "debt" ? -left : left }
 }
@@ -56,8 +58,17 @@ struct TermsForm {
     var kept = Kept()
     // Условия трогали: только тогда они уходят на сервер
     var changed = false
+    // «Откуда деньги» у нового вклада или кредита: с этого счета (или на него) запишется операция открытия.
+    // nil — как в вебе по умолчанию, пусто — «Не записывать»
+    var moneyId: String? = nil
 
-    init() {}
+    init(moneyId: String? = nil) { self.moneyId = moneyId }
+
+    // Счет для операции открытия: выбранный; по умолчанию у кредитов и займов — последний счет, у вклада и покупки — нет
+    func moneyFor(_ type: String, spare: String?) -> String? {
+        guard let moneyId else { return type == "deposit" || (type == "loan" && view == "org-loan") ? nil : spare }
+        return moneyId.isEmpty ? nil : moneyId
+    }
 
     // Карточка заведенного счета: условия и проценты сервера
     init(_ item: Item, balance: Int64) {
@@ -180,12 +191,14 @@ struct TermsForm {
                                fromStart: kept.fromStart, accrualDay: kept.accrualDay, every: terms["every"] as? String)
         let has = view == "credit-card" ? day != nil : view != "debts" && (yearRate > 0 || scheduled)
         let termsOut = terms.isEmpty ? nil : terms
-        guard has else { return Settled(terms: termsOut, side: side, method: method, left: sumValue, credit: credit) }
+        guard has else {
+            return Settled(terms: termsOut, side: side, method: method, left: sumValue, credit: credit, fresh: from == today || untilDate == nil)
+        }
         if view == "credit-card" {
             var interest: [String: Any] = ["rate": 0, "day": payDay]
             if mode == "reminder" { interest["mode"] = "reminder" }
             if let payFromId { interest["payFromId"] = payFromId }
-            return Settled(terms: termsOut, interest: interest, side: side, method: method, left: sumValue)
+            return Settled(terms: termsOut, interest: interest, side: side, method: method, left: sumValue, fresh: true)
         }
         let since = accrualStart(from, fromStart: kept.fromStart)!
         let first = PayRule(rate: yearRate, day: payDay, since: since, until: untilDate)
@@ -206,6 +219,29 @@ struct TermsForm {
         if !credit, let payoutId { interest["payoutId"] = payoutId }
         if let itemId = kept.itemId { interest["itemId"] = itemId }
         return Settled(terms: termsOut, interest: interest, rows: rows, payment: rule.payment, until: untilDate, side: side,
-                       method: method, left: passed > 0 ? rows[passed - 1].left : sumValue, passed: passed, credit: credit, rate: yearRate)
+                       method: method, left: passed > 0 ? rows[passed - 1].left : sumValue, passed: passed, credit: credit, rate: yearRate,
+                       fresh: passed == 0)
     }
+}
+
+// Операция открытия нового вклада или кредита: деньги пришли на счет или ушли с него (accountFrom в вебе).
+// Остаток нового счета — за вычетом нее: сумма придет операцией
+func openingMove(_ form: TermsForm, _ done: Settled, type: String, book: Book, id: String, currency: String) -> Entry? {
+    let view: String
+    switch type {
+    case "deposit": view = "deposit"
+    case "loan": view = form.view
+    default: return nil
+    }
+    guard isCredit(view) || view == "deposit", done.fresh else { return nil }
+    let chosen = form.moneyFor(type, spare: lastAccount(book, currency: currency, except: id)?.id)
+    guard let money = book.items.first(where: { $0.id == chosen && !$0.archived && $0.id != id }),
+          let sum = sumOf(form.sum), sum > 0 else { return nil }
+    let name = form.who.trimmingCharacters(in: .whitespaces)
+    let who: String? = isDebts(money) && !name.isEmpty ? name : nil
+    let whoKind: String? = who != nil && view.hasPrefix("org") ? "org" : nil
+    let date = form.start.isEmpty ? Dates.day() : form.start
+    return done.side == "debt"
+        ? Entry(sourceId: id, targetId: money.id, amount: sum, date: date, who: who, whoKind: whoKind)
+        : Entry(sourceId: money.id, targetId: id, amount: sum, date: date, who: who, whoKind: whoKind)
 }

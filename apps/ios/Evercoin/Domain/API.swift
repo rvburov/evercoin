@@ -84,6 +84,8 @@ struct Change {
     var dropRepeat: String? = nil
     // Записана по напоминанию или «Записать сейчас»: вместе с ней отмечается дата строки «Запланировано»
     var settle: Settle? = nil
+    // Не платеж по графику, а операция с экрана счета: дату напоминания не закрывает
+    var settled = false
 }
 
 // Запись из окна «Запланировано»: новая строка, правка или удаление; record — сразу записать операцию сегодня
@@ -149,7 +151,7 @@ private struct Snapshot: Decodable {
     // Операция и повтор: у повтора есть расписание, у операции — repeatRuleId
     struct Operation: Decodable {
         let sourceId, targetId, id, note: String
-        let date, nextDate, origin, createdAt, repeatRuleId, place, card: String?
+        let date, nextDate, origin, createdAt, repeatRuleId, place, card, forId, who, whoKind: String?
         let unit, anchor, until, mode, time: String?
         let every, before: Int?
         let days: [Int]?
@@ -161,7 +163,7 @@ private struct Snapshot: Decodable {
         func entry(_ day: String) -> Entry {
             Entry(sourceId: sourceId, targetId: targetId, amount: amount, date: day,
                   targetAmount: targetAmount, id: id, note: note, tagIds: tagIds, origin: origin ?? "manual",
-                  repeatRuleId: repeatRuleId, place: place, card: card)
+                  repeatRuleId: repeatRuleId, place: place, card: card, forId: forId, who: who, whoKind: whoKind)
         }
     }
     let book: Header
@@ -358,12 +360,12 @@ actor API {
                         targetAmount: row.targetAmount.flatMap { $0 > 0 ? $0 : nil }, note: row.note, tagIds: row.tagIds,
                         mode: row.mode ?? "operation", before: row.before ?? 0,
                         repeatRule: row.unit == "once" ? nil : schedules[row.id], date: date, time: row.time ?? defaultPlanTime,
-                        op: op?.date == date ? op?.id : nil)
+                        op: op?.date == date ? op?.id : nil, who: row.who, whoKind: row.whoKind)
         }
         // Разовая операция на потом, записанная до «Запланировано» или помощником
         planned += future.filter { $0.repeatRuleId == nil }.map {
             Plan(id: $0.id, sourceId: $0.sourceId, targetId: $0.targetId, amount: $0.amount, targetAmount: $0.targetAmount,
-                 note: $0.note, tagIds: $0.tagIds, date: $0.date, op: $0.id)
+                 note: $0.note, tagIds: $0.tagIds, date: $0.date, op: $0.id, who: $0.who, whoKind: $0.whoKind)
         }
         planned = planned.filter { ids.contains($0.sourceId) && ids.contains($0.targetId) }.enumerated()
             .sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
@@ -431,6 +433,12 @@ actor API {
                     fields["opening"] = edit.amount
                 } else { fields["budget"] = edit.amount }
                 _ = try await request(prefix + "/items", method: "POST", body: fields)
+                if let move = edit.move {
+                    var next = book
+                    next.items.append(Item(id: edit.id, kind: edit.kind, opening: edit.amount, included: edit.included, currency: edit.currency,
+                                           name: edit.name, icon: edit.icon, type: edit.type))
+                    try await write(next, Change(entry: move, settled: true))
+                }
             } else { _ = try await request(prefix + "/items/" + id, method: "PATCH", body: fields) }
             // «Для помощника»: записи памяти — после статьи, новой статье они уже могут принадлежать
             if let change = edit.memories, !change.save.isEmpty || !change.forget.isEmpty {
@@ -550,6 +558,11 @@ actor API {
             if row.note != before.note { body["note"] = row.note }
             if row.targetAmount != before.targetAmount { body["targetAmount"] = row.targetAmount.map { $0 as Any } ?? NSNull() }
             if row.tagIds != before.tagIds { body["tagIds"] = row.tagIds }
+            if row.who != before.who || row.whoKind != before.whoKind {
+                body["who"] = row.who.map { $0 as Any } ?? NSNull()
+                body["whoKind"] = row.whoKind.map { $0 as Any } ?? NSNull()
+            }
+            if row.forId != before.forId { body["forId"] = try row.forId.map { try uuid($0) as Any } ?? NSNull() }
             // Поменяли повтор — это про следующие: scope не нужен, сервер меняет и шаблон
             if change.repeatChanged { body["repeat"] = change.repeatRule.map(repeatJSON) ?? NSNull() }
             else if book.inRepeat(before) { body["scope"] = change.scope }
@@ -559,6 +572,13 @@ actor API {
             var body: [String: Any] = ["id": id, "amount": row.amount, "sourceId": row.sourceId, "targetId": row.targetId,
                                        "date": row.date, "note": row.note, "tagIds": row.tagIds]
             body["targetAmount"] = row.targetAmount.map { $0 as Any } ?? NSNull()
+            if let who = row.who {
+                body["who"] = who
+                body["whoKind"] = row.whoKind.map { $0 as Any } ?? NSNull()
+            }
+            if let forId = row.forId { body["forId"] = try uuid(forId) }
+            // Не платеж по графику (досрочно, с экрана счета): дату напоминания не закрывает
+            if change.settled { body["keepReminders"] = true }
             if let rule = change.repeatRule { body["repeat"] = repeatJSON(rule) }
             _ = try await request(path, method: "POST", body: body)
         }
@@ -607,6 +627,8 @@ struct ItemEdit {
     // Подсказка помощнику: nil — не менялась; записи памяти — только разница
     var hint: String? = nil
     var memories: (save: [MemoryEntry], forget: [String])? = nil
+    // Операция открытия нового вклада или кредита: «Откуда деньги»
+    var move: Entry? = nil
 }
 
 func catalogAmount(_ raw: String, signed: Bool) -> Int64? {

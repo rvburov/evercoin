@@ -350,13 +350,21 @@ source = read('strings/ru.json')
 for group in 'settings passcode lock help tour memory ai sms fact assistant plans'.split():
     for key in flat(source[group], group + '.'):
         labels[key] = key
+# Экран счета: кредит, карта, вклад, вложения, долги и их окна, как AccountScreen.tsx и accountParts.tsx
+for group in 'screen card deposit invest debts early end close lostSheet schedule chart whoSheet error how'.split():
+    for key in flat(source['acc'][group], f'acc.{group}.'):
+        labels[key] = key
+# «Проценты начисляются» и «Откуда деньги» в условиях счета, как AccountFields.tsx
+for key in ('acc.ofCount acc.splitName acc.add acc.growsDebt app.noServer interest.growth common.done '
+            'acc.moneyFrom acc.moneyIn acc.moneyOut acc.buyNow acc.notRecord acc.moneyNote acc.buyNote').split():
+    labels[key] = key
 for key in ('app.centerAdd feed.transfer nav.assistant archive.title plans.all plate.period app.export profile.title common.back '
             'common.copy common.done common.onOne common.onMany common.offMany common.saved common.failed').split():
     labels[key] = key
 # Тексты с числом: формы one, few, many, other; Android берет их через pluralKeys
 plurals = ('stats.operations stats.showAll stats.categoriesCount feed.show tags.count tags.deleteHint tags.deleted '
            'lock.wrong memory.times memory.forgotMany assistant.card.more assistant.card.feed assistant.card.rankRest '
-           'assistant.card.ops ai.tokensCount ai.requestsCount plans.before').split()
+           'assistant.card.ops ai.tokensCount ai.requestsCount plans.before acc.card.daysLeft acc.card.graceDays acc.debts.closedSub').split()
 for base in plurals:
     for form in ('one', 'few', 'many', 'other'):
         labels[f'{base}_{form}'] = f'{base}_{form}'

@@ -240,10 +240,11 @@ class Api(private val transport: Transport = Https) {
                 if (rule.isNull("targetAmount")) null else rule.getLong("targetAmount").takeIf { it > 0 }, rule.getString("note"),
                 List(tags.length()) { tags.getString(it) }, rule.optString("mode", "operation"), rule.optInt("before"),
                 schedules.getValue(id).takeIf { it.unit != "once" }, date, rule.optString("time", DEFAULT_PLAN_TIME),
-                op?.id?.takeIf { op.date == date })
+                op?.id?.takeIf { op.date == date }, rule.str("who"), rule.str("whoKind"))
         } + future.filter { it.repeatRuleId == null }.map {
             // Разовая операция на потом, записанная до «Запланировано» или помощником
-            Plan(it.id, it.sourceId, it.targetId, it.amount, it.targetAmount, it.note, it.tagIds, date = it.date, op = it.id)
+            Plan(it.id, it.sourceId, it.targetId, it.amount, it.targetAmount, it.note, it.tagIds, date = it.date, op = it.id,
+                who = it.who, whoKind = it.whoKind)
         }
         val plans = planned.filter { it.sourceId in ids && it.targetId in ids }.sortedBy { it.date }
         val liveTags = snapshot.getJSONArray("tags").objects().filterNot { it.getBoolean("deleted") }
@@ -268,7 +269,8 @@ class Api(private val transport: Transport = Https) {
         return Entry(getString("sourceId"), getString("targetId"), getLong("amount"),
             LocalDate.parse(getString(dateKey)).toString(), if (isNull("targetAmount")) null else getLong("targetAmount"),
             getString("id"), getString("note"), List(tags.length()) { tags.getString(it) }, optString("origin", "manual"),
-            str("repeatRuleId"), if (has("place")) str("place") else null, if (has("card")) str("card") else null)
+            str("repeatRuleId"), if (has("place")) str("place") else null, if (has("card")) str("card") else null,
+            if (has("forId")) str("forId") else null, if (has("who")) str("who") else null, if (has("whoKind")) str("whoKind") else null)
     }
 
     // Новая операция или правка. В правке уходят только измененные поля: при «Эту и следующие»
@@ -289,6 +291,9 @@ class Api(private val transport: Transport = Https) {
             if (entry.note != before.note) body.put("note", entry.note)
             if (entry.targetAmount != before.targetAmount) body.put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
             if (entry.tagIds != before.tagIds) body.put("tagIds", JSONArray(entry.tagIds))
+            if (entry.who != before.who || entry.whoKind != before.whoKind)
+                body.put("who", entry.who ?: JSONObject.NULL).put("whoKind", entry.whoKind ?: JSONObject.NULL)
+            if (entry.forId != before.forId) body.put("forId", entry.forId?.let(::uuid) ?: JSONObject.NULL)
             // Поменяли повтор — это про следующие: scope не нужен, сервер меняет и шаблон
             if (change.repeatChanged) body.put("repeat", change.repeat?.let(::repeatJson) ?: JSONObject.NULL)
             else if (book.inRepeat(before)) body.put("scope", change.scope)
@@ -298,6 +303,10 @@ class Api(private val transport: Transport = Https) {
             val body = JSONObject().put("sourceId", entry.sourceId).put("targetId", entry.targetId)
                 .put("date", entry.date).put("amount", entry.amount).put("note", entry.note)
                 .put("tagIds", JSONArray(entry.tagIds)).put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
+            entry.who?.let { body.put("who", it).put("whoKind", entry.whoKind ?: JSONObject.NULL) }
+            entry.forId?.let { body.put("forId", uuid(it)) }
+            // Не платеж по графику (досрочно, с экрана счета): дату напоминания не закрывает
+            if (change.settled) body.put("keepReminders", true)
             change.repeat?.let { body.put("repeat", repeatJson(it)) }
             request(path, "POST", body.put("id", uuid(entry.id)))
         }
@@ -353,6 +362,7 @@ class Api(private val transport: Transport = Https) {
                 .put("sourceId", plan.sourceId).put("targetId", plan.targetId).put("amount", plan.amount)
                 .put("targetAmount", plan.targetAmount ?: JSONObject.NULL).put("note", plan.note).put("mode", plan.mode)
                 .put("before", if (plan.reminder) plan.before else 0).put("tagIds", JSONArray(plan.tagIds)).put("date", plan.date)
+            plan.who?.let { body.put("who", it).put("whoKind", plan.whoKind ?: JSONObject.NULL) }
             for (key in schedule.keys()) body.put(key, schedule.get(key))
             request(path, "POST", body)
             return
@@ -369,6 +379,8 @@ class Api(private val transport: Transport = Https) {
         if (plan.targetAmount != old.targetAmount || (plan.targetAmount != null && patch.length() > 0))
             patch.put("targetAmount", plan.targetAmount ?: JSONObject.NULL)
         if (plan.tagIds != old.tagIds) patch.put("tagIds", JSONArray(plan.tagIds))
+        if (plan.who != old.who || plan.whoKind != old.whoKind)
+            patch.put("who", plan.who ?: JSONObject.NULL).put("whoKind", plan.whoKind ?: JSONObject.NULL)
         val moved = plan.date != old.date || schedule.toString() != scheduleJson(old.repeat).toString()
         if (moved) for (key in schedule.keys()) patch.put(key, schedule.get(key))
         // С датой сервер убирает и будущую операцию, с которой повтор начинался
@@ -403,6 +415,25 @@ class Api(private val transport: Transport = Https) {
         val values = JSONObject().put("name", name)
         if (create) request(path, "POST", values.put("id", uuid(id)).also { if (itemId != null) it.put("itemId", uuid(itemId)) })
         else request("$path/" + uuid(id), "PATCH", values)
+    }
+
+    // Поля статьи или счета: только переданные; условия и проценты сервер заменяет целиком
+    fun patchItem(book: Book, id: String, values: JSONObject) {
+        request("/books/" + uuid(book.id) + "/items/" + uuid(id), "PATCH", values)
+    }
+
+    // Статья приложения (growth, loss — «Вложения»): есть в архиве — возвращается, нет — заводится.
+    // Отдает ее, чтобы записать на нее операцию
+    fun systemItem(book: Book, system: String, name: String): Item {
+        book.items.firstOrNull { it.role == system }?.let {
+            if (it.archived) patchItem(book, it.id, JSONObject().put("archived", false))
+            return it.copy(archived = false)
+        }
+        val kind = if (system == "interest" || system == "growth") Kind.income else Kind.expense
+        val id = UUID.randomUUID().toString()
+        request("/books/" + uuid(book.id) + "/items", "POST", JSONObject().put("id", id).put("kind", kind.name).put("name", name)
+            .put("icon", "chart").put("color", defaultColor(kind, book.items.count { it.kind == kind })).put("system", system))
+        return Item(id, kind, name = name, icon = "chart", system = true, role = system)
     }
 
     fun archive(book: Book, item: Item) {

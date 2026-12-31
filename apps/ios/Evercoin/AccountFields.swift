@@ -107,8 +107,77 @@ struct AccountFieldsView: View {
                 if done.until != nil { option("acc.payouts.end", form.every == "end") { form.every = "end"; form.payoutId = nil } }
             }
         }
+        if owner == nil && done.fresh && (isCredit(view) || view == "deposit") { moneySection(view, payers, done) }
+        if view == "deposit" || (isCredit(view) && done.rate > 0) { accrualSection(view, done) }
         Section { Preview(done: done, view: view, currency: currency) }
     }
+
+    // «Откуда деньги»: операция открытия нового вклада или кредита; у покупки в рассрочку без ставки — и расходы
+    @ViewBuilder private func moneySection(_ view: String, _ payers: [Item], _ done: Settled) -> some View {
+        let buy = view == "org-loan" && done.rate == 0
+        let title = view == "deposit" ? "acc.moneyFrom" : buy ? "acc.buyNow" : lentViews.contains(view) ? "acc.moneyOut" : "acc.moneyIn"
+        let chosen = form.moneyFor(type, spare: lastAccount(book, currency: currency, except: owner ?? "")?.id)
+        let options = moneyOptions(payers, buy: buy, chosen: chosen)
+        Section {
+            Picker(tr(title), selection: Binding(get: { chosen }, set: { form.moneyId = $0 ?? ""; form.changed = true })) {
+                Text(tr("acc.notRecord")).tag(String?.none)
+                ForEach(options) { Text($0.title).tag(String?.some($0.id)) }
+            }
+        } footer: { Text(tr(buy ? "acc.buyNote" : "acc.moneyNote")) }
+    }
+
+    private func moneyOptions(_ payers: [Item], buy: Bool, chosen: String?) -> [Item] {
+        let list = (buy ? book.active.filter { $0.kind == .expense && !$0.system } : []) + payers
+        guard let held = book.active.first(where: { $0.id == chosen }), !list.contains(where: { $0.id == held.id }) else { return list }
+        return [held] + list
+    }
+
+    // «Проценты начисляются»: когда, как считать и с какого дня (окно в AccountFields.tsx)
+    @ViewBuilder private func accrualSection(_ view: String, _ done: Settled) -> some View {
+        let deposit = view == "deposit"
+        Section {
+            if deposit {
+                Picker(tr("acc.how.base"), selection: Binding(get: { form.kept.base ?? "day" }, set: { form.kept.base = $0 == "min" ? "min" : nil; form.changed = true })) {
+                    Text(tr("acc.how.eachDay")).tag("day")
+                    Text(tr("acc.how.min")).tag("min")
+                }
+                note("acc.how.baseNote")
+            } else {
+                Picker(tr("acc.how.when"), selection: Binding(get: { form.kept.accrualDay == nil ? "same" : "other" }, set: {
+                    form.kept.accrualDay = $0 == "same" ? nil : form.kept.accrualDay ?? 31
+                    form.changed = true
+                })) {
+                    Text(tr("acc.how.payDay")).tag("same")
+                    Text(tr("acc.how.otherDay")).tag("other")
+                }
+                if form.kept.accrualDay != nil {
+                    Picker(tr("acc.how.otherDay"), selection: bind(\.kept.accrualDay)) {
+                        ForEach(1...31, id: \.self) { Text(tr("item.interest.dayValue").replacingOccurrences(of: "{{day}}", with: String($0))).tag(Int?.some($0)) }
+                    }
+                }
+                note("acc.how.whenNote")
+            }
+            Picker(tr("acc.how.count"), selection: Binding(get: { form.kept.basis ?? "day" }, set: { form.kept.basis = $0 == "month" ? "month" : nil; form.changed = true })) {
+                Text(tr("acc.how.days")).tag("day")
+                Text(tr("acc.how.months")).tag("month")
+            }
+            note("acc.how.countNote")
+            Picker(tr("acc.how.from"), selection: Binding(get: { form.kept.fromStart }, set: { form.kept.fromStart = $0; form.changed = true })) {
+                Text(tr(deposit ? "acc.how.openDay" : "acc.how.takeDay")).tag(true)
+                Text(tr("acc.how.nextDay")).tag(false)
+            }
+            note(deposit ? "acc.how.fromNoteDeposit" : "acc.how.fromNote")
+        } header: { Text(tr("acc.how.label")) } footer: { firstInterest(done) }
+    }
+
+    @ViewBuilder private func firstInterest(_ done: Settled) -> some View {
+        if let first = done.rows.first, first.interest > 0 {
+            Text(tr("acc.how.first").replacingOccurrences(of: "{{sum}}", with: money(first.interest, currency: currency))
+                .replacingOccurrences(of: "{{date}}", with: dayMonth(first.date, year: true)))
+        }
+    }
+
+    private func note(_ key: String) -> some View { Text(tr(key)).font(.footnote).foregroundStyle(Ink.fg3) }
 
     private func option(_ key: String, _ on: Bool, _ pick: @escaping () -> Void) -> some View {
         Button {

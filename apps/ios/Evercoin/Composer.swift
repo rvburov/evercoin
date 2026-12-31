@@ -12,6 +12,9 @@ struct Composer: View {
     @State private var note: String
     @State private var tags: [String]
     @State private var newTags: [NewTag] = []
+    // Счет «Долги»: кто должен — человек или организация (whoKind org)
+    @State private var who: String?
+    @State private var whoKind: String?
     // Повтор, начатый этой операцией; у новой операции — выбранный в окне «Повтор»
     @State private var repeatRule: Schedule?
     @State private var panel: Panel?
@@ -55,6 +58,9 @@ struct Composer: View {
         _tags = State(initialValue: seed?.tagIds ?? [])
         _repeatRule = State(initialValue: plan.map { $0.repeatRule } ?? original.flatMap { book.ownRepeat($0) })
         _note = State(initialValue: seed?.note ?? "")
+        _who = State(initialValue: seed?.who)
+        _whoKind = State(initialValue: seed?.whoKind)
+        forId = seed?.forId
         _planMode = State(initialValue: plan?.mode ?? "operation")
         _before = State(initialValue: plan?.before ?? 0)
         func raw(_ value: Int64) -> String { String(value / 100) + String(format: ",%02lld", value % 100) }
@@ -63,7 +69,11 @@ struct Composer: View {
         self.submit = submit
     }
 
-    private enum Panel { case repeatRule, tags, scope }
+    private enum Panel { case repeatRule, tags, scope, who }
+    // Счет, за который проценты или дивиденды: из готовой операции
+    private let forId: String?
+    // Имя остается, пока счет «Долги» на одной из сторон
+    private var debts: Item? { [from, to].compactMap { $0 }.first(where: isDebts) }
     private var own: Schedule? { original.flatMap { book.ownRepeat($0) } }
     private var locked: Bool { original?.origin == "interest" }
     // Метки статьи — ее подгруппы: доход или расход операции, у перевода статьи нет
@@ -84,7 +94,8 @@ struct Composer: View {
     private var candidate: Entry {
         Entry(sourceId: source, targetId: target, amount: cents(amount) ?? 0, date: Dates.iso.string(from: date),
               targetAmount: fx ? (credited.isEmpty ? suggested : cents(credited)) : nil, id: original?.id ?? requestID, note: note, tagIds: tags,
-              origin: original?.origin ?? "manual", repeatRuleId: original?.repeatRuleId)
+              origin: original?.origin ?? "manual", repeatRuleId: original?.repeatRuleId, forId: forId,
+              who: debts == nil ? nil : who, whoKind: debts == nil || who == nil ? nil : whoKind)
     }
 
     private func save(_ scope: String) {
@@ -123,7 +134,7 @@ struct Composer: View {
         guard let plan else { return }
         let next = Plan(id: plan.id, sourceId: source, targetId: target, amount: cents(amount) ?? 0, targetAmount: candidate.targetAmount,
                         note: note, tagIds: tags, mode: planMode, before: reminder ? before : 0, repeatRule: repeatRule, date: day,
-                        time: plan.time, op: plan.op)
+                        time: plan.time, op: plan.op, who: candidate.who, whoKind: candidate.whoKind)
         let now = !reminder && day <= today && late
         // Первая дата — сегодня и время прошло: новая операция записывается сразу, повтор — от нее
         if now && planNew { return submit(Change(entry: candidate.with(date: today), repeatRule: repeatRule, tags: newTags)) }
@@ -153,6 +164,12 @@ struct Composer: View {
                         }
                     } else if panel == .scope {
                         ScopePanel(close: { panel = nil }) { save($0) }
+                    } else if panel == .who, let debts {
+                        WhoPanel(book: book, account: debts, value: who, into: debts.id == target, close: { panel = nil }) { name, org in
+                            who = name
+                            whoKind = org ? "org" : nil
+                            panel = nil
+                        }
                     } else if let selecting = choosingSource {
                         choices(selecting)
                     } else {
@@ -174,6 +191,7 @@ struct Composer: View {
                         }
                         field(true).disabled(locked)
                         field(false).disabled(locked)
+                        if let debts { whoRow(debts) }
                         // Проценты начисляет приложение: откуда и куда не меняются
                         if locked { Text(tr("composer.interestLocked")).font(.footnote).foregroundStyle(Ink.fg2) }
                         if !book.demo { tagRow }
@@ -365,6 +383,16 @@ struct Composer: View {
     }
 
     // «Метки: Кофе, Обед +1 ›» — открывает панель меток
+    private func whoRow(_ debts: Item) -> some View {
+        Button { panel = .who } label: {
+            HStack {
+                Text(tr(debts.id == target ? "acc.whoSheet.title" : "acc.whoSheet.titleFrom")).foregroundStyle(Ink.fg2)
+                Spacer()
+                Text((who ?? tr("acc.whoSheet.pick")) + "  ›").lineLimit(1)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }
+    }
+
     private var tagRow: some View {
         let names = book.tags.merging(newTags.map { ($0.id, $0.name) }) { _, new in new }
         let shown = tags.compactMap { names[$0] }

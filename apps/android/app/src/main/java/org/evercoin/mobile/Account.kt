@@ -353,6 +353,73 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
         toast = Toast(S.ec_plans_skipped)
     }
 
+    // Экран счета, как AccountScreen.tsx. Операция сегодня не по графику: дату напоминания не закрывает (withMove)
+    fun accountMove(entry: Entry, text: Int, done: () -> Unit = {}) = update({ api, current ->
+        api.write(current, Change(entry, false, settled = true))
+    }) {
+        done()
+        toast = Toast(text)
+    }
+
+    // Досрочно: сумма сверх платежа гасит долг; payment — новый платеж, если уменьшают его, а не срок
+    fun prepaid(account: Item, entry: Entry, payment: Long?, done: () -> Unit) = update({ api, current ->
+        api.write(current, Change(entry, false, settled = true))
+        if (payment != null) api.patchItem(current, account.id, JSONObject().put("interest", JSONObject(account.interest!!).put("payment", payment)))
+    }) {
+        done()
+        toast = Toast(S.ec_acc_early_done)
+    }
+
+    // Новая стоимость вложений: разница — доход или расход «Вложения», дата обновления — сегодня (withValue)
+    fun updateValue(account: Item, now: Long, papers: List<Paper>?, id: String, done: () -> Unit) = update({ api, current ->
+        val today = LocalDate.now().toString()
+        val diff = now - balanceOn(current, account, today)
+        val terms = termsJson(account).put("valued", today)
+        if (papers != null) terms.put("papers", org.json.JSONArray(papers.map {
+            JSONObject().put("id", it.id).put("name", it.name).put("icon", it.icon).put("put", it.put).put("now", it.now)
+        }))
+        api.patchItem(current, account.id, JSONObject().put("terms", terms))
+        if (diff != 0L) {
+            val tile = api.systemItem(current, if (diff > 0) "growth" else "loss", text(S.ec_interest_growth))
+            val entry = Entry(if (diff > 0) tile.id else account.id, if (diff > 0) account.id else tile.id, kotlin.math.abs(diff), today,
+                id = id, forId = account.id)
+            api.write(current.copy(items = current.items.filterNot { it.id == tile.id } + tile), Change(entry, false, settled = true))
+        }
+    }) {
+        done()
+        toast = Toast(S.ec_acc_invest_updated_toast)
+    }
+
+    // Не вернут: остаток — расход за этот счет, счет — в архив (withLoss и withArchived)
+    fun writeOff(account: Item, tileId: String, sum: Long, id: String, done: () -> Unit) = update({ api, current ->
+        if (sum > 0) api.write(current, Change(Entry(account.id, tileId, sum, LocalDate.now().toString(), id = id, forId = account.id), false, settled = true))
+        api.patchItem(current, account.id, JSONObject().put("archived", true).put("interest", JSONObject.NULL))
+    }) {
+        done()
+        toast = Toast(S.ec_acc_screen_done)
+    }
+
+    // Вклад закрыли раньше срока: потеря процентов — расход, остаток — на счет, вклад — в архив с «Отменить»
+    fun closeEarly(account: Item, target: Item, tileId: String?, lost: Long, id: String, name: String, done: () -> Unit) = run {
+        val current = checkNotNull(book)
+        require(!current.demo)
+        if (lost > 0 && tileId != null) {
+            withContext(Dispatchers.IO) {
+                api.write(current, Change(Entry(account.id, tileId, lost, LocalDate.now().toString(), id = id, forId = account.id), false, settled = true))
+            }
+            reloadAfterWrite(current.id)
+        }
+        closeNow(account, target, name, done)
+    }
+
+    // Вклад закончился, а деньги остались на нем: проценты больше не начисляются (withoutInterest)
+    fun dropInterest(account: Item, done: () -> Unit) = update({ api, current ->
+        api.patchItem(current, account.id, JSONObject().put("interest", JSONObject.NULL).put("terms", JSONObject.NULL))
+    }) {
+        done()
+        toast = Toast(S.ec_acc_end_kept)
+    }
+
     // Свайп в ленте: удалить сразу, «Отменить» возвращает ту же операцию с ее повтором
     fun remove(entry: Entry, saveDemo: (List<Entry>) -> Unit) = run {
         val old = checkNotNull(book)
@@ -409,7 +476,9 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
 
     // Непустой счет: остаток или долг сегодня уходит на target, счет — в архив; уже в архиве — только остаток.
     // «Отменить» возвращает счет и остаток
-    fun closeAccount(account: Item, target: Item, name: String, done: () -> Unit) = run {
+    fun closeAccount(account: Item, target: Item, name: String, done: () -> Unit) = run { closeNow(account, target, name, done) }
+
+    private suspend fun closeNow(account: Item, target: Item, name: String, done: () -> Unit) {
         val current = checkNotNull(book)
         require(!current.demo)
         val rest = restOf(current, account)
@@ -463,7 +532,9 @@ data class Change(
     val before: Entry? = null, val repeatChanged: Boolean = false, val scope: String = "one",
     val tags: List<NewTag> = emptyList(), val dropRepeat: String? = null,
     // Записана по напоминанию или «Записать сейчас»: вместе с ней отмечается дата строки «Запланировано»
-    val settle: Settle? = null
+    val settle: Settle? = null,
+    // Не платеж по графику, а операция с экрана счета: дату напоминания не закрывает
+    val settled: Boolean = false,
 )
 
 // Что отметить вместе с операцией: kind — repeat (дата повтора) или future (разовая операция на потом)

@@ -21,7 +21,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import org.evercoin.mobile.R.string as S
 
-private enum class Panel { repeat, tags, scope }
+private enum class Panel { repeat, tags, scope, who }
 
 // Окно операции. template — новая операция с готовыми полями, settle — что отметить вместе с ней («Записать» по напоминанию).
 // plan — строка «Запланировано»: ближайшая дата, повтор или один раз, записать или напомнить; planNew — новая строка
@@ -59,6 +59,9 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
     var note by remember { mutableStateOf(seed?.note.orEmpty()) }
     var tags by remember { mutableStateOf(seed?.tagIds.orEmpty()) }
     var newTags by remember { mutableStateOf(listOf<NewTag>()) }
+    // Счет «Долги»: кто должен — человек или организация (whoKind org)
+    var who by remember { mutableStateOf(seed?.who) }
+    var whoKind by remember { mutableStateOf(seed?.whoKind) }
     // Повтор, начатый этой операцией; у новой операции — выбранный в окне «Повтор»; у строки «Запланировано» — ее
     val own = original?.let { book.ownRepeat(it) }
     var repeat by remember { mutableStateOf(if (plan != null) plan.repeat else own) }
@@ -88,7 +91,10 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
         convert(debit, src.currency, dst.currency, date, book.rates)?.takeIf { it in 1..MAX_CENTS }
     } else null
     val credit = if (!fx) null else if (credited.isBlank()) suggested else cents(credited)
-    val candidate = Entry(source, target, debit ?: 0, date, credit, id, note, tags)
+    // Имя остается, пока счет «Долги» на одной из сторон
+    val debts = listOfNotNull(src, dst).firstOrNull(::isDebts)
+    val candidate = Entry(source, target, debit ?: 0, date, credit, id, note, tags, forId = seed?.forId,
+        who = who.takeIf { debts != null }, whoKind = whoKind.takeIf { debts != null && who != null })
     val today = LocalDate.now().toString()
     // У напоминания суммы может не быть; запланированная операция — не задним числом
     val probe = if (reminder && (debit ?: 0) == 0L) candidate.copy(amount = 1, targetAmount = if (fx) 1 else null) else candidate
@@ -114,7 +120,8 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
     fun savePlanNow() {
         plan ?: return
         val next = plan.copy(sourceId = source, targetId = target, amount = debit ?: 0, targetAmount = credit, note = note,
-            tagIds = tags, mode = planMode, before = if (reminder) before else 0, repeat = repeat, date = date)
+            tagIds = tags, mode = planMode, before = if (reminder) before else 0, repeat = repeat, date = date,
+            who = candidate.who, whoKind = candidate.whoKind)
         when {
             // Первая дата — сегодня и время прошло: новая операция записывается сразу, повтор — от нее
             !reminder && date <= today && late && planNew ->
@@ -177,6 +184,14 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
                 ScopePanel({ panel = null }) { save(it) }
                 return@Column
             }
+            Panel.who -> {
+                WhoPanel(book, debts ?: return@Column, who, debts.id == target, { panel = null }) { name, org ->
+                    who = name
+                    whoKind = if (org) "org" else null
+                    panel = null
+                }
+                return@Column
+            }
             null -> {}
         }
         if (choosing != 0) {
@@ -222,6 +237,13 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
                         Text(text, fontSize = 12.sp, color = if (over) Ink.expenseInk else Ink.fg3, textAlign = TextAlign.End)
                     }
                 }
+            }
+        }
+        if (debts != null) {
+            val into = debts.id == target
+            Row(Modifier.fillMaxWidth().clickable { panel = Panel.who }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(if (into) S.ec_acc_who_sheet_title else S.ec_acc_who_sheet_title_from), Modifier.weight(1f), color = Ink.fg2)
+                Text((who ?: stringResource(S.ec_acc_who_sheet_pick)) + "  ›", color = Ink.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         // Проценты начисляет приложение: откуда и куда не меняются

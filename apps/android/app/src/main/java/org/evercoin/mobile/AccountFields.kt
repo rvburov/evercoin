@@ -44,7 +44,17 @@ data class TermsForm(
     val kept: Kept = Kept(),
     // Условия трогали: только тогда они уходят на сервер
     val changed: Boolean = false,
+    // «Откуда деньги» у нового вклада или кредита: с этого счета (или на него) запишется операция открытия.
+    // null — как в вебе по умолчанию, пусто — «Не записывать»
+    val moneyId: String? = null,
 ) {
+    // Счет для операции открытия: выбранный; по умолчанию у кредитов и займов — последний счет, у вклада и покупки — нет
+    fun moneyFor(type: String, spare: String?): String? = when (moneyId) {
+        null -> if (type == "deposit" || (type == "loan" && view == "org-loan")) null else spare
+        "" -> null
+        else -> moneyId
+    }
+
     companion object {
         private fun JSONObject.int(key: String) = if (has(key) && !isNull(key)) getInt(key) else null
         private fun JSONObject.long(key: String) = if (has(key) && !isNull(key)) getLong(key) else null
@@ -148,13 +158,14 @@ data class TermsForm(
             rateUnit.takeIf { it != "year" }, kept.basis, kept.base, kept.fromStart, kept.accrualDay, terms.optString("every").ifEmpty { null })
         val has = if (view == "credit-card") day != null else view != "debts" && (yearRate > 0 || scheduled)
         val termsOut = terms.takeIf { it.length() > 0 }
-        if (!has) return Settled(termsOut, null, side = side, method = method, left = sumValue, credit = credit)
+        if (!has) return Settled(termsOut, null, side = side, method = method, left = sumValue, credit = credit,
+            fresh = from == today || untilDate == null)
         if (view == "credit-card") {
             val interest = JSONObject().put("rate", 0).put("day", payDay).apply {
                 if (mode == "reminder") put("mode", "reminder")
                 payFromId?.let { put("payFromId", it) }
             }
-            return Settled(termsOut, interest, side = side, method = method, left = sumValue, credit = false)
+            return Settled(termsOut, interest, side = side, method = method, left = sumValue, credit = false, fresh = true)
         }
         val since = accrualStart(from, kept.fromStart)!!
         val first = PayRule(yearRate, payDay, since, until = untilDate)
@@ -175,7 +186,7 @@ data class TermsForm(
             kept.itemId?.let { put("itemId", it) }
         }
         return Settled(termsOut, interest, rows = rows, payment = rule.payment, until = untilDate, side = side, method = method,
-            left = if (passed > 0) rows[passed - 1].left else sumValue, passed = passed, credit = credit, rate = yearRate)
+            left = if (passed > 0) rows[passed - 1].left else sumValue, passed = passed, credit = credit, rate = yearRate, fresh = passed == 0)
     }
 
     // Нет ставки — рассрочка или дата возврата, нет срока — просто долг
@@ -193,6 +204,8 @@ data class Settled(
     val rows: List<PayRow> = emptyList(), val payment: Long? = null, val until: String? = null,
     val side: String = "asset", val method: String = "free", val left: Long = 0, val passed: Int = 0,
     val credit: Boolean = false, val rate: Int = 0, val invalid: Boolean = false,
+    // Платежей по графику еще не было: можно записать, откуда пришли деньги
+    val fresh: Boolean = false,
 ) {
     // Остаток счета со знаком: у кредита — долг
     val opening get() = if (side == "debt") -left else left
@@ -206,6 +219,28 @@ fun rateOf(text: String): Int? {
     return java.math.BigDecimal(clean).movePointRight(2).toInt().takeIf { it <= MAX_RATE }
 }
 private fun sumOf(text: String): Long? = if (text.isBlank()) 0L else cents(text.filter { !it.isWhitespace() })
+
+// Операция открытия нового вклада или кредита: деньги пришли на счет или ушли с него (accountFrom в вебе).
+// Остаток нового счета — за вычетом нее: сумма придет операцией
+fun openingMove(form: TermsForm, done: Settled, type: String, book: Book, id: String, currency: String): Entry? {
+    val view = when (type) { "deposit" -> "deposit"; "loan" -> form.view; else -> return null }
+    if (!(isCredit(view) || view == "deposit") || !done.fresh) return null
+    val chosen = form.moneyFor(type, lastAccount(book, currency, id)?.id)
+    val money = book.items.firstOrNull { it.id == chosen && !it.archived && it.id != id } ?: return null
+    val sum = sumOf(form.sum)?.takeIf { it > 0 } ?: return null
+    val who = form.who.trim().takeIf { isDebts(money) && it.isNotEmpty() }
+    val whoKind = if (who != null && view.startsWith("org")) "org" else null
+    val date = form.start.ifBlank { LocalDate.now().toString() }
+    return if (done.side == "debt") Entry(id, money.id, sum, date, who = who, whoKind = whoKind)
+        else Entry(money.id, id, sum, date, who = who, whoKind = whoKind)
+}
+
+// Счета и статьи для «Откуда деньги»: у покупки в рассрочку без ставки — и расходы
+private fun moneyOptions(book: Book, payers: List<Item>, buy: Boolean, chosen: String?): List<Item> {
+    val list = (if (buy) book.active.filter { it.kind == Kind.expense && !it.system } else emptyList()) + payers
+    val held = book.active.firstOrNull { it.id == chosen }
+    return if (held != null && list.none { it.id == held.id }) listOf(held) + list else list
+}
 
 // Условия по типу счета: вклад, вложения, кредиты, карта, долги — как AccountFields.tsx
 @OptIn(ExperimentalLayoutApi::class)
@@ -278,6 +313,14 @@ fun AccountFields(book: Book, type: String, form: TermsForm, self: String?, curr
             }
             Text(stringResource(methodHint(done.method, done.rate)), color = Ink.fg3, fontSize = 12.sp)
         }
+        if (self == null && done.fresh && (isCredit(view) || view == "deposit")) {
+            val buy = view == "org-loan" && done.rate == 0
+            val title = when { view == "deposit" -> S.ec_acc_money_from; buy -> S.ec_acc_buy_now; view in lent -> S.ec_acc_money_out; else -> S.ec_acc_money_in }
+            val chosen = form.moneyFor(type, lastAccount(book, currency, self.orEmpty())?.id)
+            Pick(moneyOptions(book, payers, buy, chosen), chosen, title, S.ec_acc_not_record) { change(form.copy(moneyId = it ?: "")) }
+            Text(stringResource(if (buy) S.ec_acc_buy_note else S.ec_acc_money_note), color = Ink.fg3, fontSize = 12.sp)
+        }
+        if (view == "deposit" || (isCredit(view) && done.rate > 0)) Accrual(form, view, done, currency, ::change)
         if (isCredit(view)) Payer(book, payers, form.payFromId) { change(form.copy(payFromId = it)) }
         if (view == "deposit") {
             Text(stringResource(S.ec_acc_deposit_payout), color = Ink.fg2, fontSize = 13.sp)
@@ -327,6 +370,72 @@ private fun dayMonthYear(date: String) =
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f), color = Ink.fg2, fontSize = 14.sp)
         Text(value, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+    }
+}
+
+// «Проценты начисляются»: строка с итогом, по нажатию — когда, как считать и с какого дня (как окно в AccountFields.tsx)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun Accrual(form: TermsForm, view: String, done: Settled, currency: String, change: (TermsForm) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val kept = form.kept
+    fun keep(next: Kept) = change(form.copy(kept = next))
+    val deposit = view == "deposit"
+    val summary = stringResource(if (kept.basis == "month") S.ec_acc_how_months else S.ec_acc_how_days) + ", " + when {
+        deposit -> stringResource(if (kept.base == "min") S.ec_acc_how_on_min else S.ec_acc_how_on_day)
+        kept.accrualDay != null -> stringResource(S.ec_acc_how_on_number).replace("{{day}}", kept.accrualDay.toString())
+        else -> stringResource(S.ec_acc_how_on_pay_day)
+    }
+    OutlinedButton({ open = !open }, Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(S.ec_acc_how_label), color = Ink.fg2)
+            Text(summary, fontSize = 13.sp)
+        }
+        Text(if (open) "⌃" else "⌄")
+    }
+    if (!open) return
+    @Composable fun Ask(title: Int, note: Int, options: List<Pair<Boolean, String>>, pick: (Int) -> Unit) {
+        Text(stringResource(title), color = Ink.fg2, fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEachIndexed { index, (on, name) -> FilterChip(on, { pick(index) }, { Text(name) }) }
+        }
+        Text(stringResource(note), color = Ink.fg3, fontSize = 12.sp)
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (deposit) Ask(S.ec_acc_how_base, S.ec_acc_how_base_note,
+            listOf((kept.base != "min") to stringResource(S.ec_acc_how_each_day), (kept.base == "min") to stringResource(S.ec_acc_how_min))) {
+            keep(kept.copy(base = if (it == 1) "min" else null))
+        } else {
+            Ask(S.ec_acc_how_when, S.ec_acc_how_when_note, listOf((kept.accrualDay == null) to stringResource(S.ec_acc_how_pay_day),
+                (kept.accrualDay != null) to stringResource(S.ec_acc_how_other_day))) {
+                keep(kept.copy(accrualDay = if (it == 1) kept.accrualDay ?: 31 else null))
+            }
+            if (kept.accrualDay != null) DayPicker(kept.accrualDay, S.ec_acc_how_other_day) { keep(kept.copy(accrualDay = it)) }
+        }
+        Ask(S.ec_acc_how_count, S.ec_acc_how_count_note, listOf((kept.basis != "month") to stringResource(S.ec_acc_how_days),
+            (kept.basis == "month") to stringResource(S.ec_acc_how_months))) { keep(kept.copy(basis = if (it == 1) "month" else null)) }
+        Ask(S.ec_acc_how_from, if (deposit) S.ec_acc_how_from_note_deposit else S.ec_acc_how_from_note,
+            listOf(kept.fromStart to stringResource(if (deposit) S.ec_acc_how_open_day else S.ec_acc_how_take_day),
+                !kept.fromStart to stringResource(S.ec_acc_how_next_day))) { keep(kept.copy(fromStart = it == 0)) }
+        done.rows.firstOrNull()?.takeIf { it.interest > 0 }?.let { first ->
+            Text(stringResource(S.ec_acc_how_first).replace("{{sum}}", money(first.interest, currency = currency))
+                .replace("{{date}}", dayMonthYear(first.date)), color = Ink.fg2, fontSize = 13.sp)
+        }
+    }
+}
+
+// Выбор счета или статьи из списка; none — строка «не выбрано»
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Pick(options: List<Item>, chosen: String?, title: Int, none: Int, pick: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val names = options.associate { it.id to label(it.id) }
+    ExposedDropdownMenuBox(open, { open = it }) {
+        OutlinedTextField(chosen?.let { names[it] } ?: stringResource(none), {},
+            Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable), readOnly = true,
+            label = { Text(stringResource(title)) }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) })
+        ExposedDropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text(stringResource(none)) }, { pick(null); open = false })
+            options.forEach { option -> DropdownMenuItem({ Text(names.getValue(option.id)) }, { pick(option.id); open = false }) }
+        }
     }
 }
 

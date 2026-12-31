@@ -42,6 +42,10 @@ struct Entry: Codable, Equatable {
     // Магазин и карта, которые помощник взял из фразы или SMS: по ним «Что запомнил» считает встречи
     var place: String? = nil
     var card: String? = nil
+    // Счет, за который проценты или дивиденды; в счете «Долги» — кто должен (whoKind org — организация)
+    var forId: String? = nil
+    var who: String? = nil
+    var whoKind: String? = nil
 
     func valid(in items: [Item] = demoItems) -> Bool {
         guard (1...maxCents).contains(amount), note.utf16.count <= 200, tagIds.count <= 20, sourceId != targetId,

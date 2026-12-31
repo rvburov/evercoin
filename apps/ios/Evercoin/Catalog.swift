@@ -13,10 +13,12 @@ func defaultColor(_ kind: Kind, _ index: Int) -> String {
 }
 
 private enum Sheet: Identifiable {
-    case item(Kind, Item?), archived(Item), remainder(Item), tag(String), currency, newTag, plan(Item)
+    case item(Kind, Item?), archived(Item), remainder(Item), tag(String), currency, newTag, plan(Item), extend(Item), draft(Item, String?)
     var id: String {
         switch self {
+        case let .draft(item, _): return "draft-" + item.id
         case let .item(kind, item): return "item-" + kind.rawValue + (item?.id ?? "")
+        case let .extend(item): return "extend-" + item.id
         case let .archived(item): return "archived-" + item.id
         case let .remainder(item): return "remainder-" + item.id
         case let .tag(id): return "tag-" + id
@@ -29,10 +31,14 @@ private enum Sheet: Identifiable {
 
 // Что открыть: окно статьи, план, удаление, валюту, статью в архиве, метку
 enum CatalogRequest: Equatable {
-    case item(Kind, Item?), plan(Item), delete(Item), currency, archived(Item), tag(String), newTag
+    // extend — вклад на новый срок: карточка с новыми условиями, они уйдут на сервер и без правки
+    // draft — новый счет с готовыми полями (долг из «Долгов» в отдельный счет) и счетом, откуда деньги
+    case item(Kind, Item?), plan(Item), delete(Item), currency, archived(Item), tag(String), newTag, extend(Item), draft(Item, String?)
     private var key: String {
         switch self {
+        case let .draft(item, money): return "draft-" + item.id + (money ?? "")
         case let .item(kind, item): return "item-" + kind.rawValue + (item?.id ?? "")
+        case let .extend(item): return "extend-" + item.id
         case let .plan(item): return "plan-" + item.id
         case let .delete(item): return "delete-" + item.id
         case .currency: return "currency"
@@ -67,6 +73,8 @@ struct Catalog: View {
             request = nil
             switch asked {
             case let .item(kind, item): sheet = .item(kind, item)
+            case let .extend(item): sheet = .extend(item)
+            case let .draft(item, money): sheet = .draft(item, money)
             case let .plan(item): sheet = item.kind == .account ? .item(item.kind, item) : .plan(item)
             case let .delete(item): remove(item)
             case .currency: sheet = .currency
@@ -80,6 +88,12 @@ struct Catalog: View {
                 switch current {
                 case let .item(kind, item):
                     ItemSheet(book: book, kind: kind, item: item, delete: remove) { change in session.update(change) { sheet = nil } }
+                case let .extend(item):
+                    ItemSheet(book: book, kind: .account, item: item, extend: true, delete: remove) { change in session.update(change) { sheet = nil } }
+                case let .draft(item, money):
+                    ItemSheet(book: book, kind: .account, item: nil, draft: item, moneyId: money, delete: remove) { change in
+                        session.update(change) { sheet = nil }
+                    }
                 case let .archived(item):
                     ArchiveSheet(book: book, item: item, zero: { sheet = .remainder(item) }) { session.archive(item) { sheet = nil } }
                 case let .remainder(account):
@@ -88,7 +102,7 @@ struct Catalog: View {
                     TagSheet(book: book, id: id, delete: { count in session.removeTag(id, count: count) { sheet = nil } }) { changes in
                         session.updateAll(changes) { sheet = nil }
                     }
-                case .currency, .newTag, .plan:
+                case .currency, .newTag, .plan, .extend, .draft:
                     CatalogForm(sheet: current, book: book) { change in session.update(change) { sheet = nil } }
                 }
             }
@@ -123,25 +137,33 @@ private struct ItemSheet: View {
     @State private var amount = "0"
     @State private var terms: TermsForm
     @State private var picking = false
+    // Операция открытия: при повторе после обрыва связи — тот же идентификатор
+    @State private var moveId = UUID().uuidString.lowercased()
     // «Для помощника»: черновик до «Сохранить», как остальные поля; known — записи на момент открытия
     @State private var memo: ItemMemoryDraft
     @State private var known: [MemoryEntry]
 
-    init(book: Book, kind: Kind, item: Item?, delete: @escaping (Item) -> Void, submit: @escaping (CatalogChange) -> Void) {
+    // draft — новый счет с готовыми полями, moneyId — откуда деньги для его операции открытия
+    init(book: Book, kind: Kind, item: Item?, extend: Bool = false, draft: Item? = nil, moneyId: String? = nil,
+         delete: @escaping (Item) -> Void, submit: @escaping (CatalogChange) -> Void) {
         self.book = book
         self.kind = kind
         self.item = item
         self.delete = delete
         self.submit = submit
+        let seed = item ?? draft
         _id = State(initialValue: item?.id ?? UUID().uuidString.lowercased())
-        _name = State(initialValue: item?.title ?? "")
+        _name = State(initialValue: seed?.title ?? "")
         let fallback = kind == .income ? "money" : kind == .account ? "card" : "cart"
-        _icon = State(initialValue: item?.icon.flatMap { itemIcons.contains($0) ? $0 : nil } ?? fallback)
-        _color = State(initialValue: item?.color ?? defaultColor(kind, book.items.filter { $0.kind == kind }.count))
-        _type = State(initialValue: item?.type ?? "current")
-        _currency = State(initialValue: item?.currency ?? book.currency)
-        _included = State(initialValue: item?.included ?? true)
-        _terms = State(initialValue: item.map { TermsForm($0, balance: restOf(book, $0)) } ?? TermsForm())
+        _icon = State(initialValue: seed?.icon.flatMap { itemIcons.contains($0) ? $0 : nil } ?? fallback)
+        _color = State(initialValue: seed?.color ?? defaultColor(kind, book.items.filter { $0.kind == kind }.count))
+        _type = State(initialValue: seed?.type ?? "current")
+        _currency = State(initialValue: seed?.currency ?? book.currency)
+        _included = State(initialValue: seed?.included ?? true)
+        var form = item.map { TermsForm($0, balance: restOf(book, $0)) } ?? draft.map { TermsForm($0, balance: 0) } ?? TermsForm()
+        form.changed = extend || draft != nil
+        form.moneyId = item == nil ? moneyId : nil
+        _terms = State(initialValue: form)
         _memo = State(initialValue: ItemMemoryDraft(memories: book.memories, hint: item?.hint ?? ""))
         _known = State(initialValue: book.memories)
     }
@@ -218,10 +240,14 @@ private struct ItemSheet: View {
                     Button(tr("common.save")) {
                         let extra = sendTerms ? settled.map { (interest: $0.interest, terms: $0.terms) } : nil
                         let note = memo.hint.trimmingCharacters(in: .whitespacesAndNewlines)
-                        submit(.item(ItemEdit(id: id, kind: kind, name: text, create: creating,
-                                              amount: fromTerms ? settled?.opening ?? 0 : value ?? 0, currency: currency,
+                        // Деньги нового вклада или кредита пришли операцией: остаток счета — без нее
+                        var move = creating ? settled.flatMap { openingMove(terms, $0, type: type, book: book, id: id, currency: currency) } : nil
+                        move?.id = moveId
+                        let opening = (fromTerms ? settled?.opening ?? 0 : value ?? 0) - (move.map { $0.targetId == id ? $0.amount : -$0.amount } ?? 0)
+                        submit(.item(ItemEdit(id: id, kind: kind, name: text, create: creating, amount: opening, currency: currency,
                                               included: included, type: type, icon: icon, color: account ? nil : color, terms: extra,
-                                              hint: note == (item?.hint ?? "") ? nil : note, memories: memoryDiff(known, memo.memories))))
+                                              hint: note == (item?.hint ?? "") ? nil : note, memories: memoryDiff(known, memo.memories),
+                                              move: move)))
                     }.disabled(!valid)
                     if let item {
                         Button(tr("item.delete." + kind.rawValue), role: .destructive) { delete(item) }

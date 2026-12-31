@@ -51,16 +51,21 @@ func interestItemOf(_ items: [Item], _ account: Item) -> Item? {
     return items.first { $0.role == role }
 }
 
+// Расписание процентов и платежей из карточки счета, как payRule в apps/web/src/data.ts
+func ruleOf(_ item: Item) -> PayRule? {
+    guard let own = item.interest, let since = text(own, "since") else { return nil }
+    return PayRule(rate: Int(number(own, "rate") ?? 0), day: Int(number(own, "day") ?? 0), since: since, last: text(own, "last"),
+                   until: text(own, "until"), payment: number(own, "payment"))
+}
+
 // Есть расписание начислений или платежей, хотя бы и без процентов
 func hasRule(_ item: Item) -> Bool {
     item.kind == .account && !item.archived && ["deposit", "investment", "loan"].contains(item.type) && item.interest != nil
 }
 
 func interestPlan(_ book: Book, _ account: Item, today: String = Dates.day()) -> InterestPlan? {
-    guard hasRule(account), let own = account.interest, let since = text(own, "since") else { return nil }
+    guard hasRule(account), let own = account.interest, let rule = ruleOf(account) else { return nil }
     let terms = termsOf(account)
-    let rule = PayRule(rate: Int(number(own, "rate") ?? 0), day: Int(number(own, "day") ?? 0), since: since, last: text(own, "last"),
-                       until: text(own, "until"), payment: number(own, "payment"))
     let after = afterOf(rule)
     func ahead(_ to: String) -> [String] { dueDates(rule, terms, after: after, upTo: to) }
     let near = ahead(addDays(today > after ? today : after, 62))

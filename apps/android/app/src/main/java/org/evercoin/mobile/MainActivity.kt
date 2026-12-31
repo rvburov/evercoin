@@ -198,6 +198,16 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
         settle = Settle("interest", account.id, row.date)
         draft = source
     }
+    // «Напомнить о возврате» на экране долгов: напоминание через неделю с именем и суммой
+    fun remindDebt(entry: Entry) {
+        if (book.active.none { it.id == entry.sourceId } || book.active.none { it.id == entry.targetId }) {
+            session.message = S.ec_app_add_account_first
+            return
+        }
+        planning = Plan(java.util.UUID.randomUUID().toString(), entry.sourceId, entry.targetId, entry.amount, mode = "reminder",
+            date = LocalDate.now().plusDays(7).toString(), time = book.planTime, who = entry.who, whoKind = entry.whoKind) to true
+        draft = entry.sourceId
+    }
     var assistant by remember { mutableStateOf(false) }
     fun add() {
         draft = book.active.firstOrNull { it.kind == Kind.account }?.id
@@ -213,6 +223,11 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
     var pair by remember { mutableStateOf<Pair<String, String>?>(null) }
     var request by remember { mutableStateOf<CatalogRequest?>(null) }
     var feedItem by rememberSaveable { mutableStateOf<String?>(null) }
+    // Экран счета: кредит, карта с лимитом, вклад, вложения, долги. Счет ушел в архив — экран закрывается
+    var accountId by rememberSaveable { mutableStateOf<String?>(null) }
+    val opened = accountId?.let { id -> book.items.firstOrNull { it.id == id && !it.archived } }
+    BackHandler(opened != null) { accountId = null }
+    val splitName = stringResource(S.ec_acc_split_name)
     val drag = remember { HomeDrag() }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val scroll = rememberSaveable(tab, saver = ScrollState.Saver) { ScrollState(0) }
@@ -313,7 +328,8 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                             Folder(kind, statement, fold, drag, editingHome, toggle = {
                                 fold = if (fold == kind) null else kind
                                 homePrefs.edit().putString("fold", fold?.name).apply()
-                            }, select = { feedItem = it.id; tab = 1 }, hold = { editingHome = true }, drop = ::drop,
+                            }, select = { if (hasScreen(it)) accountId = it.id else { feedItem = it.id; tab = 1 } },
+                                hold = { editingHome = true }, drop = ::drop,
                                 edit = if (editable) { item -> request = CatalogRequest(item.kind, item) } else null,
                                 remove = if (editable) { item -> request = CatalogRequest(item.kind, item, delete = true) } else null,
                                 add = if (editable) { { request = CatalogRequest(kind, null) } } else null)
@@ -351,9 +367,36 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                 Spacer(Modifier.fillMaxWidth().height(122.dp).background(if (tab == 1) Ink.accent else Ink.surface))
             }
         }
+        opened?.let { account ->
+            AccountScreen(session, book, account, AccountActions(
+                back = { accountId = null },
+                edit = if (book.demo) null else { item, extend -> request = CatalogRequest(Kind.account, item, extend = extend) },
+                feed = { feedItem = it; tab = 1; accountId = null },
+                draft = { entry, row ->
+                    // Окно операции открывается со стороны, которая есть: счета для денег может не быть
+                    val first = listOf(entry.sourceId, entry.targetId).firstOrNull { id -> book.active.any { it.id == id } }
+                    if (first == null) session.message = S.ec_app_add_account_first
+                    else {
+                        template = entry.copy(id = java.util.UUID.randomUUID().toString())
+                        settle = row?.let { Settle("interest", it.account.id, it.date) }
+                        draft = first
+                    }
+                },
+                pay = { paying = it },
+                remind = ::remindDebt,
+                // Долг из «Долгов» в отдельный счет: займ на имя человека, деньги — со счета «Долги»
+                split = if (book.demo) null else { debts, one ->
+                    val view = (if (one.org) "org-" else "person-") + if (one.sum > 0) "lent" else "loan"
+                    val terms = org.json.JSONObject().put("view", view).put("who", one.name).put("sum", kotlin.math.abs(one.sum))
+                    request = CatalogRequest(Kind.account, null, draft = Item("", Kind.account, included = debts.included, currency = debts.currency,
+                        name = splitName.replace("{{name}}", one.name), icon = if (one.org) "building" else "person", type = "loan",
+                        terms = terms.toString()), moneyId = debts.id)
+                },
+            ))
+        }
         Column(Modifier.align(Alignment.BottomCenter)) {
             session.toast?.let { Notice(it) { session.toast = null } }
-            Island(tab, Modifier) { if (it == 2) {
+            if (opened == null) Island(tab, Modifier) { if (it == 2) {
                 if (book.useAssistant) assistant = true else add()
             } else {
                 if (it == 4 && tab == 4) page = ""

@@ -27,7 +27,9 @@ data class Entry(
     // Повтор, который операция начала или по которому создана (origin "repeat")
     val repeatRuleId: String? = null,
     // Магазин и карта, которые помощник взял из фразы или SMS: по ним «Что запомнил» считает встречи
-    val place: String? = null, val card: String? = null
+    val place: String? = null, val card: String? = null,
+    // Счет, за который проценты или дивиденды; в счете «Долги» — кто должен (whoKind org — организация)
+    val forId: String? = null, val who: String? = null, val whoKind: String? = null,
 )
 
 const val MAX_CENTS = 99_999_999_999L

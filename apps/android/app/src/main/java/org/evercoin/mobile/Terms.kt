@@ -10,16 +10,16 @@ import java.time.temporal.ChronoUnit
 const val MAX_RATE = 99_999
 fun isRate(rate: Int) = rate in 1..MAX_RATE
 
-private fun credited(entry: Entry) = entry.targetAmount ?: entry.amount
+internal fun credited(entry: Entry) = entry.targetAmount ?: entry.amount
 fun accountBalance(id: String, opening: Long, entries: List<Entry>) =
     entries.fold(opening) { sum, e -> sum + (if (e.targetId == id) credited(e) else 0) - (if (e.sourceId == id) e.amount else 0) }
 
-private fun clampDate(year: Int, month: Int, day: Int): String {
+internal fun clampDate(year: Int, month: Int, day: Int): String {
     val ym = YearMonth.of(year, month)
     return ym.atDay(minOf(day, ym.lengthOfMonth())).toString()
 }
 internal fun plusDays(date: String, days: Long) = LocalDate.parse(date).plusDays(days).toString()
-private fun daysBetween(from: String, to: String) = ChronoUnit.DAYS.between(LocalDate.parse(from), LocalDate.parse(to)).toInt()
+internal fun daysBetween(from: String, to: String) = ChronoUnit.DAYS.between(LocalDate.parse(from), LocalDate.parse(to)).toInt()
 
 // Тот же день через n месяцев; в коротком месяце — последний
 fun monthLater(date: String, n: Int, day: Int = date.takeLast(2).toInt()): String {
@@ -155,7 +155,7 @@ private fun accrualEnd(rule: PayRule, terms: Terms?, date: String): String {
     return if (own <= date) own else monthLater(date, -1, day)
 }
 
-private fun restOn(id: String, opening: Long, entries: List<Entry>, side: String, date: String) =
+internal fun restOn(id: String, opening: Long, entries: List<Entry>, side: String, date: String) =
     maxOf(accountBalance(id, opening, entries.filter { it.date <= date }).let { if (side == "debt") -it else it }, 0)
 
 // Что платят в день date: проценты и часть долга. after — прошлый платеж. Кредитную карту не считаем
@@ -176,11 +176,11 @@ internal fun payOn(id: String, opening: Long, entries: List<Entry>, rule: PayRul
     }
 }
 
-// График от прошлого платежа до конца срока или пока долг не кончится. grows — проценты остаются на счете
+// График от прошлого платежа до конца срока или пока долг не кончится. grows — проценты остаются на счете.
+// entries — операции книги, id — счет: без них график от остатка opening
 fun payRows(opening: Long, rule: PayRule, terms: Terms?, side: String, grows: Boolean = false,
-            limit: Int = 600, upTo: String? = null, entries: List<Entry> = emptyList()): List<PayRow> {
-    val id = "a"
-    val own = entries.toMutableList()
+            limit: Int = 600, upTo: String? = null, entries: List<Entry> = emptyList(), id: String = "a"): List<PayRow> {
+    val own = entries.filter { it.sourceId == id || it.targetId == id }.toMutableList()
     val rows = mutableListOf<PayRow>()
     var after = afterOf(rule)
     val end = upTo ?: rule.until ?: monthLater(after, 600)

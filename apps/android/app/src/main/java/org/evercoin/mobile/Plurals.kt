@@ -20,4 +20,7 @@ val pluralKeys = mapOf(
     "ai.tokensCount" to intArrayOf(R.string.ec_ai_tokens_count_one, R.string.ec_ai_tokens_count_few, R.string.ec_ai_tokens_count_many, R.string.ec_ai_tokens_count_other),
     "ai.requestsCount" to intArrayOf(R.string.ec_ai_requests_count_one, R.string.ec_ai_requests_count_few, R.string.ec_ai_requests_count_many, R.string.ec_ai_requests_count_other),
     "plans.before" to intArrayOf(R.string.ec_plans_before_one, R.string.ec_plans_before_few, R.string.ec_plans_before_many, R.string.ec_plans_before_other),
+    "acc.card.daysLeft" to intArrayOf(R.string.ec_acc_card_days_left_one, R.string.ec_acc_card_days_left_few, R.string.ec_acc_card_days_left_many, R.string.ec_acc_card_days_left_other),
+    "acc.card.graceDays" to intArrayOf(R.string.ec_acc_card_grace_days_one, R.string.ec_acc_card_grace_days_few, R.string.ec_acc_card_grace_days_many, R.string.ec_acc_card_grace_days_other),
+    "acc.debts.closedSub" to intArrayOf(R.string.ec_acc_debts_closed_sub_one, R.string.ec_acc_debts_closed_sub_few, R.string.ec_acc_debts_closed_sub_many, R.string.ec_acc_debts_closed_sub_other),
 )

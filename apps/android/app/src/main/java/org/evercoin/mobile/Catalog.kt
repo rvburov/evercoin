@@ -20,7 +20,9 @@ import org.evercoin.mobile.R.string as S
 
 private enum class Field { plan, tag, currency }
 private data class Editor(val field: Field, val kind: Kind? = null, val item: Item? = null)
-private data class Open(val kind: Kind, val item: Item?)
+// extend — вклад на новый срок: условия уже поменялись и уйдут на сервер
+// draft — новый счет с готовыми полями (долг из «Долгов» в отдельный счет), moneyId — откуда деньги
+private data class Open(val kind: Kind, val item: Item?, val extend: Boolean = false, val draft: Item? = null, val moneyId: String? = null)
 
 // Иконка нового счета по типу, как ACCOUNT_TYPES в apps/web/src/data.ts
 internal val accountTypes = listOf("cash" to "wallet", "current" to "card", "deposit" to "piggy", "investment" to "chart", "loan" to "bank")
@@ -34,7 +36,9 @@ internal fun defaultColor(kind: Kind, index: Int) = when (kind) {
 
 // Запрос с главной в режиме правки: изменить, удалить или добавить статью — окна те же, что в настройках
 // plan — окно «План на месяц» статьи
-data class CatalogRequest(val kind: Kind, val item: Item?, val delete: Boolean = false, val plan: Boolean = false)
+// draft — новый счет с готовыми полями, moneyId — откуда деньги для его операции открытия
+data class CatalogRequest(val kind: Kind, val item: Item?, val delete: Boolean = false, val plan: Boolean = false, val extend: Boolean = false,
+                          val draft: Item? = null, val moneyId: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,7 +63,7 @@ fun Catalog(session: MobileSession, book: Book, request: CatalogRequest? = null,
         when {
             asked.delete && asked.item != null -> remove(asked.item)
             asked.plan && asked.item != null && asked.kind != Kind.account -> editor = Editor(Field.plan, asked.kind, asked.item)
-            else -> item = Open(asked.kind, asked.item)
+            else -> item = Open(asked.kind, asked.item, asked.extend, asked.draft, asked.moneyId)
         }
         consumed()
     }
@@ -74,9 +78,9 @@ fun Catalog(session: MobileSession, book: Book, request: CatalogRequest? = null,
         Tags(book) { tag = it }
     }
     val sheet = rememberModalBottomSheetState(true)
-    item?.let { (kind, current) ->
+    item?.let { (kind, current, extend, draft, moneyId) ->
         ModalBottomSheet(onDismissRequest = { if (!session.busy) item = null }, sheetState = sheet, containerColor = Ink.surface) {
-            ItemSheet(book, kind, current, { item = null }, ::remove) { action -> session.update(action) { item = null } }
+            ItemSheet(book, kind, current, { item = null }, ::remove, extend, draft, moneyId) { action -> session.update(action) { item = null } }
         }
     }
     archived?.let { row ->
@@ -118,21 +122,25 @@ fun Catalog(session: MobileSession, book: Book, request: CatalogRequest? = null,
 // Окно статьи: иконка, название, цвет; у счета — валюта, тип и «Учитывать в общем балансе». Выбор иконки — на месте окна
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ItemSheet(book: Book, kind: Kind, item: Item?, cancel: () -> Unit, delete: (Item) -> Unit,
-                      submit: ((Api, Book) -> Unit) -> Unit) {
+private fun ItemSheet(book: Book, kind: Kind, item: Item?, cancel: () -> Unit, delete: (Item) -> Unit, extend: Boolean,
+                      draft: Item? = null, moneyId: String? = null, submit: ((Api, Book) -> Unit) -> Unit) {
     val creating = item == null
     val id = remember { item?.id ?: UUID.randomUUID().toString() }
-    val shown = item?.let { label(it.id) }.orEmpty()
+    // Операция открытия: при повторе после обрыва связи — тот же идентификатор
+    val moveId = remember { UUID.randomUUID().toString() }
+    val seed = item ?: draft
+    val shown = item?.let { label(it.id) } ?: draft?.name.orEmpty()
     var name by remember { mutableStateOf(shown) }
-    var type by remember { mutableStateOf(item?.type ?: "current") }
-    var icon by remember { mutableStateOf(item?.icon?.takeIf { it in itemIcons } ?: when (kind) {
+    var type by remember { mutableStateOf(seed?.type ?: "current") }
+    var icon by remember { mutableStateOf(seed?.icon?.takeIf { it in itemIcons } ?: when (kind) {
         Kind.income -> "money"; Kind.account -> "card"; Kind.expense -> "cart" }) }
-    var color by remember { mutableStateOf(item?.color ?: defaultColor(kind, book.items.count { it.kind == kind })) }
-    var currency by remember { mutableStateOf(item?.currency ?: book.currency) }
-    var included by remember { mutableStateOf(item?.included ?: true) }
+    var color by remember { mutableStateOf(seed?.color ?: defaultColor(kind, book.items.count { it.kind == kind })) }
+    var currency by remember { mutableStateOf(seed?.currency ?: book.currency) }
+    var included by remember { mutableStateOf(seed?.included ?: true) }
     var amount by remember { mutableStateOf("0") }
     var picking by remember { mutableStateOf(false) }
-    var terms by remember { mutableStateOf(item?.let { TermsForm.of(it, restOf(book, it)) } ?: TermsForm()) }
+    var terms by remember { mutableStateOf(item?.let { TermsForm.of(it, restOf(book, it)).copy(changed = extend) }
+        ?: draft?.let { TermsForm.of(it, 0).copy(changed = true, moneyId = moneyId) } ?: TermsForm(moneyId = moneyId)) }
     // «Для помощника»: подсказка и записи памяти — черновик до «Сохранить», как остальные поля
     var hint by remember { mutableStateOf(item?.hint.orEmpty()) }
     val known = remember { book.memories }
@@ -237,12 +245,19 @@ private fun ItemSheet(book: Book, kind: Kind, item: Item?, cancel: () -> Unit, d
             Button({
                 val text = name.trim()
                 val extra = settled?.takeIf { sendTerms }?.let { AccountTerms(it.interest, it.terms) }
-                val opening = if (fromTerms) settled!!.opening else value ?: 0L
+                // Деньги нового вклада или кредита пришли операцией: остаток счета — без нее
+                val move = settled?.takeIf { creating }?.let { openingMove(terms, it, type, book, id, currency) }?.copy(id = moveId)
+                val opening = (if (fromTerms) settled!!.opening else value ?: 0L) -
+                    (move?.let { if (it.targetId == id) it.amount else -it.amount } ?: 0L)
                 val note = hint.trim().takeIf { it != item?.hint.orEmpty() }
                 val (save, forget) = memoryDiff(known, memories)
                 submit { api, current ->
                     api.item(current, id, kind, text, creating, opening, currency, included, type, icon,
                         if (account) null else color, extra, note)
+                    if (move != null) {
+                        val made = Item(id, kind, opening, included = included, currency = currency, name = text, icon = icon, type = type)
+                        api.write(current.copy(items = current.items + made), Change(move, false, settled = true))
+                    }
                     if (save.isNotEmpty() || forget.isNotEmpty()) api.memories(current, save, forget)
                 }
             }, enabled = valid) { Text(stringResource(S.ec_common_save)) }

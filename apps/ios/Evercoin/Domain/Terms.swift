@@ -5,12 +5,12 @@ import Foundation
 let maxRate = 99_999
 func isRate(_ rate: Int) -> Bool { rate > 0 && rate <= maxRate }
 
-private func credited(_ entry: Entry) -> Int64 { entry.targetAmount ?? entry.amount }
+func credited(_ entry: Entry) -> Int64 { entry.targetAmount ?? entry.amount }
 func accountBalance(_ id: String, _ opening: Int64, _ entries: [Entry]) -> Int64 {
     entries.reduce(opening) { $0 + ($1.targetId == id ? credited($1) : 0) - ($1.sourceId == id ? $1.amount : 0) }
 }
 
-private func clampDate(_ year: Int, _ month: Int, _ day: Int) -> String { ymd(year, month, min(day, daysIn(year, month))) }
+func clampDate(_ year: Int, _ month: Int, _ day: Int) -> String { ymd(year, month, min(day, daysIn(year, month))) }
 private func parts(_ date: String) -> (Int, Int, Int) {
     let values = date.split(separator: "-").map { Int($0)! }
     return (values[0], values[1], values[2])
@@ -157,7 +157,7 @@ private func accrualEnd(_ rule: PayRule, _ terms: LoanTerms?, _ date: String) ->
     return own <= date ? own : monthLater(date, -1, day: day)
 }
 
-private func restOn(_ id: String, _ opening: Int64, _ entries: [Entry], _ side: String, _ date: String) -> Int64 {
+func restOn(_ id: String, _ opening: Int64, _ entries: [Entry], _ side: String, _ date: String) -> Int64 {
     let balance = accountBalance(id, opening, entries.filter { $0.date <= date })
     return max(side == "debt" ? -balance : balance, 0)
 }
@@ -181,11 +181,11 @@ func payOn(_ id: String, _ opening: Int64, _ entries: [Entry], _ rule: PayRule, 
     }
 }
 
-// График от прошлого платежа до конца срока или пока долг не кончится. grows — проценты остаются на счете
+// График от прошлого платежа до конца срока или пока долг не кончится. grows — проценты остаются на счете.
+// entries — операции книги, id — счет: без них график от остатка opening
 func payRows(_ opening: Int64, _ rule: PayRule, _ terms: LoanTerms?, side: String, grows: Bool = false,
-             limit: Int = 600, upTo: String? = nil, entries: [Entry] = []) -> [PayRow] {
-    let id = "a"
-    var own = entries
+             limit: Int = 600, upTo: String? = nil, entries: [Entry] = [], id: String = "a") -> [PayRow] {
+    var own = entries.filter { $0.sourceId == id || $0.targetId == id }
     var rows: [PayRow] = []
     var after = afterOf(rule)
     let end = upTo ?? rule.until ?? monthLater(after, 600)

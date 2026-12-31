@@ -467,21 +467,110 @@ final class MobileSession: ObservableObject {
 
     // Непустой счет: остаток или долг сегодня уходит на target, счет — в архив; уже в архиве — только остаток
     func closeAccount(_ account: Item, to target: Item, done: @escaping () -> Void) {
-        guard let current = book, !current.demo else { return }
+        guard book?.demo == false else { return }
+        run { [self] in try await closeNow(account, to: target, done: done) }
+    }
+
+    private func closeNow(_ account: Item, to target: Item, done: @escaping () -> Void) async throws {
+        guard let current = book else { return }
         let rest = restOf(current, account)
         let operation = closing.flatMap { $0.account == account.id && $0.target == target.id ? $0.operation : nil }
             ?? UUID().uuidString.lowercased()
         closing = (account.id, target.id, operation)
         let note = tr(account.archived ? "archive.note" : "remainder.note").replacingOccurrences(of: "{{name}}", with: account.title)
-        run { [self] in
-            let rev = try await api.close(current, account: account.id, target: target.id, operation: operation, rest: rest,
-                                          date: Dates.day(), note: note)
-            closing = nil
+        let rev = try await api.close(current, account: account.id, target: target.id, operation: operation, rest: rest,
+                                      date: Dates.day(), note: note)
+        closing = nil
+        done()
+        toast = Toast(text: account.archived ? "archive.zeroed" : rest > 0 ? "remainder.done" : "remainder.doneDebt") { [weak self] in
+            self?.undoClose(account.id, operation: operation, rev: rev)
+        }
+        try await reloadAfterWrite(current.id)
+    }
+
+    // Экран счета, как AccountScreen.tsx. Операция сегодня не по графику: дату напоминания не закрывает (withMove)
+    func accountMove(_ entry: Entry, text: String, done: @escaping () -> Void = {}) {
+        modify({ api, current in try await api.write(current, Change(entry: entry, settled: true)) }) { [weak self] in
             done()
-            toast = Toast(text: account.archived ? "archive.zeroed" : rest > 0 ? "remainder.done" : "remainder.doneDebt") { [weak self] in
-                self?.undoClose(account.id, operation: operation, rev: rev)
+            self?.toast = Toast(text: text)
+        }
+    }
+
+    // Досрочно: сумма сверх платежа гасит долг; payment — новый платеж, если уменьшают его, а не срок
+    func prepaid(_ account: Item, _ entry: Entry, payment: Int64?, done: @escaping () -> Void) {
+        modify({ api, current in
+            try await api.write(current, Change(entry: entry, settled: true))
+            if let payment, var interest = account.interest {
+                interest["payment"] = payment
+                try await api.patchItem(current, account.id, ["interest": interest])
             }
-            try await reloadAfterWrite(current.id)
+        }) { [weak self] in
+            done()
+            self?.toast = Toast(text: "acc.early.done")
+        }
+    }
+
+    // Новая стоимость вложений: разница — доход или расход «Вложения», дата обновления — сегодня (withValue)
+    func updateValue(_ account: Item, now: Int64, papers: [Paper]?, id: String, done: @escaping () -> Void) {
+        modify({ api, current in
+            let today = Dates.day()
+            let diff = now - balanceOn(current, account, today)
+            var terms = account.terms ?? [:]
+            terms["valued"] = today
+            if let papers {
+                terms["papers"] = papers.map { paper -> [String: Any] in
+                    ["id": paper.id, "name": paper.name, "icon": paper.icon, "put": paper.put, "now": paper.now]
+                }
+            }
+            try await api.patchItem(current, account.id, ["terms": terms])
+            guard diff != 0 else { return }
+            let system = diff > 0 ? "growth" : "loss"
+            let kind: Kind = diff > 0 ? .income : .expense
+            let tile = try await api.systemItem(current, system: system, name: tr("interest.growth"),
+                                                color: defaultColor(kind, current.items.filter { $0.kind == kind }.count))
+            var book = current
+            book.items = current.items.filter { $0.id != tile.id } + [tile]
+            let entry = Entry(sourceId: diff > 0 ? tile.id : account.id, targetId: diff > 0 ? account.id : tile.id, amount: abs(diff),
+                              date: today, id: id, forId: account.id)
+            try await api.write(book, Change(entry: entry, settled: true))
+        }) { [weak self] in
+            done()
+            self?.toast = Toast(text: "acc.invest.updatedToast")
+        }
+    }
+
+    // Не вернут: остаток — расход за этот счет, счет — в архив (withLoss и withArchived)
+    func writeOff(_ account: Item, tile: String, sum: Int64, id: String, done: @escaping () -> Void) {
+        modify({ api, current in
+            if sum > 0 {
+                let entry = Entry(sourceId: account.id, targetId: tile, amount: sum, date: Dates.day(), id: id, forId: account.id)
+                try await api.write(current, Change(entry: entry, settled: true))
+            }
+            try await api.patchItem(current, account.id, ["archived": true, "interest": NSNull()])
+        }) { [weak self] in
+            done()
+            self?.toast = Toast(text: "acc.screen.done")
+        }
+    }
+
+    // Вклад закрыли раньше срока: потеря процентов — расход, остаток — на счет, вклад — в архив с «Отменить»
+    func closeEarly(_ account: Item, to target: Item, tile: String?, lost: Int64, id: String, done: @escaping () -> Void) {
+        guard let current = book, !current.demo else { return }
+        run { [self] in
+            if lost > 0, let tile {
+                let entry = Entry(sourceId: account.id, targetId: tile, amount: lost, date: Dates.day(), id: id, forId: account.id)
+                try await api.write(current, Change(entry: entry, settled: true))
+                try await reloadAfterWrite(current.id)
+            }
+            try await closeNow(account, to: target, done: done)
+        }
+    }
+
+    // Вклад закончился, а деньги остались на нем: проценты больше не начисляются (withoutInterest)
+    func dropInterest(_ account: Item, done: @escaping () -> Void) {
+        modify({ api, current in try await api.patchItem(current, account.id, ["interest": NSNull(), "terms": NSNull()]) }) { [weak self] in
+            done()
+            self?.toast = Toast(text: "acc.end.kept")
         }
     }
 
