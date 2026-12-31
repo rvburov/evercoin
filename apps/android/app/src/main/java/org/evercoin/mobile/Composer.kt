@@ -10,9 +10,11 @@ import java.util.UUID
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import java.time.LocalDate
@@ -146,13 +148,27 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
                 }, { Text(stringResource(name), fontSize = 13.sp) }, Modifier.weight(1f).padding(horizontal = 2.dp))
             }
         }
+        // Под статьей и счетом — подсказка, как в вебе: остаток, свободный лимит карты или месяц статьи с планом
+        val inMain = debit?.let { sum -> unit?.let { convert(sum, it, book.currency, date, book.rates) } } ?: 0L
         listOf(S.ec_composer_from to source, S.ec_sheets_where to target).forEachIndexed { index, (name, id) ->
+            val item = active.firstOrNull { it.id == id }
+            val party = item?.let { remember(book, it, index, debit, inMain, date, original) {
+                partyNote(book, it, index == 0, debit ?: 0, inMain, date, original)
+            } }
             Row(Modifier.fillMaxWidth().clickable(enabled = !locked) { choosing = index + 1 }.heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(name), Modifier.weight(1f), color = Ink.fg2)
-                Text(label(id) + "  ⌄", color = Ink.accent)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(label(id) + if (locked) "" else "  ⌄", color = if (locked) Ink.fg else Ink.accent)
+                    if (party != null && item != null) {
+                        val (text, over) = partyText(party, index == 0, item, book.currency, date)
+                        Text(text, fontSize = 12.sp, color = if (over) Ink.expenseInk else Ink.fg3, textAlign = TextAlign.End)
+                    }
+                }
             }
         }
+        // Проценты начисляет приложение: откуда и куда не меняются
+        if (locked) Text(stringResource(S.ec_composer_interest_locked), fontSize = 13.sp, color = Ink.fg2)
         if (!book.demo) {
             val shown = tags.mapNotNull { names[it] }
             Row(Modifier.fillMaxWidth().clickable { panel = Panel.tags }.heightIn(min = 48.dp),
@@ -170,10 +186,26 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
             OutlinedTextField(credited, { credited = it }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text(stringResource(S.ec_composer_credited) + " · " + automatic + " " + sign(dst?.currency ?: "")) },
                 isError = credited.isNotBlank() && cents(credited) == null)
-        } else if (debit != null && unit != null && unit != book.currency) {
-            convert(debit, unit, book.currency, date, book.rates)?.let {
-                Text(money(it, true, currency = book.currency), Modifier.align(Alignment.CenterHorizontally), color = Ink.fg3)
+            // Курс для проверки; пока сумм нет — сколько пришло на счет
+            val rate = credit?.let { got -> debit?.let { fxRate(it, got) } }
+            val locale = LocalConfiguration.current.locales[0]
+            Text(if (rate != null && src != null && dst != null) {
+                val (value, forward) = rate
+                val number = java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = if (value >= 10) 2 else 4 }
+                    .format(value)
+                val (cheap, dear) = if (forward) src.currency to dst.currency else dst.currency to src.currency
+                stringResource(S.ec_composer_rate).replace("{{value}}", number).replace("{{cheap}}", sign(cheap)).replace("{{dear}}", sign(dear))
+            } else stringResource(S.ec_composer_credited_hint).replace("{{sign}}", sign(dst?.currency ?: book.currency)),
+                Modifier.align(Alignment.CenterHorizontally), color = Ink.fg3, fontSize = 13.sp)
+        } else {
+            if (debit != null && unit != null && unit != book.currency) {
+                convert(debit, unit, book.currency, date, book.rates)?.let {
+                    Text(money(it, true, currency = book.currency), Modifier.align(Alignment.CenterHorizontally), color = Ink.fg3)
+                }
             }
+            // Операцию записал помощник: проверить перед сохранением
+            if (original?.origin == "assistant") Text(stringResource(S.ec_composer_draft), Modifier.align(Alignment.CenterHorizontally),
+                color = Ink.fg3, fontSize = 13.sp)
         }
         if (account.isEmpty() || source.isEmpty() || target.isEmpty()) Text(stringResource(S.ec_app_add_account_first))
         // Вчера | Сегодня | Дата: другой день — на третьей кнопке, другого года — дд.мм.гггг
@@ -233,6 +265,24 @@ internal fun Composer(initial: String, original: Entry?, cancel: () -> Unit, pai
         }
     }
 }
+
+// Текст подсказки под «Откуда» и «Куда» и нужна ли красная: перерасход плана или не хватает лимита карты
+@Composable private fun partyText(note: PartyNote, source: Boolean, item: Item, currency: String, date: String): Pair<String, Boolean> =
+    when (note) {
+        is PartyNote.Rest -> stringResource(S.ec_composer_account_note)
+            .replace("{{role}}", stringResource(if (source) S.ec_sheets_from_account else S.ec_sheets_to_account))
+            .replace("{{sum}}", money(note.balance, currency = item.currency)) to false
+        is PartyNote.Card -> (if (note.lack > 0) stringResource(S.ec_acc_card_lack).replace("{{lack}}", money(note.lack, currency = item.currency))
+            else stringResource(S.ec_acc_card_available))
+            .replace("{{free}}", money(note.free, currency = item.currency))
+            .replace("{{limit}}", money(note.limit, currency = item.currency)) to (note.lack > 0)
+        is PartyNote.Month -> {
+            val month = stringResource(S.ec_format_months_in).split(',')[date.substring(5, 7).toInt() - 1]
+            (if (note.plan > 0) stringResource(S.ec_composer_in_month_of).replace("{{plan}}", money(note.plan, currency = currency))
+                else stringResource(S.ec_composer_in_month))
+                .replace("{{month}}", month).replace("{{spent}}", money(note.spent, currency = currency)) to note.over
+        }
+    }
 
 // «Изменить повтор?»: только эта операция или эта и следующие
 @Composable private fun ScopePanel(close: () -> Unit, choose: (String) -> Unit) {

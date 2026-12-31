@@ -296,3 +296,38 @@ extension Entry {
         repeatRuleId = try values.decodeIfPresent(String.self, forKey: .repeatRuleId)
     }
 }
+
+// Подсказка под «Откуда» и «Куда» в окне операции (partyNote в apps/web/src/OperationComposer.tsx)
+enum PartyNote: Equatable {
+    // Счет: остаток
+    case rest(Int64)
+    // Кредитная карта: свободный лимит, лимит и сколько не хватает на эту трату
+    case card(free: Int64, limit: Int64, lack: Int64)
+    // Статья: сумма за месяц операции без нее самой и план; over — расход с ней выходит за план
+    case month(spent: Int64, plan: Int64, over: Bool)
+}
+
+// amount — сумма операции в валюте счета списания, inMain — в основной валюте; editing — операция до правки
+func partyNote(_ book: Book, _ item: Item, source: Bool, amount: Int64, inMain: Int64, date: String, editing: Entry?) -> PartyNote {
+    if item.kind == .account {
+        let balance = accountBalance(item.id, item.opening, book.entries)
+        if item.terms?["view"] as? String == "credit-card", let limit = (item.terms?["limit"] as? NSNumber)?.int64Value {
+            // Прежняя трата с карты при правке снова свободна
+            let free = limit + balance + (editing?.sourceId == item.id ? editing?.amount ?? 0 : 0)
+            return .card(free: free, limit: limit, lack: source ? max(0, amount - free) : 0)
+        }
+        return .rest(balance)
+    }
+    let spent = Statement(items: book.items, entries: book.entries.filter { $0.id != editing?.id }, month: String(date.prefix(7)),
+                          currency: book.currency, rates: book.rates).value(item)
+    // Перерасход плохой только у расхода; доход сверх плана — хорошо
+    return .month(spent: spent, plan: item.plan, over: item.kind == .expense && item.plan > 0 && spent + inMain > item.plan)
+}
+
+// Курс для проверки перевода между валютами: сколько более дешевой валюты за 1 более дорогую.
+// forward — дешевле валюта списания
+func fxRate(spent: Int64, got: Int64) -> (value: Double, forward: Bool)? {
+    guard spent > 0, got > 0 else { return nil }
+    let forward = Double(spent) / Double(got) >= 1
+    return (forward ? Double(spent) / Double(got) : Double(got) / Double(spent), forward)
+}

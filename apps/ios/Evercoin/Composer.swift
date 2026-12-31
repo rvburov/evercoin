@@ -112,10 +112,14 @@ struct Composer: View {
                         }
                         field(true).disabled(locked)
                         field(false).disabled(locked)
+                        // Проценты начисляет приложение: откуда и куда не меняются
+                        if locked { Text(tr("composer.interestLocked")).font(.footnote).foregroundStyle(Ink.fg2) }
                         if !book.demo { tagRow }
                         Text((amount.isEmpty ? "0" : amount) + " " + sign((mode == 1 ? to : from)?.currency ?? book.currency))
                             .font(.title.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
                             .accessibilityLabel(tr("composer.amountLabel")).accessibilityValue(amount)
+                        // Операцию записал помощник: проверить перед сохранением
+                        if original?.origin == "assistant" { Text(tr("composer.draft")).font(.footnote).foregroundStyle(Ink.fg3) }
                         if fx {
                             creditField
                         } else if let unit = (mode == 1 ? to : from)?.currency, unit != book.currency,
@@ -153,10 +157,50 @@ struct Composer: View {
     private var creditField: some View {
         let currency = to?.currency ?? book.currency
         let caption = suggested.map { money($0, exact: true, currency: currency) } ?? sign(currency)
-        return TextField(tr("composer.credited") + " · " + caption, text: $credited)
-            .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
-            .onChange(of: source) { _, _ in credited = "" }
-            .onChange(of: target) { _, _ in credited = "" }
+        return VStack(spacing: 4) {
+            TextField(tr("composer.credited") + " · " + caption, text: $credited)
+                .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                .onChange(of: source) { _, _ in credited = "" }
+                .onChange(of: target) { _, _ in credited = "" }
+            Text(rateLine).font(.footnote).foregroundStyle(Ink.fg3)
+        }
+    }
+
+    // Курс для проверки; пока сумм нет — сколько пришло на счет
+    private var rateLine: String {
+        guard let from, let to, let debit = cents(amount), let got = candidate.targetAmount,
+              let rate = fxRate(spent: debit, got: got) else {
+            return tr("composer.creditedHint").replacingOccurrences(of: "{{sign}}", with: sign(to?.currency ?? book.currency))
+        }
+        let value = rate.value.formatted(.number.precision(.fractionLength(0...(rate.value >= 10 ? 2 : 4))).locale(appLocale))
+        let (cheap, dear) = rate.forward ? (from.currency, to.currency) : (to.currency, from.currency)
+        return tr("composer.rate").replacingOccurrences(of: "{{value}}", with: value)
+            .replacingOccurrences(of: "{{cheap}}", with: sign(cheap)).replacingOccurrences(of: "{{dear}}", with: sign(dear))
+    }
+
+    // Под статьей и счетом — подсказка, как в вебе: остаток, свободный лимит карты или месяц статьи с планом
+    private func note(_ item: Item, source: Bool) -> (String, Bool) {
+        let day = Dates.iso.string(from: date)
+        let debit = cents(amount) ?? 0
+        let unit = (mode == 1 ? to : from)?.currency ?? book.currency
+        let inMain = convert(debit, from: unit, to: book.currency, date: day, rates: book.rates) ?? 0
+        switch partyNote(book, item, source: source, amount: debit, inMain: inMain, date: day, editing: original) {
+        case .rest(let balance):
+            return (tr("composer.accountNote").replacingOccurrences(of: "{{role}}", with: tr(source ? "sheets.fromAccount" : "sheets.toAccount"))
+                .replacingOccurrences(of: "{{sum}}", with: money(balance, currency: item.currency)), false)
+        case let .card(free, limit, lack):
+            let text = lack > 0 ? tr("acc.card.lack").replacingOccurrences(of: "{{lack}}", with: money(lack, currency: item.currency))
+                : tr("acc.card.available")
+            return (text.replacingOccurrences(of: "{{free}}", with: money(free, currency: item.currency))
+                .replacingOccurrences(of: "{{limit}}", with: money(limit, currency: item.currency)), lack > 0)
+        case let .month(spent, plan, over):
+            let months = tr("format.monthsIn").components(separatedBy: ",")
+            let month = Int(day.dropFirst(5).prefix(2)).flatMap { months.indices.contains($0 - 1) ? months[$0 - 1] : nil } ?? ""
+            let text = plan > 0 ? tr("composer.inMonthOf").replacingOccurrences(of: "{{plan}}", with: money(plan, currency: book.currency))
+                : tr("composer.inMonth")
+            return (text.replacingOccurrences(of: "{{month}}", with: month)
+                .replacingOccurrences(of: "{{spent}}", with: money(spent, currency: book.currency)), over)
+        }
     }
 
     @ViewBuilder private var details: some View {
@@ -205,12 +249,19 @@ struct Composer: View {
     }
 
     private func field(_ from: Bool) -> some View {
-        Button { choosingSource = from } label: {
+        let item = from ? self.from : to
+        let hint = item.map { note($0, source: from) }
+        return Button { choosingSource = from } label: {
             HStack {
                 Text(tr(from ? "composer.from" : "sheets.where")).foregroundStyle(Ink.fg2)
                 Spacer()
-                Text((from ? self.from : to)?.title ?? "—")
-                Image(systemName: "chevron.down")
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(item?.title ?? "—")
+                    if let hint {
+                        Text(hint.0).font(.caption).foregroundStyle(hint.1 ? Ink.expenseInk : Ink.fg3).multilineTextAlignment(.trailing)
+                    }
+                }
+                if !locked { Image(systemName: "chevron.down") }
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
     }

@@ -206,3 +206,40 @@ class Statement(val items: List<Item>, entries: List<Entry>, month: YearMonth,
             .sumOf { convert(value(it), it.currency, currency, end, rates) ?: 0L }
     }
 }
+
+// Подсказка под «Откуда» и «Куда» в окне операции (partyNote в apps/web/src/OperationComposer.tsx)
+sealed interface PartyNote {
+    // Счет: остаток
+    data class Rest(val balance: Long) : PartyNote
+    // Кредитная карта: свободный лимит; lack — сколько не хватает на эту трату
+    data class Card(val free: Long, val limit: Long, val lack: Long) : PartyNote
+    // Статья: сумма за месяц операции без нее самой и план; over — расход с ней выходит за план
+    data class Month(val spent: Long, val plan: Long, val over: Boolean) : PartyNote
+}
+
+// amount — сумма операции в валюте счета списания, inMain — в основной валюте; editing — операция до правки
+fun partyNote(book: Book, item: Item, source: Boolean, amount: Long, inMain: Long, date: String, editing: Entry?): PartyNote {
+    if (item.kind == Kind.account) {
+        val balance = accountBalance(item.id, item.opening, book.entries)
+        val terms = item.terms?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+        if (terms != null && terms.optString("view") == "credit-card" && terms.has("limit") && !terms.isNull("limit")) {
+            val limit = terms.getLong("limit")
+            // Прежняя трата с карты при правке снова свободна
+            val free = limit + balance + if (editing?.sourceId == item.id) editing.amount else 0
+            return PartyNote.Card(free, limit, if (source) maxOf(0, amount - free) else 0)
+        }
+        return PartyNote.Rest(balance)
+    }
+    val month = YearMonth.parse(date.take(7))
+    val spent = Statement(book.items, book.entries.filterNot { it.id == editing?.id }, month, book.currency, book.rates).value(item)
+    // Перерасход плохой только у расхода; доход сверх плана — хорошо
+    return PartyNote.Month(spent, item.plan, item.kind == Kind.expense && item.plan > 0 && spent + inMain > item.plan)
+}
+
+// Курс для проверки перевода между валютами: сколько более дешевой валюты за 1 более дорогую.
+// forward — дешевле валюта списания
+fun fxRate(spent: Long, got: Long): Pair<Double, Boolean>? {
+    if (spent <= 0 || got <= 0) return null
+    val forward = spent.toDouble() / got >= 1
+    return (if (forward) spent.toDouble() / got else got.toDouble() / spent) to forward
+}

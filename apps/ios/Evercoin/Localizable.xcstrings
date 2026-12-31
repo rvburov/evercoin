@@ -7549,6 +7549,210 @@
         }
       }
     },
+    "composer.rate": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Курс {{value}} {{cheap}} за 1 {{dear}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rate {{value}} {{cheap}} per 1 {{dear}}"
+          }
+        }
+      }
+    },
+    "composer.creditedHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сколько пришло на счет в {{sign}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How much arrived to the account in {{sign}}"
+          }
+        }
+      }
+    },
+    "composer.inMonth": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В {{month}} {{spent}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In {{month}} {{spent}}"
+          }
+        }
+      }
+    },
+    "composer.inMonthOf": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В {{month}} {{spent}} из {{plan}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In {{month}} {{spent}} of {{plan}}"
+          }
+        }
+      }
+    },
+    "composer.interestLocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проценты начисляет приложение: откуда и куда у них не меняются. Можно поправить сумму и дату."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interest is added by the app: its accounts can't be changed. You can fix the amount and date."
+          }
+        }
+      }
+    },
+    "composer.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновик помощника · проверьте данные"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant draft · check the details"
+          }
+        }
+      }
+    },
+    "composer.accountNote": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{{role}} · остаток {{sum}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{{role}} · balance {{sum}}"
+          }
+        }
+      }
+    },
+    "sheets.fromAccount": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Со счета"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From account"
+          }
+        }
+      }
+    },
+    "sheets.toAccount": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На счет"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To account"
+          }
+        }
+      }
+    },
+    "format.monthsIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "январе,феврале,марте,апреле,мае,июне,июле,августе,сентябре,октябре,ноябре,декабре"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "January,February,March,April,May,June,July,August,September,October,November,December"
+          }
+        }
+      }
+    },
+    "acc.card.available": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступно {{free}} из {{limit}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available {{free}} of {{limit}}"
+          }
+        }
+      }
+    },
+    "acc.card.lack": {
+      "extractionState": "manual",
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступно {{free}} из {{limit}}, не хватает {{lack}}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available {{free}} of {{limit}}, {{lack}} short"
+          }
+        }
+      }
+    },
     "item.color.s1": {
       "extractionState": "manual",
       "localizations": {

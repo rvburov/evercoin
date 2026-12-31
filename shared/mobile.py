@@ -326,6 +326,10 @@ for key in '''item.accountType.label item.accountType.current item.accountType.d
               acc.payouts.endHint acc.card.limit acc.card.limitEmpty acc.card.grace acc.card.min acc.card.ofDebt acc.card.payTill
               acc.card.note acc.invest.put acc.payerNote acc.leftNote'''.split():
     labels[key] = key
+# Подсказки окна операции, как OperationComposer.tsx: остаток счета, лимит карты, месяц статьи, курс, проценты, черновик
+for key in '''composer.rate composer.creditedHint composer.inMonth composer.inMonthOf composer.interestLocked composer.draft
+              composer.accountNote sheets.fromAccount sheets.toAccount format.monthsIn acc.card.available acc.card.lack'''.split():
+    labels[key] = key
 for color in ('s1', 's2', 's3', 's4', 'sky', 's6', 's7', 's8', 'brown', 'graphite'):
     labels[f'item.color.{color}'] = f'item.color.{color}'
 for group in ('money', 'shopping', 'home', 'travel', 'health', 'leisure', 'other'):

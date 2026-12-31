@@ -96,4 +96,57 @@ class OperationTest {
         assertEquals(head.repeatRuleId, changes.single().dropRepeat)
         assertFalse(changes.single().delete)
     }
+
+    // Под статьей — месяц и план, под счетом — остаток; проценты и черновик помощника — с пояснением
+    @Test fun windowShowsPartyNotesInterestLockAndAssistantDraft() {
+        val changes = mutableListOf<Change>()
+        val month = text(S.ec_format_months_in).split(',')[LocalDate.now().monthValue - 1]
+        open("e", null, changes)
+        ui.onNodeWithText(text(S.ec_composer_account_note).replace("{{role}}", text(S.ec_sheets_from_account))
+            .replace("{{sum}}", money(90_000))).assertExists()
+        // Операция трех дней назад могла попасть в прошлый месяц
+        val spent = if (head.date.take(7) == LocalDate.now().toString().take(7)) 10_000L else 0L
+        ui.onNodeWithText(text(S.ec_composer_in_month).replace("{{month}}", month).replace("{{spent}}", money(spent))).assertExists()
+        ui.onNodeWithText(text(S.ec_composer_interest_locked)).assertDoesNotExist()
+        ui.onNodeWithText(text(S.ec_composer_draft)).assertDoesNotExist()
+        open("a", head.copy(id = "00000000-0000-4000-8000-000000000012", origin = "interest", repeatRuleId = null), changes)
+        ui.onNodeWithText(text(S.ec_composer_interest_locked)).assertExists()
+        // Стороны не открывают выбор: окно на месте, стрелки выбора нет
+        click(ui.onNodeWithText("Food"))
+        ui.onNodeWithText(text(S.ec_composer_interest_locked)).assertExists()
+        ui.onNodeWithText("Food  ⌄").assertDoesNotExist()
+        open("a", head.copy(id = "00000000-0000-4000-8000-000000000013", origin = "assistant", repeatRuleId = null), changes)
+        ui.onNodeWithText(text(S.ec_composer_draft)).assertExists()
+    }
+
+    // Подсказки окна операции, как partyNote и rateText в OperationComposer.tsx; условия карты — JSON, нужен Robolectric
+    @Test fun composerNotesCountTheMonthWithoutTheEditedOperation() {
+        val month = "2026-12"
+        val card = """{"view":"credit-card","limit":5000000}"""
+        val items = listOf(Item("cash", Kind.account, 300_000), Item("visa", Kind.account, 0, type = "loan", terms = card),
+            Item("food", Kind.expense, plan = 1_000_000), Item("salary", Kind.income, plan = 5_000_000))
+        val edited = Entry("cash", "food", 200_000, "$month-10", id = "e2")
+        val entries = listOf(Entry("cash", "food", 700_000, "$month-03", id = "e1"), edited,
+            Entry("visa", "food", 4_000_000, "$month-04", id = "e3"), Entry("salary", "cash", 6_000_000, "$month-05", id = "e4"),
+            Entry("cash", "food", 900_000, "2026-11-20", id = "e0"))
+        val book = Book(items, entries)
+        val food = items[2]
+        // Своя сумма не считается дважды: в месяце 700 000 + 4 000 000 без правимой; с ней — сверх плана
+        assertEquals(PartyNote.Month(4_700_000, 1_000_000, true), partyNote(book, food, false, 200_000, 200_000, "$month-10", edited))
+        // Новая операция: прежняя 200 000 уже в месяце
+        assertEquals(4_900_000L, (partyNote(book, food, false, 0, 0, "$month-12", null) as PartyNote.Month).spent)
+        // Доход сверх плана не красный
+        assertFalse((partyNote(book, items[3], true, 100, 100, "$month-12", null) as PartyNote.Month).over)
+        // Остаток счета: 300 000 − 700 000 − 200 000 + 6 000 000 − 900 000
+        assertEquals(PartyNote.Rest(4_500_000), partyNote(book, items[0], true, 0, 0, "$month-12", null))
+        // Карта с лимитом 50 000: долг 40 000, свободно 10 000; трата 15 000 — не хватает 5 000
+        assertEquals(PartyNote.Card(1_000_000, 5_000_000, 500_000), partyNote(book, items[1], true, 1_500_000, 1_500_000, "$month-12", null))
+        assertEquals(0L, (partyNote(book, items[1], false, 1_500_000, 1_500_000, "$month-12", null) as PartyNote.Card).lack)
+        // Курс: дешевле валюта списания — сколько ее за 1 зачисленной, и наоборот
+        assertEquals(90.0, fxRate(900_000, 10_000)!!.first, 1e-9)
+        assertTrue(fxRate(900_000, 10_000)!!.second)
+        assertEquals(90.0, fxRate(10_000, 900_000)!!.first, 1e-9)
+        assertFalse(fxRate(10_000, 900_000)!!.second)
+        assertNull(fxRate(0, 100))
+    }
 }

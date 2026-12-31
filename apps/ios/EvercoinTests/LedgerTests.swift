@@ -306,4 +306,40 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(weekdayOf("2026-12-27"), 7)
         XCTAssertEqual(addDays("2026-12-31", 1), "2027-01-01")
     }
+
+    // Подсказки окна операции, как partyNote и rateText в OperationComposer.tsx
+    func testComposerNotesCountTheMonthWithoutTheEditedOperation() {
+        let month = "2026-12"
+        let items = [Item(id: "cash", kind: .account, opening: 300_000),
+                     Item(id: "visa", kind: .account, type: "loan", terms: ["view": "credit-card", "limit": NSNumber(value: 5_000_000)]),
+                     Item(id: "food", kind: .expense, plan: 1_000_000), Item(id: "salary", kind: .income, plan: 5_000_000)]
+        let edited = Entry(sourceId: "cash", targetId: "food", amount: 200_000, date: month + "-10", id: "e2")
+        let entries = [Entry(sourceId: "cash", targetId: "food", amount: 700_000, date: month + "-03", id: "e1"), edited,
+                       Entry(sourceId: "visa", targetId: "food", amount: 4_000_000, date: month + "-04", id: "e3"),
+                       Entry(sourceId: "salary", targetId: "cash", amount: 6_000_000, date: month + "-05", id: "e4"),
+                       Entry(sourceId: "cash", targetId: "food", amount: 900_000, date: "2026-11-20", id: "e0")]
+        let book = Book(items: items, entries: entries)
+        // Своя сумма не считается дважды: в месяце 700 000 + 4 000 000 без правимой; с ней — сверх плана
+        XCTAssertEqual(partyNote(book, items[2], source: false, amount: 200_000, inMain: 200_000, date: month + "-10", editing: edited),
+                       .month(spent: 4_700_000, plan: 1_000_000, over: true))
+        // Новая операция: прежняя 200 000 уже в месяце
+        XCTAssertEqual(partyNote(book, items[2], source: false, amount: 0, inMain: 0, date: month + "-12", editing: nil),
+                       .month(spent: 4_900_000, plan: 1_000_000, over: true))
+        // Доход сверх плана не красный
+        XCTAssertEqual(partyNote(book, items[3], source: true, amount: 100, inMain: 100, date: month + "-12", editing: nil),
+                       .month(spent: 6_000_000, plan: 5_000_000, over: false))
+        // Остаток счета: 300 000 − 700 000 − 200 000 + 6 000 000 − 900 000
+        XCTAssertEqual(partyNote(book, items[0], source: true, amount: 0, inMain: 0, date: month + "-12", editing: nil), .rest(4_500_000))
+        // Карта с лимитом 50 000: долг 40 000, свободно 10 000; трата 15 000 — не хватает 5 000
+        XCTAssertEqual(partyNote(book, items[1], source: true, amount: 1_500_000, inMain: 1_500_000, date: month + "-12", editing: nil),
+                       .card(free: 1_000_000, limit: 5_000_000, lack: 500_000))
+        XCTAssertEqual(partyNote(book, items[1], source: false, amount: 1_500_000, inMain: 1_500_000, date: month + "-12", editing: nil),
+                       .card(free: 1_000_000, limit: 5_000_000, lack: 0))
+        // Курс: дешевле валюта списания — сколько ее за 1 зачисленной, и наоборот
+        XCTAssertEqual(fxRate(spent: 900_000, got: 10_000)?.value ?? 0, 90, accuracy: 1e-9)
+        XCTAssertEqual(fxRate(spent: 900_000, got: 10_000)?.forward, true)
+        XCTAssertEqual(fxRate(spent: 10_000, got: 900_000)?.value ?? 0, 90, accuracy: 1e-9)
+        XCTAssertEqual(fxRate(spent: 10_000, got: 900_000)?.forward, false)
+        XCTAssertNil(fxRate(spent: 0, got: 100))
+    }
 }
