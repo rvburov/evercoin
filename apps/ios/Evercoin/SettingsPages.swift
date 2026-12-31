@@ -45,7 +45,8 @@ struct SettingsTab: View {
                                 TagList(book: current) { request = .tag($0) }
                             }.navigationTitle(tr("settings.tags"))
                         case "recurring":
-                            ScrollView { PlanPage(book: current, open: plan) }
+                            // Проценты и платеж открывают свой счет — там их условия
+                            ScrollView { PlanPage(book: current, open: plan) { request = .item(.account, $0) } }
                                 .navigationTitle(tr("plans.all"))
                         default:
                             if page.hasPrefix("connect") {
@@ -108,6 +109,15 @@ private struct SettingsHome: View {
             if !book.demo {
                 Section(tr("settings.recurring")) {
                     Button { open("recurring") } label: { row(tr("plans.all"), value: String(book.planned.count)) }
+                    // В это время операции запишутся сами, а напоминания придут уведомлением
+                    DatePicker(selection: Binding(get: { planClock(book.planTime) }, set: { session.preference("repeatTime", planTimeText($0)) }),
+                               displayedComponents: .hourAndMinute) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tr("settings.defaultTime"))
+                            Text(tr("settings.repeatsAt").replacingOccurrences(of: "{{time}}", with: book.planTime))
+                                .font(.footnote).foregroundStyle(Ink.fg3)
+                        }
+                    }
                 }
             }
             Section(tr("settings.main")) {
@@ -585,4 +595,14 @@ private struct HelpPage: View {
             }.presentationDetents([.medium, .large])
         }
     }
+}
+
+// «09:00» ↔ время сегодня для колеса часов
+func planClock(_ time: String) -> Date {
+    let parts = time.split(separator: ":").compactMap { Int($0) }
+    return Calendar.current.date(bySettingHour: parts.first ?? 9, minute: parts.count > 1 ? parts[1] : 0, second: 0, of: Date()) ?? Date()
+}
+func planTimeText(_ date: Date) -> String {
+    let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+    return String(format: "%02d:%02d", parts.hour ?? 9, parts.minute ?? 0)
 }

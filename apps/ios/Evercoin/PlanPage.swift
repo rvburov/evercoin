@@ -17,16 +17,48 @@ func planSummary(_ plan: Plan) -> String {
         + (plan.reminder && plan.before > 0 ? ", " + beforeText(plan.before).lowercased() : "")
 }
 
+// Название строки процентов или платежа из карточки счета, как interestName в PlanSheets.tsx
+func interestName(_ row: InterestPlan) -> String {
+    if row.terms?.view == "credit-card" { return tr("acc.pay.card") }
+    if row.side == "asset" && row.scheduled { return tr("acc.pay.lent") }
+    if row.payer != nil || row.scheduled { return tr("plans.payment") }
+    return tr(row.side == "debt" ? "plans.interestLoan" : "plans.interestDeposit")
+}
+
+// Строка списка: своя строка «Запланировано» или проценты и платеж из карточки счета
+enum PlanRow: Identifiable {
+    case plan(Plan), interest(InterestPlan)
+    var id: String {
+        switch self {
+        case let .plan(plan): return plan.id
+        case let .interest(row): return "interest-" + row.account.id
+        }
+    }
+    var date: String {
+        switch self {
+        case let .plan(plan): return plan.date
+        case let .interest(row): return row.date
+        }
+    }
+}
+
+// Строки и проценты вместе, ближайшие сверху
+func planList(_ book: Book, _ mode: String, today: String) -> [PlanRow] {
+    let rows = planRows(book.planned, mode).map(PlanRow.plan) + interestPlans(book, today: today).filter { $0.mode == mode }.map(PlanRow.interest)
+    return rows.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+}
+
 // «Запланировано»: вкладки «Операции» и «Напоминания», ближайшие сверху, внизу «Добавить …».
-// open — окно строки: (строка, вид) или (nil, вид) для новой
+// open — окно строки: (строка, вид) или (nil, вид) для новой; account — проценты и платеж открывают свой счет
 struct PlanPage: View {
     let book: Book
     let open: (Plan?, String) -> Void
+    var account: (Item) -> Void = { _ in }
     @State private var tab = "operation"
 
     var body: some View {
-        let rows = planRows(book.planned, tab)
         let today = Dates.day()
+        let rows = planList(book, tab, today: today)
         VStack(alignment: .leading, spacing: 8) {
             Picker(tr("plans.all"), selection: $tab) {
                 Text(tr("plans.tab.operation")).tag("operation")
@@ -44,7 +76,12 @@ struct PlanPage: View {
                 }.padding(.vertical, 8)
             }
             if !rows.isEmpty { Text(tr("settings.upcoming")).foregroundStyle(Ink.fg3).padding(.top, 8) }
-            ForEach(rows) { plan in row(plan, today: today) }
+            ForEach(rows) { row in
+                switch row {
+                case let .plan(plan): self.row(plan, today: today)
+                case let .interest(interest): interestRow(interest, today: today)
+                }
+            }
             let hint = tr(tab == "operation" ? "plans.hint.operation" : "plans.hint.reminder")
             Text(rows.isEmpty ? tr(tab == "operation" ? "plans.empty.operation" : "plans.empty.reminder")
                  : hint.replacingOccurrences(of: "{{time}}", with: book.planTime))
@@ -66,6 +103,28 @@ struct PlanPage: View {
             Text(title.replacingOccurrences(of: "{{month}}", with: month)).foregroundStyle(Ink.fg2)
             Text(value).foregroundStyle(color)
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // Проценты и платеж из карточки счета: сумма примерная, нажатие открывает счет
+    private func interestRow(_ row: InterestPlan, today: String) -> some View {
+        let income = row.side == "asset"
+        let sum = money(row.payment ?? row.interest, exact: true, currency: row.account.currency)
+        return Button { account(row.account) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(interestName(row)).foregroundStyle(Ink.fg)
+                    Text(tr("plans.fromAccount").replacingOccurrences(of: "{{name}}", with: row.account.title))
+                        .font(.footnote).foregroundStyle(Ink.fg3)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text((row.mode == "reminder" ? "" : (income ? "+" : "−")) + sum)
+                        .foregroundStyle(income ? Ink.positiveInk : Ink.expenseInk)
+                    Text(row.date.prefix(4) == today.prefix(4) ? dayMonth(row.date) : shortDate(row.date, full: true))
+                        .font(.footnote).foregroundStyle(Ink.fg3)
+                }
+            }.frame(minHeight: 56).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private func row(_ plan: Plan, today: String) -> some View {
@@ -92,33 +151,53 @@ struct PlanPage: View {
     }
 }
 
-// Наступившие напоминания над лентой: записать операцию или пропустить эту дату
+// Наступившие напоминания над лентой: записать операцию или пропустить эту дату.
+// Проценты и платежи из карточек счетов — такие же карточки, «Записать» открывает платеж. Ближайшие сверху
 struct ReminderCards: View {
     let book: Book
     let record: (Plan) -> Void
     let skip: (Plan) -> Void
+    var recordInterest: (InterestPlan) -> Void = { _ in }
+    var skipInterest: (InterestPlan) -> Void = { _ in }
 
     var body: some View {
         let today = Dates.day()
-        ForEach(book.planned.filter { $0.isDue(today) }.sorted { $0.date < $1.date }) { plan in
-            let item = planItem(book, plan)
-            let account = book.items.first { $0.id == (item?.id == plan.sourceId ? plan.targetId : plan.sourceId) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(plan.date == today ? tr("plans.dueToday") : tr("plans.dueOn").replacingOccurrences(of: "{{date}}", with: dayMonth(plan.date)))
-                    .font(.footnote).foregroundStyle(Ink.fg2)
-                Text(planName(book, plan)).fontWeight(.medium)
-                Text([account?.title, plan.amount > 0 ? money(plan.amount, exact: true, currency: account?.currency ?? book.currency) : nil]
-                    .compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Ink.fg3)
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button(tr("plans.skip")) { skip(plan) }.frame(minHeight: 44)
-                    Button { record(plan) } label: { Text(tr("plans.record")).padding(.horizontal, 16).frame(minHeight: 44) }
-                        .background(Ink.accent, in: Capsule()).foregroundStyle(Ink.accentFg)
-                }
+        let rows = (book.planned.filter { $0.isDue(today) }.map(PlanRow.plan)
+            + interestPlans(book, today: today).filter { $0.isDue(today) }.map(PlanRow.interest))
+            .enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+        ForEach(rows) { row in
+            let head = row.date == today ? tr("plans.dueToday") : tr("plans.dueOn").replacingOccurrences(of: "{{date}}", with: dayMonth(row.date))
+            switch row {
+            case let .plan(plan):
+                let item = planItem(book, plan)
+                let account = book.items.first { $0.id == (item?.id == plan.sourceId ? plan.targetId : plan.sourceId) }
+                card(head, planName(book, plan),
+                     [account?.title, plan.amount > 0 ? money(plan.amount, exact: true, currency: account?.currency ?? book.currency) : nil],
+                     record: { record(plan) }, skip: { skip(plan) })
+            case let .interest(interest):
+                let sum = interest.payment ?? interest.interest
+                card(head, interestName(interest),
+                     [interest.account.title, sum > 0 ? tr("plans.about").replacingOccurrences(
+                        of: "{{sum}}", with: money(sum, exact: true, currency: interest.account.currency)) : nil],
+                     record: { recordInterest(interest) }, skip: { skipInterest(interest) })
             }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ink.surface, in: RoundedRectangle(cornerRadius: 16))
-            .padding(.horizontal, 12).padding(.vertical, 6)
         }
+    }
+
+    private func card(_ head: String, _ name: String, _ sub: [String?], record: @escaping () -> Void, skip: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(head).font(.footnote).foregroundStyle(Ink.fg2)
+            Text(name).fontWeight(.medium)
+            Text(sub.compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Ink.fg3)
+            HStack(spacing: 8) {
+                Spacer()
+                Button(tr("plans.skip"), action: skip).frame(minHeight: 44)
+                Button(action: record) { Text(tr("plans.record")).padding(.horizontal, 16).frame(minHeight: 44) }
+                    .background(Ink.accent, in: Capsule()).foregroundStyle(Ink.accentFg)
+            }
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.surface, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 12).padding(.vertical, 6)
     }
 }

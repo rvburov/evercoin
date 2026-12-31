@@ -23,6 +23,8 @@ struct Item: Identifiable {
     // Подсказка помощнику своими словами; system — статью завело приложение (проценты, «Вложения»)
     var hint = ""
     var system = false
+    // Какую статью завело приложение: interest, loan-interest, growth, loss
+    var role: String? = nil
 }
 
 struct Entry: Codable, Equatable {

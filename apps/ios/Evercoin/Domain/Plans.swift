@@ -84,7 +84,9 @@ func plannedTotals(_ book: Book, from: String, to: String) -> (income: Int64, ex
         let sum = times * (convert(plan.amount, from: (gets ? target : source).currency, to: book.currency, date: last, rates: book.rates) ?? 0)
         if gets { income += sum } else { expense += sum }
     }
-    return (income, expense)
+    // И проценты с платежами из карточек счетов
+    let interest = interestTotals(book, from: from, to: to)
+    return (income + interest.income, expense + interest.expense)
 }
 
 // Расписание от новой ближайшей даты: число месяца и день недели — от нее (scheduleAt в packages/domain)
@@ -191,10 +193,6 @@ extension API {
 
     // «Записать» по напоминанию и «Записать сейчас»: операция и отметка даты одной транзакцией
     func settle(_ book: Book, _ entry: Entry, _ target: Settle) async throws {
-        let operation: [String: Any] = ["id": try uuid(entry.id), "sourceId": entry.sourceId, "targetId": entry.targetId,
-                                        "amount": entry.amount, "date": entry.date, "note": entry.note, "tagIds": entry.tagIds,
-                                        "targetAmount": entry.targetAmount.map { $0 as Any } ?? NSNull()]
-        _ = try await request("/books/" + uuid(book.id) + "/settlements", method: "POST", body: [
-            "target": ["kind": target.kind, "id": try uuid(target.id), "date": target.date], "operations": [operation]])
+        try await settleAll(book, [PayPart(entry: entry)], target)
     }
 }

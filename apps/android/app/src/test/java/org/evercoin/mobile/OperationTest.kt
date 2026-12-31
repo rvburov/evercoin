@@ -189,7 +189,7 @@ class OperationTest {
             Plan("p2", "a", "e", 0, note = "Rent", mode = "reminder", before = 3, date = day))
         val shown = book.copy(planned = planned)
         var opened: Pair<Plan?, String>? = null
-        ui.activity.setContent { CompositionLocalProvider(LocalBook provides shown) { PlanPage(shown) { plan, mode -> opened = plan to mode } } }
+        ui.activity.setContent { CompositionLocalProvider(LocalBook provides shown) { PlanPage(shown, { plan, mode -> opened = plan to mode }) } }
         ui.waitForIdle()
         ui.onNodeWithText("Food").assertExists()
         ui.onNodeWithText("Rent").assertDoesNotExist()
@@ -203,7 +203,7 @@ class OperationTest {
         var recorded: Plan? = null
         var skipped: Plan? = null
         ui.activity.setContent {
-            CompositionLocalProvider(LocalBook provides shown) { ReminderCards(shown, { recorded = it }) { skipped = it } }
+            CompositionLocalProvider(LocalBook provides shown) { ReminderCards(shown, { recorded = it }, { skipped = it }) }
         }
         ui.waitForIdle()
         ui.onNodeWithText(text(S.ec_plans_due_on).replace("{{date}}", LocalDate.parse(day).dayOfMonth.toString(), true), substring = true)

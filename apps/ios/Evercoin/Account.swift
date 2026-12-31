@@ -311,8 +311,45 @@ final class MobileSession: ObservableObject {
     }
 
     // «Пропустить» у напоминания: ближайшей становится следующая дата, разовое уходит из списка
+    // «Отменить» возвращает прежнюю дату; разовое напоминание ушло из списка — вернется новой строкой
     func skipPlan(_ plan: Plan) {
         modify({ api, current in try await api.skip(current, row: plan.entry()) }) { [weak self] in
+            self?.toast = Toast(text: "plans.skipped") { [weak self] in
+                self?.modify { api, current in
+                    if let now = current.planned.first(where: { $0.id == plan.id }) { try await api.savePlan(current, plan, old: now) }
+                    else {
+                        var again = Plan(id: UUID().uuidString.lowercased(), sourceId: plan.sourceId, targetId: plan.targetId, amount: plan.amount,
+                                         date: plan.date)
+                        again.targetAmount = plan.targetAmount
+                        again.note = plan.note
+                        again.tagIds = plan.tagIds
+                        again.mode = plan.mode
+                        again.before = plan.before
+                        again.repeatRule = plan.repeatRule
+                        again.time = plan.time
+                        try await api.savePlan(current, again, old: nil)
+                    }
+                }
+            }
+        }
+    }
+
+    // Платеж по кредиту или займу: проценты и долг одной записью вместе с отметкой даты.
+    // Один платеж в конце срока: вернули часть — напоминание остается до остатка
+    func payInterest(_ row: InterestPlan, _ parts: [PayPart], done: @escaping () -> Void) {
+        let closes = row.terms?.method != "end" || row.date <= Dates.day()
+        modify({ api, current in
+            try await api.settleAll(current, parts, Settle(kind: closes ? "interest" : "partial", id: row.account.id, date: row.date))
+        }) { [weak self] in
+            done()
+            self?.toast = Toast(text: row.scheduled ? "acc.pay.saved" : "plans.paymentSaved")
+        }
+    }
+
+    // «Пропустить» у процентов и платежа из карточки счета: следующее — со следующего дня платежа
+    func skipInterest(_ row: InterestPlan, done: @escaping () -> Void = {}) {
+        modify({ api, current in try await api.interestDone(current, account: row.account.id, date: row.date) }) { [weak self] in
+            done()
             self?.toast = Toast(text: "plans.skipped")
         }
     }

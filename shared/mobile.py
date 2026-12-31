@@ -330,6 +330,9 @@ for key in '''item.accountType.label item.accountType.current item.accountType.d
 for key in '''composer.rate composer.creditedHint composer.inMonth composer.inMonthOf composer.interestLocked composer.draft
               composer.accountNote sheets.fromAccount sheets.toAccount format.monthsIn acc.card.available acc.card.lack'''.split():
     labels[key] = key
+# Платеж по кредиту из «Запланировано», как PaymentSheet в PlanSheets.tsx
+for key in '''acc.pay.card acc.pay.lent acc.pay.into acc.pay.gain acc.pay.back acc.pay.other acc.pay.saved acc.payTo acc.payFrom'''.split():
+    labels[key] = key
 for color in ('s1', 's2', 's3', 's4', 'sky', 's6', 's7', 's8', 'brown', 'graphite'):
     labels[f'item.color.{color}'] = f'item.color.{color}'
 for group in ('money', 'shopping', 'home', 'travel', 'health', 'leisure', 'other'):

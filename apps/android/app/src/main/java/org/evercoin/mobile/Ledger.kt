@@ -15,7 +15,9 @@ data class Item(
     // Место плитки среди статей того же вида
     val position: Int = 0,
     // Подсказка помощнику своими словами; system — статью завело приложение (проценты, «Вложения»)
-    val hint: String = "", val system: Boolean = false
+    val hint: String = "", val system: Boolean = false,
+    // Какую статью завело приложение: interest, loan-interest, growth, loss
+    val role: String? = null
 )
 
 data class Entry(

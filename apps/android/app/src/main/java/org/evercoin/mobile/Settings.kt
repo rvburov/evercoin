@@ -93,11 +93,14 @@ internal fun planItem(book: Book, plan: Plan): Item? {
     if (plan.reminder && plan.before > 0) ", " + beforeText(plan.before).lowercase() else ""
 
 // «Запланировано»: вкладки «Операции» и «Напоминания», ближайшие сверху, внизу «Добавить …».
-// open — окно строки: (строка, вид) или (null, вид) для новой
-@Composable internal fun PlanPage(book: Book, open: (Plan?, String) -> Unit) {
+// open — окно строки: (строка, вид) или (null, вид) для новой; account — проценты и платеж открывают свой счет
+@Composable internal fun PlanPage(book: Book, open: (Plan?, String) -> Unit, account: (Item) -> Unit = {}) {
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("operation") }
-    val rows = planRows(book.planned, tab)
     val today = java.time.LocalDate.now()
+    val plans = planRows(book.planned, tab)
+    val interest = interestPlans(book, today.toString()).filter { it.mode == tab }
+    // Строки и проценты вместе, ближайшие сверху
+    val rows: List<Any> = (plans.map { it.date to it } + interest.map { it.date to it }).sortedBy { it.first }.map { it.second }
     Column(Modifier.padding(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("operation" to S.ec_plans_tab_operation, "reminder" to S.ec_plans_tab_reminder).forEach { (value, name) ->
@@ -121,7 +124,12 @@ internal fun planItem(book: Book, plan: Plan): Item? {
             }
         }
         if (rows.isNotEmpty()) Text(stringResource(S.ec_settings_upcoming), Modifier.padding(top = 8.dp), color = Ink.fg3)
-        rows.forEach { plan ->
+        rows.forEach { row ->
+            if (row is InterestPlan) {
+                InterestRow(row, today.toString()) { account(row.account) }
+                return@forEach
+            }
+            val plan = row as Plan
             val source = book.items.firstOrNull { it.id == plan.sourceId }
             val target = book.items.firstOrNull { it.id == plan.targetId }
             val income = source?.kind == Kind.income
@@ -153,24 +161,59 @@ internal fun planItem(book: Book, plan: Plan): Item? {
     }
 }
 
-// Наступившие напоминания над лентой: записать операцию или пропустить эту дату
-@Composable internal fun ReminderCards(book: Book, record: (Plan) -> Unit, skip: (Plan) -> Unit) {
+// Проценты и платеж из карточки счета: сумма примерная, нажатие открывает счет
+@Composable private fun InterestRow(row: InterestPlan, today: String, open: () -> Unit) {
+    val income = row.side == "asset"
+    val sum = money(row.payment ?: row.interest, true, currency = row.account.currency)
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 56.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(interestName(row)))
+            Text(stringResource(S.ec_plans_from_account).replace("{{name}}", label(row.account.id)), color = Ink.fg3, fontSize = 13.sp)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text((if (row.mode == "reminder") "" else if (income) "+" else "−") + sum,
+                color = if (income) Ink.positiveInk else Ink.expenseInk)
+            Text(if (row.date.take(4) == today.take(4)) dayMonth(row.date) else shortDate(row.date, true), color = Ink.fg3, fontSize = 13.sp)
+        }
+    }
+}
+
+// Наступившие напоминания над лентой: записать операцию или пропустить эту дату.
+// Проценты и платежи из карточек счетов — такие же карточки, «Записать» открывает платеж. Ближайшие сверху
+@Composable internal fun ReminderCards(book: Book, record: (Plan) -> Unit, skip: (Plan) -> Unit,
+                                       recordInterest: (InterestPlan) -> Unit = {}, skipInterest: (InterestPlan) -> Unit = {}) {
     val today = java.time.LocalDate.now().toString()
-    book.planned.filter { it.isDue(today) }.sortedBy { it.date }.forEach { plan ->
-        val item = planItem(book, plan)
-        val account = book.items.firstOrNull { it.id == if (item?.id == plan.sourceId) plan.targetId else plan.sourceId }
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()
-            .background(Ink.surface, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(12.dp)) {
-            Text(if (plan.date == today) stringResource(S.ec_plans_due_today)
-                else stringResource(S.ec_plans_due_on).replace("{{date}}", dayMonth(plan.date)), color = Ink.fg2, fontSize = 13.sp)
-            Text(planName(book, plan), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
-            Text(listOfNotNull(account?.let { label(it.id) },
+    val cards = book.planned.filter { it.isDue(today) }.map { it.date to it } +
+        interestPlans(book, today).filter { it.isDue(today) }.map { it.date to it }
+    cards.sortedBy { it.first }.forEach { (date, row) ->
+        val head = if (date == today) stringResource(S.ec_plans_due_today)
+            else stringResource(S.ec_plans_due_on).replace("{{date}}", dayMonth(date))
+        if (row is InterestPlan) {
+            val sum = row.payment ?: row.interest
+            ReminderCard(head, stringResource(interestName(row)), listOfNotNull(label(row.account.id), sum.takeIf { it > 0 }?.let {
+                stringResource(S.ec_plans_about).replace("{{sum}}", money(it, true, currency = row.account.currency))
+            }).joinToString(" · "), { recordInterest(row) }) { skipInterest(row) }
+        } else {
+            val plan = row as Plan
+            val item = planItem(book, plan)
+            val account = book.items.firstOrNull { it.id == if (item?.id == plan.sourceId) plan.targetId else plan.sourceId }
+            ReminderCard(head, planName(book, plan), listOfNotNull(account?.let { label(it.id) },
                 plan.amount.takeIf { it > 0 }?.let { money(it, true, currency = account?.currency ?: book.currency) }).joinToString(" · "),
-                color = Ink.fg3, fontSize = 13.sp)
-            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ skip(plan) }) { Text(stringResource(S.ec_plans_skip)) }
-                Button({ record(plan) }) { Text(stringResource(S.ec_plans_record)) }
-            }
+                { record(plan) }) { skip(plan) }
+        }
+    }
+}
+
+@Composable private fun ReminderCard(head: String, name: String, sub: String, record: () -> Unit, skip: () -> Unit) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()
+        .background(Ink.surface, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(12.dp)) {
+        Text(head, color = Ink.fg2, fontSize = 13.sp)
+        Text(name, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+        Text(sub, color = Ink.fg3, fontSize = 13.sp)
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(skip) { Text(stringResource(S.ec_plans_skip)) }
+            Button(record) { Text(stringResource(S.ec_plans_record)) }
         }
     }
 }

@@ -181,6 +181,23 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
         settle = Settle(plan.target, plan.id, plan.date)
         draft = plan.sourceId
     }
+    // «Записать» у процентов и платежа из карточки счета: со счетом оплаты — окно платежа, без него — окно операции
+    var paying by remember { mutableStateOf<InterestPlan?>(null) }
+    fun recordInterest(row: InterestPlan) {
+        val account = row.account
+        val payer = row.payer ?: if (row.scheduled) lastAccount(book, account.currency, account.id) else null
+        if (payer != null) { paying = row.copy(payer = payer); return }
+        val debt = row.side == "debt"
+        val source = if (debt) account.id else row.item?.id.orEmpty()
+        val target = if (debt) row.item?.id.orEmpty() else (row.payout ?: account).id
+        if (book.active.none { it.id == source } || book.active.none { it.id == target }) {
+            session.message = S.ec_errors_ledger_account_archived
+            return
+        }
+        template = Entry(source, target, row.interest, LocalDate.now().toString())
+        settle = Settle("interest", account.id, row.date)
+        draft = source
+    }
     var assistant by remember { mutableStateOf(false) }
     fun add() {
         draft = book.active.firstOrNull { it.kind == Kind.account }?.id
@@ -307,11 +324,15 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                         // Как в вебе: наступившие напоминания — в ленте без отбора за период с сегодняшним днем
                         val today = LocalDate.now().toString()
                         if (feedItem == null && today in span.first.toString()..statement.end) {
-                            ReminderCards(book, ::recordPlan) { session.skipPlan(it) }
+                            ReminderCards(book, ::recordPlan, { session.skipPlan(it) }, ::recordInterest) { session.skipInterest(it) }
                         }
                         if (book.plannedInFeed) {
                             val until = LocalDate.now().plusMonths(1).toString()
-                            val next = book.plans.filter { it.date <= until && it.date in span.first.toString()..statement.end }
+                            fun shown(date: String) = date <= until && date in span.first.toString()..statement.end
+                            // И проценты с платежами, которые запишутся сами, как plannedEntries в вебе
+                            val interest = interestPlans(book, today).filter { it.mode == "operation" && it.date >= today && shown(it.date) }
+                                .flatMap { row -> interestEntries(row).mapIndexed { index, (entry, _) -> entry.copy(id = "interest:${row.account.id}:$index") } }
+                            val next = (book.plans.filter { shown(it.date) } + interest).sortedBy { it.date }
                             if (next.isNotEmpty()) Column(Modifier.background(Ink.surface)) { PlanRows(book, session, next) }
                         }
                         Feed(statement, locale, feedItem, { row ->
@@ -378,6 +399,13 @@ internal fun money(value: Long, exact: Boolean = false, plus: Boolean = false, c
                     if (tab == 4) tab = 0
                     close()
                 }
+            }
+        }
+    }
+    paying?.let { row ->
+        ModalBottomSheet(onDismissRequest = { if (!session.busy) paying = null }, sheetState = rememberModalBottomSheetState(true)) {
+            PaymentSheet(book, row, { session.skipInterest(row) { paying = null } }, { paying = null }) { parts ->
+                session.payInterest(row, parts) { paying = null }
             }
         }
     }

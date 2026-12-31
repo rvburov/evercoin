@@ -163,7 +163,7 @@ private func restOn(_ id: String, _ opening: Int64, _ entries: [Entry], _ side: 
 }
 
 // Что платят в день date: проценты и часть долга. after — прошлый платеж. Кредитную карту не считаем
-private func payOn(_ id: String, _ opening: Int64, _ entries: [Entry], _ rule: PayRule, _ terms: LoanTerms?, _ side: String,
+func payOn(_ id: String, _ opening: Int64, _ entries: [Entry], _ rule: PayRule, _ terms: LoanTerms?, _ side: String,
                    after: String, date: String) -> (interest: Int64, principal: Int64) {
     if terms?.view == "credit-card" { return (0, 0) }
     let from = after == rule.since ? after : accrualEnd(rule, terms, after)

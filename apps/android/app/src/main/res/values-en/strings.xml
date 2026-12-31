@@ -455,6 +455,14 @@
     <string name="ec_format_months_in">January,February,March,April,May,June,July,August,September,October,November,December</string>
     <string name="ec_acc_card_available">Available {{free}} of {{limit}}</string>
     <string name="ec_acc_card_lack">Available {{free}} of {{limit}}, {{lack}} short</string>
+    <string name="ec_acc_pay_card">Repay the card</string>
+    <string name="ec_acc_pay_lent">Payment to you</string>
+    <string name="ec_acc_pay_into">Where the money came</string>
+    <string name="ec_acc_pay_gain">Interest, income</string>
+    <string name="ec_acc_pay_back">Debt repaid</string>
+    <string name="ec_acc_pay_other">Another account</string>
+    <string name="ec_acc_pay_saved">Payment recorded</string>
+    <string name="ec_acc_pay_to">Repaid to</string>
     <string name="ec_item_color_s1">Blue</string>
     <string name="ec_item_color_s2">Orange</string>
     <string name="ec_item_color_s3">Emerald</string>

@@ -323,7 +323,7 @@ actor API {
                  currency: $0.currency ?? "RUB", name: $0.name, archived: $0.archived, icon: $0.icon, color: $0.color,
                  type: $0.accountType ?? "current", interest: conditions[$0.id]?["interest"] as? [String: Any],
                  terms: conditions[$0.id]?["terms"] as? [String: Any], position: $0.position ?? 0,
-                 hint: $0.hint ?? "", system: $0.system != nil)
+                 hint: $0.hint ?? "", system: $0.system != nil, role: $0.system)
         }.enumerated().sorted { ($0.element.position, $0.offset) < ($1.element.position, $1.offset) }.map(\.element)
         let ids = Set(items.map(\.id))
         guard ids.count == items.count else { throw invalid }

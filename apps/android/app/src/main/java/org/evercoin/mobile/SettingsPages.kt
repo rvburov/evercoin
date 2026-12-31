@@ -158,7 +158,12 @@ internal fun SettingsTab(session: MobileSession, book: Book, page: String, open:
         page == "help" -> HelpPage(book, go, open)
         page == "passcode" -> PasscodePage(session, open)
         page.startsWith("pin") -> PinPage(session, page == "pin-change") { open("passcode") }
-        page == "recurring" -> PlanPage(book, plan)
+        page == "recurring" -> {
+            // Проценты и платеж открывают свой счет — там их условия
+            var account by remember { mutableStateOf<CatalogRequest?>(null) }
+            PlanPage(book, plan) { account = CatalogRequest(Kind.account, it) }
+            if (!book.demo) Catalog(session, book, account, sheetsOnly = true) { account = null }
+        }
     }
 }
 
@@ -172,6 +177,7 @@ private fun SettingsHome(session: MobileSession, book: Book, open: (String) -> U
     var export by remember { mutableStateOf(false) }
     var language by remember { mutableStateOf(false) }
     var start by remember { mutableStateOf(false) }
+    var time by remember { mutableStateOf(false) }
     val locale = Locale.forLanguageTag(stringResource(S.ec_mobile_lang))
     Text(book.name, Modifier.padding(start = 20.dp, top = 16.dp), fontSize = 22.sp, fontWeight = FontWeight.Medium)
     if (!book.demo) Group {
@@ -203,7 +209,22 @@ private fun SettingsHome(session: MobileSession, book: Book, open: (String) -> U
     }
     if (!book.demo) {
         Caption(stringResource(S.ec_settings_recurring))
-        Group { Line(stringResource(S.ec_plans_all), value = book.planned.size.toString(), click = { open("recurring") }) }
+        Group {
+            Line(stringResource(S.ec_plans_all), value = book.planned.size.toString(), click = { open("recurring") })
+            // В это время операции запишутся сами, а напоминания придут уведомлением
+            Line(stringResource(S.ec_settings_default_time), stringResource(S.ec_settings_repeats_at).replace("{{time}}", book.planTime),
+                book.planTime, click = { time = true })
+        }
+    }
+    if (time) {
+        val (hour, minute) = book.planTime.split(":").map { it.toIntOrNull() ?: 0 }.let { it.getOrElse(0) { 9 } to it.getOrElse(1) { 0 } }
+        val state = rememberTimePickerState(hour, minute, is24Hour = true)
+        AlertDialog(onDismissRequest = { time = false }, title = { Text(stringResource(S.ec_settings_repeat_time)) },
+            text = { TimePicker(state) },
+            confirmButton = { Button({
+                session.preference("repeatTime", "%02d:%02d".format(state.hour, state.minute)) { time = false }
+            }) { Text(stringResource(S.ec_common_save)) } },
+            dismissButton = { TextButton({ time = false }) { Text(stringResource(S.ec_common_cancel)) } })
     }
     Caption(stringResource(S.ec_settings_main))
     Group {

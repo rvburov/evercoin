@@ -159,7 +159,7 @@ private fun restOn(id: String, opening: Long, entries: List<Entry>, side: String
     maxOf(accountBalance(id, opening, entries.filter { it.date <= date }).let { if (side == "debt") -it else it }, 0)
 
 // Что платят в день date: проценты и часть долга. after — прошлый платеж. Кредитную карту не считаем
-private fun payOn(id: String, opening: Long, entries: List<Entry>, rule: PayRule, terms: Terms?, side: String,
+internal fun payOn(id: String, opening: Long, entries: List<Entry>, rule: PayRule, terms: Terms?, side: String,
                   after: String, date: String): Pair<Long, Long> {
     if (terms?.view == "credit-card") return 0L to 0L
     val from = if (after == rule.since) after else accrualEnd(rule, terms, after)

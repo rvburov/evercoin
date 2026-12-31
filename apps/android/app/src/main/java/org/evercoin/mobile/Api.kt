@@ -213,7 +213,7 @@ class Api(private val transport: Transport = Https) {
                 it.getLong("budget"), it.getBoolean("included"), it.str("currency") ?: "RUB",
                 it.getString("name"), it.getBoolean("archived"), it.getString("icon"), it.str("color"),
                 it.optString("accountType").ifEmpty { "current" }, it.optJSONObject("interest")?.toString(),
-                it.optJSONObject("terms")?.toString(), it.optInt("position"), it.optString("hint"), !it.isNull("system"))
+                it.optJSONObject("terms")?.toString(), it.optInt("position"), it.optString("hint"), !it.isNull("system"), it.str("system"))
         }.sortedBy { it.position }
         val ids = items.map { it.id }.toSet()
         require(ids.size == items.size)
@@ -316,13 +316,27 @@ class Api(private val transport: Transport = Https) {
     }
 
     // «Записать» по напоминанию и «Записать сейчас»: операция и отметка даты одной транзакцией
-    private fun settle(book: Book, entry: Entry, target: Settle) {
-        val op = JSONObject().put("id", uuid(entry.id)).put("sourceId", entry.sourceId).put("targetId", entry.targetId)
-            .put("amount", entry.amount).put("date", entry.date).put("note", entry.note).put("tagIds", JSONArray(entry.tagIds))
-            .put("targetAmount", entry.targetAmount ?: JSONObject.NULL)
+    private fun settle(book: Book, entry: Entry, target: Settle) = settleAll(book, listOf(entry to null), target)
+
+    // Запись по расписанию одной транзакцией: одна или две операции и отметка даты.
+    // Вторая в паре — счет, за который проценты (forId). kind interest — платеж закрыт, partial — вернули часть
+    fun settleAll(book: Book, parts: List<Pair<Entry, String?>>, target: Settle) {
+        require(parts.size in 1..2 && target.kind in setOf("interest", "partial", "repeat", "future"))
+        val operations = JSONArray()
+        for ((entry, forId) in parts) {
+            require(entry.amount in 1..MAX_CENTS)
+            operations.put(JSONObject().put("id", uuid(entry.id)).put("sourceId", entry.sourceId).put("targetId", entry.targetId)
+                .put("amount", entry.amount).put("date", entry.date).put("note", entry.note).put("tagIds", JSONArray(entry.tagIds))
+                .put("targetAmount", entry.targetAmount ?: JSONObject.NULL).apply { forId?.let { put("forId", uuid(it)) } })
+        }
         request("/books/" + uuid(book.id) + "/settlements", "POST", JSONObject()
             .put("target", JSONObject().put("kind", target.kind).put("id", uuid(target.id)).put("date", target.date))
-            .put("operations", JSONArray().put(op)))
+            .put("operations", operations))
+    }
+
+    // Напоминание о платеже из карточки счета пропустили: следующее — со следующего дня платежа
+    fun interestDone(book: Book, account: String, date: String) {
+        request("/books/" + uuid(book.id) + "/items/" + uuid(account) + "/interest/done", "POST", JSONObject().put("date", date))
     }
 
     // Новая строка «Запланировано» или правка, как server.ts в вебе: уходят только измененные поля,

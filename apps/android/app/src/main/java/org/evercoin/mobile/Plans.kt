@@ -63,7 +63,9 @@ fun plannedTotals(book: Book, from: String, to: String): Pair<Long, Long> {
         val sum = times * (convert(plan.amount, (if (gets) target else source).currency, book.currency, last, book.rates) ?: 0L)
         if (gets) income += sum else expense += sum
     }
-    return income to expense
+    // И проценты с платежами из карточек счетов
+    val (gain, loss) = interestTotals(book, from, to)
+    return income + gain to expense + loss
 }
 
 // Расписание от новой ближайшей даты: число месяца и день недели — от нее (scheduleAt в packages/domain)

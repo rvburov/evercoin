@@ -455,6 +455,14 @@
     <string name="ec_format_months_in">январе,феврале,марте,апреле,мае,июне,июле,августе,сентябре,октябре,ноябре,декабре</string>
     <string name="ec_acc_card_available">Доступно {{free}} из {{limit}}</string>
     <string name="ec_acc_card_lack">Доступно {{free}} из {{limit}}, не хватает {{lack}}</string>
+    <string name="ec_acc_pay_card">Погасить карту</string>
+    <string name="ec_acc_pay_lent">Вам должны заплатить</string>
+    <string name="ec_acc_pay_into">Куда пришли деньги</string>
+    <string name="ec_acc_pay_gain">Проценты, в доход</string>
+    <string name="ec_acc_pay_back">Возврат долга</string>
+    <string name="ec_acc_pay_other">Другой счет</string>
+    <string name="ec_acc_pay_saved">Платеж записан</string>
+    <string name="ec_acc_pay_to">Вернут на</string>
     <string name="ec_item_color_s1">Синий</string>
     <string name="ec_item_color_s2">Оранжевый</string>
     <string name="ec_item_color_s3">Изумрудный</string>

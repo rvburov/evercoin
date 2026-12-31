@@ -96,6 +96,8 @@ struct Dashboard: View {
     @State private var template: Entry?
     @State private var settle: Settle?
     @State private var planning: (plan: Plan, new: Bool)?
+    // Окно «Платеж по кредиту»
+    @State private var paying: InterestPlan?
     @State private var resetting = false
     private let tabs = ["home", "feed", "add", "stats", "settings"]
     private let symbols = ["square.grid.2x2", "list.bullet.rectangle", "plus", "chart.pie", "gearshape"]
@@ -151,6 +153,26 @@ struct Dashboard: View {
         draft = source
     }
 
+    // «Записать» у процентов и платежа из карточки счета: со счетом оплаты — окно платежа, без него — окно операции
+    private func recordInterest(_ row: InterestPlan) {
+        let account = row.account
+        if let payer = row.payer ?? (row.scheduled ? lastAccount(book, currency: account.currency, except: account.id) : nil) {
+            var next = row
+            next.payer = payer
+            paying = next
+            return
+        }
+        let debt = row.side == "debt"
+        let source = debt ? account.id : (row.item?.id ?? ""), target = debt ? (row.item?.id ?? "") : (row.payout ?? account).id
+        guard let item = book.active.first(where: { $0.id == source }), book.active.contains(where: { $0.id == target }) else {
+            session.notice = "errors.ledger.account_archived"
+            return
+        }
+        template = Entry(sourceId: source, targetId: target, amount: row.interest, date: Dates.day())
+        settle = Settle(kind: "interest", id: account.id, date: row.date)
+        draft = item
+    }
+
     // Плитку отпустили на другой: доход → счет, счет → расход или счет; в режиме правки — новое место в папке
     private func drop(_ from: Item, _ point: CGPoint) {
         guard let id = drag.under(point, except: from.id), let to = book.active.first(where: { $0.id == id }) else { return }
@@ -203,11 +225,21 @@ struct Dashboard: View {
                     case 1:
                         // Как в вебе: наступившие напоминания — в ленте без отбора за период с сегодняшним днем
                         if feedItem == nil && statement.span.first <= Dates.day() && statement.span.last >= Dates.day() {
-                            ReminderCards(book: book, record: recordPlan) { session.skipPlan($0) }
+                            ReminderCards(book: book, record: recordPlan, skip: { session.skipPlan($0) }, recordInterest: recordInterest) {
+                                session.skipInterest($0)
+                            }
                         }
                         if book.plannedInFeed {
                             let last = Dates.iso.string(from: Dates.calendar.date(byAdding: .month, value: 1, to: Date()) ?? Date())
-                            let due = book.plans.filter { $0.date <= last && $0.date >= statement.span.first && $0.date <= statement.span.last }
+                            let today = Dates.day()
+                            func shown(_ date: String) -> Bool { date <= last && date >= statement.span.first && date <= statement.span.last }
+                            // И проценты с платежами, которые запишутся сами, как plannedEntries в вебе
+                            let interest = interestPlans(book, today: today).filter { $0.mode == "operation" && $0.date >= today && shown($0.date) }
+                                .flatMap { row in interestEntries(row).enumerated().map { index, part in
+                                    Entry(sourceId: part.entry.sourceId, targetId: part.entry.targetId, amount: part.entry.amount,
+                                          date: part.entry.date, id: "interest:" + row.account.id + ":" + String(index))
+                                } }
+                            let due = (book.plans.filter { shown($0.date) } + interest).sorted { $0.date < $1.date }
                             if !due.isEmpty { PlanList(session: session, book: book, rows: due).background(Ink.surface) }
                         }
                         Feed(rows: statement.rows, book: book, only: feedItem, remove: { row in
@@ -313,6 +345,15 @@ struct Dashboard: View {
             }
             .interactiveDismissDisabled(session.busy)
             .modifier(SessionStatus(session: session))
+        }
+        .sheet(isPresented: Binding(get: { paying != nil }, set: { if !$0 { paying = nil } })) {
+            if let row = paying {
+                PaymentSheet(book: book, row: row, skip: { session.skipInterest(row) { paying = nil } }) { parts in
+                    session.payInterest(row, parts) { paying = nil }
+                }
+                .interactiveDismissDisabled(session.busy)
+                .modifier(SessionStatus(session: session))
+            }
         }
         .confirmationDialog(tr("app.resetQ"), isPresented: $resetting, titleVisibility: .visible) {
             Button(tr("common.reset"), role: .destructive) {

@@ -1,5 +1,7 @@
 package org.evercoin.mobile
 
+import java.time.LocalDate
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -324,7 +326,32 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
     }
 
     // «Пропустить» у напоминания: ближайшей становится следующая дата, разовое уходит из списка
-    fun skipPlan(plan: Plan) = update({ api, current -> api.skip(current, plan.entry()) }) { toast = Toast(S.ec_plans_skipped) }
+    // «Отменить» возвращает прежнюю дату; разовое напоминание ушло из списка — вернется новой строкой
+    fun skipPlan(plan: Plan) = update({ api, current -> api.skip(current, plan.entry()) }) {
+        toast = Toast(S.ec_plans_skipped) {
+            update({ api, current ->
+                val now = current.planned.firstOrNull { it.id == plan.id }
+                if (now != null) api.savePlan(current, plan, now, emptyList())
+                else api.savePlan(current, plan.copy(id = java.util.UUID.randomUUID().toString(), op = null), null, emptyList())
+            }) {}
+        }
+    }
+
+    // Платеж по кредиту или займу: проценты и долг одной записью вместе с отметкой даты.
+    // Один платеж в конце срока: вернули часть — напоминание остается до остатка
+    fun payInterest(row: InterestPlan, parts: List<Pair<Entry, String?>>, done: () -> Unit) = update({ api, current ->
+        val closes = row.terms?.method != "end" || row.date <= LocalDate.now().toString()
+        api.settleAll(current, parts, Settle(if (closes) "interest" else "partial", row.account.id, row.date))
+    }) {
+        done()
+        toast = Toast(if (row.scheduled) S.ec_acc_pay_saved else S.ec_plans_payment_saved)
+    }
+
+    // «Пропустить» у процентов и платежа из карточки счета: следующее — со следующего дня платежа
+    fun skipInterest(row: InterestPlan, done: () -> Unit = {}) = update({ api, current -> api.interestDone(current, row.account.id, row.date) }) {
+        done()
+        toast = Toast(S.ec_plans_skipped)
+    }
 
     // Свайп в ленте: удалить сразу, «Отменить» возвращает ту же операцию с ее повтором
     fun remove(entry: Entry, saveDemo: (List<Entry>) -> Unit) = run {
