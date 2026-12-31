@@ -207,7 +207,9 @@ struct Dashboard: View {
             // Ведут плитку к краю — главная едет сама
             .task(id: drag.item?.id) {
                 while drag.item != nil, !Task.isCancelled {
-                    if let anchor = autoScrollStep(finger: drag.point.y + drag.content.minY, viewport: drag.viewport, content: drag.content) {
+                    let view = drag.viewport, content = drag.content
+                    if let anchor = autoScrollStep(finger: drag.point.y + content.minY, top: view.minY, bottom: view.maxY,
+                                                   contentTop: content.minY, contentHeight: content.height) {
                         reader.scrollTo(homeContent, anchor: UnitPoint(x: 0.5, y: anchor))
                     }
                     try? await Task.sleep(nanoseconds: 16_000_000)

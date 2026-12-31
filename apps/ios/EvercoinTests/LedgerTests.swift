@@ -345,17 +345,18 @@ final class LedgerTests: XCTestCase {
 
     // Автопрокрутка главной при переносе плитки: у нижнего края вниз, у верхнего вверх, на концах стоит
     func testAutoScrollStepNearEdges() throws {
-        let viewport = CGRect(x: 0, y: 100, width: 390, height: 600)
-        // Содержимое 1600, прокручено на 200: ехать есть куда на 1000
-        let content = CGRect(x: 0, y: -100, width: 390, height: 1600)
-        XCTAssertEqual(try XCTUnwrap(autoScrollStep(finger: 690, viewport: viewport, content: content)), 214 / 1000, accuracy: 1e-9)
-        XCTAssertEqual(try XCTUnwrap(autoScrollStep(finger: 120, viewport: viewport, content: content)), 186 / 1000, accuracy: 1e-9)
-        XCTAssertNil(autoScrollStep(finger: 400, viewport: viewport, content: content))
+        // Видно с 100 до 700; содержимое 1600, прокручено на 200: ехать есть куда на 1000
+        func step(_ finger: Double, contentTop: Double = -100, height: Double = 1600) -> Double? {
+            autoScrollStep(finger: finger, top: 100, bottom: 700, contentTop: contentTop, contentHeight: height)
+        }
+        XCTAssertEqual(try XCTUnwrap(step(690)), 214 / 1000, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(step(120)), 186 / 1000, accuracy: 1e-9)
+        XCTAssertNil(step(400))
         // Уже внизу и уже вверху — стоит; содержимое короче экрана — тоже
-        XCTAssertNil(autoScrollStep(finger: 690, viewport: viewport, content: content.offsetBy(dx: 0, dy: -800)))
-        XCTAssertNil(autoScrollStep(finger: 120, viewport: viewport, content: content.offsetBy(dx: 0, dy: 200)))
-        XCTAssertNil(autoScrollStep(finger: 690, viewport: viewport, content: CGRect(x: 0, y: 100, width: 390, height: 500)))
+        XCTAssertNil(step(690, contentTop: -900))
+        XCTAssertNil(step(120, contentTop: 100))
+        XCTAssertNil(step(690, contentTop: 100, height: 500))
         // Почти внизу — до самого низа, не дальше
-        XCTAssertEqual(try XCTUnwrap(autoScrollStep(finger: 690, viewport: viewport, content: content.offsetBy(dx: 0, dy: -795))), 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(step(690, contentTop: -895)), 1, accuracy: 1e-9)
     }
 }
