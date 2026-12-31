@@ -342,4 +342,20 @@ final class LedgerTests: XCTestCase {
         XCTAssertEqual(fxRate(spent: 10_000, got: 900_000)?.forward, false)
         XCTAssertNil(fxRate(spent: 0, got: 100))
     }
+
+    // Автопрокрутка главной при переносе плитки: у нижнего края вниз, у верхнего вверх, на концах стоит
+    func testAutoScrollStepNearEdges() throws {
+        let viewport = CGRect(x: 0, y: 100, width: 390, height: 600)
+        // Содержимое 1600, прокручено на 200: ехать есть куда на 1000
+        let content = CGRect(x: 0, y: -100, width: 390, height: 1600)
+        XCTAssertEqual(try XCTUnwrap(autoScrollStep(finger: 690, viewport: viewport, content: content)), 214 / 1000, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(autoScrollStep(finger: 120, viewport: viewport, content: content)), 186 / 1000, accuracy: 1e-9)
+        XCTAssertNil(autoScrollStep(finger: 400, viewport: viewport, content: content))
+        // Уже внизу и уже вверху — стоит; содержимое короче экрана — тоже
+        XCTAssertNil(autoScrollStep(finger: 690, viewport: viewport, content: content.offsetBy(dx: 0, dy: -800)))
+        XCTAssertNil(autoScrollStep(finger: 120, viewport: viewport, content: content.offsetBy(dx: 0, dy: 200)))
+        XCTAssertNil(autoScrollStep(finger: 690, viewport: viewport, content: CGRect(x: 0, y: 100, width: 390, height: 500)))
+        // Почти внизу — до самого низа, не дальше
+        XCTAssertEqual(try XCTUnwrap(autoScrollStep(finger: 690, viewport: viewport, content: content.offsetBy(dx: 0, dy: -795))), 1, accuracy: 1e-9)
+    }
 }

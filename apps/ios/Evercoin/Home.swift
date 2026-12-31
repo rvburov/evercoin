@@ -7,10 +7,16 @@ final class HomeDrag: ObservableObject {
     @Published var item: Item?
     @Published var point: CGPoint = .zero
     var tiles: [String: CGRect] = [:]
+    // Видимая часть главной и все ее содержимое на экране: у края плитку везут, лента едет сама
+    var viewport: CGRect = .zero
+    var content: CGRect = .zero
     func under(_ point: CGPoint, except: String) -> String? {
         tiles.first { $0.key != except && $0.value.contains(point) }?.key
     }
 }
+
+// Содержимое главной: к нему прокручивает автопрокрутка
+let homeContent = "home-content"
 
 // Куда можно перетащить: как в вебе — доход на счет, счет на расход или счет
 func dropPair(_ from: Item, _ to: Item) -> Bool {
@@ -143,7 +149,8 @@ private struct HomeTile: View {
                         if moving { drag.point = change.location }
                     }
                     .onEnded { value in
-                        if moving, case let .second(true, change) = value, let change { drop(item, change.location) }
+                        // Точка в drag.point: пока лента ехала под неподвижным пальцем, ее сдвигала автопрокрутка
+                        if moving, case .second(true, _) = value { drop(item, drag.point) }
                         pressed = nil
                         moving = false
                         drag.item = nil

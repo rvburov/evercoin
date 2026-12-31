@@ -141,6 +141,7 @@ struct Dashboard: View {
                 } else { header(statement) }
             }
             if tab != 4 {
+            ScrollViewReader { reader in
             ScrollView {
                 VStack(spacing: 0) {
                     switch tab {
@@ -182,11 +183,36 @@ struct Dashboard: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 110)
                 .coordinateSpace(name: "home")
+                .background(GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { drag.content = proxy.frame(in: .global) }
+                        .onChange(of: proxy.frame(in: .global)) { old, frame in
+                            // Лента уехала под неподвижным пальцем — плитка остается под ним
+                            if drag.item != nil { drag.point.y -= frame.minY - old.minY }
+                            drag.content = frame
+                        }
+                })
+                .id(homeContent)
                 .overlay(alignment: .topLeading) {
                     if let item = drag.item {
                         Ghost(item: item, book: book, statement: statement).position(drag.point)
                     }
                 }
+            }
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { drag.viewport = proxy.frame(in: .global) }
+                    .onChange(of: proxy.frame(in: .global)) { _, frame in drag.viewport = frame }
+            })
+            // Ведут плитку к краю — главная едет сама
+            .task(id: drag.item?.id) {
+                while drag.item != nil, !Task.isCancelled {
+                    if let anchor = autoScrollStep(finger: drag.point.y + drag.content.minY, viewport: drag.viewport, content: drag.content) {
+                        reader.scrollTo(homeContent, anchor: UnitPoint(x: 0.5, y: anchor))
+                    }
+                    try? await Task.sleep(nanoseconds: 16_000_000)
+                }
+            }
             }
             .id(tab)
             .scrollIndicators(.hidden)
