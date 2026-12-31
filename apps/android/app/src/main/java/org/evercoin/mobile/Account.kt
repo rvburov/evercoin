@@ -148,9 +148,7 @@ class MobileSession(application: android.app.Application) : androidx.lifecycle.A
     fun memories(save: List<MemoryEntry>, forget: List<String> = emptyList(), done: () -> Unit = {}) {
         val current = book ?: return
         if (!current.demo) return update({ api, value -> api.memories(value, save, forget) }, done)
-        val fresh = save.associateBy { it.id }
-        val next = current.memories.filterNot { it.id in forget }.map { fresh[it.id] ?: it } +
-            save.filter { entry -> current.memories.none { it.id == entry.id } }
+        val next = applyMemories(current.memories, save, forget)
         demoStore.edit().putString("memories", JSONArray(next.map { memoryJson(it) }).toString()).apply()
         book = current.copy(memories = next)
         done()

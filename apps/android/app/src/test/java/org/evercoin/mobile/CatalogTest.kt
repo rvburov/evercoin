@@ -49,6 +49,58 @@ class CatalogTest {
 
     private fun item(id: String) = book.items.first { it.id == id }
 
+    // «Для помощника»: три частых магазина, «Еще», «Забыть», «Добавить» с переносом и подсказка.
+    // Названия вымышленные
+    private fun memoryBook(cards: Boolean = true) = book.copy(
+        items = book.items + Item("cafe", Kind.expense, name = "Cafe", icon = "coffee") +
+            Item("interest", Kind.income, name = "Interest", icon = "percent", system = true),
+        entries = book.entries + listOf("AUCHAN", "AUCHAN", "LENTA", "LENTA", "DIXY").mapIndexed { i, place ->
+            Entry("card", "food", 100, day, id = "p$i", place = place) },
+        memories = listOf("AUCHAN", "LENTA", "DIXY", "SPAR").map { MemoryEntry("m$it", Kind.expense, it, listOf(it), "food") } +
+            MemoryEntry("ms", Kind.expense, "SHOKOLADNITSA", listOf("SHOKOLADNITSA"), "cafe"),
+        prefs = Prefs(memoryCards = cards))
+
+    private fun openWith(next: Book, request: CatalogRequest) {
+        ui.activity.setContent {
+            val model = androidx.lifecycle.viewmodel.compose.viewModel<MobileSession>()
+            androidx.compose.runtime.CompositionLocalProvider(LocalBook provides next) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { Catalog(model, next, request) }
+            }
+        }
+        ui.waitForIdle()
+    }
+
+    @Test fun assistantSectionInTheItemCard() {
+        openWith(memoryBook(), CatalogRequest(Kind.expense, item("food")))
+        ui.onNodeWithText(text(S.ec_memory_section)).performScrollTo().assertExists()
+        ui.onNodeWithText(text(S.ec_memory_list_expense)).assertExists()
+        ui.onNodeWithText("4").assertExists()
+        // Частые — по операциям: A и B по два раза, C один; D — в «Еще»
+        for (name in listOf("AUCHAN", "LENTA", "DIXY")) ui.onNodeWithText(name).assertExists()
+        ui.onNodeWithText("SPAR").assertDoesNotExist()
+        ui.onNodeWithText(text(S.ec_memory_more).replace("{{count}}", "1") + " ›").assertExists()
+        click(ui.onNodeWithContentDescription(text(S.ec_memory_forget_name).replace("{{name}}", "AUCHAN")))
+        ui.onNodeWithText("AUCHAN").assertDoesNotExist()
+        ui.onNodeWithText("SPAR").assertExists()
+        // «Добавить»: название другой статьи предлагают перенести
+        click(ui.onNodeWithText("+ " + text(S.ec_memory_add)))
+        ui.onNodeWithText(text(S.ec_memory_add_title_expense)).assertExists()
+        // У статьи тоже есть «Название»: поле окна — последнее
+        ui.onAllNodes(hasSetTextAction() and hasText(text(S.ec_memory_name))).onLast().performTextInput("SHOKOLADNITSA")
+        ui.onNodeWithText(text(S.ec_memory_elsewhere).replace("{{item}}", "Cafe")).assertExists()
+        click(ui.onNodeWithText(text(S.ec_memory_move)))
+        ui.onNodeWithText("SHOKOLADNITSA").assertExists()
+        ui.onNode(hasSetTextAction() and hasText(text(S.ec_memory_hint))).performScrollTo().assertExists()
+    }
+
+    @Test fun assistantSectionFollowsTheSettingAndSkipsAppItems() {
+        openWith(memoryBook(cards = false), CatalogRequest(Kind.expense, item("food")))
+        ui.onNodeWithText(text(S.ec_memory_section)).assertDoesNotExist()
+        val book = memoryBook()
+        openWith(book, CatalogRequest(Kind.income, book.items.first { it.id == "interest" }))
+        ui.onNodeWithText(text(S.ec_memory_section)).assertDoesNotExist()
+    }
+
     @Test fun iconAndColorOfAnExpense() {
         open(CatalogRequest(Kind.expense, item("food")))
         click(ui.onNodeWithContentDescription(text(S.ec_item_choose_icon)))

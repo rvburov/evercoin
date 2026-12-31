@@ -122,6 +122,7 @@ private struct Snapshot: Decodable {
         let included, archived, deleted: Bool
         let currency, color, accountType: String?
         let position: Int?
+        let hint, system: String?
     }
     struct Memory: Decodable {
         let id, kind, name: String
@@ -306,7 +307,8 @@ actor API {
             Item(id: $0.id, kind: $0.kind, opening: $0.opening, plan: $0.budget, included: $0.included,
                  currency: $0.currency ?? "RUB", name: $0.name, archived: $0.archived, icon: $0.icon, color: $0.color,
                  type: $0.accountType ?? "current", interest: conditions[$0.id]?["interest"] as? [String: Any],
-                 terms: conditions[$0.id]?["terms"] as? [String: Any], position: $0.position ?? 0)
+                 terms: conditions[$0.id]?["terms"] as? [String: Any], position: $0.position ?? 0,
+                 hint: $0.hint ?? "", system: $0.system != nil)
         }.enumerated().sorted { ($0.element.position, $0.offset) < ($1.element.position, $1.offset) }.map(\.element)
         let ids = Set(items.map(\.id))
         guard ids.count == items.count else { throw invalid }
@@ -379,6 +381,7 @@ actor API {
                 fields["interest"] = terms.interest ?? NSNull()
                 fields["terms"] = terms.terms ?? NSNull()
             }
+            if let hint = edit.hint { fields["hint"] = hint }
             if edit.create {
                 fields["id"] = id
                 fields["kind"] = edit.kind.rawValue
@@ -388,6 +391,10 @@ actor API {
                 } else { fields["budget"] = edit.amount }
                 _ = try await request(prefix + "/items", method: "POST", body: fields)
             } else { _ = try await request(prefix + "/items/" + id, method: "PATCH", body: fields) }
+            // «Для помощника»: записи памяти — после статьи, новой статье они уже могут принадлежать
+            if let change = edit.memories, !change.save.isEmpty || !change.forget.isEmpty {
+                try await memories(book, save: change.save, forget: change.forget)
+            }
         case let .bindTag(raw, item):
             // Статья метки: nil — общая, видна у всех статей
             _ = try await request(prefix + "/tags/" + uuid(raw), method: "PATCH", body: ["itemId": try item.map(uuid) ?? NSNull()])
@@ -555,6 +562,9 @@ struct ItemEdit {
     var id: String, kind: Kind, name: String, create: Bool, amount: Int64 = 0, currency = "RUB"
     var included = true, type = "current", icon: String, color: String? = nil
     var terms: (interest: [String: Any]?, terms: [String: Any]?)? = nil
+    // Подсказка помощнику: nil — не менялась; записи памяти — только разница
+    var hint: String? = nil
+    var memories: (save: [MemoryEntry], forget: [String])? = nil
 }
 
 func catalogAmount(_ raw: String, signed: Bool) -> Int64? {

@@ -20,6 +20,9 @@ struct Item: Identifiable {
     var terms: [String: Any]? = nil
     // Место плитки среди статей того же вида
     var position = 0
+    // Подсказка помощнику своими словами; system — статью завело приложение (проценты, «Вложения»)
+    var hint = ""
+    var system = false
 }
 
 struct Entry: Codable, Equatable {

@@ -133,6 +133,10 @@ private fun ItemSheet(book: Book, kind: Kind, item: Item?, cancel: () -> Unit, d
     var amount by remember { mutableStateOf("0") }
     var picking by remember { mutableStateOf(false) }
     var terms by remember { mutableStateOf(item?.let { TermsForm.of(it, restOf(book, it)) } ?: TermsForm()) }
+    // «Для помощника»: подсказка и записи памяти — черновик до «Сохранить», как остальные поля
+    var hint by remember { mutableStateOf(item?.hint.orEmpty()) }
+    val known = remember { book.memories }
+    var memories by remember { mutableStateOf(known) }
     val account = kind == Kind.account
     val value = catalogAmount(amount, account)
     val settled = if (account) terms.settle(type) { other ->
@@ -226,15 +230,20 @@ private fun ItemSheet(book: Book, kind: Kind, item: Item?, cancel: () -> Unit, d
                     " · " + sign(if (account) currency else book.currency)) })
             if (!account) Text(stringResource(S.ec_item_plan_all), color = Ink.fg3, fontSize = 12.sp)
         }
+        if (book.prefs.memoryCards && item?.system != true)
+            MemorySection(book, kind, id, memories, hint, { hint = it }) { memories = it }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(cancel) { Text(stringResource(S.ec_common_cancel)) }
             Button({
                 val text = name.trim()
                 val extra = settled?.takeIf { sendTerms }?.let { AccountTerms(it.interest, it.terms) }
                 val opening = if (fromTerms) settled!!.opening else value ?: 0L
+                val note = hint.trim().takeIf { it != item?.hint.orEmpty() }
+                val (save, forget) = memoryDiff(known, memories)
                 submit { api, current ->
                     api.item(current, id, kind, text, creating, opening, currency, included, type, icon,
-                        if (account) null else color, extra)
+                        if (account) null else color, extra, note)
+                    if (save.isNotEmpty() || forget.isNotEmpty()) api.memories(current, save, forget)
                 }
             }, enabled = valid) { Text(stringResource(S.ec_common_save)) }
         }

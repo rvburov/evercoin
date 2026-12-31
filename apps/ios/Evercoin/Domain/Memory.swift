@@ -35,6 +35,8 @@ struct MemoryEntry: Identifiable, Equatable {
 
 let memoryNameMax = 40
 let memoryNamesMax = 20
+// Подсказка помощнику в карточке статьи, как HINT_MAX в packages/domain
+let hintMax = 200
 private let gramSize = 5
 
 private let latin: [Character: String] = [
@@ -216,6 +218,20 @@ func saveMemory(_ list: [MemoryEntry], _ entry: MemoryEntry) -> (save: [MemoryEn
         } else { forget.append(other.id) }
     }
     return (save, forget)
+}
+
+// Список после правок: save заменяет записи с тем же id или добавляется, forget — убирает
+func applyMemories(_ list: [MemoryEntry], save: [MemoryEntry], forget: [String]) -> [MemoryEntry] {
+    let fresh = Dictionary(save.map { ($0.id, $0) }) { _, last in last }
+    return list.filter { !forget.contains($0.id) }.map { fresh[$0.id] ?? $0 } + save.filter { entry in !list.contains { $0.id == entry.id } }
+}
+
+// Что отправить на сервер после правок в карточке: измененные и новые записи, забытые id.
+// Только разница: пока карточка открыта, помощник мог запомнить новое
+func memoryDiff(_ before: [MemoryEntry], _ after: [MemoryEntry]) -> (save: [MemoryEntry], forget: [String]) {
+    let old = Dictionary(before.map { ($0.id, $0) }) { first, _ in first }
+    let kept = Set(after.map(\.id))
+    return (after.filter { old[$0.id] != $0 }, before.filter { !kept.contains($0.id) }.map(\.id))
 }
 
 // Записать ответ человека: та же запись меняет статью, новая — добавляется

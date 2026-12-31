@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -255,6 +257,120 @@ private fun MemorySheet(book: Book, entry: MemoryEntry, forget: (() -> Unit)?, s
             }
         }
         if (forget != null) Text(stringResource(S.ec_memory_forget_hint), color = Ink.fg2, fontSize = 13.sp)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// Сколько частых записей видно в карточке статьи, как CHIPS в вебе
+private const val CHIPS = 3
+
+// Раздел «Для помощника» в карточке статьи: частые магазины, карты или кто платит,
+// «Добавить» и подсказка. Все правки — черновик карточки, уходят по «Сохранить»
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun MemorySection(book: Book, kind: Kind, itemId: String, memories: List<MemoryEntry>, hint: String,
+                           onHint: (String) -> Unit, onChange: (List<MemoryEntry>) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf<MemoryEntry?>(null) }
+    // Добавленные сейчас — первыми: видно, что они появились
+    var fresh by remember { mutableStateOf(emptyList<String>()) }
+    val draft = book.copy(memories = memories)
+    val usage = remember(book.entries, memories) { memoryUsage(draft) }
+    val own = memories.filter { it.itemId == itemId }
+        .sortedWith(compareByDescending<MemoryEntry> { usage[it.id]?.count ?: 0 }.thenBy { it.name.lowercase() })
+    val shown = (own.filter { it.id in fresh } + own.filter { it.id !in fresh }).take(CHIPS)
+    val title = stringResource(when (kind) {
+        Kind.expense -> S.ec_memory_list_expense; Kind.income -> S.ec_memory_list_income; Kind.account -> S.ec_memory_list_account
+    })
+    fun forget(entry: MemoryEntry) = onChange(memories.filterNot { it.id == entry.id })
+    fun save(entry: MemoryEntry) {
+        val (save, drop) = saveMemory(memories, entry)
+        onChange(applyMemories(memories, save, drop))
+    }
+    Text(stringResource(S.ec_memory_section), color = Ink.fg2, fontSize = 13.sp)
+    Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(Ink.surface2).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row {
+            Text(title, Modifier.weight(1f), color = Ink.fg2, fontSize = 12.sp)
+            if (own.isNotEmpty()) Text(own.size.toString(), color = Ink.fg2, fontSize = 12.sp)
+        }
+        if (own.isEmpty()) Text(stringResource(S.ec_memory_empty), color = Ink.fg3, fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            shown.forEach { entry ->
+                val openLabel = stringResource(S.ec_memory_open_name).replace("{{name}}", entry.name)
+                val forgetLabel = stringResource(S.ec_memory_forget_name).replace("{{name}}", entry.name)
+                InputChip(false, { opened = entry }, { Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    Modifier.semantics { onClick(openLabel) { opened = entry; true } },
+                    trailingIcon = {
+                        Text("×", Modifier.clickable(onClickLabel = forgetLabel) { forget(entry) }
+                            .semantics { contentDescription = forgetLabel }.padding(horizontal = 2.dp), fontSize = 16.sp)
+                    })
+            }
+            if (own.size > shown.size) AssistChip({ all = true },
+                { Text(stringResource(S.ec_memory_more).replace("{{count}}", (own.size - shown.size).toString()) + " ›") })
+            val addLabel = stringResource(S.ec_memory_add)
+            AssistChip({ adding = true }, { Text("+ $addLabel") },
+                Modifier.semantics { contentDescription = "$addLabel: " + title.lowercase() })
+        }
+    }
+    OutlinedTextField(hint, { onHint(it.replace(Regex("\\s*\\n\\s*"), " ").take(HINT_MAX)) }, Modifier.fillMaxWidth(),
+        label = { Text(stringResource(S.ec_memory_hint)) }, placeholder = { Text(stringResource(S.ec_memory_hint_empty)) })
+    if (all) ModalBottomSheet(onDismissRequest = { all = false }, containerColor = Ink.surface) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(title, Modifier.padding(start = 20.dp, top = 4.dp, bottom = 8.dp), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            Group { own.forEach { MemoryRow(it, usage[it.id], false, { opened = it }) { forget(it) } } }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    opened?.let { entry ->
+        ModalBottomSheet(onDismissRequest = { opened = null }, containerColor = Ink.surface) {
+            MemorySheet(draft, entry, { opened = null; forget(entry) }) { changed -> opened = null; save(changed) }
+        }
+    }
+    if (adding) ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = Ink.surface) {
+        AddMemorySheet(draft, kind, itemId, { adding = false }) { entry ->
+            adding = false
+            fresh = listOf(entry.id) + fresh
+            save(entry)
+        }
+    }
+}
+
+// «Добавить» из карточки: одно поле. Такое название уже у другой статьи — предложим перенести
+@Composable
+private fun AddMemorySheet(book: Book, kind: Kind, itemId: String, cancel: () -> Unit, add: (MemoryEntry) -> Unit) {
+    var value by remember { mutableStateOf("") }
+    val name = cleanMemoryName(value)
+    val valid = memoryKey(name, kind).isNotEmpty()
+    val same = if (valid) exactMemory(name, kind, book.memories) else null
+    val here = same?.itemId == itemId
+    Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(when (kind) {
+            Kind.expense -> S.ec_memory_add_title_expense; Kind.account -> S.ec_memory_add_title_account; Kind.income -> S.ec_memory_add_title_income
+        }), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        OutlinedTextField(value, { value = it.take(MEMORY_NAME_MAX) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text(stringResource(S.ec_memory_name)) }, isError = value.isNotBlank() && !valid,
+            supportingText = {
+                Text(when {
+                    same != null && here -> stringResource(S.ec_memory_already)
+                    same != null && same.ask -> stringResource(S.ec_memory_ask_now)
+                    same != null -> stringResource(S.ec_memory_elsewhere).replace("{{item}}", same.itemId?.let { label(it) }.orEmpty())
+                    value.isNotBlank() && !valid -> stringResource(S.ec_memory_bad_name)
+                    else -> stringResource(when (kind) {
+                        Kind.expense -> S.ec_memory_add_hint_expense; Kind.account -> S.ec_memory_add_hint_account; Kind.income -> S.ec_memory_add_hint_income
+                    })
+                })
+            })
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(cancel) { Text(stringResource(S.ec_common_cancel)) }
+            Button({
+                add(same?.copy(itemId = itemId, ask = false)
+                    ?: MemoryEntry(UUID.randomUUID().toString(), kind, name, emptyList(), itemId, false, true, Instant.now().toString()))
+            }, enabled = valid && !here) {
+                Text(stringResource(if (same != null && !here) S.ec_memory_move else S.ec_memory_add))
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }

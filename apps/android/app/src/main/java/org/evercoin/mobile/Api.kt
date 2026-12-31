@@ -211,7 +211,7 @@ class Api(private val transport: Transport = Https) {
                 it.getLong("budget"), it.getBoolean("included"), it.str("currency") ?: "RUB",
                 it.getString("name"), it.getBoolean("archived"), it.getString("icon"), it.str("color"),
                 it.optString("accountType").ifEmpty { "current" }, it.optJSONObject("interest")?.toString(),
-                it.optJSONObject("terms")?.toString(), it.optInt("position"))
+                it.optJSONObject("terms")?.toString(), it.optInt("position"), it.optString("hint"), !it.isNull("system"))
         }.sortedBy { it.position }
         val ids = items.map { it.id }.toSet()
         require(ids.size == items.size)
@@ -323,10 +323,12 @@ class Api(private val transport: Transport = Https) {
     }
 
     // Новая статья или правка: название, иконка, цвет; у счета — валюта, тип и «Учитывать в общем балансе»
+    // hint — подсказка помощнику: null — не менялась
     fun item(book: Book, id: String, kind: Kind, name: String, create: Boolean, amount: Long, currency: String,
-             included: Boolean, type: String, icon: String, color: String?, account: AccountTerms? = null) {
+             included: Boolean, type: String, icon: String, color: String?, account: AccountTerms? = null, hint: String? = null) {
         val path = "/books/" + uuid(book.id) + "/items"
         val values = JSONObject().put("name", name).put("icon", icon)
+        if (hint != null) values.put("hint", hint)
         if (kind == Kind.account) values.put("included", included).put("accountType", type)
         else values.put("color", color ?: JSONObject.NULL)
         if (account != null) values.put("interest", account.interest ?: JSONObject.NULL).put("terms", account.terms ?: JSONObject.NULL)

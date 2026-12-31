@@ -28,6 +28,22 @@ final class MemoryTests: XCTestCase {
                               shop("l", "LENTA", "food"), shop("v", "VKUSNOITOCHKA", "cafe")]
 
     // packages/domain/test/memory.test.ts
+    // Карточка статьи: на сервер уходит только разница, как withEdit в вебе
+    func testCardEditsSendOnlyTheDifference() {
+        let shops = [("m", "МАГНИТ", "food"), ("mk", "Магнит Косметик", "beauty"), ("l", "LENTA", "food")]
+            .map { MemoryEntry(id: $0.0, kind: .expense, name: $0.1, itemId: $0.2) }
+        var moved = shops[1]
+        moved.itemId = "food"
+        let added = MemoryEntry(id: "n", kind: .expense, name: "ПЕРЕКРЕСТОК", itemId: "food")
+        let after = applyMemories(shops, save: [moved, added], forget: ["l"])
+        XCTAssertEqual(after.map(\.id), ["m", "mk", "n"])
+        XCTAssertEqual(after[1].itemId, "food")
+        let diff = memoryDiff(shops, after)
+        XCTAssertEqual(diff.save.map(\.id), ["mk", "n"])
+        XCTAssertEqual(diff.forget, ["l"])
+        XCTAssertTrue(memoryDiff(shops, shops).save.isEmpty && memoryDiff(shops, shops).forget.isEmpty)
+    }
+
     func testMemoryLikeTheDomain() {
         let ids = { (text: String) in matchMemories(text, .expense, self.shops).map(\.id) }
         XCTAssertEqual(ids("MIR-0001 19:25 Покупка 470р LENTA-1201 Баланс: 12 000р"), ["l"])

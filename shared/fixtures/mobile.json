@@ -14,7 +14,9 @@
       "included": true,
       "archived": false,
       "deleted": false,
-      "budget": 0
+      "budget": 0,
+      "system": "interest",
+      "hint": ""
     },
     {
       "id": "a",
@@ -50,7 +52,9 @@
       "included": true,
       "archived": false,
       "deleted": false,
-      "budget": 0
+      "budget": 0,
+      "system": null,
+      "hint": "Продукты и обеды"
     }
   ],
   "tags": [

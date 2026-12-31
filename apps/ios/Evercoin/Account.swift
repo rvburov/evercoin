@@ -158,9 +158,7 @@ final class MobileSession: ObservableObject {
     func memories(save: [MemoryEntry], forget: [String] = [], done: @escaping () -> Void = {}) {
         guard let current = book else { return }
         if !current.demo { return modify({ api, value in try await api.memories(value, save: save, forget: forget) }, then: done) }
-        let fresh = Dictionary(save.map { ($0.id, $0) }) { first, _ in first }
-        let known = Set(current.memories.map(\.id))
-        let next = current.memories.filter { !forget.contains($0.id) }.map { fresh[$0.id] ?? $0 } + save.filter { !known.contains($0.id) }
+        let next = applyMemories(current.memories, save: save, forget: forget)
         if let data = try? JSONSerialization.data(withJSONObject: next.map(memoryFields)) { demoStore.set(data, forKey: "demo-memories") }
         var updated = current
         updated.memories = next

@@ -319,3 +319,193 @@ private struct MemorySheet: View {
         }
     }
 }
+
+// ---------- раздел «Для помощника» в карточке статьи ----------
+
+// Частых записей в карточке, как CHIPS в вебе
+private let memoryChips = 3
+
+// Черновик раздела: записи и подсказка уходят на сервер по «Сохранить» карточки
+struct ItemMemoryDraft {
+    var memories: [MemoryEntry]
+    var hint: String
+    // Добавленные сейчас — первыми: видно, что они появились
+    var fresh: [String] = []
+    var opened: MemoryEntry? = nil
+    var adding = false
+    var all = false
+
+    func book(_ book: Book) -> Book {
+        var draft = book
+        draft.memories = memories
+        return draft
+    }
+
+    func own(_ book: Book, _ itemId: String) -> [MemoryEntry] {
+        memoryOrder(memories.filter { $0.itemId == itemId }, memoryUsage(self.book(book)), "often")
+    }
+
+    mutating func forget(_ entry: MemoryEntry) { memories.removeAll { $0.id == entry.id } }
+
+    mutating func save(_ entry: MemoryEntry) {
+        let (save, drop) = saveMemory(memories, entry)
+        memories = applyMemories(memories, save: save, forget: drop)
+    }
+}
+
+private func memoryListTitle(_ kind: Kind) -> String { tr("memory.list." + kind.rawValue) }
+
+// Строки раздела в форме карточки: частые записи, «Еще», «Добавить» и подсказка
+struct ItemMemorySection: View {
+    let book: Book
+    let kind: Kind
+    let itemId: String
+    @Binding var draft: ItemMemoryDraft
+
+    var body: some View {
+        let own = draft.own(book, itemId)
+        let shown = Array((own.filter { draft.fresh.contains($0.id) } + own.filter { !draft.fresh.contains($0.id) }).prefix(memoryChips))
+        Section(tr("memory.section")) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(memoryListTitle(kind)).font(.caption).foregroundStyle(Ink.fg2)
+                    Spacer()
+                    if !own.isEmpty { Text(String(own.count)).font(.caption).foregroundStyle(Ink.fg2) }
+                }
+                if own.isEmpty { Text(tr("memory.empty")).font(.subheadline).foregroundStyle(Ink.fg3) }
+                Flow(spacing: 6) {
+                    ForEach(shown) { entry in
+                        HStack(spacing: 4) {
+                            Button(entry.name) { draft.opened = entry }
+                                .accessibilityLabel(tr("memory.openName").replacingOccurrences(of: "{{name}}", with: entry.name))
+                            Button { draft.forget(entry) } label: { Image(systemName: "xmark").font(.caption2) }
+                                .accessibilityLabel(tr("memory.forgetName").replacingOccurrences(of: "{{name}}", with: entry.name))
+                        }
+                        .buttonStyle(.borderless).lineLimit(1)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Capsule().fill(Ink.surface2))
+                    }
+                    if own.count > shown.count {
+                        Button(tr("memory.more").replacingOccurrences(of: "{{count}}", with: String(own.count - shown.count)) + " ›") { draft.all = true }
+                            .buttonStyle(.borderless).padding(.vertical, 6)
+                    }
+                    Button { draft.adding = true } label: { Label(tr("memory.add"), systemImage: "plus") }
+                        .buttonStyle(.borderless).padding(.vertical, 6)
+                        .accessibilityLabel(tr("memory.add") + ": " + memoryListTitle(kind).lowercased())
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tr("memory.hint")).font(.caption).foregroundStyle(Ink.fg2)
+                TextField(tr("memory.hintEmpty"), text: Binding(get: { draft.hint }, set: { value in
+                    let flat = value.replacingOccurrences(of: "\\s*\\n\\s*", with: " ", options: .regularExpression)
+                    draft.hint = String(flat.prefix(hintMax))
+                }), axis: .vertical)
+            }
+        }
+    }
+}
+
+// Окна раздела — на уровне карточки, а не строки формы: строки формы создаются заново при прокрутке
+struct ItemMemorySheets: ViewModifier {
+    let book: Book
+    let kind: Kind
+    let itemId: String
+    @Binding var draft: ItemMemoryDraft
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $draft.opened) { entry in
+                MemorySheet(book: draft.book(book), entry: entry, forget: { draft.opened = nil; draft.forget(entry) }) { changed in
+                    draft.opened = nil
+                    draft.save(changed)
+                }
+            }
+            .sheet(isPresented: $draft.adding) {
+                AddMemorySheet(book: draft.book(book), kind: kind, itemId: itemId) { entry in
+                    draft.adding = false
+                    draft.fresh.insert(entry.id, at: 0)
+                    draft.save(entry)
+                }
+            }
+            .sheet(isPresented: $draft.all) { DraftMemoryList(book: book, kind: kind, itemId: itemId, draft: $draft) }
+    }
+}
+
+// «Еще N»: все записи статьи; свайп влево — «Забыть», правка — в окне записи. Всё — в черновике карточки
+private struct DraftMemoryList: View {
+    @Environment(\.dismiss) private var dismiss
+    let book: Book
+    let kind: Kind
+    let itemId: String
+    @Binding var draft: ItemMemoryDraft
+    @State private var opened: MemoryEntry?
+
+    var body: some View {
+        let usage = memoryUsage(draft.book(book))
+        NavigationStack {
+            List(draft.own(book, itemId)) { entry in
+                let sub = usage[entry.id].map { plural("memory.times", $0.count) + " · " + tr("memory.last").replacingOccurrences(of: "{{date}}", with: $0.last) }
+                    ?? tr(entry.manual ? "memory.byYou" : "memory.notYet")
+                Button { opened = entry } label: { SettingText(entry.name, sub) }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { draft.forget(entry) } label: {
+                            Text(tr("memory.forgetName").replacingOccurrences(of: "{{name}}", with: "").trimmingCharacters(in: .whitespaces))
+                        }
+                    }
+            }
+            .navigationTitle(memoryListTitle(kind))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("common.done")) { dismiss() } } }
+            .sheet(item: $opened) { entry in
+                MemorySheet(book: draft.book(book), entry: entry, forget: { opened = nil; draft.forget(entry) }) { changed in
+                    opened = nil
+                    draft.save(changed)
+                }
+            }
+        }
+    }
+}
+
+// «Добавить» из карточки: одно поле. Такое название уже у другой статьи — предложим перенести
+private struct AddMemorySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let book: Book
+    let kind: Kind
+    let itemId: String
+    let add: (MemoryEntry) -> Void
+    @State private var value = ""
+
+    var body: some View {
+        let name = cleanMemoryName(value)
+        let valid = !memoryKey(name, kind).isEmpty
+        let same = valid ? exactMemory(name, kind, book.memories) : nil
+        let here = same?.itemId == itemId
+        let note = same.map { $0.itemId == itemId ? tr("memory.already") : $0.ask ? tr("memory.askNow")
+                : tr("memory.elsewhere").replacingOccurrences(of: "{{item}}", with: $0.itemId.map { itemName(book, $0) } ?? "") }
+            ?? (!value.trimmingCharacters(in: .whitespaces).isEmpty && !valid ? tr("memory.badName") : tr("memory.addHint." + kind.rawValue))
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(tr("memory.name"), text: Binding(get: { value }, set: { value = String($0.prefix(memoryNameMax)) }))
+                } footer: { Text(note).foregroundStyle(!value.isEmpty && !valid ? Ink.expenseInk : Ink.fg2) }
+            }
+            .navigationTitle(tr("memory.addTitle." + kind.rawValue))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("common.cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr(same != nil && !here ? "memory.move" : "memory.add")) {
+                        if var moved = same {
+                            moved.itemId = itemId
+                            moved.ask = false
+                            add(moved)
+                        } else {
+                            add(MemoryEntry(id: UUID().uuidString.lowercased(), kind: kind, name: name, names: [], itemId: itemId,
+                                            manual: true, createdAt: ISO8601DateFormatter().string(from: Date())))
+                        }
+                    }.disabled(!valid || here)
+                }
+            }
+        }
+    }
+}

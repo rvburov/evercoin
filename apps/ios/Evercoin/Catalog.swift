@@ -123,6 +123,9 @@ private struct ItemSheet: View {
     @State private var amount = "0"
     @State private var terms: TermsForm
     @State private var picking = false
+    // «Для помощника»: черновик до «Сохранить», как остальные поля; known — записи на момент открытия
+    @State private var memo: ItemMemoryDraft
+    @State private var known: [MemoryEntry]
 
     init(book: Book, kind: Kind, item: Item?, delete: @escaping (Item) -> Void, submit: @escaping (CatalogChange) -> Void) {
         self.book = book
@@ -139,6 +142,8 @@ private struct ItemSheet: View {
         _currency = State(initialValue: item?.currency ?? book.currency)
         _included = State(initialValue: item?.included ?? true)
         _terms = State(initialValue: item.map { TermsForm($0, balance: restOf(book, $0)) } ?? TermsForm())
+        _memo = State(initialValue: ItemMemoryDraft(memories: book.memories, hint: item?.hint ?? ""))
+        _known = State(initialValue: book.memories)
     }
 
     var body: some View {
@@ -207,17 +212,23 @@ private struct ItemSheet: View {
                             Text(tr(account ? "archive.rest" : "item.plan.month") + " · " + sign(account ? currency : book.currency))
                         } footer: { if !account { Text(tr("item.plan.all")) } }
                     }
+                    if book.prefs.memoryCards && item?.system != true {
+                        ItemMemorySection(book: book, kind: kind, itemId: id, draft: $memo)
+                    }
                     Button(tr("common.save")) {
                         let extra = sendTerms ? settled.map { (interest: $0.interest, terms: $0.terms) } : nil
+                        let note = memo.hint.trimmingCharacters(in: .whitespacesAndNewlines)
                         submit(.item(ItemEdit(id: id, kind: kind, name: text, create: creating,
                                               amount: fromTerms ? settled?.opening ?? 0 : value ?? 0, currency: currency,
-                                              included: included, type: type, icon: icon, color: account ? nil : color, terms: extra)))
+                                              included: included, type: type, icon: icon, color: account ? nil : color, terms: extra,
+                                              hint: note == (item?.hint ?? "") ? nil : note, memories: memoryDiff(known, memo.memories))))
                     }.disabled(!valid)
                     if let item {
                         Button(tr("item.delete." + kind.rawValue), role: .destructive) { delete(item) }
                     }
                 }
             }
+            .modifier(ItemMemorySheets(book: book, kind: kind, itemId: id, draft: $memo))
             .navigationTitle(picking ? tr("item.pickIcon") : tr((creating ? "home.add." : "item.edit.") + kind.rawValue))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr(picking ? "common.back" : "common.cancel")) { if picking { picking = false } else { dismiss() } } } }

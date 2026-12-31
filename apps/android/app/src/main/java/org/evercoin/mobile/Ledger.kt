@@ -13,7 +13,9 @@ data class Item(
     // Тип счета (cash, current, deposit, investment, loan), проценты и условия — JSON сервера как есть
     val type: String = "current", val interest: String? = null, val terms: String? = null,
     // Место плитки среди статей того же вида
-    val position: Int = 0
+    val position: Int = 0,
+    // Подсказка помощнику своими словами; system — статью завело приложение (проценты, «Вложения»)
+    val hint: String = "", val system: Boolean = false
 )
 
 data class Entry(

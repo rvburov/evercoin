@@ -24,6 +24,8 @@ data class MemoryEntry(
 
 const val MEMORY_NAME_MAX = 40
 const val MEMORY_NAMES_MAX = 20
+// Подсказка помощнику в карточке статьи, как HINT_MAX в packages/domain
+const val HINT_MAX = 200
 private const val GRAM = 5
 
 private val LATIN = mapOf(
@@ -163,6 +165,20 @@ fun saveMemory(list: List<MemoryEntry>, entry: MemoryEntry): Pair<List<MemoryEnt
         else forget.add(other.id)
     }
     return save to forget
+}
+
+// Список после правок: save заменяет записи с тем же id или добавляется, forget — убирает
+fun applyMemories(list: List<MemoryEntry>, save: List<MemoryEntry>, forget: List<String>): List<MemoryEntry> {
+    val fresh = save.associateBy { it.id }
+    return list.filterNot { it.id in forget }.map { fresh[it.id] ?: it } + save.filter { entry -> list.none { it.id == entry.id } }
+}
+
+// Что отправить на сервер после правок в карточке: измененные и новые записи, забытые id.
+// Только разница: пока карточка открыта, помощник мог запомнить новое
+fun memoryDiff(before: List<MemoryEntry>, after: List<MemoryEntry>): Pair<List<MemoryEntry>, List<String>> {
+    val old = before.associateBy { it.id }
+    val kept = after.map { it.id }.toSet()
+    return after.filter { old[it.id] != it } to before.filter { it.id !in kept }.map { it.id }
 }
 
 // Записать ответ человека: та же запись меняет статью, новая — добавляется

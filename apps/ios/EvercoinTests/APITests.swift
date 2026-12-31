@@ -74,6 +74,19 @@ final class APITests: XCTestCase {
         try await api.update(book, .item(ItemEdit(id: id, kind: .expense, name: "Food", create: true, amount: 500, icon: "cart", color: "s3")))
         XCTAssertEqual(sent[5].2["color"] as? String, "s3")
         XCTAssertNil(sent[5].2["accountType"])
+        XCTAssertNil(sent[5].2["hint"])
+        // «Для помощника»: подсказка уходит, только если менялась; записи памяти — после статьи
+        let shop = MemoryEntry(id: other, kind: .expense, name: "SHOKOLADNITSA", itemId: id, manual: true)
+        try await api.update(book, .item(ItemEdit(id: id, kind: .expense, name: "Food", create: false, icon: "cart", color: "s3",
+                                                  hint: "Обеды на работе", memories: (save: [shop], forget: [id]))))
+        XCTAssertEqual(sent[6].0, "PATCH")
+        XCTAssertEqual(sent[6].2["hint"] as? String, "Обеды на работе")
+        XCTAssertEqual(sent[7].1, "/api/v1/books/\(id)/memories")
+        XCTAssertEqual((sent[7].2["save"] as? [[String: Any]])?.first?["name"] as? String, "SHOKOLADNITSA")
+        XCTAssertEqual(sent[7].2["forget"] as? [String], [id])
+        try await api.update(book, .item(ItemEdit(id: id, kind: .expense, name: "Food", create: false, icon: "cart", color: "s3",
+                                                  memories: (save: [], forget: []))))
+        XCTAssertEqual(sent.count, 9)
     }
 
     func testAccountIsolationAndBook() async throws {
@@ -124,6 +137,10 @@ final class APITests: XCTestCase {
         let book = try await api.load()
         XCTAssertEqual(book.entries.count, 2)
         XCTAssertEqual(book.plans.count, 2)
+        // Подсказка помощнику и статья приложения: в ней раздела «Для помощника» нет
+        XCTAssertEqual(book.items.first { $0.id == "e" }?.hint, "Продукты и обеды")
+        XCTAssertEqual(book.items.first { $0.id == "e" }?.system, false)
+        XCTAssertEqual(book.items.first { $0.id == "i" }?.system, true)
         XCTAssertEqual(Statement(items: book.items, entries: book.entries, month: "2026-01", rates: book.rates).balance, 28800)
         let entry = Entry(sourceId: "a", targetId: "e", amount: 123, date: "2026-01-01")
         try await api.write(book, Change(entry: entry, repeatRule: Schedule(unit: "week", every: 2, days: [3])))

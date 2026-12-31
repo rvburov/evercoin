@@ -26,6 +26,19 @@ class MemoryTest {
     private val shops = listOf(shop("m", "МАГНИТ", "food"), shop("mk", "Магнит Косметик", "beauty"),
         shop("l", "LENTA", "food"), shop("v", "VKUSNOITOCHKA", "cafe"))
 
+    // Карточка статьи: на сервер уходит только разница, как withEdit в вебе
+    @Test fun cardEditsSendOnlyTheDifference() {
+        val moved = shops[1].copy(itemId = "food")
+        val added = shop("n", "ПЕРЕКРЕСТОК", "food")
+        val after = applyMemories(shops, listOf(moved, added), listOf("l"))
+        assertEquals(listOf("m", "mk", "v", "n"), after.map { it.id })
+        assertEquals("food", after[1].itemId)
+        val (save, forget) = memoryDiff(shops, after)
+        assertEquals(listOf("mk", "n"), save.map { it.id })
+        assertEquals(listOf("l"), forget)
+        assertEquals(emptyList<MemoryEntry>() to emptyList<String>(), memoryDiff(shops, shops))
+    }
+
     // packages/domain/test/memory.test.ts
     @Test fun memoryLikeTheDomain() {
         fun ids(text: String) = matchMemories(text, Kind.expense, shops).map { it.id }

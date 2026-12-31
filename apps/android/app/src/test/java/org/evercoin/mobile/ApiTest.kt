@@ -66,6 +66,12 @@ class ApiTest {
         assertEquals("POST /books/$id/tags/$id/restore", sent[10].first)
         closing.bindTag(book, id, null)
         assertTrue(sent[11].second.isNull("itemId"))
+        // Подсказка уходит, только если менялась; пустая — стирает прежнюю
+        api.item(book, id, Kind.expense, "Food", false, 0, "RUB", true, "current", "cart", "s3", hint = "Обеды на работе")
+        assertEquals("Обеды на работе", sent[12].second.getString("hint"))
+        api.item(book, id, Kind.expense, "Food", false, 0, "RUB", true, "current", "cart", "s3", hint = "")
+        assertEquals("", sent[13].second.getString("hint"))
+        assertFalse(sent[6].second.has("hint"))
         assertNull(catalogAmount("-1", false))
         assertEquals(-123L, catalogAmount("-1,23", true))
         assertEquals(0L, catalogAmount("0.00", false))
@@ -106,6 +112,10 @@ class ApiTest {
         val book = api.load()
         assertEquals(2, book.entries.size)
         assertEquals(2, book.plans.size)
+        // Подсказка помощнику и статья приложения: в ней раздела «Для помощника» нет
+        assertEquals("Продукты и обеды", book.items.first { it.id == "e" }.hint)
+        assertFalse(book.items.first { it.id == "e" }.system)
+        assertTrue(book.items.first { it.id == "i" }.system)
         assertEquals(28800L, Statement(book.items, book.entries, YearMonth.of(2026, 1), book.currency, book.rates).balance)
         api.write(book, Change(Entry("a", "e", 123, "2026-01-01"), false, repeat = Schedule("week", 2, listOf(3))))
         expired = true
