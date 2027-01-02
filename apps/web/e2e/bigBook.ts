@@ -7,8 +7,10 @@ import type { Page } from "@playwright/test";
 
 export interface BigBookOptions {
   operations?: number;
-  // Первый день учета; последний — сегодня
+  // Первый день учета
   since?: string;
+  // Последний день учета, без него — сегодня
+  until?: string;
   period?: "week" | "month" | "year";
   // Сообщений в переписке с помощником
   messages?: number;
@@ -28,7 +30,7 @@ function seeded(seed: number) {
   };
 }
 
-export function bigBook({ operations = 12_000, since = "2019-10-20", period = "month", messages = 120 }: BigBookOptions = {}) {
+export function bigBook({ operations = 12_000, since = "2019-10-20", until, period = "month", messages = 120 }: BigBookOptions = {}) {
   const random = seeded(42);
   const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
   let id = 100;
@@ -72,7 +74,7 @@ export function bigBook({ operations = 12_000, since = "2019-10-20", period = "m
   const tags = Array.from({ length: 61 }, (_, index) => ({ id: uuid(5000 + index), name: `метка ${index + 1}`, rev: 1, deleted: false }));
 
   const start = new Date(since + "T12:00:00");
-  const end = new Date();
+  const end = until ? new Date(until + "T12:00:00") : new Date();
   end.setHours(12, 0, 0, 0);
   const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000));
   const ops = [];

@@ -110,9 +110,14 @@ async function chat(page: Page, browserName: string, messages = 600) {
 }
 const BUBBLES = ".as-me, .as-bot";
 
+// Год в ленте — календарный: в начале января в нем пара дней, и листать нечего.
+// Часы браузера стоят на середине декабря, книга кончается тем же днем
+const DECEMBER = "2026-12-15";
+
 test("лента за год: быстрые взмахи вниз и вверх без пустых кадров и зависаний", async ({ page, browserName }) => {
   const errors = await prepare(page, browserName);
-  await serveBook(page, bigBook({ period: "year" }));
+  await page.clock.setFixedTime(new Date(DECEMBER + "T12:00:00"));
+  await serveBook(page, bigBook({ period: "year", until: DECEMBER }));
   await page.goto("/");
   await nav(page, "Лента").click({ timeout: 30_000 });
   await expect(page.locator(".feed-operation").first()).toBeVisible();
