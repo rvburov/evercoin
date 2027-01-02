@@ -1,6 +1,6 @@
 # Evercoin на Android и iOS
 
-Версия 0.3.0, сборка 30099. Android использует Kotlin и Jetpack Compose, iOS — Swift и SwiftUI.
+Версия 0.3.1, сборка 30199. Android использует Kotlin и Jetpack Compose, iOS — Swift и SwiftUI.
 Проекты находятся в [apps/android](../apps/android) и [apps/ios](../apps/ios).
 
 **Для проверки выбирайте «Посмотреть демо».** Демо работает без сети и сохраняет вымышленные операции на устройстве.
